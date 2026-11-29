@@ -431,6 +431,10 @@ function App() {
   const [now, setNow] = useState(Date.now());
   const serverDraftDirtyRef = useRef(false);
   const proxyDraftDirtyRef = useRef(false);
+  // A save may finish after the user switches profiles or continues typing.
+  const serverDraftRevisionRef = useRef(0);
+  const proxyDraftRevisionRef = useRef(0);
+  const configRevisionRef = useRef(0);
   const settingsDirtyRef = useRef(false);
   const refreshInFlightRef = useRef(false);
   const appScanInFlightRef = useRef(false);
@@ -693,9 +697,16 @@ function App() {
     };
   }
 
+  function applyConfig(next: AppConfig) {
+    // Ignore older polls once a command has returned a newer configuration.
+    configRevisionRef.current += 1;
+    setConfig(next);
+  }
+
   async function refreshAll() {
     if (refreshInFlightRef.current) return;
     refreshInFlightRef.current = true;
+    const revision = configRevisionRef.current;
     try {
       const [nextConfig, nextStatus, nextTraffic, nextLogs, nextRedirect] = await Promise.all([
         invoke<AppConfig>("get_config"),
@@ -704,15 +715,20 @@ function App() {
         invoke<string[]>("get_logs"),
         invoke<RedirectStatus>("redirect_status"),
       ]);
-      setConfig(nextConfig);
       setStatus(nextStatus);
       setTraffic(nextTraffic);
       setLogs(nextLogs);
       setRedirect(nextRedirect);
       setNow(Date.now());
-      if (!settingsDirtyRef.current) setSettingsDraft(nextConfig.settings);
-      setServerDraft((current) => (serverDraftDirtyRef.current ? current : selectedServer(nextConfig)));
-      setProxyDraft((current) => (proxyDraftDirtyRef.current ? current : selectedProxy(nextConfig)));
+      if (revision === configRevisionRef.current) {
+        setConfig(nextConfig);
+        if (!settingsDirtyRef.current) setSettingsDraft(nextConfig.settings);
+        // The profile being edited is independent of the one used to connect.
+        setServerDraft((current) => revision !== configRevisionRef.current || serverDraftDirtyRef.current ? current
+          : nextConfig.servers.find((server) => server.id === current.id) ?? selectedServer(nextConfig));
+        setProxyDraft((current) => revision !== configRevisionRef.current || proxyDraftDirtyRef.current ? current
+          : nextConfig.proxies.find((proxy) => proxy.id === current.id) ?? selectedProxy(nextConfig));
+      }
     } catch (error) {
       notify(String(error), true);
     } finally {
@@ -773,7 +789,20 @@ function App() {
     }
   }
 
+  function openServerDraft(server: ServerProfile, dirty = false) {
+    serverDraftRevisionRef.current += 1;
+    serverDraftDirtyRef.current = dirty;
+    setServerDraft(server);
+  }
+
+  function openProxyDraft(proxy: ProxyProfile, dirty = false) {
+    proxyDraftRevisionRef.current += 1;
+    proxyDraftDirtyRef.current = dirty;
+    setProxyDraft(proxy);
+  }
+
   function updateServer<K extends keyof ServerProfile>(key: K, value: ServerProfile[K]) {
+    serverDraftRevisionRef.current += 1;
     serverDraftDirtyRef.current = true;
     setServerDraft((current) => ({ ...current, [key]: value,
       host_key_sha256: key === "host" || key === "port" ? null : current.host_key_sha256,
@@ -781,6 +810,7 @@ function App() {
   }
 
   function updateProxy<K extends keyof ProxyProfile>(key: K, value: ProxyProfile[K]) {
+    proxyDraftRevisionRef.current += 1;
     proxyDraftDirtyRef.current = true;
     setProxyDraft((current) => ({ ...current, [key]: value, id: nextId(key, value, current, config.proxies) }));
   }
@@ -802,7 +832,7 @@ function App() {
   async function setSensitiveVisible(visible: boolean) {
     await runAction("save", async () => {
       const nextConfig = await invoke<AppConfig>("save_settings", { settings: { ...config.settings, hide_sensitive: !visible } });
-      setConfig(nextConfig);
+      applyConfig(nextConfig);
       if (!settingsDirtyRef.current) setSettingsDraft(nextConfig.settings);
     });
   }
@@ -1140,7 +1170,7 @@ function App() {
                   <button className="ghost" onClick={() => setActiveTab("catalog")}>{t("Каталог серверов")}</button>
                   <button className="ghost" onClick={() => setTransfer({ serverId: null })}>{t("Импортировать")}</button>
                   <button className="primary" onClick={() => setSetupOpen(true)}>{t("Мастер настройки")}</button>
-                  <button className="ghost" onClick={() => { serverDraftDirtyRef.current = true; setServerDraft(emptyServer); }}><Plus size={15} />{t("Добавить")}</button>
+                  <button className="ghost" onClick={() => openServerDraft(emptyServer, true)}><Plus size={15} />{t("Добавить")}</button>
                 </header>
                 <div className="profileList" role="listbox" aria-label={t("SSH-серверы")}>
                   {config.servers.map((server) => {
@@ -1149,7 +1179,7 @@ function App() {
                     return (
                       <button key={server.id} role="option" aria-selected={server.id === serverDraft.id}
                         className={`profileItem${server.id === serverDraft.id ? " editing" : ""}`}
-                        onClick={() => { serverDraftDirtyRef.current = true; setServerDraft(server); }}>
+                        onClick={() => openServerDraft(server)}>
                         <span className="profileName">{server.name}{active && <em className="activeBadge"><Star size={11} />{t("для подключения")}</em>}</span>
                         <span className="profileMeta">{server.user}@{showSensitive ? server.host : maskValue(server.host)}:{server.port}</span>
                         {route && route.length > 1 && <span className="profileMeta">{t("через ")}{route.slice(0, -1).join(" → ")}</span>}
@@ -1223,9 +1253,9 @@ function App() {
                 <div className="actions">
                   <button className="primary" disabled={busy !== null || !serverDraft.id} onClick={() => runAction("save", async () => {
                     const saved = serverDraft;
-                    await invoke<AppConfig>("save_server", { server: saved });
-                    serverDraftDirtyRef.current = false;
-                    setServerDraft(saved);
+                    const revision = serverDraftRevisionRef.current;
+                    applyConfig(await invoke<AppConfig>("save_server", { server: saved }));
+                    if (revision === serverDraftRevisionRef.current) serverDraftDirtyRef.current = false;
                     return t("Сервер «{0}» сохранён", saved.name);
                   })}><Save size={15} />{t("Сохранить")}</button>
                   {config.servers.some(server => server.id === serverDraft.id) && <button onClick={() => setTransfer({ serverId: serverDraft.id })}>{t("Поделиться")}</button>}
@@ -1234,9 +1264,10 @@ function App() {
                     {checkingServer && serverCheck.id === serverDraft.id ? t("Проверяем…") : checksAgent(serverDraft) ? t("Проверить SSH и агент") : t("Проверить SSH")}
                   </button>
                   <button className="quietDanger" disabled={busy !== null || !serverDraft.id || sessionActive} onClick={() => runAction("delete", async () => {
-                    await invoke<AppConfig>("delete_server", { id: serverDraft.id });
-                    serverDraftDirtyRef.current = false;
-                    setServerDraft(emptyServer);
+                    const revision = serverDraftRevisionRef.current;
+                    const next = await invoke<AppConfig>("delete_server", { id: serverDraft.id });
+                    applyConfig(next);
+                    if (revision === serverDraftRevisionRef.current) openServerDraft(selectedServer(next));
                     return t("Сервер удалён");
                   })}><Trash2 size={15} />{t("Удалить")}</button>
                 </div>
@@ -1256,14 +1287,14 @@ function App() {
               <section className="panel listPanel">
                 <header className="panelHead">
                   <h2>{t("Локальные прокси")}</h2>
-                  <button className="ghost" onClick={() => { proxyDraftDirtyRef.current = true; setProxyDraft(emptyProxy); }}><Plus size={15} />{t("Добавить")}</button>
+                  <button className="ghost" onClick={() => openProxyDraft(emptyProxy, true)}><Plus size={15} />{t("Добавить")}</button>
                 </header>
                 <p className="panelIntro">{t("SOCKS5-адрес на этом компьютере. Его можно указать в браузере или программе, а перехват приложений использует его сам.")}</p>
                 <div className="profileList" role="listbox" aria-label={t("Локальные прокси")}>
                   {config.proxies.map((proxy) => (
                     <button key={proxy.id} role="option" aria-selected={proxy.id === proxyDraft.id}
                       className={`profileItem${proxy.id === proxyDraft.id ? " editing" : ""}`}
-                      onClick={() => { proxyDraftDirtyRef.current = true; setProxyDraft(proxy); }}>
+                      onClick={() => openProxyDraft(proxy)}>
                       <span className="profileName">{proxy.name}{proxy.id === config.selected_proxy_id && <em className="activeBadge"><Star size={11} />{t("для подключения")}</em>}</span>
                       <span className="profileMeta mono">{proxy.host}:{proxy.port}</span>
                     </button>
@@ -1290,15 +1321,16 @@ function App() {
                 <div className="actions">
                   <button className="primary" disabled={busy !== null || sessionActive || !proxyDraft.id} onClick={() => runAction("save", async () => {
                     const saved = proxyDraft;
-                    await invoke<AppConfig>("save_proxy", { proxy: saved });
-                    proxyDraftDirtyRef.current = false;
-                    setProxyDraft(saved);
+                    const revision = proxyDraftRevisionRef.current;
+                    applyConfig(await invoke<AppConfig>("save_proxy", { proxy: saved }));
+                    if (revision === proxyDraftRevisionRef.current) proxyDraftDirtyRef.current = false;
                     return t("Прокси «{0}» сохранён", saved.name);
                   })}><Save size={15} />{t("Сохранить")}</button>
                   <button className="quietDanger" disabled={busy !== null || !proxyDraft.id || sessionActive} onClick={() => runAction("delete", async () => {
-                    await invoke<AppConfig>("delete_proxy", { id: proxyDraft.id });
-                    proxyDraftDirtyRef.current = false;
-                    setProxyDraft(emptyProxy);
+                    const revision = proxyDraftRevisionRef.current;
+                    const next = await invoke<AppConfig>("delete_proxy", { id: proxyDraft.id });
+                    applyConfig(next);
+                    if (revision === proxyDraftRevisionRef.current) openProxyDraft(selectedProxy(next));
                     return t("Прокси удалён");
                   })}><Trash2 size={15} />{t("Удалить")}</button>
                 </div>
@@ -1551,7 +1583,7 @@ function App() {
               onCheckUpdates={(value) => runAction("save", async () => {
                 const settings = { ...config.settings, check_updates: value };
                 const next = await invoke<AppConfig>("save_settings", { settings });
-                setConfig(next);
+                applyConfig(next);
                 if (!settingsDirtyRef.current) setSettingsDraft(next.settings);
                 return value ? t("Обновления будут проверяться при запуске") : t("Проверка обновлений при запуске выключена");
               })}
@@ -1683,7 +1715,7 @@ function App() {
                 <button className="primary" disabled={busy !== null} onClick={() => runAction("save", async () => {
                   const nextConfig = await invoke<AppConfig>("save_settings", { settings: settingsDraft });
                   settingsDirtyRef.current = false;
-                  setConfig(nextConfig);
+                  applyConfig(nextConfig);
                   setSettingsDraft(nextConfig.settings);
                   return t("Настройки сохранены");
                 })}><Save size={15} />{t("Сохранить настройки")}</button>
@@ -1691,7 +1723,7 @@ function App() {
                   const settings = await invoke<AppSettings>("default_settings");
                   const nextConfig = await invoke<AppConfig>("save_settings", { settings });
                   settingsDirtyRef.current = false;
-                  setConfig(nextConfig);
+                  applyConfig(nextConfig);
                   setSettingsDraft(nextConfig.settings);
                   return t("Настройки сброшены");
                 })}><RefreshCcw size={15} />{t("Вернуть по умолчанию")}</button>
@@ -1727,17 +1759,17 @@ function App() {
         )}
         {setupOpen && <SetupWizard serverPurchased={setupPurchased} onClose={() => { setSetupOpen(false); setSetupPurchased(false); }} onSaved={id => {
           void invoke<AppConfig>("get_config").then(next => {
-            setConfig(next);
+            applyConfig(next);
             const saved = next.servers.find(server => server.id === id);
-            if (saved) { setServerDraft(saved); serverDraftDirtyRef.current = true; }
+            if (saved) openServerDraft(saved);
           });
           setActiveTab("servers");
         }}/>}
         {transfer && <ProfileTransfer serverId={transfer.serverId} servers={config.servers} onClose={() => setTransfer(null)} onImported={ids => {
           void invoke<AppConfig>("get_config").then(next => {
-            setConfig(next);
+            applyConfig(next);
             const imported = next.servers.find(server => server.id === ids[0]);
-            if (imported) { setServerDraft(imported); serverDraftDirtyRef.current = true; }
+            if (imported) openServerDraft(imported);
           });
           setActiveTab("servers");
         }}/>}

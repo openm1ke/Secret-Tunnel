@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.40 — 2026-11-29
+
+- Desktop: keep the SSH server or local proxy being edited selected after saving and background refreshes. Editing a profile remains independent of the profile selected for the tunnel connection.
+- Desktop: ignore older configuration polls after a command returns an updated configuration. A delayed save preserves a different profile selected in the meantime and any edits made after the save started.
+- Desktop: preserve selection and unsaved input on save failures; after deletion, show an existing profile without overwriting a newer editing context.
+- Validate 11 browser scenarios with mocked native commands, covering existing/new profiles, repeated saves, polling, failed writes, delayed responses and deletion. TypeScript, production UI build and localization checks pass.
+
 ## 0.3.39 — 2026-11-29
 
 - Windows: retain a byte-for-byte identical WinDivert driver during reinstallation instead of trying to overwrite its loaded `.sys` file. Keep the original signed driver and existing application settings.

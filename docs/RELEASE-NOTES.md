@@ -1,26 +1,24 @@
-Secret Tunnel 0.3.39 исправляет переустановку Windows-версии при загруженном драйвере WinDivert.
+Secret Tunnel 0.3.40 исправляет сброс выбранного сервера после сохранения в настольном приложении.
 
-- Установщик сравнивает содержимое `WinDivert64.sys` с драйвером из комплекта. Полностью совпадающий файл сохраняется без перезаписи, даже если Windows продолжает держать его загруженным после закрытия приложения.
-- Отсутствующий или отличающийся драйвер устанавливается и проверяется до замены файлов приложения. Если Windows блокирует замену, установщик объясняет причину и предлагает повторить попытку или отменить установку. Молчаливого пропуска драйвера нет.
-- При обновлении драйвер сохраняется для повторного использования. Его удаление не ставится в очередь на перезагрузку, чтобы не повредить следующую установку.
-- Настройки серверов, ключи и параметры подключения сохраняются. Добавлены автоматические проверки блокировок, повреждённых файлов, путей с кириллицей и циклов удаления/переустановки.
+- После «Сохранить» открытым и выделенным остаётся тот сервер, который вы редактировали. Фоновое обновление списка сохраняет этот выбор. Аналогично исправлено редактирование локальных прокси.
+- Сохранение настроек профиля сохраняет текущий выбор сервера и прокси для подключения. Для изменения подключения используйте явный выбор соответствующего профиля.
+- Если сохранение отвечает с задержкой, профиль, который вы успели открыть, и новые правки остаются в форме. Устаревший ответ фонового обновления также не откатывает успешно сохранённые настройки.
+- При ошибке сохранения введённые данные остаются в форме. После удаления открывается существующий профиль с учётом вашего текущего выбора.
 
-Сценарии проверены в Windows 11 ARM64 с тестовым заблокированным файлом и закреплённой версией NSIS 3.11. Полная переустановка с настоящим драйвером на Windows 10 ещё требует проверки на устройстве.
+Исправление относится к общему интерфейсу Windows и macOS. Проверены 11 сценариев в браузере с имитацией нативных команд, сборка интерфейса и локализация. Настоящие SSH-серверы при этих проверках не использовались.
 
-Если старый установщик показывает `Error opening file for writing: ...WinDivert64.sys`, прервите установку, перезагрузите Windows и запустите новый установщик до запуска Secret Tunnel и других программ перехвата трафика.
-
-**Обновите приложение и агент на конечном SSH-сервере до 0.3.39: они используют общую версию.**
+**Обновите приложение и агент на конечном SSH-сервере до 0.3.40: они используют общую версию.**
 
 В релиз входят macOS universal (Apple Silicon и Intel), Windows x64 (установщик и portable), Android, Android TV и агент Linux x86_64. Экспериментальный iOS-клиент в публичный релиз не входит.
 
 ---
 
-Secret Tunnel 0.3.39 fixes Windows reinstallation when the WinDivert driver file remains loaded.
+Secret Tunnel 0.3.40 fixes the desktop profile editor losing the selected server after saving.
 
-The installer compares the complete driver contents and retains an identical signed driver without rewriting it. A missing or different driver is installed and verified before application files are replaced. A denied write offers retry/cancel or returns an error in silent mode; the driver is never silently skipped.
+The SSH server or local proxy being edited stays open and highlighted after saves and background refreshes. Editing a profile preserves the server and proxy selected for the tunnel connection.
 
-Update uninstalls preserve the reusable driver. Its deletion is not queued for reboot, protecting subsequent reinstallations. Server settings, keys and connection options are preserved.
+Delayed saves preserve a different profile selected in the meantime and any later edits. Older configuration responses cannot undo a successful save. Failed saves retain unsaved input, and deletion selects an existing profile while respecting newer user actions.
 
-File-lock, corruption, Unicode-path and uninstall/reinstall scenarios were validated with pinned NSIS 3.11 in a Windows 11 ARM64 VM. Full installation with the real driver on Windows 10 still requires device verification.
+The fix applies to the shared Windows and macOS interface. Validation covers 11 browser scenarios with mocked native commands, the production UI build and localization checks; no real SSH servers were contacted during these UI checks.
 
-**Update both the app and the final SSH server's agent to 0.3.39.** Public downloads include macOS universal, Windows x64 installer/portable, Android, Android TV and the Linux x86_64 agent. The experimental iOS client is available in source only.
+**Update both the app and the final SSH server's agent to 0.3.40.** Public downloads include macOS universal, Windows x64 installer/portable, Android, Android TV and the Linux x86_64 agent. The experimental iOS client is available in source only.

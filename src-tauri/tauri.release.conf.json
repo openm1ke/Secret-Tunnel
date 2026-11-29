@@ -3,12 +3,23 @@
     "useLocalToolsDir": true,
     "targets": ["nsis"],
     "resources": {
-      "resources/proxybridge/": "tools/proxybridge/",
+      "resources/proxybridge/ProxyBridge_CLI.exe": "tools/proxybridge/ProxyBridge_CLI.exe",
+      "resources/proxybridge/ProxyBridgeCore.dll": "tools/proxybridge/ProxyBridgeCore.dll",
+      "resources/proxybridge/WinDivert.dll": "tools/proxybridge/WinDivert.dll",
+      "resources/proxybridge/LICENSE.ProxyBridge.txt": "tools/proxybridge/LICENSE.ProxyBridge.txt",
+      "resources/proxybridge/LICENSE.WinDivert.txt": "tools/proxybridge/LICENSE.WinDivert.txt",
+      "resources/proxybridge/source-revision.txt": "tools/proxybridge/source-revision.txt",
       "resources/server/": "server/",
       "resources/licenses/": "licenses/",
       "../docs/WINDOWS-RELEASE.md": "README-Windows.md",
       "../LICENSE": "LICENSE.txt"
     },
-    "windows": { "webviewInstallMode": { "type": "offlineInstaller", "silent": true } }
+    "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh",
+        "languages": ["English", "Russian"]
+      }
+    }
   }
 }

@@ -47,6 +47,7 @@ stream-mux/target/
 artifacts/
 output/playwright/
 output/windows-update-qa/
+output/windows-installer-qa/
 .playwright-cli/
 src-tauri/resources/
 *.jks

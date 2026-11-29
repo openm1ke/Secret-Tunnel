@@ -49,6 +49,15 @@ jobs:
       - name: Test native interception rules
         shell: pwsh
         run: ./scripts/prepare-windows-component.ps1 -WorkDirectory "$env:RUNNER_TEMP/secret-tunnel-components"
+      - name: Test installer with a locked WinDivert file
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/prepare-windows-bundler.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s scripts/tests -p test_windows_installer.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - shell: pwsh
         run: |
           $env:PATH = "C:\Program Files\NASM;$env:PATH"

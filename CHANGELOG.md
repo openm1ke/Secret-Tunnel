@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.39 — 2026-11-29
+
+- Windows: retain a byte-for-byte identical WinDivert driver during reinstallation instead of trying to overwrite its loaded `.sys` file. Keep the original signed driver and existing application settings.
+- Windows: install and verify a missing or different driver before replacing application files. If Windows denies access, offer retry/cancel with an explanation; silent installations return an error instead of skipping the driver.
+- Windows: preserve the reusable driver during update uninstalls and avoid scheduling its deletion after reboot, which could affect a subsequent reinstall.
+- Add NSIS installer regression tests for file locks, damaged drivers, Unicode paths, failed replacement and uninstall/reinstall cycles to Windows CI and release builds. Validate the scenarios with pinned NSIS 3.11 in a Windows 11 ARM64 virtual machine; a full Windows 10 installation with the real driver still requires device verification.
+
 ## 0.3.38 — 2026-11-28
 
 - Add English alongside Russian on desktop, Android and Android TV, with a shared translation catalog. Choose the language under Settings → Appearance → Language; Russian remains the default.

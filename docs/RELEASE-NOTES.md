@@ -1,21 +1,26 @@
-Secret Tunnel 0.3.38 добавляет английский язык интерфейса наряду с русским.
+Secret Tunnel 0.3.39 исправляет переустановку Windows-версии при загруженном драйвере WinDivert.
 
-- Выбор языка: «Настройки» → «Оформление» → «Язык»; на Android сначала откройте «Ещё». Русский остаётся языком по умолчанию, выбор сохраняется на устройстве.
-- Язык меняется без перезапуска работающего туннеля. Названия ваших серверов и приложений, ключи и настройки подключения сохраняются в исходном виде.
-- Переведены мастер подключения, каталог хостеров, перенос серверов, проверки соединения, статистика, тесты скорости и основные сообщения об ошибках. Добавлена английская встроенная справка.
-- Меню значка в строке меню macOS или трее Windows и уведомления VPN на Android также учитывают выбранный язык. Технические диагностические записи сохраняют исходный текст.
-- Добавлены проверки полноты словаря, подстановок и сохранения языка. Интерфейс проверен на Android-эмуляторе и в iPad Simulator; исправлена совместимость подстановок с Android ICU.
+- Установщик сравнивает содержимое `WinDivert64.sys` с драйвером из комплекта. Полностью совпадающий файл сохраняется без перезаписи, даже если Windows продолжает держать его загруженным после закрытия приложения.
+- Отсутствующий или отличающийся драйвер устанавливается и проверяется до замены файлов приложения. Если Windows блокирует замену, установщик объясняет причину и предлагает повторить попытку или отменить установку. Молчаливого пропуска драйвера нет.
+- При обновлении драйвер сохраняется для повторного использования. Его удаление не ставится в очередь на перезагрузку, чтобы не повредить следующую установку.
+- Настройки серверов, ключи и параметры подключения сохраняются. Добавлены автоматические проверки блокировок, повреждённых файлов, путей с кириллицей и циклов удаления/переустановки.
 
-Экспериментальный iOS-клиент также поддерживает русский и английский. Пакет iOS в публичный релиз не входит.
+Сценарии проверены в Windows 11 ARM64 с тестовым заблокированным файлом и закреплённой версией NSIS 3.11. Полная переустановка с настоящим драйвером на Windows 10 ещё требует проверки на устройстве.
 
-**Обновите приложение и агент на конечном SSH-сервере до 0.3.38: они используют общую версию.**
+Если старый установщик показывает `Error opening file for writing: ...WinDivert64.sys`, прервите установку, перезагрузите Windows и запустите новый установщик до запуска Secret Tunnel и других программ перехвата трафика.
 
-В релиз входят macOS universal (Apple Silicon и Intel), Windows x64 (установщик и portable), Android, Android TV и агент Linux x86_64.
+**Обновите приложение и агент на конечном SSH-сервере до 0.3.39: они используют общую версию.**
+
+В релиз входят macOS universal (Apple Silicon и Intel), Windows x64 (установщик и portable), Android, Android TV и агент Linux x86_64. Экспериментальный iOS-клиент в публичный релиз не входит.
 
 ---
 
-English is now available alongside Russian on desktop, Android and Android TV. Choose **Settings → Appearance → Language**; on Android, open **More** first. Your choice is saved without restarting the tunnel or changing your SSH profiles.
+Secret Tunnel 0.3.39 fixes Windows reinstallation when the WinDivert driver file remains loaded.
 
-The setup wizard, hosting catalog, server transfer, connection checks, statistics, speed tests, common errors and offline help are localized. The desktop tray menu and Android VPN notifications follow the selected language. Technical diagnostics keep their original text.
+The installer compares the complete driver contents and retains an identical signed driver without rewriting it. A missing or different driver is installed and verified before application files are replaced. A denied write offers retry/cancel or returns an error in silent mode; the driver is never silently skipped.
 
-**Update both the app and the final SSH server's agent to 0.3.38.** Public downloads include macOS universal, Windows x64 installer/portable, Android, Android TV and the Linux x86_64 agent. The experimental iOS client is available in source only.
+Update uninstalls preserve the reusable driver. Its deletion is not queued for reboot, protecting subsequent reinstallations. Server settings, keys and connection options are preserved.
+
+File-lock, corruption, Unicode-path and uninstall/reinstall scenarios were validated with pinned NSIS 3.11 in a Windows 11 ARM64 VM. Full installation with the real driver on Windows 10 still requires device verification.
+
+**Update both the app and the final SSH server's agent to 0.3.39.** Public downloads include macOS universal, Windows x64 installer/portable, Android, Android TV and the Linux x86_64 agent. The experimental iOS client is available in source only.

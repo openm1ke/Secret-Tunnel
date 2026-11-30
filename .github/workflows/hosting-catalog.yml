@@ -44,6 +44,8 @@ jobs:
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       - name: Test adapters, last good data and site publishing
         run: python3 -m unittest discover -s scripts/tests -p 'test_hosting*.py' -v
       - name: Test client contract

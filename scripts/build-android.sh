@@ -127,7 +127,7 @@ for flavor in "${flavors[@]}"; do
     apk="$repo/artifacts/android/SecretTunnel$suffix-$variant.apk"
     cp "$repo/android/app/build/outputs/apk/$flavor/$variant/app-$flavor-$variant.apk" "$apk"
     python3 "$repo/scripts/check-android-apk.py" "$apk"
-    badging=$("$sdk/build-tools/34.0.0/aapt" dump badging "$apk")
+    badging=$("$sdk/build-tools/37.0.0/aapt" dump badging "$apk")
     if [[ "$flavor" == tv ]]; then
         grep -Eq "^leanback-launchable-activity:.*banner='[^']+'" <<< "$badging" || {
             echo 'Missing TV launcher or banner in Android TV APK' >&2
@@ -137,7 +137,7 @@ for flavor in "${flavors[@]}"; do
         echo 'Unexpected TV launcher in phone APK' >&2
         exit 1
     fi
-    "$JAVA_HOME/bin/java" -jar "$sdk/build-tools/34.0.0/lib/apksigner.jar" verify --verbose "$apk"
+    "$JAVA_HOME/bin/java" -jar "$sdk/build-tools/37.0.0/lib/apksigner.jar" verify --verbose "$apk"
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$apk"
     else shasum -a 256 "$apk"; fi
 done

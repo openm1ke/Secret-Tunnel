@@ -1,0 +1,39 @@
+{
+  "rust_toolchain": "1.100.1",
+  "node_major": 22,
+  "android": {
+    "agp": "9.5.3", "kotlin": "2.4.21", "gradle": "9.6.0",
+    "gradle_sha256": "bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01"
+  },
+  "lockfiles": [
+    "src-tauri/Cargo.lock", "tunnel-core/Cargo.lock", "android/native/Cargo.lock",
+    "ios/native/Cargo.lock", "stream-mux/Cargo.lock", "udp-agent/Cargo.lock",
+    "profile-transfer/Cargo.lock", "hosting-catalog/Cargo.lock",
+    "session-control/Cargo.lock", "routing-engine/Cargo.lock"
+  ],
+  "shared_versions": {
+    "russh": "0.65.4", "tokio": "1.54.1", "rsa": "0.10.0",
+    "crypto-bigint": "0.7.11", "ctutils": "0.4.8", "curve25519-dalek": "5.1.0"
+  },
+  "tauri": {
+    "tauri": "2.12.7", "tauri-build": "2.7.6", "tauri-plugin-dialog": "2.8.4"
+  },
+  "npm": {
+    "@tauri-apps/api": "2.12.5", "@tauri-apps/cli": "2.12.6",
+    "@tauri-apps/plugin-dialog": "2.8.4"
+  },
+  "allowed_warnings": {
+    "RUSTSEC-2026-0543": {
+      "package": "chrono", "version": "0.4.45", "kind": "unmaintained",
+      "reason": "Transitive SSH dependency; no maintained replacement can be selected without upstream changes. This is a maintenance notice, not a vulnerability exemption."
+    },
+    "RUSTSEC-2024-0370": {
+      "package": "proc-macro-error", "version": "1.0.4", "kind": "unmaintained",
+      "reason": "Transitive build-time dependency of the Linux GTK stack. Review again when upgrading the Tauri dialog/GTK dependency set."
+    },
+    "RUSTSEC-2024-0429": {
+      "package": "glib", "version": "0.18.5", "kind": "unsound",
+      "reason": "Linux GTK GUI dependency only; Linux desktop is not shipped. Windows/macOS and the Linux agent do not compile this path. A Linux desktop release requires removing this exception and upgrading GTK/glib first."
+    }
+  }
+}

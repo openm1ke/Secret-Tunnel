@@ -28,11 +28,12 @@ carries TCP and UDP inside a single SSH channel.
 
 ## Build and test
 
-Rust stable, Node 20+. From the repository root:
+Rust 1.100.1 (pinned in `rust-toolchain.toml`), Node 22. From the repository root:
 
 ```bash
 npm ci && npm run build                         # tsc + vite (desktop UI)
 npx tsc --noEmit -p .                           # type-check only
+python3 scripts/check-dependencies.py           # shared dependency/toolchain pins (Python 3.11+)
 cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --locked
 cargo test --manifest-path stream-mux/Cargo.toml --locked
 cargo test --manifest-path udp-agent/Cargo.toml --locked
@@ -43,7 +44,7 @@ cargo check --manifest-path android/native/Cargo.toml --locked
 ```
 
 Desktop app bundle (macOS): `npm run tauri -- build --bundles app --features embedded-ssh`.
-Android APK: `bash scripts/build-android.sh` (JDK 17+, SDK 34, NDK 27.0.12077973); the release
+Android APK: `bash scripts/build-android.sh` (JDK 17+, SDK 37.0, Build Tools 37.0.0, NDK 27.0.12077973); the release
 APKs need the signing keystore. Check debug resources with
 `./gradlew :app:processMobileDebugResources :app:processTvDebugResources`.
 

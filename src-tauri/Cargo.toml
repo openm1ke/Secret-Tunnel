@@ -21,7 +21,7 @@ name = "check_embedded"
 required-features = ["embedded-ssh"]
 
 [build-dependencies]
-tauri-build = { version = "2.5.1", features = [] }
+tauri-build = { version = "=2.7.6", features = [] }
 
 [dependencies]
 secret-tunnel-hosting-catalog = { path = "../hosting-catalog" }
@@ -29,13 +29,13 @@ secret-tunnel-profile-transfer = { path = "../profile-transfer" }
 secret-tunnel-session-control = { path = "../session-control" }
 secret-tunnel-mux = { path = "../stream-mux", optional = true }
 secret-tunnel-routing = { path = "../routing-engine" }
-russh = { version = "0.61", optional = true }
+russh = { version = "=0.65.4", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 rand = "0.10"
-tauri = { version = "2.11.0", features = ["tray-icon", "image-png"] }
-tauri-plugin-dialog = "2"
+tauri = { version = "=2.12.7", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "=2.8.4"
 tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync", "time", "macros"], optional = true }
 tempfile = "3"
 

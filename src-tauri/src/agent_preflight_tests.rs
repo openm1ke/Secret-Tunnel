@@ -37,10 +37,10 @@ impl server::Handler for Handler {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        key: &ssh_key::PublicKey,
+        key: server::VerifiedPublicKey<'_>,
     ) -> Result<server::Auth, Self::Error> {
         Ok(
-            if user == "fixture" && key == &self.key && !matches!(self.mode, Mode::RejectAuth) {
+            if user == "fixture" && key.public_key == &self.key && !matches!(self.mode, Mode::RejectAuth) {
                 server::Auth::Accept
             } else {
                 server::Auth::reject()
@@ -50,14 +50,16 @@ impl server::Handler for Handler {
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,
+        reply: server::ChannelOpenHandle,
         _: &mut Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         // Model a server allowing only one session channel at a time.
         if !self.channels.is_empty() {
-            return Ok(false);
+            return Ok(());
         }
+        reply.accept().await;
         self.channels.insert(channel.id(), channel);
-        Ok(true)
+        Ok(())
     }
     async fn channel_close(&mut self, id: ChannelId, _: &mut Session) -> Result<(), Self::Error> {
         self.channels.remove(&id);
@@ -71,19 +73,21 @@ impl server::Handler for Handler {
         port: u32,
         _: &str,
         _: u32,
+        reply: server::ChannelOpenHandle,
         _: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        let Mode::Relay(target) = self.mode else { return Ok(false) };
+    ) -> Result<(), Self::Error> {
+        let Mode::Relay(target) = self.mode else { return Ok(()) };
         if port != u32::from(target) || !host.ends_with(".invalid") {
-            return Ok(false);
+            return Ok(());
         }
         let Ok(mut socket) = tokio::net::TcpStream::connect(("127.0.0.1", target)).await else {
-            return Ok(false);
+            return Ok(());
         };
+        reply.accept().await;
         self.commands.lock().unwrap().push(format!("forward {host}:{port}"));
         let mut stream = channel.into_stream();
         tokio::spawn(async move { let _ = tokio::io::copy_bidirectional(&mut stream, &mut socket).await; });
-        Ok(true)
+        Ok(())
     }
     async fn exec_request(
         &mut self,
@@ -144,6 +148,9 @@ impl server::Handler for Handler {
             session.exit_status_request(id, exit)?;
             session.eof(id)?;
             session.close(id)?;
+            // russh no longer calls handlers for an already closed channel.
+            // Release the fixture's slot when the server itself closes it.
+            self.channels.remove(&id);
         } else {
             // The elastic flag reaches only an agent that announced the capability.
             let flagged = command.strip_suffix(agent::ELASTIC_TCP_FLAG).map(str::trim_end);
@@ -170,6 +177,7 @@ impl server::Handler for Handler {
             if matches!(self.mode, Mode::NetworkDrop) {
                 session.eof(id)?;
                 session.close(id)?;
+                self.channels.remove(&id);
             } else {
                 let channel = self.channels.remove(&id).unwrap();
                 tokio::spawn(async move {

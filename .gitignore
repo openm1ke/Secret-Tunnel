@@ -35,6 +35,8 @@ known_hosts
 routing-engine/target/
 __pycache__/
 android/.gradle/
+android/.kotlin/
+android/build/
 android/local.properties
 android/app/build/
 android/traffic-probe/build/

@@ -1,8 +1,15 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+
+plugins { id("com.android.application") }
 val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86_64")
 android {
     namespace = "dev.secrettunnel.android"
-    compileSdk = 34
+    compileSdk { version = release(37) { minorApiLevel = 0 } }
     ndkVersion = "27.0.12077973"
     defaultConfig {
         applicationId = "dev.secrettunnel.android"
@@ -21,8 +28,6 @@ android {
     }
     buildFeatures { buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget = "17" }
-    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/help-assets"))
     val keyPath = System.getenv("ANDROID_KEYSTORE_FILE")
     if (!keyPath.isNullOrBlank()) signingConfigs.create("release") {
         storeFile = file(keyPath)
@@ -45,20 +50,33 @@ android {
     packaging { jniLibs { useLegacyPackaging = false; keepDebugSymbols += "**/*.so" } }
 }
 dependencies {
-    implementation("androidx.core:core:1.13.1")
+    implementation("androidx.core:core:1.19.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20231013")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
-android.sourceSets.getByName("main").assets.srcDir(rootProject.file("third-party-notices"))
-android.sourceSets.getByName("main").assets.srcDir(rootProject.file("../locales"))
-val copyHelpAssets by tasks.registering(Copy::class) {
-    from(rootProject.file("../docs/help/knowledge.md"), rootProject.file("../docs/help/knowledge.en.md"))
-    into(layout.buildDirectory.dir("generated/help-assets"))
+android.sourceSets.getByName("main").assets.directories.add(rootProject.file("third-party-notices").path)
+android.sourceSets.getByName("main").assets.directories.add(rootProject.file("../locales").path)
+
+abstract class CopyHelpAssets : DefaultTask() {
+    @get:InputFiles abstract val helpFiles: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction fun copyHelp() {
+        val destination = outputDirectory.get().asFile
+        destination.mkdirs()
+        helpFiles.files.forEach { it.copyTo(destination.resolve(it.name), overwrite = true) }
+    }
 }
-tasks.named("preBuild").configure { dependsOn(copyHelpAssets) }
+val copyHelpAssets = tasks.register<CopyHelpAssets>("copyHelpAssets") {
+    helpFiles.from(rootProject.file("../docs/help/knowledge.md"), rootProject.file("../docs/help/knowledge.en.md"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/help-assets"))
+}
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(copyHelpAssets, CopyHelpAssets::outputDirectory)
+}
 tasks.register("checkNativeLibraries") {
     doLast {
         supportedAbis.forEach { abi ->

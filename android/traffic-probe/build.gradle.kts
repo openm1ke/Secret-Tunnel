@@ -1,7 +1,7 @@
 plugins { id("com.android.application") }
 android {
     namespace = "dev.secrettunnel.probe"
-    compileSdk = 34
+    compileSdk { version = release(37) { minorApiLevel = 0 } }
     defaultConfig { applicationId = "dev.secrettunnel.probe"; minSdk = 26; targetSdk = 34; versionCode = 1; versionName = "1" }
     flavorDimensions += "route"
     productFlavors {

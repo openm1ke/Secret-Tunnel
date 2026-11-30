@@ -64,7 +64,7 @@ cp "$hev/LICENSE" "$BUILD_DIR/licenses/hev-socks5-tunnel.txt"
 # --- Rust core ---------------------------------------------------------------
 echo "==> Rust core (ios/native)"
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-  cargo build --release --manifest-path "$IOS_DIR/native/Cargo.toml" --target "$target"
+  cargo build --release --manifest-path "$IOS_DIR/native/Cargo.toml" --target "$target" --locked
 done
 cp "$IOS_DIR/native/target/aarch64-apple-ios/release/libsecret_tunnel_ios.a" "$BUILD_DIR/lib/iphoneos/"
 cp "$IOS_DIR/native/target/aarch64-apple-ios-sim/release/libsecret_tunnel_ios.a" "$BUILD_DIR/lib/iphonesimulator/"

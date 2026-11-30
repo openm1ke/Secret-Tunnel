@@ -59,6 +59,7 @@ jobs:
           ref: ${{ needs.metadata.outputs.commit }}
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           targets: x86_64-unknown-linux-musl
       - name: Test encrypted server transfer
         run: cargo test --manifest-path profile-transfer/Cargo.toml --locked
@@ -110,22 +111,23 @@ jobs:
           packages: platform-tools
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           targets: armv7-linux-androideabi,aarch64-linux-android,x86_64-linux-android
       - uses: actions/cache@v4
         with:
           path: ~/.cache/secret-tunnel-android
           key: android-release-ndk27-${{ hashFiles('android/native/Cargo.lock', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-      - run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.0.12077973'
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973'
       - run: cargo test --manifest-path tunnel-core/Cargo.toml --locked
       - name: Fetch verified Gradle distribution with retries
         run: |
-          archive="$RUNNER_TEMP/gradle-8.7-bin.zip"
+          archive="$RUNNER_TEMP/gradle-9.6.0-bin.zip"
           checksum=$(sed -n 's/^distributionSha256Sum=//p' android/gradle/wrapper/gradle-wrapper.properties | tr -d '\r')
           test -n "$checksum"
           verified=false
           for source in \
-            https://downloads.gradle.org/distributions/gradle-8.7-bin.zip \
-            https://mirrors.cloud.tencent.com/gradle/gradle-8.7-bin.zip; do
+            https://downloads.gradle.org/distributions/gradle-9.6.0-bin.zip \
+            https://mirrors.cloud.tencent.com/gradle/gradle-9.6.0-bin.zip; do
             if curl --fail --silent --show-error --location --retry 2 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 180 "$source" --output "$archive"; then
               if echo "$checksum  $archive" | sha256sum --check; then
                 verified=true
@@ -135,7 +137,7 @@ jobs:
           done
           test "$verified" = true
           unzip -q "$archive" -d "$RUNNER_TEMP/gradle-release"
-          echo "GRADLE_CMD=$RUNNER_TEMP/gradle-release/gradle-8.7/bin/gradle" >> "$GITHUB_ENV"
+          echo "GRADLE_CMD=$RUNNER_TEMP/gradle-release/gradle-9.6.0/bin/gradle" >> "$GITHUB_ENV"
       - name: Build signed Android and Android TV APKs
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -184,6 +186,8 @@ jobs:
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -252,6 +256,7 @@ jobs:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:

@@ -1,0 +1,35 @@
+name: Dependency checks
+on:
+  push:
+    paths: ['**/Cargo.toml', '**/Cargo.lock', '**/*.gradle.kts', 'android/gradle/wrapper/**', 'package*.json', 'rust-toolchain.toml', 'scripts/check-dependencies.py', 'scripts/dependency-policy.json', 'scripts/tests/test_dependency_policy.py', '.github/workflows/**']
+  pull_request:
+    paths: ['**/Cargo.toml', '**/Cargo.lock', '**/*.gradle.kts', 'android/gradle/wrapper/**', 'package*.json', 'rust-toolchain.toml', 'scripts/check-dependencies.py', 'scripts/dependency-policy.json', 'scripts/tests/test_dependency_policy.py', '.github/workflows/**']
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: python3 -m unittest discover -s scripts/tests -p test_dependency_policy.py -v
+      - run: python3 scripts/check-dependencies.py --audit
+      - run: npm ci
+      - run: npm audit --audit-level=low

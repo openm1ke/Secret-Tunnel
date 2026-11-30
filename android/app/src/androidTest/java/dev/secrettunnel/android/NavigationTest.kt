@@ -24,7 +24,7 @@ class NavigationTest {
         fun all()=views(activity.window.decorView)
         fun tab(name:String){
             instrumentation.runOnMainSync {
-                val destination = all().last { it.isClickable && it.contentDescription?.toString() == name }
+                val destination = all().last { it.isClickable && it.contentDescription?.toString() == tr(name) }
                 assertTrue(destination.performClick())
             }
             instrumentation.waitForIdleSync()
@@ -32,13 +32,13 @@ class NavigationTest {
         try{
             tab("Ещё")
             tab("Серверы")
-            instrumentation.runOnMainSync{assertTrue(all().filterIsInstance<Button>().any{it.text.toString().contains("Добавить сервер")})}
+            instrumentation.runOnMainSync{assertTrue(all().filterIsInstance<Button>().any{it.text.toString().contains(tr("Добавить сервер"))})}
             tab("Ещё")
             tab("Прокси")
-            instrumentation.runOnMainSync{assertTrue(all().filterIsInstance<Button>().any{it.text.toString().contains("Добавить прокси")})}
+            instrumentation.runOnMainSync{assertTrue(all().filterIsInstance<Button>().any{it.text.toString().contains(tr("Добавить прокси"))})}
             tab("Ещё")
             tab("Журнал")
-            instrumentation.runOnMainSync{assertTrue(all().filterIsInstance<Button>().any{it.text.toString()=="Копировать журнал"})}
+            instrumentation.runOnMainSync{assertTrue(all().filterIsInstance<Button>().any{it.text.toString()==tr("Копировать журнал")})}
             tab("Приложения")
             instrumentation.runOnMainSync{all().filterIsInstance<EditText>().first().setText("dev.secrettunnel.probe")}
             var found=false
@@ -82,11 +82,11 @@ class NavigationTest {
         fun all() = views(activity.window.decorView)
         fun option(caption: String) = all().filterIsInstance<CheckBox>()
             .first { it.isShown && it.text.toString() == caption }
-        val udpOption = "UDP через второй SSH"
-        val protectOption = "Блокировать при обрыве туннеля"
+        val udpOption = tr("UDP через второй SSH")
+        val protectOption = tr("Блокировать при обрыве туннеля")
         try {
             instrumentation.runOnMainSync {
-                all().last { it.isClickable && it.contentDescription?.toString() == "Приложения" }.performClick()
+                all().last { it.isClickable && it.contentDescription?.toString() == tr("Приложения") }.performClick()
                 all().filterIsInstance<EditText>().first().setText(probe)
             }
             var loaded = false

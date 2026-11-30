@@ -19,8 +19,9 @@ jobs:
           packages: platform-tools
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           targets: armv7-linux-androideabi,aarch64-linux-android,x86_64-linux-android
-      - run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.0.12077973'
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973'
       - run: cargo test --manifest-path tunnel-core/Cargo.toml --locked
       - run: cargo test --manifest-path stream-mux/Cargo.toml --locked
       - run: ANDROID_APP_TARGET=both ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973" bash scripts/build-android.sh

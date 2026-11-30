@@ -1,7 +1,7 @@
 use crate::udp_protocol;
 use russh::client;
 use russh::keys::known_hosts::{check_known_hosts_path, known_host_keys_path, learn_known_hosts};
-use russh::keys::{load_secret_key, ssh_key, PrivateKeyWithHashAlg};
+use russh::keys::{load_secret_key, ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use secret_tunnel_mux::agent::{self, Capabilities as AgentCapabilities};
 pub use secret_tunnel_mux::{FlowWindow, Snapshot as TransportSnapshot};
 use secret_tunnel_mux::{Config as MuxConfig, DatagramBuffers, Endpoint, FlowKind, Role};
@@ -546,8 +546,11 @@ impl client::Handler for SshClient {
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &ssh_key::PublicKey,
+        identity: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        // Trust the actual host key, including when carried in a certificate.
+        // A certificate authority is not an implicit alternative to our pin.
+        let server_public_key = identity.public_key();
         let fingerprint = server_public_key
             .fingerprint(ssh_key::HashAlg::Sha256)
             .to_string();
@@ -562,16 +565,16 @@ impl client::Handler for SshClient {
         match self.strict_host_key_checking.as_str() {
             "no" => Ok(true),
             "accept-new" => {
-                match check_desktop_host_key(&self.host, self.port, server_public_key) {
+                match check_desktop_host_key(&self.host, self.port, &server_public_key) {
                     Ok(true) => Ok(true),
                     Ok(false) => {
-                        Ok(learn_known_hosts(&self.host, self.port, server_public_key).is_ok())
+                        Ok(learn_known_hosts(&self.host, self.port, &server_public_key).is_ok())
                     }
                     Err(_) => Ok(false),
                 }
             }
             _ => Ok(
-                check_desktop_host_key(&self.host, self.port, server_public_key).unwrap_or(false),
+                check_desktop_host_key(&self.host, self.port, &server_public_key).unwrap_or(false),
             ),
         }
     }
@@ -718,6 +721,7 @@ mod platform_tests {
         wire.extend_from_slice(&[7u8; 32]);
         let key = ssh_key::PublicKey::from_bytes(&wire).unwrap();
         let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256).to_string();
+        let identity = PublicKeyOrCertificate::from(key);
         let observed = Arc::new(std::sync::Mutex::new(None));
         let mut handler = SshClient {
             host: "example.test".into(),
@@ -729,18 +733,52 @@ mod platform_tests {
                 ..Default::default()
             },
         };
-        assert!(!client::Handler::check_server_key(&mut handler, &key)
+        assert!(!client::Handler::check_server_key(&mut handler, &identity)
             .await
             .unwrap());
         assert_eq!(*observed.lock().unwrap(), Some(fingerprint.clone()));
         handler.options.host_key_sha256 = Some(fingerprint);
-        assert!(client::Handler::check_server_key(&mut handler, &key)
+        assert!(client::Handler::check_server_key(&mut handler, &identity)
             .await
             .unwrap());
         handler.options.host_key_sha256 = Some("SHA256:wrong".into());
-        assert!(!client::Handler::check_server_key(&mut handler, &key)
+        assert!(!client::Handler::check_server_key(&mut handler, &identity)
             .await
             .unwrap());
+    }
+
+    #[tokio::test]
+    async fn host_certificate_uses_the_subject_pin_without_trusting_its_authority() {
+        // Public fixture seeds only; neither key is a user credential.
+        let subject: ssh_key::PrivateKey =
+            ssh_key::private::Ed25519Keypair::from_seed(&[31; 32]).into();
+        let authority: ssh_key::PrivateKey =
+            ssh_key::private::Ed25519Keypair::from_seed(&[32; 32]).into();
+        let mut certificate = ssh_key::certificate::Builder::new(
+            vec![1; 32], subject.public_key().key_data().clone(), 0, u64::MAX,
+        ).unwrap();
+        certificate.cert_type(ssh_key::certificate::CertType::Host).unwrap();
+        certificate.valid_principal("example.test").unwrap();
+        let identity = PublicKeyOrCertificate::from(certificate.sign(&authority).unwrap());
+        let observed = Arc::new(std::sync::Mutex::new(None));
+        let pin = subject.public_key().fingerprint(ssh_key::HashAlg::Sha256).to_string();
+        let mut handler = SshClient {
+            host: "example.test".into(), port: 22,
+            strict_host_key_checking: "no".into(),
+            options: EmbeddedOptions {
+                host_key_sha256: Some(pin.clone()),
+                observed_host_key: Some(observed.clone()),
+                ..Default::default()
+            },
+        };
+        assert!(client::Handler::check_server_key(&mut handler, &identity).await.unwrap());
+        assert_eq!(*observed.lock().unwrap(), Some(pin));
+        handler.options.host_key_sha256 = Some(
+            authority.public_key().fingerprint(ssh_key::HashAlg::Sha256).to_string(),
+        );
+        assert!(!client::Handler::check_server_key(&mut handler, &identity).await.unwrap());
+        handler.options.host_key_sha256 = Some(String::new());
+        assert!(!client::Handler::check_server_key(&mut handler, &identity).await.unwrap());
     }
 }
 

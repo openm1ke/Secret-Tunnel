@@ -10,11 +10,11 @@ import zipfile
 
 REPO = Path(__file__).resolve().parent.parent
 TOOLS = REPO / "src-tauri/target/.tauri"
-# Match tauri-cli-v2.11.2/crates/tauri-bundler/src/bundle/windows/nsis/mod.rs.
+# Match tauri-cli-v2.12.6/crates/tauri-bundler/src/bundle/windows/nsis/mod.rs.
 # SHA-256 pins also match the official GitHub release asset digests.
 ASSETS = [
-    ("tauri-apps/binary-releases", "nsis-3.11", "nsis-3.11.zip",
-     "c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1"),
+    ("tauri-apps/binary-releases", "nsis-3.13", "nsis-3.13.zip",
+     "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"),
     ("tauri-apps/nsis-tauri-utils", "nsis_tauri_utils-v0.5.3", "nsis_tauri_utils.dll",
      "5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709"),
 ]
@@ -54,11 +54,11 @@ def download(repository, tag, name, checksum):
 
 def main():
     lock = json.loads((REPO / "package-lock.json").read_text())
-    if lock["packages"]["node_modules/@tauri-apps/cli"]["version"] != "2.11.2":
+    if lock["packages"]["node_modules/@tauri-apps/cli"]["version"] != "2.12.6":
         raise RuntimeError("Update NSIS pins when changing the Tauri CLI version")
     archive, plugin = [download(*asset) for asset in ASSETS]
     nsis = TOOLS / "NSIS"
-    unpacked = TOOLS / "nsis-3.11"
+    unpacked = TOOLS / "nsis-3.13"
     # Always extract the verified archive, including when an Actions cache is used.
     for directory in (nsis, unpacked):
         if directory.exists():
@@ -74,7 +74,7 @@ def main():
     for name in required:
         if not (nsis / name).is_file():
             raise RuntimeError(f"Missing NSIS tool: {name}")
-    print("PASS: pinned NSIS 3.11 and Tauri plugin 0.5.3, official API, SHA-256 verified")
+    print("PASS: pinned NSIS 3.13 and Tauri plugin 0.5.3, official API, SHA-256 verified")
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' data: https://openm1ke.github.io/Secret-Tunnel/assets/guide/",
+        "font-src": "'self'",
         "connect-src": "'self' ipc: http://ipc.localhost https://ipc.localhost ws://localhost:1420 ws://127.0.0.1:1420 https://raw.githubusercontent.com/openm1ke/Secret-Tunnel/main/docs/help/",
         "object-src": "'none'",
         "frame-src": "'none'",

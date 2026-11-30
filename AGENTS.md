@@ -17,6 +17,7 @@ carries TCP and UDP inside a single SSH channel.
 | `src-tauri/` | Desktop backend (Tauri 2). `lib.rs`: state, commands, config, run loop. `embedded_ssh.rs`: the embedded SSH engine, SOCKS server, per-app usage, DNS names. `macos_redirect.rs` / `macos_apps.rs`: macOS per-app interception through ProxyBridge and app scanning. `app_redirect.rs`: Windows interception (WinDivert/ProxyBridge). `speedtest.rs`, `stats.rs`, `tray.rs`, `windows_icons.rs`, `icon_png.rs`. |
 | `stream-mux/` | `secret-tunnel-mux`: the STMUX003 multiplexer (flows, credit windows, QoS) shared by all clients and the agent. |
 | `udp-agent/` | `secret-tunnel-agent`: the server agent (Linux), started over SSH exec. |
+| `release-trust/` | Shared Ed25519 update verifier and signing CLI. Apps embed `release.pub`; the private signing key is never part of a build. |
 | `tunnel-core/` | `secret-tunnel-core`: the shared Rust SSH/SOCKS/UDP code for mobile; it compiles files from `src-tauri/src/` through `#[path]`, so editing those affects Android and iOS too. |
 | `android/` | Android app: Kotlin UI and `VpnService` in `app/`, JNI bridge crate in `native/`, hev-socks5-tunnel for TUN. |
 | `ios/` | iOS app and Packet Tunnel extension (not part of releases). |
@@ -40,6 +41,7 @@ cargo test --manifest-path udp-agent/Cargo.toml --locked
 cargo test --manifest-path routing-engine/Cargo.toml --locked
 cargo test --manifest-path session-control/Cargo.toml --locked
 cargo test --manifest-path tunnel-core/Cargo.toml --locked
+cargo test --manifest-path release-trust/Cargo.toml --features signing --locked
 cargo check --manifest-path android/native/Cargo.toml --locked
 ```
 
@@ -61,6 +63,12 @@ APKs need the signing keystore. Check debug resources with
   `workflow_dispatch` with `publish: false` builds candidates without publishing.
 - Update the agent and the apps together; an old agent is rejected
   (`AGENT_INCOMPATIBLE`).
+- New clients require independently signed `SHA256SUMS.txt` and
+  `SHA256SUMS.txt.sig`. `UPDATE_SIGNING_KEY` is available only to the signing
+  step, after compilation. Build-only candidates have a separate signature
+  format that the production updater rejects; publish a fresh signed release
+  instead of promoting candidate files. Key rotation and verification commands:
+  [docs/SIGNED-UPDATES-2026-11-30.md](docs/SIGNED-UPDATES-2026-11-30.md).
 
 ## Things that bit us
 

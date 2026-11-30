@@ -30,10 +30,10 @@ jobs:
           key: cargo-audit-0.23.0-${{ runner.os }}
       - name: Use the reviewed cargo-audit version
         run: |
-          if [[ "$(cargo audit --version 2>/dev/null)" != "cargo-audit 0.23.0" ]]; then
+          if [[ "$(cargo-audit --version 2>/dev/null)" != "cargo-audit 0.23.0" ]]; then
             cargo install cargo-audit --version 0.23.0 --locked --force
           fi
-          cargo audit --version
+          cargo-audit --version
       - run: python3 -m unittest discover -s scripts/tests -p test_dependency_policy.py -v
       - run: python3 scripts/check-dependencies.py --audit
       - run: npm ci

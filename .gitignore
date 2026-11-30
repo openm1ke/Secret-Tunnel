@@ -46,6 +46,7 @@ android/app/src/main/assets/hev-revision.txt
 android/native/target/
 tunnel-core/target/
 stream-mux/target/
+release-trust/target/
 artifacts/
 output/playwright/
 output/windows-update-qa/

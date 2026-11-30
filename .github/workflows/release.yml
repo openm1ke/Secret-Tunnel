@@ -12,6 +12,10 @@ on:
         description: 'Publish the release after successful builds (disable to test signed candidates)'
         type: boolean
         default: true
+      macos_intel:
+        description: 'Use an Intel runner if the Apple Silicon pool is unavailable (output stays universal)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -240,7 +244,7 @@ jobs:
           if-no-files-found: error
   macos:
     needs: [metadata, agent]
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_intel && 'macos-26-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:

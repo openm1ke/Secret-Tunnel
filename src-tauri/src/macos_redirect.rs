@@ -331,9 +331,9 @@ fn members(bundles: &[(String, PathBuf)]) -> Vec<Member> {
     found
 }
 
-/// Programs the selected applications start, reported by the kernel as
-/// they start (kqueue process events), so even a tool that connects and
-/// exits within a moment is seen and gets a rule for its next run.
+/// Kernel events report programs the selected applications start. Their paths
+/// must still be readable when handled; observed members survive process exit
+/// so a later follow pass can add a rule for the next run.
 #[derive(Default)]
 struct Watch {
     /// Processes of the selected applications to watch, with their app.
@@ -341,6 +341,8 @@ struct Watch {
     /// Programs started since the follow loop last looked.
     spawned: Mutex<Vec<Member>>,
     alive: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    ready: std::sync::atomic::AtomicBool,
 }
 
 fn child_pids(pid: u32) -> Vec<u32> {
@@ -394,6 +396,8 @@ fn watch_processes(watch: Arc<Watch>, wake: Arc<(Mutex<bool>, std::sync::Condvar
                 watched.insert(pid, app);
             }
         }
+        #[cfg(test)]
+        watch.ready.store(!watched.is_empty(), Ordering::Release);
         let timeout = libc::timespec { tv_sec: 1, tv_nsec: 0 };
         let count = unsafe { libc::kevent(queue, std::ptr::null(), 0, events.as_mut_ptr(), events.len() as libc::c_int, &timeout) };
         for event in events.iter().take(count.max(0) as usize) {
@@ -1124,26 +1128,53 @@ mod tests {
     }
 
     #[test]
-    fn programs_a_watched_process_starts_are_reported_even_after_they_exit() {
+    fn process_watch_fixture() {
+        if std::env::var_os("ST_MACOS_PROCESS_WATCH_FIXTURE").is_none() {
+            return;
+        }
+        use std::io::Read;
+        std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn observed_programs_remain_reported_after_they_exit() {
         let watch = Arc::new(Watch::default());
         watch.alive.store(true, std::sync::atomic::Ordering::Relaxed);
         watch.roots.lock().unwrap().insert(std::process::id(), "Test".into());
         let wake: Arc<(Mutex<bool>, std::sync::Condvar)> = Arc::default();
         let thread = { let (w, k) = (watch.clone(), wake.clone()); std::thread::spawn(move || watch_processes(w, k)) };
-        std::thread::sleep(Duration::from_millis(300));
-        // A program that runs for a moment, like `nc -z`.
-        std::process::Command::new("/usr/bin/true").status().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !watch.ready.load(std::sync::atomic::Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !watch.ready.load(std::sync::atomic::Ordering::Acquire) {
+            watch.alive.store(false, std::sync::atomic::Ordering::Relaxed);
+            thread.join().unwrap();
+            panic!("Process watcher did not register its root");
+        }
+        // Keep the path readable until observed, then check retention after exit.
+        // An immediately reaped `true` races libproc on a busy CI runner.
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "macos_redirect::tests::process_watch_fixture", "--nocapture"])
+            .env("ST_MACOS_PROCESS_WATCH_FIXTURE", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
         let seen = loop {
-            let seen = watch.spawned.lock().unwrap().iter().any(|m| m.name == "true" && m.app == "Test");
+            let seen = watch.spawned.lock().unwrap().iter().any(|m| m.pid == child.id() && m.app == "Test");
             if seen || Instant::now() > deadline {
                 break seen;
             }
             std::thread::sleep(Duration::from_millis(20));
         };
+        drop(child.stdin.take());
+        let status = child.wait().unwrap();
         watch.alive.store(false, std::sync::atomic::Ordering::Relaxed);
         thread.join().unwrap();
         assert!(seen, "{:?}", watch.spawned.lock().unwrap().iter().map(|m| m.name.clone()).collect::<Vec<_>>());
+        assert!(status.success());
+        assert!(watch.spawned.lock().unwrap().iter().any(|m| m.pid == child.id() && m.app == "Test"));
         assert!(*wake.0.lock().unwrap());
     }
 

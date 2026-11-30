@@ -1927,6 +1927,7 @@ dependencies = [
  "secret-tunnel-hosting-catalog",
  "secret-tunnel-mux",
  "secret-tunnel-profile-transfer",
+ "secret-tunnel-release-trust",
  "serde",
  "serde_json",
  "tokio",
@@ -1967,6 +1968,16 @@ dependencies = [
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "secret-tunnel-release-trust"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

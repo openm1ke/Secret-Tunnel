@@ -4,6 +4,7 @@ use jni::{
     JNIEnv,
 };
 use secret_tunnel_core::agent_update;
+use secret_tunnel_core::release_trust;
 use secret_tunnel_core::profile_exchange;
 use secret_tunnel_core::embedded_ssh::{
     self, PriorityUdpRouter, EmbeddedJump, EmbeddedOptions, EmbeddedProxy, EmbeddedServer,
@@ -510,6 +511,33 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_checkServer(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_verifyRelease(
+    mut env: JNIEnv, _: JObject, sums: JString, signature: JString, version: JString,
+) -> jstring {
+    let result = (|| -> Result<String, String> {
+        let sums: String = env.get_string(&sums).map_err(|e| e.to_string())?.into();
+        let signature: String = env.get_string(&signature).map_err(|e| e.to_string())?.into();
+        let version: String = env.get_string(&version).map_err(|e| e.to_string())?.into();
+        Ok(release_trust::verification_json(&sums, &signature, &version))
+    })();
+    output(&mut env, result.unwrap_or_else(|e| json!({"error":e}).to_string()))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_verifyReleaseFile(
+    mut env: JNIEnv, _: JObject, path: JString, version: JString, name: JString,
+) -> jstring {
+    let result = (|| -> Result<(), String> {
+        let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
+        let version: String = env.get_string(&version).map_err(|e| e.to_string())?.into();
+        let name: String = env.get_string(&name).map_err(|e| e.to_string())?.into();
+        release_trust::verify_file(std::path::Path::new(&path), &version, &name, 128 * 1024 * 1024)?;
+        Ok(())
+    })();
+    output(&mut env, match result { Ok(()) => json!({"ok":true}).to_string(), Err(e) => json!({"error":e}).to_string() })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_manageAgent(
     mut env: JNIEnv,
     _: JObject,
@@ -542,17 +570,10 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_manageAgent(
         };
         let installing = !archive.is_empty();
         let (command, input, limit) = if installing {
-            use std::io::Read;
-            const MAX_ARCHIVE: u64 = 32 * 1024 * 1024;
             if !agent_update::valid_version(&version) {
                 return Err("Некорректная версия агента".into());
             }
-            let mut input = Vec::new();
-            std::fs::File::open(archive).map_err(|e| e.to_string())?
-                .take(MAX_ARCHIVE + 1).read_to_end(&mut input).map_err(|e| e.to_string())?;
-            if input.is_empty() || input.len() as u64 > MAX_ARCHIVE {
-                return Err("Некорректный размер архива агента".into());
-            }
+            let input = release_trust::read_verified_agent(std::path::Path::new(&archive), &version)?;
             (agent_update::agent_install_command(&version), input, 90)
         } else {
             (agent_update::AGENT_VERSION_COMMAND.into(), Vec::new(), 15)

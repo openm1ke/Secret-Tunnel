@@ -59,6 +59,7 @@ dependencies {
 }
 android.sourceSets.getByName("main").assets.directories.add(rootProject.file("third-party-notices").path)
 android.sourceSets.getByName("main").assets.directories.add(rootProject.file("../locales").path)
+android.sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../release-trust/fixtures").path)
 
 abstract class CopyHelpAssets : DefaultTask() {
     @get:InputFiles abstract val helpFiles: ConfigurableFileCollection

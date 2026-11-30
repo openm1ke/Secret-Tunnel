@@ -7,11 +7,10 @@ final class SetupWizardTests: XCTestCase {
               FileManager.default.fileExists(atPath: path) else { throw XCTSkip("Disposable SSH fixture not supplied") }
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any])
     }
-    func testChecksumRequiresOneExactFilename() throws {
+    func testUnsignedChecksumsCannotAuthorizeAgentInstallation() throws {
         let hash = String(repeating: "a", count: 64)
-        XCTAssertEqual(try SetupAgentRelease.checksum("\(hash)  ./agent.tar.gz\n", filename: "agent.tar.gz"), hash)
-        XCTAssertThrowsError(try SetupAgentRelease.checksum("\(hash)  other.tar.gz", filename: "agent.tar.gz"))
-        XCTAssertThrowsError(try SetupAgentRelease.checksum("\(hash) agent.tar.gz\n\(hash) agent.tar.gz", filename: "agent.tar.gz"))
+        XCTAssertNotNil(jsonObject(RustCore.verifyRelease("\(hash)  ./SecretTunnel-0.0.0-server-linux-x86_64.tar.gz\n",
+            signature: "{}", version: "0.0.0"))["error"])
     }
 
     func testProfilesKeepIndependentKeysAndSelection() throws {

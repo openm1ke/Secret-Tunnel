@@ -15,7 +15,6 @@ private const val MAX_METADATA = 2L * 1024 * 1024
 private const val MAX_APK = 128L * 1024 * 1024
 private const val MAX_AGENT = 32L * 1024 * 1024
 private val versionPattern = Regex("""\d+\.\d+\.\d+""")
-private val checksumLine = Regex("""^([a-fA-F0-9]{64})[ \t]+\*?(?:\./)?([^/\\]+)$""")
 
 internal data class ReleaseAsset(val name: String, val url: String, val size: Long)
 
@@ -24,6 +23,7 @@ internal data class AppRelease(
     val apk: ReleaseAsset?,
     val agent: ReleaseAsset?,
     val checksums: ReleaseAsset?,
+    val signature: ReleaseAsset?,
     val notes: String,
     val publishedAt: String,
 ) {
@@ -57,15 +57,8 @@ internal fun parseAppRelease(json: JSONObject, expected: String? = null, tv: Boo
     val apkPlatform = if (tv) "android-tv" else "android"
     return AppRelease(version, asset("SecretTunnel-$version-$apkPlatform.apk", MAX_APK),
         asset("SecretTunnel-$version-server-linux-x86_64.tar.gz", MAX_AGENT),
-        asset("SHA256SUMS.txt", MAX_METADATA), json.optString("body").take(24_000),
+        asset("SHA256SUMS.txt", 64 * 1024), asset("SHA256SUMS.txt.sig", 1024), json.optString("body").take(24_000),
         json.optString("published_at").take(10))
-}
-
-internal fun releaseChecksum(contents: String, name: String): String {
-    val entries = contents.lineSequence().mapNotNull { checksumLine.matchEntire(it.trimEnd()) }
-        .filter { it.groupValues[2] == name }.map { it.groupValues[1].lowercase() }.toList()
-    require(entries.size == 1) { tr("В релизе отсутствует однозначная контрольная сумма для {0}", name) }
-    return entries.single()
 }
 
 /** Uses the same TLS/SOCKS implementation as the tunnel checks. Each retry writes a fresh file. */
@@ -82,7 +75,14 @@ internal object ReleaseUpdates {
 
     fun download(release: AppRelease, asset: ReleaseAsset, file: File, proxy: Int?, progress: (Long) -> Unit = {}) {
         val sums = release.checksums ?: error(tr("В релизе нет файла SHA256SUMS.txt"))
-        val expected = routes(proxy) { route -> releaseChecksum(text(sums.url, route, sums.size), asset.name) }
+        val signature = release.signature ?: error(tr("В релизе нет подписи обновления. Установка отменена."))
+        val listed = routes(proxy) { route -> text(sums.url, route, sums.size) }
+        val proof = routes(proxy) { route -> text(signature.url, route, signature.size) }
+        NativeBridge.requireAvailable()
+        val verified = JSONObject(NativeBridge.verifyRelease(listed, proof, release.version))
+        require(!verified.has("error")) { tr(verified.optString("error")) }
+        val expected = verified.getJSONObject("digests").optString(asset.name)
+        require(expected.matches(Regex("[0-9a-f]{64}"))) { tr("Файла нет в подписанном списке обновления.") }
         try {
             routes(proxy) { route ->
                 progress(0)
@@ -95,11 +95,22 @@ internal object ReleaseUpdates {
                     tr("Контрольная сумма не совпала. Скачайте обновление заново.")
                 }
             }
+            evidenceFiles(file).zip(listOf(listed, proof)).forEach { (destination, contents) -> destination.writeText(contents) }
         } catch (error: Exception) {
-            file.delete()
+            removeDownload(file)
             throw error
         }
     }
+
+    fun evidenceFiles(file: File) = listOf(File(file.path + ".SHA256SUMS.txt"), File(file.path + ".SHA256SUMS.txt.sig"))
+
+    fun verifyFile(file: File, version: String, name: String) {
+        NativeBridge.requireAvailable()
+        val result = JSONObject(NativeBridge.verifyReleaseFile(file.path, version, name))
+        require(!result.has("error")) { tr(result.optString("error")) }
+    }
+
+    fun removeDownload(file: File) { file.delete(); evidenceFiles(file).forEach { it.delete() } }
 
     fun help(proxy: Int?): String = routes(proxy) { route ->
         text("https://raw.githubusercontent.com/openm1ke/Secret-Tunnel/main/docs/help/knowledge${if (AppLocalization.language == AppLanguage.ENGLISH) ".en" else ""}.md", route, MAX_METADATA)

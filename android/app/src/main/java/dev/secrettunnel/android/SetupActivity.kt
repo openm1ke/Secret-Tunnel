@@ -123,7 +123,7 @@ internal class SshSetupSession(private val context: Context) {
         }
         val route = store.route(id)
         if (install) {
-            progress(tr("Скачиваем агент и сверяем SHA-256…"))
+            progress(tr("Скачиваем агент и проверяем подпись…"))
             val proxy = MobileUpdates.proxy()
             val release = ReleaseUpdates.exact(version,proxy)
             val asset = release.agent ?: error(tr("В релизе нет агента для Linux x86_64."))
@@ -135,7 +135,7 @@ internal class SshSetupSession(private val context: Context) {
                     val result = JSONObject(NativeBridge.manageAgent(config.toString(),version,archive.path))
                     require(!result.has("error")) { result.optString("error") }
                 }
-            } finally { archive.delete() }
+            } finally { ReleaseUpdates.removeDownload(archive) }
         }
         progress(tr("Проверяем серверный агент…"))
         store.withSshConfig(route) { config ->

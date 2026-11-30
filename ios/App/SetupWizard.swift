@@ -116,10 +116,10 @@ final class SSHSetupModel: ObservableObject {
             }
             let config = try Shared.loadSettings().rustConfig(keyPath: Shared.keyURL.path)
             if install {
-                log(tr("Скачиваем агент и сверяем SHA-256…"))
+                log(tr("Скачиваем агент и проверяем подпись…"))
                 let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
                 let archive = try await SetupAgentRelease.download(version: version)
-                defer { try? FileManager.default.removeItem(at: archive) }
+                defer { SetupAgentRelease.remove(archive) }
                 log(tr("Устанавливаем агент в домашнюю папку пользователя…"))
                 _ = try result(await Task.detached { RustCore.installAgent(config, version: version, archive: archive.path) }.value)
             }

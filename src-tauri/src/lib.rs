@@ -2209,10 +2209,10 @@ async fn update_agent(server_id: String, state: State<'_, AppState>) -> Result<S
             let asset = release.agent.as_ref().ok_or("В релизе нет агента для Linux x86_64")?;
             log_line(&logs, format!("Скачиваем агент {} для «{server_name}»…", release.version));
             let file = updater::fetch_verified(&release, asset, proxy, |_| {})?;
-            let archive = std::fs::read(file.path()).map_err(|e| e.to_string())?;
+            let archive = file.read()?;
             Ok::<_, String>((release.version, archive))
         }).await.map_err(|e| e.to_string())??;
-        log_line(&state.logs, format!("Контрольная сумма совпала. Устанавливаем агент на «{}»…", server.name));
+        log_line(&state.logs, format!("Подпись и контрольная сумма проверены. Устанавливаем агент на «{}»…", server.name));
         let (status, stdout, stderr) = embedded_ssh::run_on_server(embedded_server(&server), route,
             &agent_update::agent_install_command(&version), archive, Duration::from_secs(90)).await?;
         if status != 0 {

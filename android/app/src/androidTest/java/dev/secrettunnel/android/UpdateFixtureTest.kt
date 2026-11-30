@@ -34,7 +34,7 @@ class UpdateFixtureTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         try {
             MobileUpdates.stageVerifiedApk(context, candidate, version!!)
-            instrumentation.runOnMainSync { MobileUpdates.openInstaller(activity, 104) }
+            MobileUpdates.openInstaller(activity, 104, version)
             val deadline = android.os.SystemClock.elapsedRealtime() + 60_000
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 // Replacing the package terminates this process. The host checks

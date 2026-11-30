@@ -1,9 +1,10 @@
 //! Updates from the project's GitHub releases: the desktop app (the macOS
 //! zip, the Windows installer) and the server agent. Downloads are checked
-//! against the release's SHA256SUMS.txt before anything is installed.
+//! against the release's independently signed SHA256SUMS.txt before installation.
 use crate::agent_update::valid_version;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use secret_tunnel_release_trust as trust;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -35,6 +36,8 @@ pub struct Release {
     pub agent: Option<Asset>,
     #[serde(skip)]
     sums: Option<Asset>,
+    #[serde(skip)]
+    signature: Option<Asset>,
     /// Installed with the Windows installer, so it can update itself; a
     /// portable copy is updated by hand.
     pub installable: bool,
@@ -71,6 +74,14 @@ impl VerifiedAsset {
             return Err("Контрольная сумма не совпала. Скачайте обновление заново.".into());
         }
         Ok(())
+    }
+
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        let bytes = std::fs::read(&self.file).map_err(|e| e.to_string())?;
+        if format!("{:x}", Sha256::digest(&bytes)) != self.digest {
+            return Err("Файл обновления изменён или повреждён. Скачайте его заново.".into());
+        }
+        Ok(bytes)
     }
 }
 
@@ -139,7 +150,11 @@ fn curl(proxy: Option<(&str, u16)>) -> std::process::Command {
 }
 
 fn fetch(url: &str, proxy: Option<(&str, u16)>, limit_seconds: u32) -> Result<Vec<u8>, String> {
-    let output = curl(proxy)
+    fetch_limited(url, proxy, limit_seconds, 2 * 1024 * 1024)
+}
+
+fn fetch_limited(url: &str, proxy: Option<(&str, u16)>, limit_seconds: u32, limit: usize) -> Result<Vec<u8>, String> {
+    let mut child = curl(proxy)
         .args([
             "-m",
             &limit_seconds.to_string(),
@@ -149,8 +164,16 @@ fn fetch(url: &str, proxy: Option<(&str, u16)>, limit_seconds: u32) -> Result<Ve
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
+        .spawn()
         .map_err(|e| format!("curl: {e}"))?;
+    let mut bytes = Vec::new();
+    let received = child.stdout.take().ok_or("Нет ответа загрузчика")?
+        .take(limit as u64 + 1).read_to_end(&mut bytes);
+    if received.is_err() || bytes.len() > limit {
+        let _ = child.kill(); let _ = child.wait();
+        return Err("Ответ сервера обновлений слишком большой или повреждён.".into());
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
         let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if reason.is_empty() {
@@ -159,7 +182,7 @@ fn fetch(url: &str, proxy: Option<(&str, u16)>, limit_seconds: u32) -> Result<Ve
             format!("GitHub не ответил: {reason}")
         });
     }
-    Ok(output.stdout)
+    Ok(bytes)
 }
 
 fn try_routes<T>(
@@ -269,6 +292,7 @@ fn parse_release(json: &serde_json::Value, expected: Option<&str>) -> Result<Rel
         app: app_suffix().and_then(|suffix| find(format!("SecretTunnel-{version}{suffix}"))),
         agent: find(format!("SecretTunnel-{version}-server-linux-x86_64.tar.gz")),
         sums: find("SHA256SUMS.txt".into()),
+        signature: find(trust::SIGNATURE_NAME.into()),
         installable: installed_with_installer(),
         version,
         current,
@@ -293,17 +317,7 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
         .collect())
 }
 
-/// The digest SHA256SUMS.txt lists for `name` (lines are `<hex>  ./name`).
-pub fn listed_digest(sums: &str, name: &str) -> Option<String> {
-    sums.lines().find_map(|line| {
-        let (digest, file) = line.split_once(char::is_whitespace)?;
-        let file = file.trim().trim_start_matches('*').trim_start_matches("./");
-        (file == name && digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .then(|| digest.to_ascii_lowercase())
-    })
-}
-
-/// Downloads `asset` into a fresh folder and checks it against the release's sums.
+/// A hash from unsigned metadata is never an installation authorization.
 pub fn fetch_verified(
     release: &Release,
     asset: &Asset,
@@ -314,12 +328,18 @@ pub fn fetch_verified(
         .sums
         .as_ref()
         .ok_or("В релизе нет SHA256SUMS.txt — установка без проверки отменена")?;
-    let listed = String::from_utf8(try_routes(proxy, None, |route| {
-        fetch(&sums.url, route, 30)
-    })?)
-    .map_err(|e| e.to_string())?;
-    let expected = listed_digest(&listed, &asset.name)
-        .ok_or_else(|| format!("{} нет в SHA256SUMS.txt", asset.name))?;
+    let signature = release.signature.as_ref()
+        .filter(|s| s.size <= trust::MAX_SIGNATURE as u64)
+        .ok_or("В релизе нет подписи обновления. Установка отменена.")?;
+    if sums.size > trust::MAX_SUMS as u64 {
+        return Err("Подписанный список обновления слишком большой.".into());
+    }
+    let listed = try_routes(proxy, None, |route| {
+        fetch_limited(&sums.url, route, 30, trust::MAX_SUMS)
+    })?;
+    let proof = try_routes(proxy, None, |route| fetch_limited(&signature.url, route, 30, trust::MAX_SIGNATURE))?;
+    let verified_sums = trust::verify_sums(&listed, &proof, &release.version)?;
+    let expected = verified_sums.digest(&asset.name)?.to_owned();
     let directory = tempfile::Builder::new()
         .prefix("secret-tunnel-update-")
         .tempdir()
@@ -344,6 +364,8 @@ fn download_file(
     proxy: Option<(&str, u16)>,
     progress: &mut impl FnMut(u64),
 ) -> Result<(), String> {
+    let limit = if asset.name.ends_with("-server-linux-x86_64.tar.gz") { 32 * 1024 * 1024 } else { 1024 * 1024 * 1024 };
+    if asset.size == 0 || asset.size > limit { return Err("Недопустимый размер обновления.".into()); }
     if file.exists() {
         std::fs::remove_file(file).map_err(|error| error.to_string())?;
     }
@@ -355,6 +377,8 @@ fn download_file(
             "1024",
             "--speed-time",
             "30",
+            "--max-filesize",
+            &asset.size.to_string(),
             "-o",
         ])
         .arg(file)
@@ -367,7 +391,12 @@ fn download_file(
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
-        progress(std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0));
+        let received = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+        if received > asset.size {
+            let _ = child.kill(); let _ = child.wait();
+            return Err("Файл больше заявленного размера.".into());
+        }
+        progress(received);
         std::thread::sleep(Duration::from_millis(250));
     };
     if !finished.success() {
@@ -782,13 +811,20 @@ mod tests {
     }
 
     #[test]
-    fn digest_is_read_from_the_release_sums() {
-        let sums = "aaaa  ./other\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF  ./SecretTunnel-0.3.23-android.apk\n";
-        assert_eq!(
-            listed_digest(sums, "SecretTunnel-0.3.23-android.apk").as_deref(),
-            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-        );
-        assert_eq!(listed_digest(sums, "missing"), None);
-        assert_eq!(listed_digest(sums, "other"), None);
+    fn unsigned_release_is_rejected_before_fetching_payload() {
+        let release = Release { version:"1.2.3".into(), sums:Some(Asset { size:10, ..Default::default() }), ..Default::default() };
+        let error = fetch_verified(&release, &Asset::default(), None, |_|{}).unwrap_err();
+        assert!(error.contains("нет подписи"), "{error}");
+    }
+
+    #[test]
+    fn verified_download_is_rechecked_before_agent_upload() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("agent.tar.gz");
+        std::fs::write(&file,b"original").unwrap();
+        let asset = VerifiedAsset { digest:sha256_file(&file).unwrap(), file:file.clone(), _directory:Arc::new(directory) };
+        assert_eq!(asset.read().unwrap(), b"original");
+        std::fs::write(file,b"modified").unwrap();
+        assert!(asset.read().is_err());
     }
 }

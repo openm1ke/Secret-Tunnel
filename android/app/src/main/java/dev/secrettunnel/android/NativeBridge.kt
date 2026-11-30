@@ -17,6 +17,8 @@ object NativeBridge {
     external fun probe(config: String): String
     external fun checkServer(config: String): String
     external fun manageAgent(config: String, version: String, archivePath: String): String
+    external fun verifyRelease(sums: String, signature: String, version: String): String
+    external fun verifyReleaseFile(path: String, version: String, name: String): String
     external fun generateKey(): String
     external fun registerKey(config: String, publicKey: String): String
     external fun enrollPassword(config: String, password: String): String

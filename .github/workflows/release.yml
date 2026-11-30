@@ -281,9 +281,50 @@ jobs:
           name: release-macos
           path: artifacts/release/
           if-no-files-found: error
+  attest:
+    needs: [metadata, android, windows, macos, agent]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - name: Build the update signer without access to its private key
+        run: cargo build --locked --manifest-path release-trust/Cargo.toml --features signing
+      - name: Sign release checksums with the independent update key
+        env:
+          ST_UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          test -n "$ST_UPDATE_SIGNING_KEY"
+          (cd release-assets && sha256sum ./*.apk ./*.zip ./*.exe ./*.tar.gz ./*.dmg > SHA256SUMS.txt)
+          signing_command=sign-candidate
+          if [[ "$PUBLISH_RELEASE" == true ]]; then signing_command=sign; fi
+          ./release-trust/target/debug/secret-tunnel-sign-release "$signing_command" "$VERSION" release-assets
+      - name: Verify the signature and every release file
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+          PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          verification_command=verify-candidate
+          if [[ "$PUBLISH_RELEASE" == true ]]; then verification_command=verify; fi
+          ./release-trust/target/debug/secret-tunnel-sign-release "$verification_command" "$VERSION" release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-trust
+          path: release-assets/SHA256SUMS.txt*
+          if-no-files-found: error
   publish:
     if: github.event_name == 'push' || inputs.publish
-    needs: [metadata, android, windows, macos, agent]
+    needs: [metadata, android, windows, macos, agent, attest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -310,7 +351,8 @@ jobs:
           test -f "SecretTunnel-${TAG#v}-macos-universal.zip"
           test -f "SecretTunnel-${TAG#v}-macos-universal.dmg"
           test -f "SecretTunnel-${TAG#v}-server-linux-x86_64.tar.gz"
-          sha256sum ./*.apk ./*.zip ./*.exe ./*.tar.gz ./*.dmg > SHA256SUMS.txt
+          test -s SHA256SUMS.txt.sig
+          sha256sum --check SHA256SUMS.txt
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" ./* --clobber --repo "$GITHUB_REPOSITORY"
           else

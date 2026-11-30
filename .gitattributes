@@ -2,3 +2,5 @@
 *.mk text eol=lf
 android/gradlew text eol=lf
 *.jar binary
+# Signatures cover exact fixture bytes, including line endings on Windows.
+release-trust/fixtures/* -text

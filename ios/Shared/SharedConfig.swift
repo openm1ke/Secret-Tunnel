@@ -114,6 +114,9 @@ enum RustCore {
     static func installAgent(_ json: String, version: String, archive: String) -> String {
         take(json.withCString { config in version.withCString { version in archive.withCString { st_ios_install_agent(config, version, $0) } } })
     }
+    static func verifyRelease(_ sums: String, signature: String, version: String) -> String {
+        take(sums.withCString { sums in signature.withCString { signature in version.withCString { st_ios_verify_release(sums, signature, $0) } } })
+    }
 }
 
 func jsonObject(_ text: String) -> [String: Any] {

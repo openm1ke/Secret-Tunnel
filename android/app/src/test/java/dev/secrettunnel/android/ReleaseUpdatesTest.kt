@@ -20,15 +20,15 @@ class ReleaseUpdatesTest {
         assertThrows(IllegalArgumentException::class.java) { parseAppRelease(json) }
     }
 
-    @Test fun onlyOneChecksumForTheExactFilenameIsAccepted() {
-        val digest = "ab".repeat(32)
-        assertEquals(digest, releaseChecksum("${digest.uppercase()}  ./$name\r\n", name))
-        assertThrows(IllegalArgumentException::class.java) {
-            releaseChecksum("$digest  $name.old", name)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            releaseChecksum("$digest  $name\n$digest *$name", name)
-        }
+    @Test fun signatureMustBeBoundToTheProjectReleaseAndBounded() {
+        val signature = JSONObject().put("name", "SHA256SUMS.txt.sig").put("size", 250)
+            .put("browser_download_url", "$PROJECT_URL/releases/download/v0.3.24/SHA256SUMS.txt.sig")
+        val json = JSONObject().put("tag_name", "v0.3.24").put("assets", JSONArray().put(asset).put(signature))
+        assertNotNull(parseAppRelease(json).signature)
+        signature.put("size",1025)
+        assertNull(parseAppRelease(json).signature)
+        signature.put("size",250).put("browser_download_url","https://example.org/SHA256SUMS.txt.sig")
+        assertNull(parseAppRelease(json).signature)
     }
 
     @Test fun tvSelectsItsOwnApkAndDoesNotFallBackToMobile() {

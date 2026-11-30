@@ -112,7 +112,10 @@ targets:
   SecretTunnelTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - path: Tests
+      - path: ../release-trust/fixtures
+        buildPhase: resources
     dependencies:
       - target: SecretTunnel
     settings:

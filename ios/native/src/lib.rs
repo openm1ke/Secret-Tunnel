@@ -417,6 +417,15 @@ pub extern "C" fn st_ios_enroll_password(config_json: *const c_char, password: *
 }
 
 #[no_mangle]
+pub extern "C" fn st_ios_verify_release(sums: *const c_char, signature: *const c_char, version: *const c_char) -> *mut c_char {
+    let sums = input(sums); let signature = input(signature); let version = input(version);
+    guarded(|| match (sums, signature, version) {
+        (Ok(sums), Ok(signature), Ok(version)) => secret_tunnel_core::release_trust::verification_json(&sums, &signature, &version),
+        _ => json!({"error":"Некорректные данные подписи обновления."}).to_string(),
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn st_ios_install_agent(config_json: *const c_char, version: *const c_char, archive_path: *const c_char) -> *mut c_char {
     let raw = input(config_json);
     let version = input(version);
@@ -424,18 +433,12 @@ pub extern "C" fn st_ios_install_agent(config_json: *const c_char, version: *con
     guarded(|| {
         let result = (|| -> Result<(), String> {
             use secret_tunnel_core::agent_update;
-            use std::io::Read;
             let cfg: Config = serde_json::from_str(&raw?).map_err(|e| e.to_string())?;
             let version = version?;
             if !agent_update::valid_version(&version) || cfg.host_key_sha256.is_empty() {
                 return Err("Укажите версию агента и подтверждённый отпечаток сервера".into());
             }
-            let mut bytes = Vec::new();
-            std::fs::File::open(archive?).map_err(|e| e.to_string())?
-                .take(32 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-            if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
-                return Err("Некорректный размер архива агента".into());
-            }
+            let bytes = secret_tunnel_core::release_trust::read_verified_agent(std::path::Path::new(&archive?), &version)?;
             let (status, stdout, _) = embedded_ssh::run_on_server_blocking(
                 server(cfg.name, cfg.host, cfg.port, cfg.user, cfg.key_path),
                 EmbeddedOptions { host_key_sha256: Some(cfg.host_key_sha256), jumps: ssh_jumps(cfg.ssh_jumps)?, ..Default::default() },

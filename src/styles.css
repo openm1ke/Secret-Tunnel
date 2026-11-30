@@ -1,5 +1,13 @@
 /* Secret Tunnel desktop. One accent (tunnel teal) means "traffic goes through
    the tunnel"; rx/tx/ping colours are reserved for data. */
+@font-face {
+  /* Windows needs these glyphs; a stylesheet keeps runtime inline styles closed. */
+  font-family: "Twemoji Country Flags";
+  unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E007F;
+  src: url("./assets/fonts/TwemojiCountryFlags.woff2") format("woff2");
+  font-display: swap;
+}
+
 :root {
   --ink: #14212b;
   --ink-soft: #3d4c57;

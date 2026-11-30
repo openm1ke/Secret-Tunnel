@@ -1,0 +1,22 @@
+[package]
+name = "secret-tunnel-release-trust"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+signing = ["dep:getrandom"]
+
+[dependencies]
+ed25519-dalek = "=3.0.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+getrandom = { version = "0.4", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "secret-tunnel-sign-release"
+path = "src/main.rs"
+required-features = ["signing"]

@@ -1,13 +1,6 @@
 import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Braces, ChevronDown, ChevronUp, ClipboardCopy, Eye, EyeOff, Search, Trash2 } from "lucide-react";
-import flagFontUrl from "./assets/fonts/TwemojiCountryFlags.woff2?url";
-
-// Windows has no flag emoji; this font draws them on every platform. It only
-// covers regional-indicator letters, so other text keeps the system font.
-const flagFace = document.createElement("style");
-flagFace.textContent = `@font-face{font-family:"Twemoji Country Flags";unicode-range:U+1F1E6-1F1FF,U+1F3F4,U+E0062-E007F;src:url("${flagFontUrl}") format("woff2");font-display:swap}`;
-document.head.appendChild(flagFace);
 
 export function flagEmoji(code: string) {
   const upper = code.trim().toUpperCase();

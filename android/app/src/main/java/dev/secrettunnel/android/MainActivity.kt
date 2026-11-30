@@ -1021,7 +1021,7 @@ class MainActivity:LocalizedActivity() {
         }
         update(views.status, message)
         views.status.setTextColor(if (status.error.isNotEmpty()) palette.error else palette.muted)
-        views.check.setActionAvailable(!status.checking && !status.downloading)
+        views.check.setActionAvailable(!status.checking && !status.downloading && !status.verifying)
         if (status.downloading && previous?.downloading == true) {
             (views.actions.getChildAt(0) as? ProgressBar)?.progress = updatePercent(status.received, total)
             return
@@ -1040,6 +1040,7 @@ class MainActivity:LocalizedActivity() {
                     .setPositiveButton(tr("Закрыть"), null).show()
             }, spaced(8))
             val action = when {
+                status.verifying -> button(tr("Проверяем файл…"), true) {}.apply { isEnabled = false }
                 status.ready -> button(tr("Установить обновление"), true) {
                     if (!packageManager.canRequestPackageInstalls()) {
                         toast(tr("Разрешите установку для Secret Tunnel, затем нажмите кнопку снова."))
@@ -1110,7 +1111,7 @@ class MainActivity:LocalizedActivity() {
                         }
                     }
                 } finally {
-                    archive?.delete()
+                    archive?.let(ReleaseUpdates::removeDownload)
                 }
             }
             runOnUiThread {

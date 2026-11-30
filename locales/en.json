@@ -1473,5 +1473,21 @@
   "SSH и ключ проверены; агент не ответил за 4 секунды": "SSH and key verified; agent did not respond within 4 seconds",
   "SSH и ключ проверены; агент не начал STMUX003 за 10 секунд": "SSH and key verified; agent did not start STMUX003 within 10 seconds",
   "SSH и ключ проверены. Требуется агент STMUX003 с TCP/UDP; обновите ~/.local/bin/secret-tunnel-agent. {0}": "SSH and key verified. A STMUX003 agent with TCP/UDP is required; update ~/.local/bin/secret-tunnel-agent. {0}",
-  "SSH и ключ проверены; соединение с агентом прервалось. {0}": "SSH and key verified; connection to the agent was interrupted. {0}"
+  "SSH и ключ проверены; соединение с агентом прервалось. {0}": "SSH and key verified; connection to the agent was interrupted. {0}",
+  "Подпись обновления не прошла проверку. Установка отменена.": "The update signature could not be verified. Installation cancelled.",
+  "В релизе нет подписи обновления. Установка отменена.": "The release has no update signature. Installation cancelled.",
+  "Файла нет в подписанном списке обновления.": "The file is missing from the signed update checksums.",
+  "Не найдены подписанные данные обновления. Скачайте файл заново.": "Signed update metadata is missing. Download the file again.",
+  "Файл обновления изменён или повреждён. Скачайте его заново.": "The update file has been changed or damaged. Download it again.",
+  "Подписанный список обновления слишком большой.": "The signed update checksums exceed the size limit.",
+  "Ответ сервера обновлений слишком большой или повреждён.": "The update server response is too large or damaged.",
+  "Недопустимый размер обновления.": "Invalid update size.",
+  "Файл больше заявленного размера.": "The file exceeds its stated size.",
+  "Скачиваем агент, проверяем подпись и устанавливаем на сервер…": "Downloading the agent, verifying its signature and installing it on the server…",
+  "Скачиваем агент и проверяем подпись…": "Downloading the agent and verifying its signature…",
+  "Не удалось установить обновление": "Could not install the update",
+  "Проверяем файл…": "Checking the file…",
+  "Скачано. Подпись и контрольная сумма проверены. Приложение закроется, ": "Downloaded. Signature and checksum verified. The app will close, ",
+  "Приложение проверяет последнюю версию на GitHub. Перед установкой проверяются цифровая подпись обновления и SHA-256 файла.": "The app checks GitHub for the latest version. The update signature and file SHA-256 are verified before installation.",
+  "Агент должен быть той же версии, что приложение. Подпись и SHA-256 проверяются здесь, затем архив передаётся по SSH. Серверу не нужен доступ к GitHub.": "The agent must match the app version. Its signature and SHA-256 are verified here, then the archive is sent over SSH. The server does not need access to GitHub."
 }

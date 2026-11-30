@@ -17,6 +17,7 @@ internal object MobileUpdates {
         val release: AppRelease? = null,
         val checking: Boolean = false,
         val downloading: Boolean = false,
+        val verifying: Boolean = false,
         val received: Long = 0,
         val ready: Boolean = false,
         val error: String = "",
@@ -31,7 +32,7 @@ internal object MobileUpdates {
 
     fun check(automatic: Boolean = false) {
         if (automatic && checkedOnStartup) return
-        if (status.checking || status.downloading) return
+        if (status.checking || status.downloading || status.verifying) return
         checkedOnStartup = true
         val port = proxy()
         val previous = status
@@ -48,7 +49,7 @@ internal object MobileUpdates {
     }
 
     fun download(context: Context) {
-        if (status.checking || status.downloading) return
+        if (status.checking || status.downloading || status.verifying) return
         val release = status.release ?: return
         val asset = release.apk ?: return
         val app = context.applicationContext
@@ -62,7 +63,7 @@ internal object MobileUpdates {
                 check(apk.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
                     tr("Не удалось создать каталог для обновления")
                 }
-                apk.delete()
+                ReleaseUpdates.removeDownload(apk)
                 ReleaseUpdates.download(release, asset, temporary, port) { received ->
                     status = status.copy(received = received)
                 }
@@ -71,40 +72,70 @@ internal object MobileUpdates {
             } catch (error: Exception) {
                 Status(release, error = error.message ?: tr("Не удалось скачать обновление"))
             } finally {
-                temporary.delete()
+                ReleaseUpdates.removeDownload(temporary)
             }
         }
     }
 
     fun install(activity: Activity, requestCode: Int) {
         val release = status.release ?: return
+        if (status.verifying || status.checking || status.downloading) return
         check(status.ready) { tr("Сначала скачайте обновление") }
         val apk = apkFile(activity)
         if (!apk.isFile) {
             status = Status(release, error = tr("Файл обновления удалён. Скачайте его заново."))
             return
         }
-        if (!activity.packageManager.canRequestPackageInstalls()) {
-            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${activity.packageName}")))
-            return
+        status = status.copy(verifying = true)
+        worker.execute {
+            try { openInstaller(activity, requestCode, release.version) }
+            catch (error: Exception) {
+                status = Status(release, error = error.message ?: tr("Не удалось установить обновление"))
+            }
         }
-        openInstaller(activity, requestCode)
     }
 
     fun stageVerifiedApk(context: Context, source: File, version: String) {
+        ReleaseUpdates.verifyFile(source, version, "SecretTunnel-$version-${if (BuildConfig.FLAVOR == "tv") "android-tv" else "android"}.apk")
         verifyApk(context, source, version)
         val destination = apkFile(context)
         check(destination.parentFile?.let { it.isDirectory || it.mkdirs() } == true &&
             source.renameTo(destination)) { tr("Не удалось сохранить обновление") }
+        ReleaseUpdates.evidenceFiles(source).zip(ReleaseUpdates.evidenceFiles(destination)).forEach { (from, to) ->
+            check(from.renameTo(to)) { tr("Не удалось сохранить обновление") }
+        }
     }
 
-    fun openInstaller(activity: Activity, requestCode: Int) {
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apkFile(activity))
-        @Suppress("DEPRECATION")
-        activity.startActivityForResult(Intent(Intent.ACTION_INSTALL_PACKAGE, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            .putExtra(Intent.EXTRA_RETURN_RESULT, true), requestCode)
+    fun openInstaller(activity: Activity, requestCode: Int, version: String = checkNotNull(status.release).version) {
+        check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+        verifyStagedApk(activity, version)
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) {
+                status = status.copy(verifying = false)
+                return@runOnUiThread
+            }
+            try {
+                if (!activity.packageManager.canRequestPackageInstalls()) {
+                    activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${activity.packageName}")))
+                } else {
+                    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apkFile(activity))
+                    @Suppress("DEPRECATION")
+                    activity.startActivityForResult(Intent(Intent.ACTION_INSTALL_PACKAGE, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        .putExtra(Intent.EXTRA_RETURN_RESULT, true), requestCode)
+                }
+                status = status.copy(verifying = false)
+            } catch (error: Exception) {
+                status = Status(status.release, error = error.message ?: tr("Не удалось установить обновление"))
+            }
+        }
+    }
+
+    private fun verifyStagedApk(context: Context, version: String) {
+        val name = "SecretTunnel-$version-${if (BuildConfig.FLAVOR == "tv") "android-tv" else "android"}.apk"
+        ReleaseUpdates.verifyFile(apkFile(context), version, name)
+        verifyApk(context, apkFile(context), version)
     }
 
     private fun apkFile(context: Context) = File(context.cacheDir, "app-update/update.apk")

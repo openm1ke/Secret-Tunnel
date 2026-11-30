@@ -23,29 +23,32 @@ enum SetupAgentRelease {
             return size
         }
         let size = try assetSize(filename, limit: 32 * 1024 * 1024)
-        let sums = try await receive(base + "SHA256SUMS.txt", limit: assetSize("SHA256SUMS.txt", limit: 2 * 1024 * 1024))
-        let expected = try checksum(String(decoding: sums, as: UTF8.self), filename: filename)
+        let sums = try await receive(base + "SHA256SUMS.txt", limit: assetSize("SHA256SUMS.txt", limit: 64 * 1024))
+        let signature = try await receive(base + "SHA256SUMS.txt.sig", limit: assetSize("SHA256SUMS.txt.sig", limit: 1024))
+        let verified = jsonObject(RustCore.verifyRelease(String(decoding: sums, as: UTF8.self),
+            signature: String(decoding: signature, as: UTF8.self), version: version))
+        if let error = verified["error"] as? String { throw SetupFailure(tr(error)) }
+        guard let expected = (verified["digests"] as? [String:String])?[filename] else {
+            throw SetupFailure(tr("Файла нет в подписанном списке обновления."))
+        }
         let archive = try await receive(base + filename, limit: size)
         guard archive.count == size, SHA256.hash(data: archive).map({ String(format: "%02x", $0) }).joined() == expected else {
             throw SetupFailure(tr("Архив скачан не полностью или контрольная сумма не совпала. Повторите загрузку."))
         }
         let location = FileManager.default.temporaryDirectory.appendingPathComponent("ssh-setup-agent-\(UUID().uuidString).tar.gz")
-        try archive.write(to: location, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        do {
+            try archive.write(to: location, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try sums.write(to: evidence(location, "SHA256SUMS.txt"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try signature.write(to: evidence(location, "SHA256SUMS.txt.sig"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch { remove(location); throw error }
         return location
     }
 
-    static func checksum(_ contents: String, filename: String) throws -> String {
-        let found = contents.split(whereSeparator: \.isNewline).compactMap { line -> String? in
-            let parts = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-            guard parts.count == 2 else { return nil }
-            var name = String(parts[1]).trimmingCharacters(in: .whitespaces)
-            if name.hasPrefix("*") { name.removeFirst() }
-            if name.hasPrefix("./") { name.removeFirst(2) }
-            let hash = String(parts[0]).lowercased()
-            return name == filename && hash.count == 64 && hash.allSatisfy({ $0.isHexDigit && $0.isASCII }) ? hash : nil
+    private static func evidence(_ file: URL, _ suffix: String) -> URL { URL(fileURLWithPath: file.path + "." + suffix) }
+    static func remove(_ file: URL) {
+        for path in [file, evidence(file, "SHA256SUMS.txt"), evidence(file, "SHA256SUMS.txt.sig")] {
+            try? FileManager.default.removeItem(at: path)
         }
-        guard found.count == 1 else { throw SetupFailure(tr("В релизе нет однозначной контрольной суммы агента.")) }
-        return found[0]
     }
 
     private static func receive(_ address: String, limit: Int) async throws -> Data {

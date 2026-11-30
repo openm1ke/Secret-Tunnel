@@ -202,7 +202,7 @@ export default function AboutPanel({ platform, version, checkUpdates, onCheckUpd
 
   async function agentCheck(update: boolean) {
     if (!agentServer) return;
-    setAgent({ state: "busy", text: update ? t("Скачиваем агент, сверяем контрольную сумму и устанавливаем на сервер…") : t("Подключаемся к серверу…") });
+    setAgent({ state: "busy", text: update ? t("Скачиваем агент, проверяем подпись и устанавливаем на сервер…") : t("Подключаемся к серверу…") });
     try {
       const found = await invoke<string>(update ? "update_agent" : "agent_version", { serverId: agentServer });
       const installed = /^\d+\.\d+\.\d+$/.test(found) ? found : "";
@@ -253,7 +253,7 @@ export default function AboutPanel({ platform, version, checkUpdates, onCheckUpd
                 </>
               ) : download?.ready && download.version === release.version ? (
                 <>
-                  <p className="fieldNote">{t("Скачано, контрольная сумма совпала. Приложение закроется, ")}{windows ? t("установщик обновит его") : t("новая версия заменит текущую")} {t(" и запустится снова. Туннель переподключится, если включено «Подключаться при запуске».")}</p>
+                  <p className="fieldNote">{t("Скачано. Подпись и контрольная сумма проверены. Приложение закроется, ")}{windows ? t("установщик обновит его") : t("новая версия заменит текущую")} {t(" и запустится снова. Туннель переподключится, если включено «Подключаться при запуске».")}</p>
                   <button className="primary" disabled={installing} onClick={install}><Download size={15} />{installing ? t("Устанавливаем…") : t("Установить и перезапустить")}</button>
                 </>
               ) : download?.running ? (
@@ -268,12 +268,12 @@ export default function AboutPanel({ platform, version, checkUpdates, onCheckUpd
           )}
           {(error || download?.error) && <p className="updateLine bad">{translateMessage(error || download?.error || "")}</p>}
           <label className="checkboxLine"><input type="checkbox" checked={checkUpdates} onChange={(event) => onCheckUpdates(event.target.checked)} />{t("Проверять обновления при запуске")}</label>
-          <p className="fieldNote">{t("Приложение спрашивает GitHub о последнем релизе. Файлы скачиваются только с вашего согласия и проверяются по SHA256 из релиза.")}</p>
+          <p className="fieldNote">{t("Приложение проверяет последнюю версию на GitHub. Перед установкой проверяются цифровая подпись обновления и SHA-256 файла.")}</p>
         </section>
 
         <section className="panel">
           <header className="panelHead"><h2>{t("Агент на сервере")}</h2></header>
-          <p className="fieldNote">{t("Агент должен быть той же версии, что приложение. Обновление скачивается здесь, проверяется по SHA256 и передаётся на сервер по SSH — серверу не нужен доступ к GitHub.")}</p>
+          <p className="fieldNote">{t("Агент должен быть той же версии, что приложение. Подпись и SHA-256 проверяются здесь, затем архив передаётся по SSH. Серверу не нужен доступ к GitHub.")}</p>
           <label><span>{t("Сервер")}</span>
             <select value={agentServer} disabled={agent.state === "busy"} onChange={(event) => { setAgentServer(event.target.value); setAgent({ state: "idle", text: "" }); }}>
               {servers.map((server) => <option key={server.id} value={server.id}>{server.name}</option>)}

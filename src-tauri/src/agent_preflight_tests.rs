@@ -11,6 +11,7 @@ const UPLOAD_TEST_STDOUT: usize = 2 * UPLOAD_TEST_WINDOW as usize;
 #[derive(Clone, Copy)]
 enum Mode {
     Current,
+    DelayedSessionRelease,
     /// Like `Current`, and announces elastic TCP sending.
     ElasticTcp,
     LimitedUdpSlots,
@@ -31,6 +32,7 @@ struct Handler {
     key: ssh_key::PublicKey,
     channels: HashMap<ChannelId, Channel<Msg>>,
     commands: Arc<Mutex<Vec<String>>>,
+    deferred_session_open: bool,
 }
 impl server::Handler for Handler {
     type Error = russh::Error;
@@ -55,6 +57,11 @@ impl server::Handler for Handler {
     ) -> Result<(), Self::Error> {
         // Model a server allowing only one session channel at a time.
         if !self.channels.is_empty() {
+            return Ok(());
+        }
+        if self.deferred_session_open {
+            self.deferred_session_open = false;
+            reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
             return Ok(());
         }
         reply.accept().await;
@@ -128,7 +135,7 @@ impl server::Handler for Handler {
                 _ => {
                     let mut caps = agent::Capabilities::current("0.1.0", 64);
                     caps.udp = !matches!(self.mode, Mode::NoUdp);
-                    let current = matches!(self.mode, Mode::Current | Mode::ElasticTcp);
+                    let current = matches!(self.mode, Mode::Current | Mode::ElasticTcp | Mode::DelayedSessionRelease);
                     caps.flow_control = current || matches!(self.mode, Mode::LimitedUdpSlots);
                     caps.udp_config = current;
                     caps.qos = current;
@@ -151,13 +158,14 @@ impl server::Handler for Handler {
             // russh no longer calls handlers for an already closed channel.
             // Release the fixture's slot when the server itself closes it.
             self.channels.remove(&id);
+            self.deferred_session_open = matches!(self.mode, Mode::DelayedSessionRelease);
         } else {
             // The elastic flag reaches only an agent that announced the capability.
             let flagged = command.strip_suffix(agent::ELASTIC_TCP_FLAG).map(str::trim_end);
             let elastic_tcp = flagged.is_some();
             assert_eq!(elastic_tcp, matches!(self.mode, Mode::ElasticTcp));
             let command = flagged.unwrap_or(command);
-            let current = matches!(self.mode, Mode::Current | Mode::ElasticTcp);
+            let current = matches!(self.mode, Mode::Current | Mode::ElasticTcp | Mode::DelayedSessionRelease);
             let flow_control = current || matches!(self.mode, Mode::LimitedUdpSlots);
             let qos = current && command == agent::QOS_COMMAND;
             let configured = flow_control && command == agent::UDP_CONFIG_COMMAND;
@@ -329,6 +337,7 @@ async fn fixture_with_limits(
                 key: key.public_key().clone(),
                 channels: HashMap::new(),
                 commands: captured,
+                deferred_session_open: false,
             },
         )
         .await
@@ -350,6 +359,23 @@ async fn fixture_with_limits(
         path,
         commands,
     }
+}
+
+#[tokio::test]
+async fn discovery_waits_for_openssh_session_slot_to_be_released() {
+    let fixture = fixture(Mode::DelayedSessionRelease).await;
+    let session = connect_ssh(
+        &fixture.server,
+        (&*fixture.server.host, fixture.server.port),
+        fixture.options.clone(),
+    ).await.unwrap();
+    let (transport, _) = start_agent_transport(&session, 64, None, None, false).await.unwrap();
+    let mut flow = transport.open(FlowKind::Tcp, vec![]).await.unwrap();
+    flow.sender().send(b"after session slot release".to_vec()).await.unwrap();
+    assert_eq!(&*flow.recv().await.unwrap().unwrap(), b"after session slot release");
+    assert_eq!(*fixture.commands.lock().unwrap(), [agent::QUERY_COMMAND, agent::FLOW_CONTROL_COMMAND]);
+    transport.shutdown();
+    let _ = session.disconnect(russh::Disconnect::ByApplication, "", "English").await;
 }
 
 #[tokio::test]

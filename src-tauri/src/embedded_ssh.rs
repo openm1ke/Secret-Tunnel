@@ -1241,6 +1241,27 @@ async fn discover_agent(session: &client::Handle<SshClient>) -> Result<AgentCapa
     result?
 }
 
+async fn open_agent_session(
+    session: &client::Handle<SshClient>,
+) -> Result<russh::Channel<client::Msg>, russh::Error> {
+    // OpenSSH can send CHANNEL_CLOSE before reaping the discovery process.
+    // With MaxSessions=1 the slot is briefly busy even after that close.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match session.channel_open_session().await {
+            Err(error @ russh::Error::ChannelOpenFailure(
+                russh::ChannelOpenFailure::ConnectFailed | russh::ChannelOpenFailure::ResourceShortage,
+            )) => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(error);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
 #[cfg(test)]
 async fn start_agent_transport(
     session: &client::Handle<SshClient>,
@@ -1294,7 +1315,7 @@ async fn start_agent_transport_qos(
         ));
     }
     let transport = tokio::time::timeout(Duration::from_secs(10), async {
-        let channel = session.channel_open_session().await.map_err(|e| e.to_string())?;
+        let channel = open_agent_session(session).await.map_err(|e| e.to_string())?;
         let command = if tcp_interactive_bytes.is_some() {
             agent::QOS_COMMAND
         } else if agent_udp_receive_window.is_some() {

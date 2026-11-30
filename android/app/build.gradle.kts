@@ -74,6 +74,10 @@ val copyHelpAssets = tasks.register<CopyHelpAssets>("copyHelpAssets") {
     helpFiles.from(rootProject.file("../docs/help/knowledge.md"), rootProject.file("../docs/help/knowledge.en.md"))
     outputDirectory.set(layout.buildDirectory.dir("generated/help-assets"))
 }
+androidComponents.beforeVariants { variant ->
+    // AGP 9 otherwise omits release unit tests, which release CI also runs.
+    variant.hostTests.getValue(com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE).enable = true
+}
 androidComponents.onVariants { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(copyHelpAssets, CopyHelpAssets::outputDirectory)
 }

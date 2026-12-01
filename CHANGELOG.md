@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.41 — 2026-12-01
+
+- Android: reconnect SSH and packet forwarding after a prolonged Doze interval or suspended monitor, including wake-up on the same Wi-Fi network. Avoid repeated reconnects during Doze and retain the VPN block for protected applications during recovery.
+- Android/TV: show and retain the last recovery reason, duration, attempt count and result on the connection screen and in the copyable diagnostic log. Ordinary idle traffic does not trigger a restart.
+- Keep the first terminal SSH worker error across repeated status polls on every client. Desktop recovery resets its retry backoff only after a stable running interval.
+- Require independently signed update checksums for desktop/mobile updates and server-agent installation; verify the signature, version and payload before installation. Publish signed checksums together with every supported platform and the agent. Add a restrictive desktop Content Security Policy.
+- Stabilize shared SSH dependencies, update the reviewed Rust/Tauri/frontend and Android build toolchains, and validate cross-platform builds. Retry the bounded OpenSSH session-slot release race after agent discovery without weakening host-key verification.
+- Validate Android 14 VPN TCP/UDP before and after forced Doze with an intentionally stalled old agent: recovery in 7.18 seconds, followed by 63 TCP and 72 UDP exchanges without errors. Confirm protected traffic stays blocked during server outage and resumes automatically after server return. Overnight Realme behavior still requires device verification.
+
 ## 0.3.40 — 2026-11-29
 
 - Desktop: keep the SSH server or local proxy being edited selected after saving and background refreshes. Editing a profile remains independent of the profile selected for the tunnel connection.

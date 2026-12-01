@@ -996,6 +996,7 @@ class MainActivity:LocalizedActivity() {
         connection.addView(label(tr("Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки."),12,false,palette.muted),spaced(8))
+        connection.addView(label(tr("Строгий Private DNS Android использует своего провайдера и может не разрешать внутренние имена выхода. Эта настройка управляет портом 53, а не DoT/DoH. Проверьте системную настройку Private DNS."),12,false,palette.muted),spaced(8))
         body.addView(connection,spaced(16))
         val privacy=card();privacy.addView(label(tr("Конфиденциальность"),16,true))
         settingsToggle(privacy,tr("Скрывать IP-адреса"),tr("Адреса закрыты точками, пока не нажать на них. Удобно для скриншотов."),store.hideSensitive){store.hideSensitive=it;revealIp=false}

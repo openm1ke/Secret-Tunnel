@@ -106,8 +106,12 @@ impl Resolver {
         };
         let query = {
             let mut pending = self.0.pending.lock().unwrap();
-            pending.retain(|_, weak| weak.upgrade().is_some());
-            if let Some(query) = pending.get(&key).and_then(WeakShared::upgrade) {
+            pending.retain(|_, weak| weak.upgrade().is_some_and(|query| query.peek().is_none()));
+            if let Some(query) = pending
+                .get(&key)
+                .and_then(WeakShared::upgrade)
+                .filter(|query| query.peek().is_none())
+            {
                 query
             } else {
                 if pending.len() >= MAX_LOOKUPS {

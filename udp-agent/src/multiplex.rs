@@ -314,6 +314,7 @@ const DNS_PENDING_PACKETS: usize = 32;
 const DNS_PENDING_BYTES: usize = 64 * 1024;
 /// Resolved names are reused within an association for this long.
 const DNS_CACHE: Duration = Duration::from_secs(30);
+const DNS_CACHE_ENTRIES: usize = 128;
 
 /// Sockets and peer filter of one SOCKS UDP association on the exit server.
 struct Relay {
@@ -485,7 +486,13 @@ async fn udp_association(
                 pending_bytes -= queued.iter().map(|packet| packet.len()).sum::<usize>();
                 match result {
                     Ok(addresses) => {
-                        if cache_names {cache.insert(key, (addresses.clone(), Instant::now()));}
+                        if cache_names {
+                            cache.retain(|_,(_,at)|at.elapsed()<DNS_CACHE);
+                            if cache.len()>=DNS_CACHE_ENTRIES {
+                                if let Some(oldest)=cache.iter().min_by_key(|(_,(_,at))|*at).map(|(key,_)|key.clone()) {cache.remove(&oldest);}
+                            }
+                            cache.insert(key, (addresses.clone(), Instant::now()));
+                        }
                         for packet in queued {
                             // A delayed answer must not send after Abort/Close.
                             if sender.is_closed() {
@@ -712,4 +719,22 @@ mod dns_tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(bench.lookups.load(Ordering::SeqCst), DNS_PARALLEL);
     }
+    #[tokio::test]
+    async fn legacy_system_name_cache_evicts_old_entries_without_wedging_the_udp_flow() {
+        tokio::time::timeout(Duration::from_secs(15),async {
+            let bench=bench(Duration::ZERO).await;
+            let mut flow=bench.client.open(FlowKind::Udp,vec![]).await.unwrap();
+            for index in 0..DNS_CACHE_ENTRIES {
+                assert!(flow.sender().try_send_datagram(to_name(&format!("name{index}.test"),bench.echo.port(),b"fill")).unwrap());
+                assert!(flow.recv().await.unwrap().unwrap().ends_with(b"fill"));
+            }
+            assert_eq!(bench.lookups.load(Ordering::SeqCst),DNS_CACHE_ENTRIES);
+            for (name,expected) in [("name0.test".to_owned(),DNS_CACHE_ENTRIES),(format!("name{DNS_CACHE_ENTRIES}.test"),DNS_CACHE_ENTRIES+1),("name0.test".to_owned(),DNS_CACHE_ENTRIES+2)] {
+                assert!(flow.sender().try_send_datagram(to_name(&name,bench.echo.port(),b"reuse")).unwrap());
+                assert!(flow.recv().await.unwrap().unwrap().ends_with(b"reuse"));
+                assert_eq!(bench.lookups.load(Ordering::SeqCst),expected);
+            }
+        }).await.unwrap();
+    }
+
 }

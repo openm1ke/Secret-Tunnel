@@ -432,3 +432,24 @@ async fn distinct_query_capacity_is_bounded_and_released_after_a_burst() {
         .await
         .is_ok());
 }
+
+#[tokio::test]
+async fn a_slow_waiter_cannot_turn_a_completed_zero_ttl_query_into_a_cache_entry() {
+    let dns = Fixture::start(Duration::ZERO).await;
+    let resolver = dns.resolver(128);
+    let hold = dns.gate.clone().acquire_owned().await.unwrap();
+    let mut leader = Box::pin(resolver.lookup("zero.fixture.test", 80));
+    assert!(futures_util::poll!(leader.as_mut()).is_pending());
+    let mut slow_waiter = Box::pin(resolver.lookup("zero.fixture.test", 81));
+    assert!(futures_util::poll!(slow_waiter.as_mut()).is_pending());
+    drop(hold);
+    leader.await.unwrap();
+    let before = dns.count();
+    // The waiter deliberately stays unpolled, retaining its Shared result.
+    resolver.lookup("zero.fixture.test", 82).await.unwrap();
+    assert!(
+        dns.count() > before,
+        "a completed coalesced result extended TTL=0"
+    );
+    assert!(!slow_waiter.await.unwrap().is_empty());
+}

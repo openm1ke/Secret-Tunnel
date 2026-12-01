@@ -1,3 +1,4 @@
+import DnsSettings, { defaultDns, validDnsResolver, DnsPolicy } from "./DnsSettings";
 import { t, translateMessage, formatLocale, getLanguage, useLanguage } from "./i18n";
 import DomainsPanel from "./DomainsPanel";
 import SetupWizard from "./SetupWizard";
@@ -97,6 +98,7 @@ const voiceTcpBudget = 64 * 1024;
 const defaultSshTuning: SshTuning = { cipher: "auto", channel_buffer_messages: 32, channel_receive_window_bytes: 4194304, tcp_interactive_bytes: balancedTcpBudget };
 
 type AppSettings = {
+  dns?: DnsPolicy;
   redirect_cli_path: string;
   redirect_processes: string[];
   domain_rules: DomainRule[];
@@ -138,6 +140,7 @@ type AppConfig = {
 };
 
 type TunnelStatus = {
+  dns?: DnsPolicy | null;
   failover?: {enabled:boolean;backup:boolean;switches:number;retry_in_ms:number;target_name:string};
   state: string;
   state_emoji: string;
@@ -1107,6 +1110,7 @@ function App() {
                 directWarning={isMac && redirect.component_available
                   ? t("При остановке или сбое перехвата новые соединения могут идти напрямую.") : ""}
                 checks={status.checks}
+                dnsResolver={status.dns?.resolver}
                 onCopyObservations={text=>void copyText(text,"logs")}
                 transportHealth={status.transport_health}
                 priorityHealth={status.priority_udp_health}
@@ -1533,7 +1537,7 @@ function App() {
                       }}><FolderOpen size={16} /></button>
                     </div>
                   </label>
-                  <p className="fieldNote">{isMac ? t("Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. DNS-запросы выбранных приложений идут через туннель на 1.1.1.1.") : t("Нужен проверенный комплект ProxyBridge с WinDivert. Системный DNS может идти напрямую.")} {t(" При аварии перехвата прямой выход не блокируется.")}</p>
+                  <p className="fieldNote">{isMac ? t("Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. Захваченные DNS-запросы выбранных приложений идут к резолверу из настроек через туннель.") : t("Нужен проверенный комплект ProxyBridge с WinDivert. Системный DNS может идти напрямую.")} {t(" При аварии перехвата прямой выход не блокируется.")}</p>
                 </details>
                 <button disabled={busy !== null} onClick={() => runAction("save", async () => {
                   const settings = applicationSettings();
@@ -1654,6 +1658,7 @@ function App() {
                 </label>
                 <p className="fieldNote">{t("Резервные маршруты используют встроенный SSH для TCP и UDP.")}</p>
                 <p className="fieldNote">{t("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении.")}</p>
+                <DnsSettings value={settingsDraft.dns} onChange={dns=>updateSettings("dns",dns)} disabled={settingsDraft.ssh_engine!=="embedded"}/>
                 <label className="inlineNumber">
                   <span>{t("Пауза перед переподключением, с")}</span>
                   <input type="number" min={1} max={120} value={settingsDraft.reconnect_delay_seconds} onChange={(event) => updateSettings("reconnect_delay_seconds", Number(event.target.value))} />
@@ -1736,7 +1741,7 @@ function App() {
               </fieldset>
 
               <div className="actions">
-                <button className="primary" disabled={busy !== null} onClick={() => runAction("save", async () => {
+                <button className="primary" disabled={busy !== null || !validDnsResolver(settingsDraft.dns?.resolver ?? defaultDns)} onClick={() => runAction("save", async () => {
                   const nextConfig = await invoke<AppConfig>("save_settings", { settings: settingsDraft });
                   settingsDirtyRef.current = false;
                   applyConfig(nextConfig);

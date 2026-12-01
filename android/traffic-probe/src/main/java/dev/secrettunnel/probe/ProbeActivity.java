@@ -78,6 +78,10 @@ public class ProbeActivity extends Activity {
         super.onCreate(state);
         TextView output = new TextView(this); output.setPadding(24, 48, 24, 24);
         output.setText("Checking raw TCP, UDP and DNS…"); setContentView(output);
+        if (getIntent().getBooleanExtra("dns_policy_fixture", false)) {
+            new Thread(() -> DnsPolicyProbe.run(this, output), "dns-policy-probe").start();
+            return;
+        }
         if (getIntent().getBooleanExtra("ipv6_fixture", false)) {
             new Thread(() -> Ipv6Probe.run(this, output), "ipv6-fixture-probe").start();
             return;

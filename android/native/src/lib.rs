@@ -20,6 +20,8 @@ use std::time::Duration;
 
 #[derive(Deserialize)]
 struct Config {
+    #[serde(default)]
+    dns: secret_tunnel_core::dns_policy::DnsPolicy,
     #[serde(default = "android_name")]
     name: String,
     host: String,
@@ -177,8 +179,8 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_failoverEvent(
 }
 #[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_verifyRoute(mut env: JNIEnv, _: JObject) -> jstring {
-    let port=state().lock().unwrap().socks_port;
-    let error=secret_tunnel_core::connection_checks::verify_route(([127,0,0,1],port).into(),true).err().unwrap_or_default();
+    let (port,dns)={let s=state().lock().unwrap(); (s.socks_port,s.tunnel.as_ref().map(|t|t.primary.dns_policy()).unwrap_or_default())};
+    let error=secret_tunnel_core::connection_checks::verify_route_with_dns(([127,0,0,1],port).into(),true,dns).err().unwrap_or_default();
     output(&mut env,error)
 }
 
@@ -283,6 +285,7 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
         let observation_route = jumps.iter().map(|j|j.server.name.clone()).chain(std::iter::once(server.name.clone())).collect();
         let observation_scope = state().lock().unwrap().observations.begin_session(observation_route, false);
         let options = EmbeddedOptions {
+            dns: cfg.dns,
             observations: Some(observation_scope),
             host_key_sha256: Some(cfg.host_key_sha256),
             observed_host_key: Some(observed()),
@@ -459,7 +462,7 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(
     });
     let checks = if running { s.checks.snapshot() } else { Default::default() };
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
-    let value=json!({"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
+    let value=json!({"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
     output(&mut env, value)
 }
 
@@ -470,7 +473,7 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_checkConnectio
 ) -> jstring {
     let state = state().lock().unwrap();
     let result = if state.tunnel.is_some() && state.error.is_empty() {
-        state.checks.start(([127, 0, 0, 1], state.socks_port).into(), true)
+        state.checks.start_with_dns(([127, 0, 0, 1], state.socks_port).into(), true, state.tunnel.as_ref().unwrap().primary.dns_policy())
             .err().map(|error| error.to_string()).unwrap_or_default()
     } else {
         "Сначала подключите SSH".into()

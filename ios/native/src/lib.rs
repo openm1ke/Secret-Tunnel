@@ -22,6 +22,8 @@ use std::sync::{
 
 #[derive(Deserialize)]
 struct Config {
+    #[serde(default)]
+    dns: secret_tunnel_core::dns_policy::DnsPolicy,
     #[serde(default = "ios_name")]
     name: String,
     host: String,
@@ -203,6 +205,7 @@ fn start(raw: String) -> Result<(), String> {
         },
         logs(),
         EmbeddedOptions {
+            dns: cfg.dns,
             host_key_sha256: Some(cfg.host_key_sha256),
             observed_host_key: Some(observed()),
             protect_socket: None,

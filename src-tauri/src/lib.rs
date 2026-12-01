@@ -28,6 +28,7 @@ fn background_command(program: &str) -> Command {
 #[cfg(feature = "embedded-ssh")]
 mod embedded_ssh;
 mod connection_checks;
+mod dns_policy;
 pub mod connection_observations;
 mod speedtest;
 mod updater;
@@ -102,6 +103,8 @@ struct ProxyProfile {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct AppSettings {
+    #[serde(default)]
+    dns: dns_policy::DnsPolicy,
     #[serde(default = "default_redirect_cli")]
     redirect_cli_path: String,
     #[serde(default = "default_redirect_processes")]
@@ -179,6 +182,7 @@ impl UdpWindowSetting {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            dns: Default::default(),
             redirect_cli_path: default_redirect_cli(),
             redirect_processes: default_redirect_processes(),
             domain_rules: Vec::new(),
@@ -244,6 +248,7 @@ struct TunnelStatus {
     last_error: String,
     checks: connection_checks::Snapshot,
     failover: FailoverStatus,
+    dns: Option<dns_policy::DnsPolicy>,
     #[cfg(any(target_os = "macos", windows))]
     priority_udp_ssh: Option<PriorityUdpStatus>,
 }
@@ -313,10 +318,17 @@ struct TunnelRuntime {
 }
 
 impl TunnelRuntime {
+    fn dns_policy(&self) -> dns_policy::DnsPolicy {
+        match &self.handle {
+            #[cfg(feature = "embedded-ssh")]
+            TunnelHandle::Embedded(handle) => handle.dns_policy(),
+            _ => Default::default(),
+        }
+    }
     fn check_connection(&self) -> Result<bool, String> {
         let ip = self.proxy.host.parse::<std::net::IpAddr>().map_err(|e| e.to_string())?;
         self.checks
-            .start((ip, self.proxy.port).into(), self.ssh_engine() == "embedded")
+            .start_with_dns((ip, self.proxy.port).into(), self.ssh_engine() == "embedded", self.dns_policy())
             .map_err(|e| e.to_string())
     }
 
@@ -848,6 +860,7 @@ fn embedded_route(config: &AppConfig, destination: &ServerProfile) -> Result<emb
         .transpose()?.unwrap_or_default();
     ssh_tuning.validate()?;
     Ok(embedded_ssh::EmbeddedOptions {
+        dns: config.settings.dns,
         host_key_sha256: destination.host_key_sha256.clone(),
         probe_ipv6: true,
         jumps,
@@ -897,6 +910,7 @@ fn validate_proxy(proxy: &ProxyProfile) -> Result<(), String> {
 }
 
 fn validate_settings(settings: &AppSettings) -> Result<(), String> {
+    settings.dns.validate()?;
     #[cfg(feature = "embedded-ssh")]
     if let Some(value) = &settings.ssh_tuning {
         let tuning: embedded_ssh::SshTuning = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
@@ -1311,6 +1325,7 @@ fn build_status(
             .map(|runtime| runtime.last_error.clone())
             .unwrap_or_default(),
         checks: Default::default(), failover: Default::default(),
+        dns: runtime.filter(|r| r.ssh_engine()=="embedded").map(TunnelRuntime::dns_policy),
         #[cfg(any(target_os = "macos", windows))]
         priority_udp_ssh: runtime.and_then(TunnelRuntime::priority_udp_status),
     }
@@ -1777,7 +1792,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                     Ok(runtime) => {
                         let path = if plan.settings.backup_server_id.is_some() {
                             runtime.proxy.host.parse::<std::net::IpAddr>().map_err(|e: std::net::AddrParseError| e.to_string()).and_then(|ip|
-                                connection_checks::verify_route((ip, runtime.proxy.port).into(), runtime.ssh_engine() == "embedded"))
+                                connection_checks::verify_route_with_dns((ip, runtime.proxy.port).into(), runtime.ssh_engine() == "embedded", runtime.dns_policy()))
                         } else { Ok(()) };
                         if let Err(error) = path {
                             runtime.stop(&state.logs);
@@ -2790,6 +2805,17 @@ fn shutdown(state: &AppState) {
 #[cfg(test)]
 mod recovery_storage_tests {
     use super::*;
+
+    #[test]
+    fn settings_without_dns_keep_the_old_resolver_and_custom_values_round_trip() {
+        let mut old=serde_json::to_value(AppSettings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("dns");
+        let loaded:AppSettings=serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.dns,dns_policy::DnsPolicy::default());
+        let mut custom=loaded;custom.dns.resolver="10.20.30.53".parse().unwrap();
+        let saved=serde_json::to_value(&custom).unwrap();
+        assert_eq!(serde_json::from_value::<AppSettings>(saved).unwrap().dns,custom.dns);
+    }
 
     #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
     #[test]

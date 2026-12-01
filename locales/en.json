@@ -1588,5 +1588,18 @@
   "Сервер используется как резервный. Сначала измените резервный маршрут.": "This server is used as a backup. Change the backup route first.",
   "Автоматическое переключение включено": "Automatic failover is enabled",
   "Для резервного маршрута выберите встроенный SSH": "Choose embedded SSH to use a backup route",
-  "Резервные маршруты используют встроенный SSH для TCP и UDP.": "Backup routes use embedded SSH for TCP and UDP."
+  "Резервные маршруты используют встроенный SSH для TCP и UDP.": "Backup routes use embedded SSH for TCP and UDP.",
+  "DNS через туннель": "DNS through the tunnel",
+  "DNS через туннель: {0}": "DNS through the tunnel: {0}",
+  "Свой IPv4-адрес": "Custom IPv4 address",
+  "Адрес DNS": "DNS address",
+  "Укажите IPv4-адрес DNS-сервера, доступного с выхода SSH": "Enter an IPv4 DNS server address reachable from the SSH exit",
+  "Настройка DNS работает со встроенным SSH.": "DNS configuration applies to embedded SSH.",
+  "Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении.": "Captured TCP/UDP requests to port 53 use this DNS server from the SSH exit. Errors never fall back to direct client DNS. Changes apply on the next connection.",
+  "Доменные адреса SOCKS разрешает система выходного сервера. DoH/DoT приложений сохраняют свои настройки. Системный DNS Windows может обходить перехват выбранной программы.": "SOCKS domain names use the exit server system resolver. App DoH/DoT retains its own settings. Windows system DNS may bypass interception of the selected application.",
+  "DNS текущего сеанса: {0}": "Current session DNS: {0}",
+  "TCP проверяется по независимым адресам, UDP и DNS — через выбранный резолвер. Проверки через SOCKS не проверяют захват приложений или системный DNS.": "TCP uses independent probe addresses; UDP and DNS use the selected resolver. SOCKS checks do not verify application interception or system DNS.",
+  "Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. Захваченные DNS-запросы выбранных приложений идут к резолверу из настроек через туннель.": "Apps match their own signing identifiers, including nested .app, .xpc, .appex and bundled executables. Captured DNS requests use the configured resolver through the tunnel.",
+  "Не удалось открыть TCP через туннель к независимым проверочным адресам": "Could not open TCP through the tunnel to the independent probe addresses",
+  "Доменные адреса SOCKS разрешает система выходного сервера. DoH/DoT приложений сохраняют свои настройки.": "SOCKS domain names use the exit server system resolver. App DoH/DoT retains its own settings."
 }

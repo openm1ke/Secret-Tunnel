@@ -35,6 +35,7 @@ struct State<P> {
     in_flight: bool,
     retry_at: Instant,
     failures: u32,
+    running_since: Option<Instant>,
 }
 pub struct Controller<P> {
     state: Mutex<State<P>>,
@@ -52,6 +53,7 @@ impl<P: Clone> Default for Controller<P> {
                 in_flight: false,
                 retry_at: Instant::now(),
                 failures: 0,
+                running_since: None,
             }),
         }
     }
@@ -71,6 +73,7 @@ impl<P: Clone> Controller<P> {
         state.snapshot.error.clear();
         state.in_flight = false;
         state.failures = 0;
+        state.running_since = None;
         state.retry_at = Instant::now();
         true
     }
@@ -81,6 +84,7 @@ impl<P: Clone> Controller<P> {
         state.snapshot.phase = Phase::Stopping;
         state.snapshot.error.clear();
         state.in_flight = false;
+        state.running_since = None;
     }
     pub fn stopped(&self) {
         let mut state = self.state.lock().unwrap();
@@ -114,8 +118,19 @@ impl<P: Clone> Controller<P> {
         state.in_flight = false;
         state.snapshot.phase = Phase::Running;
         state.snapshot.error.clear();
-        state.failures = 0;
+        state.running_since = Some(Instant::now());
         true
+    }
+
+    /// Publishing a process which immediately exits must not reset its backoff.
+    pub fn healthy(&self, generation: u64, now: Instant) {
+        let mut state = self.state.lock().unwrap();
+        if state.snapshot.generation == generation
+            && state.snapshot.phase == Phase::Running
+            && state.running_since.is_some_and(|since| now.saturating_duration_since(since) >= Duration::from_secs(10))
+        {
+            state.failures = 0;
+        }
     }
     pub fn failed(&self, generation: u64, error: String, retry: Option<Duration>, now: Instant) {
         let mut state = self.state.lock().unwrap();
@@ -123,6 +138,7 @@ impl<P: Clone> Controller<P> {
             return;
         }
         state.in_flight = false;
+        state.running_since = None;
         state.snapshot.error = error;
         state.failures = state.failures.saturating_add(1);
         if let Some(base) = retry {
@@ -168,6 +184,42 @@ pub fn retryable(error: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn briefly_running_sessions_do_not_reset_the_failure_backoff() {
+        let control = Controller::default();
+        control.request(());
+        let start = Instant::now();
+        let generation = control.attempt(start).unwrap().generation;
+        control.failed(generation, "first failure".into(), Some(Duration::from_secs(1)), start);
+        control.attempt(start + Duration::from_secs(2)).unwrap();
+        control.publish(generation, || {});
+        let published = control.state.lock().unwrap().running_since.unwrap();
+        control.healthy(generation, published + Duration::from_secs(1));
+        let failed = published + Duration::from_secs(2);
+        control.failed(generation, "second failure".into(), Some(Duration::from_secs(1)), failed);
+        assert!(control.attempt(failed + Duration::from_secs(2)).is_none());
+        assert!(control.attempt(failed + Duration::from_secs(3)).is_some());
+    }
+
+    #[test]
+    fn a_stable_session_resets_backoff_but_stale_observers_cannot() {
+        let control = Controller::default();
+        control.request(());
+        let start = Instant::now();
+        let generation = control.attempt(start).unwrap().generation;
+        control.failed(generation, "first failure".into(), Some(Duration::from_secs(1)), start);
+        control.attempt(start + Duration::from_secs(2)).unwrap();
+        control.publish(generation, || {});
+        let published = control.state.lock().unwrap().running_since.unwrap();
+        control.healthy(generation + 1, published + Duration::from_secs(60));
+        assert_eq!(control.state.lock().unwrap().failures, 1);
+        control.healthy(generation, published + Duration::from_secs(10));
+        assert_eq!(control.state.lock().unwrap().failures, 0);
+        let failed = published + Duration::from_secs(11);
+        control.failed(generation, "later failure".into(), Some(Duration::from_secs(1)), failed);
+        assert!(control.attempt(failed + Duration::from_secs(2)).is_some());
+    }
     #[test]
     fn stop_cancels_backoff_and_stale_completion() {
         let control = Controller::default();

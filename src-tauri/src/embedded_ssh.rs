@@ -108,7 +108,7 @@ pub struct EmbeddedTunnelHandle {
     stop_tx: tokio::sync::watch::Sender<bool>,
     join: Option<JoinHandle<()>>,
     counters: Arc<TrafficCounters>,
-    outcome: Receiver<Result<(), String>>,
+    outcome: WorkerOutcome,
     ipv6: Option<Ipv6Support>,
     transport: Endpoint,
     agent: AgentCapabilities,
@@ -135,12 +135,7 @@ impl EmbeddedTunnelHandle {
         self.ipv6
     }
     pub fn try_wait(&self) -> Option<String> {
-        match self.outcome.try_recv() {
-            Ok(Err(error)) => Some(error),
-            Ok(Ok(())) => Some("Embedded SSH stopped".into()),
-            Err(mpsc::TryRecvError::Disconnected) => Some("Embedded SSH worker exited".into()),
-            Err(mpsc::TryRecvError::Empty) => None,
-        }
+        self.outcome.poll()
     }
     pub fn traffic_totals(&self) -> (u64, u64) {
         self.counters.totals()
@@ -159,6 +154,62 @@ impl EmbeddedTunnelHandle {
             let _ = join.join();
         }
         self.transport.snapshot()
+    }
+}
+
+/// Status is read by both the UI and recovery worker. The first terminal result
+/// must survive later polls after its sender has gone away.
+#[derive(Debug)]
+struct WorkerOutcome(std::sync::Mutex<(Receiver<Result<(), String>>, Option<String>)>);
+
+impl WorkerOutcome {
+    fn new(receiver: Receiver<Result<(), String>>) -> Self {
+        Self(std::sync::Mutex::new((receiver, None)))
+    }
+
+    fn poll(&self) -> Option<String> {
+        let mut state = self.0.lock().unwrap();
+        if state.1.is_none() {
+            state.1 = match state.0.try_recv() {
+                Ok(Err(error)) => Some(error),
+                Ok(Ok(())) => Some("Embedded SSH stopped".into()),
+                Err(mpsc::TryRecvError::Disconnected) => Some("Embedded SSH worker exited".into()),
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+        }
+        state.1.clone()
+    }
+}
+
+#[cfg(test)]
+mod worker_outcome_tests {
+    use super::*;
+
+    #[test]
+    fn all_status_readers_keep_the_original_failure_after_sender_exit() {
+        let (sender, receiver) = mpsc::channel();
+        let outcome = WorkerOutcome::new(receiver);
+        assert_eq!(outcome.poll(), None);
+        sender.send(Err("End-to-end heartbeat timed out".into())).unwrap();
+        drop(sender);
+        for _ in 0..4 {
+            assert_eq!(outcome.poll().as_deref(), Some("End-to-end heartbeat timed out"));
+        }
+    }
+
+    #[test]
+    fn clean_exit_and_missing_result_are_stable_terminal_states() {
+        let (sender, receiver) = mpsc::channel();
+        let outcome = WorkerOutcome::new(receiver);
+        sender.send(Ok(())).unwrap();
+        drop(sender);
+        assert_eq!(outcome.poll().as_deref(), Some("Embedded SSH stopped"));
+        assert_eq!(outcome.poll().as_deref(), Some("Embedded SSH stopped"));
+        let (sender, receiver) = mpsc::channel();
+        drop(sender);
+        let outcome = WorkerOutcome::new(receiver);
+        assert_eq!(outcome.poll().as_deref(), Some("Embedded SSH worker exited"));
+        assert_eq!(outcome.poll().as_deref(), Some("Embedded SSH worker exited"));
     }
 }
 
@@ -978,7 +1029,7 @@ fn start_embedded_worker(
         stop_tx,
         join: Some(join),
         counters,
-        outcome,
+        outcome: WorkerOutcome::new(outcome),
         ipv6,
         transport,
         agent,

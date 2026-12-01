@@ -63,6 +63,7 @@ class MainActivity:LocalizedActivity() {
     private var connectButton:Button?=null
     private var connectionLayers:TextView?=null
     private var connectionProbes:TextView?=null
+    private var connectionRecovery:TextView?=null
     private var checkConnectionButton:Button?=null
     private var downSpeed:TextView?=null
     private var upSpeed:TextView?=null
@@ -348,7 +349,7 @@ class MainActivity:LocalizedActivity() {
         val focusTag = oldFocus?.tag as? String
         pageScroll = null
         heroTitle=null;heroDetail=null;connectButton=null;downSpeed=null;upSpeed=null;downTotal=null;upTotal=null;chart=null;logView=null
-        connectionLayers=null;connectionProbes=null;checkConnectionButton=null
+        connectionLayers=null;connectionProbes=null;connectionRecovery=null;checkConnectionButton=null
         chartPeaks=null;appTrafficList=null;appTrafficEmpty=null;appTrafficTitle=null;appTrafficRows.clear()
         nameField=null;hostField=null;portField=null;userField=null;serverSpinner=null;exitView=null;speedViews=null
         sshCheckButton=null;fingerprintCheckButton=null;serverCheckView=null;fingerprintView=null
@@ -458,6 +459,7 @@ class MainActivity:LocalizedActivity() {
         val health=card()
         connectionLayers=label("",14,true).also{health.addView(it)}
         connectionProbes=label("",13,false,palette.muted).also{health.addView(it,spaced(6))}
+        connectionRecovery=label("",13,false,palette.muted).also{health.addView(it,spaced(8))}
         checkConnectionButton=button(tr("Проверить соединение")){
             val error=NativeBridge.checkConnection()
             if(error.isNotBlank())toast(error)
@@ -516,7 +518,7 @@ class MainActivity:LocalizedActivity() {
         val phase=TunnelVpnService.phase
         val connected=lastStatus.optBoolean("running")
         val ssh=when {
-            phase=="Ожидание сети" || phase=="Смена сети" || phase=="Переподключение" -> phase
+            phase=="Ожидание сети" || phase=="Смена сети" || phase=="Переподключение" || phase=="Восстановление" -> tr(phase)
             phase=="Остановка" -> tr("Отключается")
             connected -> tr("Подключён")
             lastStatus.optBoolean("starting") || phase=="Подключение" -> tr("Подключается")
@@ -545,6 +547,9 @@ class MainActivity:LocalizedActivity() {
             "$label · $value"
         }
         update(connectionProbes,summary)
+        val recovery = RecoveryDiagnostics.latest(this)
+        connectionRecovery?.visibility = if (recovery == null) View.GONE else View.VISIBLE
+        update(connectionRecovery, recovery?.let { tr("Последнее событие подключения\n{0}", it.summary()) }.orEmpty())
         checkConnectionButton?.setActionAvailable(usable && !running)
     }
 
@@ -1620,6 +1625,10 @@ class MainActivity:LocalizedActivity() {
         append("Secret Tunnel ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
         append(tr("Устройство: {0} {1}\n\n", Build.MANUFACTURER, Build.MODEL))
         append(TunnelVpnService.phase+"\n"+TunnelVpnService.detail+"\n\n")
+        RecoveryDiagnostics.latest(this@MainActivity)?.let {
+            append(tr("Последнее событие подключения\n{0}\n", it.summary()))
+            append(it.json().toString()+"\n\n")
+        }
         lastStatus.optJSONObject("ipv6")?.let {
             append(tr("IPv6 через SSH: TCP {0} · UDP {1}\n", if(it.optBoolean("tcp"))tr("доступен") else tr("недоступен"), if(it.optBoolean("udp"))tr("доступен") else tr("недоступен")))
             if(TunnelVpnService.interceptionActive) {

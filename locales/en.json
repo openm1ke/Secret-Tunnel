@@ -1489,5 +1489,19 @@
   "Проверяем файл…": "Checking the file…",
   "Скачано. Подпись и контрольная сумма проверены. Приложение закроется, ": "Downloaded. Signature and checksum verified. The app will close, ",
   "Приложение проверяет последнюю версию на GitHub. Перед установкой проверяются цифровая подпись обновления и SHA-256 файла.": "The app checks GitHub for the latest version. The update signature and file SHA-256 are verified before installation.",
-  "Агент должен быть той же версии, что приложение. Подпись и SHA-256 проверяются здесь, затем архив передаётся по SSH. Серверу не нужен доступ к GitHub.": "The agent must match the app version. Its signature and SHA-256 are verified here, then the archive is sent over SSH. The server does not need access to GitHub."
+  "Агент должен быть той же версии, что приложение. Подпись и SHA-256 проверяются здесь, затем архив передаётся по SSH. Серверу не нужен доступ к GitHub.": "The agent must match the app version. Its signature and SHA-256 are verified here, then the archive is sent over SSH. The server does not need access to GitHub.",
+  "Возобновляем туннель после сна Android.": "Resuming the tunnel after Android sleep.",
+  "Восстанавливаем · попыток: {0}": "Restoring · attempts: {0}",
+  "Восстановлено за {0} с · попыток: {1}": "Restored in {0} s · attempts: {1}",
+  "Нужна проверка настроек": "Check connection settings",
+  "Ожидаем сеть": "Waiting for network",
+  "Остановка SSH": "SSH stopped",
+  "Остановка обработчика пакетов": "Packet engine stopped",
+  "Остановлено пользователем": "Stopped by the user",
+  "Подключение SSH": "SSH connection",
+  "Последнее событие подключения\n{0}": "Last connection event\n{0}",
+  "Последнее событие подключения\n{0}\n": "Last connection event\n{0}\n",
+  "Пробуждение Android": "Android wake-up",
+  "Смена или потеря сети": "Network changed or lost",
+  "Туннель возобновляется после сна. Запустите тест после восстановления.": "The tunnel is resuming after sleep. Run the test once it is restored."
 }

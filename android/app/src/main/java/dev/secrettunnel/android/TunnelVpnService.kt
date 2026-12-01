@@ -71,6 +71,11 @@ class TunnelVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private val main = Handler(Looper.getMainLooper())
     private val recovery=RecoveryPolicy()
+    private val resume = ResumePolicy()
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+    private val battery by lazy { getSystemService(BatteryManager::class.java) }
+    private var recoveryEvent: RecoveryEvent? = null
+    private var recoveryStartedAt = 0L
     private val underlying = UnderlyingNetworkTracker<Network>()
     @Volatile private var transportLink: UnderlyingNetworkTracker.Link<Network>? = null
     private var recoveryLink: UnderlyingNetworkTracker.Link<Network>? = null
@@ -168,6 +173,11 @@ class TunnelVpnService : VpnService() {
                     if (!stopping.get() && link === underlying.currentLink()) {
                         val reason = error.message.orEmpty()
                         recovery.failed(reason, SystemClock.elapsedRealtime())
+                        beginRecovery("startup", error = reason)
+                        saveRecovery(checkNotNull(recoveryEvent).copy(
+                            attempts = maxOf(1, checkNotNull(recoveryEvent).attempts),
+                            result = if (recovery.needsUser) "needs_user" else "retrying",
+                            error = checkNotNull(recoveryEvent).error.ifBlank { reason.take(500) }))
                         if (recovery.needsUser && tun == null) {
                             failStart(reason)
                         } else {
@@ -176,6 +186,8 @@ class TunnelVpnService : VpnService() {
                         }
                     }
                 } finally {
+                    // Exclude time spent connecting from the next suspension gap.
+                    resume.completed(SystemClock.elapsedRealtime())
                     val delay = recovery.delay(SystemClock.elapsedRealtime())
                     main.post {
                         polling = false
@@ -189,6 +201,19 @@ class TunnelVpnService : VpnService() {
         }
     }
     private fun recoverTunnel(link: UnderlyingNetworkTracker.Link<Network>?, now: Long) {
+        val idle = power.isDeviceIdleMode
+        val canResume = power.isInteractive || battery.isCharging
+        val wake = resume.observe(now, idle, canResume)
+        // Let Android sleep. Keep the existing VPN routes, including protection;
+        // attempting SSH during Doze only burns retries against a blocked network.
+        if (idle && !canResume) return
+        if (wake != null && !recovery.needsUser && transportLink != null) {
+            val previousError = JSONObject(NativeBridge.status()).optString("error")
+            beginRecovery("resume", wake, previousError)
+            setState("Восстановление", "Возобновляем туннель после сна Android.", blocked = true)
+            pauseForwarding("Туннель возобновляется после сна. Запустите тест после восстановления.")
+            stopSsh()
+        }
         if (link !== recoveryLink) {
             if (!recovery.needsUser) recovery.reset()
             recoveryLink = link
@@ -196,6 +221,10 @@ class TunnelVpnService : VpnService() {
         val networkAction = underlying.action(now)
         if (link == null || networkAction == UnderlyingNetworkTracker.Action.WAIT ||
             networkAction == UnderlyingNetworkTracker.Action.OFFLINE) {
+            if (sessionId != null && !recovery.needsUser) {
+                beginRecovery("network")
+                saveRecovery(checkNotNull(recoveryEvent).copy(result = "waiting_network"))
+            }
             pauseForwarding("Сеть изменилась. Запустите тест после восстановления туннеля.")
             stopSsh()
             if (recovery.needsUser) return
@@ -208,6 +237,9 @@ class TunnelVpnService : VpnService() {
         val sshReady = transportLink === link && status.optBoolean("running")
         val engineReady = TProxyIsRunning()
         if (!sshReady || !engineReady) {
+            if (sessionId != null) beginRecovery(
+                if (networkAction == UnderlyingNetworkTracker.Action.RECONNECT) "network" else if (!sshReady) "ssh" else "engine",
+                error = status.optString("error"))
             val reason = if (networkAction == UnderlyingNetworkTracker.Action.RECONNECT)
                 "Сеть изменилась. Запустите тест после восстановления туннеля."
             else "Туннель временно недоступен. Запустите тест после восстановления."
@@ -220,6 +252,7 @@ class TunnelVpnService : VpnService() {
                     else if (sessionId == null) "Подключение" else "Переподключение"
                 setState(state, "Подключаем SSH и серверный агент.", blocked = true)
                 if (!isCurrent(link)) return
+                countRecoveryAttempt()
                 connectSsh(link)
                 if (!isCurrent(link)) return
                 startPacketEngine()
@@ -227,6 +260,7 @@ class TunnelVpnService : VpnService() {
             }
             RecoveryPolicy.Action.RESTART_ENGINE -> {
                 setState("Восстановление", "Перезапускаем обработчик TCP/UDP.", blocked = true)
+                countRecoveryAttempt()
                 startPacketEngine()
                 markReady(link)
             }
@@ -247,6 +281,27 @@ class TunnelVpnService : VpnService() {
     }
     private fun isCurrent(link: UnderlyingNetworkTracker.Link<Network>) =
         !stopping.get() && link === underlying.currentLink()
+
+    private fun saveRecovery(event: RecoveryEvent) {
+        if (event != recoveryEvent) {
+            recoveryEvent = event
+            RecoveryDiagnostics.save(this, event)
+        }
+    }
+
+    private fun beginRecovery(cause: String, wake: ResumePolicy.Resume? = null, error: String = "") {
+        val event = recoveryEvent ?: RecoveryEvent(System.currentTimeMillis(), cause).also {
+            recoveryStartedAt = SystemClock.elapsedRealtime()
+        }
+        saveRecovery(event.copy(
+            resumeCause = wake?.cause?.name ?: event.resumeCause,
+            pauseMs = maxOf(event.pauseMs, wake?.durationMs ?: 0),
+            error = event.error.ifBlank { error.take(500) }))
+    }
+
+    private fun countRecoveryAttempt() {
+        recoveryEvent?.let { saveRecovery(it.copy(attempts = (it.attempts + 1).coerceAtLeast(it.attempts), result = "retrying")) }
+    }
 
     private fun pauseForwarding(reason: String) {
         connectedSocksPort = null
@@ -340,6 +395,11 @@ class TunnelVpnService : VpnService() {
     }
     private fun markReady(link: UnderlyingNetworkTracker.Link<Network>) {
         if (!isCurrent(link)) return
+        resume.connected(SystemClock.elapsedRealtime(), power.isDeviceIdleMode)
+        recoveryEvent?.let {
+            saveRecovery(it.copy(result = "restored", durationMs = (SystemClock.elapsedRealtime() - recoveryStartedAt).coerceAtLeast(0)))
+            recoveryEvent = null
+        }
         underlying.connectedOn(link)
         val current = checkNotNull(session)
         connectedSocksPort = current.socksPort
@@ -481,6 +541,10 @@ class TunnelVpnService : VpnService() {
         prepared = false
         interceptionActive = false
         connectedSocksPort = null
+        recoveryEvent?.takeUnless { it.result == "needs_user" }?.let {
+            saveRecovery(it.copy(result = "cancelled", durationMs = (SystemClock.elapsedRealtime() - recoveryStartedAt).coerceAtLeast(0)))
+        }
+        recoveryEvent = null
         SpeedTest.tunnelUnavailable("Туннель остановлен. Подключите его и запустите тест заново.")
         main.removeCallbacks(monitor)
         main.removeCallbacks(networkWatch)

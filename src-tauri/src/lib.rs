@@ -1602,6 +1602,7 @@ fn start_session_workers(app: tauri::AppHandle) {
             }
             let snapshot = state.control.snapshot();
             let mut failure = None;
+            let mut healthy_generation = None;
             let retired = {
                 let mut slot = state.runtime.lock().unwrap();
                 if let Some(runtime) = slot.as_mut() {
@@ -1610,6 +1611,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                     } else {
                         match runtime.try_wait() {
                             Ok(None) => {
+                                healthy_generation = Some(runtime.generation);
                                 #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
                                 runtime.check_priority_udp(&state.logs);
                                 if last_sample.elapsed() >= Duration::from_secs(1) {
@@ -1636,6 +1638,9 @@ fn start_session_workers(app: tauri::AppHandle) {
                     None
                 }
             };
+            if let Some(generation) = healthy_generation {
+                state.control.healthy(generation, Instant::now());
+            }
             if let Some(runtime) = retired {
                 if let Some(error) = failure {
                     let retry = snapshot.plan.as_ref()

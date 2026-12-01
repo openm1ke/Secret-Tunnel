@@ -21,8 +21,12 @@
   внешний таймаут запуска процесса 3 с. В harness увеличен только запас на
   запуск/завершение процесса до 15 с и добавлена проверка Usage для неверных
   аргументов. Внутренний protocol timeout и production-код не менялись.
-  Локально все три capabilities tests проходят; новый CI запущен отдельно.
-  Отдельная macOS release job прошла тесты и universal build на Intel runner.
+  Локально все три capabilities tests проходят. Итоговый
+  [CI после исправления harness](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46688567653)
+  от `7aa076b` завершился успешно: macOS, Windows и Linux agent.
+  Для ручного запуска добавлен выбор Intel runner, когда ARM pool недоступен;
+  обычный push/PR сохраняет прежний runner. Отдельная macOS release job
+  прошла тесты и universal build на Intel runner.
 
 ## Артефакты
 

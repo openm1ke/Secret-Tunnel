@@ -8,7 +8,7 @@
 
 На Linux x86_64 используйте `server/install-server-agent.sh` из релиза. Из полного checkout репозитория: `cargo build --release --manifest-path udp-agent/Cargo.toml --locked`, затем установите бинарник в `~/.local/bin/secret-tunnel-agent` с правами 700, сохранив предыдущую версию. Для сборки нужны также `stream-mux/` и `src-tauri/src/udp_protocol.rs`. Описание ниже — исторический отчёт исходной установки STUDP001, а не схема текущего транспорта.
 
-## Диагностика в тестовой ветке `codex/route-failover`
+## Диагностика (0.3.42+)
 
 Периодические Stats передаются клиенту внутри SSH без обязательного серверного
 syslog. Для явного включения серверного журнала добавьте `--syslog-diagnostics`

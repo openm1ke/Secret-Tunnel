@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.42 — 2026-12-01
+
+- Desktop and Android/TV: add an optional backup SSH server or chain. Switch after two retryable route failures, retain reconnect backoff and allow at least 30 seconds between route changes. Keep the configured primary unchanged and stay on a working backup until manual reconnect; authentication and host-key failures stop recovery.
+- Validate TCP and UDP/DNS through the exit before accepting a backup-enabled route as connected, and monitor data-path checks independently of SSH liveness. Preserve desktop interception rules, local proxy ports and the Android VPN block for protected applications during recovery. Existing connections are not migrated between SSH sessions.
+- Show transport acknowledgements, payload progress, queue budgets and fresh server statistics separately, including the optional second SSH for priority UDP. Display the actual active route and reconnect wait.
+- Add an opt-in bounded connection journal with independent process/UID, interception-rule, DNS-name and actual SSH-route observations. Keep uncertain relationships explicit, retire old session observers safely and record priority-SSH fallback.
+- Server agent: keep periodic diagnostic Stats inside SSH and disable implicit syslog snapshots by default. Allow server logging explicitly with the trailing --syslog-diagnostics flag, reducing avoidable journal traffic without removing client diagnostics.
+- Validate real Android VPN chain-to-direct failover, protected traffic during a dual-route outage, automatic restoration, host-key rejection and Stop during backoff. Publish Windows, universal macOS, Android/TV and the matching Linux agent with independently signed checksums.
+
 ## 0.3.41 — 2026-12-01
 
 - Android: reconnect SSH and packet forwarding after a prolonged Doze interval or suspended monitor, including wake-up on the same Wi-Fi network. Avoid repeated reconnects during Doze and retain the VPN block for protected applications during recovery.

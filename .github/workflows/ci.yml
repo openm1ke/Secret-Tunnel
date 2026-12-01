@@ -99,7 +99,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.100.1
-      - run: cargo test --manifest-path udp-agent/Cargo.toml --locked
+      - run: cargo test --manifest-path udp-agent/Cargo.toml --locked -- --nocapture
       - run: cargo build --manifest-path udp-agent/Cargo.toml --release --locked
       - uses: actions/upload-artifact@v4
         with:

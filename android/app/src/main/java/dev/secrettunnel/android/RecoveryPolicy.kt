@@ -52,6 +52,7 @@ class RecoveryPolicy(private val maxFailures: Int? = null) {
             "stmux003 server agent required", "cannot load ssh key", "encrypted private key",
             "not permitted", "не разрешил vpn",
             "agent_missing:", "agent_not_executable:", "agent_incompatible:",
+            "cannot bind", "already occupied", "invalid", "ssh key file not found",
             "agent_invalid_response:", "agent_resource_limit:", "agent_check_failed:"
         ).any { it in message }
         }

@@ -1647,11 +1647,12 @@ function App() {
                   <SettingLabel hint={t("Если соединение оборвалось, приложение подключится снова с выбранным сервером и прокси.")}>{t("Переподключаться автоматически")}</SettingLabel></label>
                 <label>
                   <span>{t("Резервный маршрут")}</span>
-                  <select value={settingsDraft.backup_server_id||""} onChange={event=>updateSettings("backup_server_id",event.target.value||null)}>
+                  <select value={settingsDraft.backup_server_id||""} onChange={event=>setSettingsDraft(current=>({...current,backup_server_id:event.target.value||null,...(event.target.value?{ssh_engine:"embedded"}:{})}))}>
                     <option value="">{t("Выключен")}</option>
                     {config.servers.map(server=><option key={server.id} value={server.id} disabled={server.id===config.selected_server_id}>{server.name}</option>)}
                   </select>
                 </label>
+                <p className="fieldNote">{t("Резервные маршруты используют встроенный SSH для TCP и UDP.")}</p>
                 <p className="fieldNote">{t("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении.")}</p>
                 <label className="inlineNumber">
                   <span>{t("Пауза перед переподключением, с")}</span>

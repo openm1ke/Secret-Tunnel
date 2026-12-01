@@ -1586,5 +1586,7 @@
   "Основной и резервный сервер должны различаться": "Primary and backup servers must be different",
   "Резервный сервер не найден": "Backup server not found",
   "Сервер используется как резервный. Сначала измените резервный маршрут.": "This server is used as a backup. Change the backup route first.",
-  "Автоматическое переключение включено": "Automatic failover is enabled"
+  "Автоматическое переключение включено": "Automatic failover is enabled",
+  "Для резервного маршрута выберите встроенный SSH": "Choose embedded SSH to use a backup route",
+  "Резервные маршруты используют встроенный SSH для TCP и UDP.": "Backup routes use embedded SSH for TCP and UDP."
 }

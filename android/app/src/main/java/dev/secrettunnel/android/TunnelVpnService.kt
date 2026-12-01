@@ -42,11 +42,15 @@ class TunnelVpnService : VpnService() {
             private set
         @Volatile internal var interceptionActive = false
             private set
+        @Volatile internal var nextRouteAttemptAt=0L
+            private set
         @Volatile var protectedCount = 0
             private set
         @Volatile var connectedSocksPort: Int? = null
             private set
         @Volatile internal var connectedRoute: List<String> = emptyList()
+            private set
+        @Volatile internal var routeTarget: List<String> = emptyList()
             private set
         val traffic=TrafficHistory()
         @Volatile internal var appTraffic: AppTrafficAccounting? = null
@@ -121,6 +125,7 @@ class TunnelVpnService : VpnService() {
     private var routes: Routes? = null
     private var session:TunnelSession?=null
     @Volatile private var routeRevision=0
+    private var routeAttempt=false
     private var backupActive=false
     private var samplingStarted=false
     private val pathProbes=RouteProbePolicy()
@@ -184,14 +189,16 @@ class TunnelVpnService : VpnService() {
                     if (!stopping.get() && link === underlying.currentLink()) {
                         val reason = error.message.orEmpty()
                         val now=SystemClock.elapsedRealtime()
-                        val nextBackup=NativeBridge.failoverEvent(1,now,!RecoveryPolicy.terminal(reason))==1
+                        val nextBackup=NativeBridge.failoverEvent(if(routeAttempt)1 else 0,now,!RecoveryPolicy.terminal(reason))==1
                         if(nextBackup!=backupActive){
                             recordSession(false)
                             backupActive=nextBackup
                             routeRevision++
+                            routeTarget=activeRoute().map{it.profile.name}
                             exitIp="";exitCountry=""
                         }
                         recovery.failed(reason, now)
+                        nextRouteAttemptAt=recovery.nextAttemptAt
                         beginRecovery("startup", error = reason)
                         saveRecovery(checkNotNull(recoveryEvent).copy(
                             attempts = maxOf(1, checkNotNull(recoveryEvent).attempts),
@@ -220,6 +227,7 @@ class TunnelVpnService : VpnService() {
         }
     }
     private fun recoverTunnel(link: UnderlyingNetworkTracker.Link<Network>?, now: Long) {
+        routeAttempt=false
         val idle = power.isDeviceIdleMode
         val canResume = power.isInteractive || battery.isCharging
         val wake = resume.observe(now, idle, canResume)
@@ -272,7 +280,9 @@ class TunnelVpnService : VpnService() {
                 setState(state, "Подключаем SSH и серверный агент.", blocked = true)
                 if (!isCurrent(link)) return
                 countRecoveryAttempt()
+                routeAttempt=true
                 connectSsh(link)
+                routeAttempt=false
                 if (!isCurrent(link)) return
                 startPacketEngine()
                 markReady(link)
@@ -288,6 +298,7 @@ class TunnelVpnService : VpnService() {
                 if(session?.backupRoute!=null){
                     if(pathProbes.due(now))NativeBridge.checkConnection()
                     pathProbes.result(status)?.let { error->
+                        routeAttempt=true
                         pauseForwarding(error)
                         stopSsh()
                         throw IllegalStateException(error)
@@ -398,6 +409,7 @@ class TunnelVpnService : VpnService() {
                 session = snapshot.copy(packages = installed, protectedPackages = guarded)
                 backupActive=false
                 NativeBridge.configureFailover(snapshot.backupRoute!=null)
+                routeTarget=snapshot.route.map{it.profile.name}
                 if (Build.VERSION.SDK_INT >= 29 && snapshot.ssh.qos == "voice" && snapshot.ssh.priorityUdpSsh) {
                     priorityUids = snapshot.priorityUdpPackages.intersect(installed).mapNotNull { pkg ->
                         runCatching { packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
@@ -424,6 +436,7 @@ class TunnelVpnService : VpnService() {
         finishService("Ошибка", reason)
     }
     private fun markReady(link: UnderlyingNetworkTracker.Link<Network>) {
+        nextRouteAttemptAt=0
         if (!isCurrent(link)) return
         resume.connected(SystemClock.elapsedRealtime(), power.isDeviceIdleMode)
         recoveryEvent?.let {

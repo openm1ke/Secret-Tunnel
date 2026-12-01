@@ -44,7 +44,80 @@ class VpnFixtureTest {
             assertTrue(scoped.hasKey())
             assertEquals("emulator-test",store.snapshot().route.last().profile.id)
             assertFalse(store.prefs.all.values.any { it is String && it.contains("PRIVATE KEY") })
+            if(values.has("gateway_port")){
+                val gate=ServerProfile("fixture-gateway","Тестовый шлюз",host,values.getInt("gateway_port"),values.getString("user"))
+                val chain=ServerProfile("fixture-chain","Тестовый выход через шлюз","127.0.0.1",values.getInt("exit_guest_port"),values.getString("user"),gate.id)
+                store.saveServer(gate);store.saveServer(chain)
+                val keyBytes=scoped.decryptKey()
+                try {
+                    SettingsStore(context,gate.id).apply{fingerprint=values.getString("gateway_fingerprint");importKey(keyBytes)}
+                    SettingsStore(context,chain.id).apply{fingerprint=pin;importKey(keyBytes)}
+                } finally {keyBytes.fill(0)}
+                store.backupServerId="emulator-test"
+                store.saveProxy(ProxyProfile("emulator-test","Тест резервного маршрута",chain.id,1080))
+                assertEquals(2,store.snapshot().route.size)
+                assertEquals(1,store.snapshot().backupRoute!!.size)
+            }
+
         } finally { key.delete(); fixture.delete() }
+    }
+
+    @Test fun failoverRejectsBadPinAndStopCancelsBackoff() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        assumeTrue("Explicit isolated emulator opt-in",android.os.Build.MODEL.contains("sdk",true) &&
+            InstrumentationRegistry.getArguments().getString("runFailoverIntegration")=="true")
+        val store=SettingsStore(context)
+        val gateway=store.server("fixture-gateway")
+        assumeTrue(gateway!=null && store.backupServerId!=null)
+        requireNotNull(gateway)
+        val scoped=SettingsStore(context,gateway.id)
+        val originalPin=scoped.fingerprint
+        val guarded=store.protectedPackages
+        assertNull(VpnService.prepare(context))
+        fun views(root:View):List<View> = listOf(root)+if(root is ViewGroup)(0 until root.childCount).flatMap{views(root.getChildAt(it))}else emptyList()
+        fun waitFor(message:String,predicate:()->Boolean){
+            val deadline=SystemClock.elapsedRealtime()+20000
+            while(!predicate()&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(100)
+            assertTrue(message,predicate())
+        }
+        fun stop(){
+            context.startService(Intent(context,TunnelVpnService::class.java).setAction("STOP"))
+            waitFor("Stop did not release this fixture session"){!TunnelVpnService.active}
+        }
+        fun start():MainActivity {
+            val activity=instrumentation.startActivitySync(Intent(context,MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+            instrumentation.runOnMainSync { assertTrue(views(activity.window.decorView).filterIsInstance<Button>().first{it.text.toString()=="Подключить"}.performClick()) }
+            return activity
+        }
+        try {
+            store.protectedPackages=store.packages
+            scoped.fingerprint="SHA256:"+"A".repeat(43)
+            var activity=start()
+            try {
+                waitFor("Host pin mismatch did not fail"){JSONObject(NativeBridge.status()).optString("error").contains("rejected the server host key")}
+                val deadline=SystemClock.elapsedRealtime()+3500
+                while(SystemClock.elapsedRealtime()<deadline){
+                    val status=JSONObject(NativeBridge.status());assertFalse(status.optBoolean("running"))
+                    assertFalse(status.getJSONObject("failover").getBoolean("backup"));assertEquals(0,status.getJSONObject("failover").getInt("switches"))
+                    assertTrue(TunnelVpnService.active);assertEquals(1,TunnelVpnService.protectedCount);Thread.sleep(100)
+                }
+            } finally {stop();instrumentation.runOnMainSync{activity.finish()}}
+            scoped.fingerprint=originalPin
+            store.saveServer(gateway.copy(host="127.0.0.1",port=1));scoped.fingerprint=originalPin
+            activity=start()
+            try {
+                waitFor("Refused route did not enter retry"){TunnelVpnService.phase=="Ошибка соединения"}
+                stop()
+                val deadline=SystemClock.elapsedRealtime()+3500
+                while(SystemClock.elapsedRealtime()<deadline){
+                    val status=JSONObject(NativeBridge.status());assertFalse(status.optBoolean("running"));assertFalse(status.optBoolean("starting"));assertFalse(TunnelVpnService.active);Thread.sleep(100)
+                }
+            } finally {if(TunnelVpnService.active)stop();instrumentation.runOnMainSync{activity.finish()}}
+        } finally {
+            if(TunnelVpnService.active)stop()
+            store.saveServer(gateway);scoped.fingerprint=originalPin;store.protectedPackages=guarded
+        }
     }
 
     @Test fun checkSavedServerBeforeAndDuringVpn() {

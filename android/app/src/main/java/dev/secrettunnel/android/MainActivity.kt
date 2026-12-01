@@ -553,8 +553,10 @@ class MainActivity:LocalizedActivity() {
             null -> ""
         }
         val routeStatus=lastStatus.optJSONObject("failover")
-        val routeInfo=if(TunnelVpnService.active && routeStatus?.optBoolean("enabled")==true)"\n"+(if(routeStatus.optBoolean("backup"))tr("Резервный маршрут") else tr("Основной маршрут"))+" · "+TunnelVpnService.connectedRoute.joinToString(" → ") else ""
-        update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute)+routeInfo)
+        val routeInfo=if(TunnelVpnService.active && routeStatus?.optBoolean("enabled")==true)"\n"+(if(routeStatus.optBoolean("backup"))tr("Резервный маршрут") else tr("Основной маршрут"))+" · "+(if(connected && phase=="Работает")TunnelVpnService.connectedRoute else TunnelVpnService.routeTarget).joinToString(" → ") else ""
+        val retrySeconds=((TunnelVpnService.nextRouteAttemptAt-android.os.SystemClock.elapsedRealtime()+999)/1000).coerceAtLeast(0)
+        val retryInfo=if(routeInfo.isNotEmpty())"\n"+tr("Переключений: {0}",routeStatus?.optInt("switches")?:0)+(if(retrySeconds>0)" · "+tr("Следующая попытка через {0} с",retrySeconds) else "") else ""
+        update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute)+routeInfo+retryInfo)
         val checks=lastStatus.optJSONObject("checks")
         val usable=connected && phase=="Работает"
         val hasTransport=usable && lastStatus.optJSONObject("health")!=null

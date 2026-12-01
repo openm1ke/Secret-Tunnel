@@ -932,6 +932,9 @@ fn validate_settings(settings: &AppSettings) -> Result<(), String> {
         "system" | "embedded" => {}
         _ => return Err("SSH engine must be system or embedded".to_string()),
     }
+    if settings.backup_server_id.is_some() && settings.ssh_engine!="embedded" {
+        return Err("Для резервного маршрута выберите встроенный SSH".into());
+    }
     if settings.reconnect_delay_seconds == 0 || settings.reconnect_delay_seconds > 120 {
         return Err("Reconnect delay must be in range 1..120 seconds".to_string());
     }

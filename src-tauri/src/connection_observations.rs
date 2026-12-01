@@ -205,7 +205,7 @@ impl Journal {
     pub fn begin_session(self: &Arc<Self>, route: Vec<String>, clear: bool) -> Scope {
         let mut state = self.state.lock().unwrap();
         for event in &mut state.events {
-            if event.finished_at_ms.is_none() && event.outcome == "opened" {
+            if event.finished_at_ms.is_none() {
                 event.outcome = "session_ended".into();
                 event.finished_at_ms = Some(epoch_ms());
             }
@@ -519,7 +519,11 @@ impl Observation {
     pub fn blocked(&mut self) {
         {
             let mut state = self.journal.state.lock().unwrap();
-            if state.session == self.session && state.capture == self.capture {
+            if state.session == self.session
+                && state.capture == self.capture
+                && state.active
+                && self.journal.enabled.load(Ordering::Relaxed)
+            {
                 if let Some(event) = state.events.iter_mut().find(|e| e.id == self.id) {
                     event.action = Action::Block;
                     event.channel = Channel::Unknown;
@@ -796,6 +800,16 @@ mod tests {
         j.configure("stop").unwrap();
         next.record(draft());
         assert_eq!(j.snapshot(true).events.len(), 1);
+        j.configure("start").unwrap();
+        let mut pending = next.begin(draft()).unwrap();
+        pending.opened();
+        j.end_session();
+        let stopped = serde_json::to_string(&j.snapshot(true)).unwrap();
+        pending.blocked();
+        assert_eq!(serde_json::to_string(&j.snapshot(true)).unwrap(), stopped);
+        let _pending = j.begin_session(vec![], true).begin(draft()).unwrap();
+        j.begin_session(vec![], false);
+        assert_eq!(j.snapshot(true).events[0].outcome, "session_ended");
     }
     #[test]
     fn redaction_removes_names_targets_and_errors_at_api_boundary() {

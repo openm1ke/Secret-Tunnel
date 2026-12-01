@@ -101,6 +101,7 @@ struct State {
     checks: Arc<secret_tunnel_core::connection_checks::Checks>,
     socks_port: u16,
     observations: Arc<secret_tunnel_core::connection_observations::Journal>,
+    failover: secret_tunnel_core::failover::Failover,
 }
 
 struct Session {
@@ -164,6 +165,23 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_observeVpn(mut
         Ok(())
     })();
 }
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_configureFailover(_: JNIEnv, _: JObject, enabled: jni::sys::jboolean) {
+    state().lock().unwrap().failover=secret_tunnel_core::failover::Failover::new(enabled!=0);
+}
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_failoverEvent(_: JNIEnv, _: JObject, kind: jni::sys::jint, now: jni::sys::jlong, retryable: jni::sys::jboolean) -> jni::sys::jint {
+    let mut s=state().lock().unwrap();let now=now.max(0) as u64;
+    if kind==1 {s.failover.failed(retryable!=0,now);} else if kind==2 {s.failover.healthy(now);}
+    i32::from(s.failover.backup)
+}
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_verifyRoute(mut env: JNIEnv, _: JObject) -> jstring {
+    let port=state().lock().unwrap().socks_port;
+    let error=secret_tunnel_core::connection_checks::verify_route(([127,0,0,1],port).into(),true).err().unwrap_or_default();
+    output(&mut env,error)
+}
+
 fn output(env: &mut JNIEnv, value: String) -> jstring {
     env.new_string(value)
         .map(JString::into_raw)
@@ -441,7 +459,7 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(
     });
     let checks = if running { s.checks.snapshot() } else { Default::default() };
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
-    let value=json!({"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
+    let value=json!({"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
     output(&mut env, value)
 }
 

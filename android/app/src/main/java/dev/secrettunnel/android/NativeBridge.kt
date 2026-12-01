@@ -1,6 +1,9 @@
 package dev.secrettunnel.android
 
 object NativeBridge {
+    external fun configureFailover(enabled:Boolean)
+    external fun failoverEvent(kind:Int,now:Long,retryable:Boolean):Int
+    external fun verifyRoute():String
     private val loadError = try {
         System.loadLibrary("secret_tunnel_android")
         null

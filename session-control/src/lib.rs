@@ -1,5 +1,6 @@
 //! Desired session state, independent of a UI poll or network operation.
 pub mod storage;
+pub mod failover;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub struct Snapshot<P> {
     pub plan: Option<P>,
     pub phase: Phase,
     pub error: String,
+    pub retry_in_ms: u64,
 }
 struct State<P> {
     snapshot: Snapshot<P>,
@@ -49,6 +51,7 @@ impl<P: Clone> Default for Controller<P> {
                     plan: None,
                     phase: Phase::Stopped,
                     error: String::new(),
+                    retry_in_ms: 0,
                 },
                 in_flight: false,
                 retry_at: Instant::now(),
@@ -60,7 +63,10 @@ impl<P: Clone> Default for Controller<P> {
 }
 impl<P: Clone> Controller<P> {
     pub fn snapshot(&self) -> Snapshot<P> {
-        self.state.lock().unwrap().snapshot.clone()
+        let state=self.state.lock().unwrap();
+        let mut snapshot=state.snapshot.clone();
+        snapshot.retry_in_ms=if snapshot.phase==Phase::Reconnecting {state.retry_at.saturating_duration_since(Instant::now()).as_millis() as u64} else {0};
+        snapshot
     }
     pub fn request(&self, plan: P) -> bool {
         let mut state = self.state.lock().unwrap();

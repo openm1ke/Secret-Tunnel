@@ -120,6 +120,14 @@ class TunnelVpnService : VpnService() {
     private data class Routes(val packages: Set<String>, val ipv6: Boolean)
     private var routes: Routes? = null
     private var session:TunnelSession?=null
+    @Volatile private var routeRevision=0
+    private var backupActive=false
+    private var samplingStarted=false
+    private val pathProbes=RouteProbePolicy()
+    private fun activeRoute():List<SshEndpoint> {
+        val current=checkNotNull(session)
+        return if(backupActive)checkNotNull(current.backupRoute) else current.route
+    }
     @Volatile private var observationSession=0L
     private var newSession = true
     private var verifyExit = false
@@ -147,7 +155,7 @@ class TunnelVpnService : VpnService() {
         val current=session?:return
         val totals=runCatching{NativeBridge.trafficTotals()}.getOrNull()?:return
         val apps=appTraffic?.entries.orEmpty().filter{it.down>0||it.up>0}.map{AppUsage(it.name,it.down,it.up)}
-        val names=current.route.map{it.profile.name}
+        val names=activeRoute().map{it.profile.name}
         runCatching{SessionHistory.save(this,SessionRecord(id,sessionStarted,System.currentTimeMillis()/1000,names.last(),
             if(names.size>1)names else emptyList(),exitCountry,(totals[0]-sessionBaseline[0]).coerceAtLeast(0),
             (totals[1]-sessionBaseline[1]).coerceAtLeast(0),apps,active))}
@@ -175,7 +183,15 @@ class TunnelVpnService : VpnService() {
                 } catch (error: Exception) {
                     if (!stopping.get() && link === underlying.currentLink()) {
                         val reason = error.message.orEmpty()
-                        recovery.failed(reason, SystemClock.elapsedRealtime())
+                        val now=SystemClock.elapsedRealtime()
+                        val nextBackup=NativeBridge.failoverEvent(1,now,!RecoveryPolicy.terminal(reason))==1
+                        if(nextBackup!=backupActive){
+                            recordSession(false)
+                            backupActive=nextBackup
+                            routeRevision++
+                            exitIp="";exitCountry=""
+                        }
+                        recovery.failed(reason, now)
                         beginRecovery("startup", error = reason)
                         saveRecovery(checkNotNull(recoveryEvent).copy(
                             attempts = maxOf(1, checkNotNull(recoveryEvent).attempts),
@@ -268,6 +284,15 @@ class TunnelVpnService : VpnService() {
                 markReady(link)
             }
             RecoveryPolicy.Action.HEALTHY -> {
+                NativeBridge.failoverEvent(2,now,true)
+                if(session?.backupRoute!=null){
+                    if(pathProbes.due(now))NativeBridge.checkConnection()
+                    pathProbes.result(status)?.let { error->
+                        pauseForwarding(error)
+                        stopSsh()
+                        throw IllegalStateException(error)
+                    }
+                }
                 val nativeLog = File(filesDir, "tun.log")
                 if (nativeLog.length() > 1_048_576) java.io.RandomAccessFile(nativeLog, "rw").use { it.setLength(0) }
                 val transport = status.optJSONObject("transport")
@@ -371,6 +396,8 @@ class TunnelVpnService : VpnService() {
                 require(installed.isNotEmpty()) { "Выберите хотя бы одно установленное приложение" }
                 val guarded = snapshot.protectedPackages.intersect(installed)
                 session = snapshot.copy(packages = installed, protectedPackages = guarded)
+                backupActive=false
+                NativeBridge.configureFailover(snapshot.backupRoute!=null)
                 if (Build.VERSION.SDK_INT >= 29 && snapshot.ssh.qos == "voice" && snapshot.ssh.priorityUdpSsh) {
                     priorityUids = snapshot.priorityUdpPackages.intersect(installed).mapNotNull { pkg ->
                         runCatching { packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
@@ -406,7 +433,8 @@ class TunnelVpnService : VpnService() {
         underlying.connectedOn(link)
         val current = checkNotNull(session)
         connectedSocksPort = current.socksPort
-        connectedRoute = current.route.map { it.profile.name }
+        connectedRoute = activeRoute().map { it.profile.name }
+        pathProbes.reset(SystemClock.elapsedRealtime())
         observationSession=JSONObject(NativeBridge.status()).optLong("observation_session")
         if (sessionId == null) {
             val accounting = if (Build.VERSION.SDK_INT >= 29) AppTrafficAccounting(this, current.packages) else null
@@ -416,19 +444,23 @@ class TunnelVpnService : VpnService() {
             sessionBaseline = NativeBridge.trafficTotals()
             sessionSavedAt = SystemClock.elapsedRealtime()
             sessionId = sessionStarted.toString()
+            if(!samplingStarted){
+            samplingStarted=true
             sampling.scheduleWithFixedDelay({
                 if (!stopping.get()) {
                     val now = SystemClock.elapsedRealtime()
                     val (rx, tx) = NativeBridge.trafficTotals()
                     traffic.sample(now, rx, tx)
-                    if (accounting != null) accounting.sample(now, TProxyDrainTraffic() ?: ByteArray(0),observationSession)
+                    appTraffic?.sample(now,TProxyDrainTraffic() ?: ByteArray(0),observationSession)
                     if (now - sessionSavedAt >= 30_000) recordSession(true)
                 }
             }, 0, 250, TimeUnit.MILLISECONDS)
+            }
             if (verifyExit) {
+                val revision=routeRevision
                 Thread {
                     SpeedTest.trace(current.socksPort)?.let {
-                        if (!stopping.get()) {
+                        if (!stopping.get() && revision==routeRevision) {
                             exitIp = it.ip; exitCountry = it.country
                             recordSession(true)
                         }
@@ -496,8 +528,9 @@ class TunnelVpnService : VpnService() {
     }
     private fun connectSsh(link: UnderlyingNetworkTracker.Link<Network>) {
         val current = checkNotNull(session)
-        require(current.route.all { isTrustedSshPin(it.fingerprint) }) { "Ключ сервера не подтверждён" }
-        SettingsStore(this).withSshConfig(current.route) { config ->
+        val route=activeRoute()
+        require(route.all { isTrustedSshPin(it.fingerprint) }) { "Ключ сервера не подтверждён" }
+        SettingsStore(this).withSshConfig(route) { config ->
             if (!isCurrent(link)) return@withSshConfig
             config.put("socks_port", current.socksPort)
                 .put("new_session", newSession)
@@ -511,6 +544,10 @@ class TunnelVpnService : VpnService() {
             ConnectionAttempt.mark(this, "Подключение SSH и запуск серверного агента")
             val error = NativeBridge.start(config.toString(), this)
             check(error.isEmpty()) { error }
+            if(current.backupRoute!=null){
+                val pathError=NativeBridge.verifyRoute()
+                if(pathError.isNotEmpty()){stopSsh();throw IllegalStateException(pathError)}
+            }
             newSession = false
         }
     }

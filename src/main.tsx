@@ -108,6 +108,7 @@ type AppSettings = {
   hide_sensitive: boolean;
   verify_proxy_on_start: boolean;
   auto_reconnect: boolean;
+  backup_server_id?: string | null;
   reconnect_delay_seconds: number;
   start_tunnel_on_launch: boolean;
   clear_logs_on_start: boolean;
@@ -137,6 +138,7 @@ type AppConfig = {
 };
 
 type TunnelStatus = {
+  failover?: {enabled:boolean;backup:boolean;switches:number;retry_in_ms:number;target_name:string};
   state: string;
   state_emoji: string;
   app_version: string;
@@ -1030,7 +1032,7 @@ function App() {
         <section className={`sideStatus phase-${phase}`} aria-live="polite">
           <div className="sideState"><span className="pulse" aria-hidden="true" />{stateTitle(status.state)}</div>
           <dl>
-            <div><dt>{t("Сервер")}</dt><dd title={routeNames.join(" → ")}>{currentServer.name || t("не выбран")}</dd></div>
+            <div><dt>{t("Сервер")}</dt><dd title={routeNames.join(" → ")}>{(connected?status.server_name:currentServer.name) || t("не выбран")}</dd></div>
             <div><dt>{t("Выход")}</dt><dd>{connected && status.country_code ? <><Flag code={status.country_code} label={country} /> {country}</> : "—"}</dd></div>
             <div><dt>IP</dt><dd className="withActions"><span className="mono">{connected ? visibleIp : "—"}</span>{connected && ipActions(false)}</dd></div>
             <div><dt>{t("В сети")}</dt><dd>{connected ? formatUptime(status.started_at, now) : "—"}</dd></div>
@@ -1088,6 +1090,12 @@ function App() {
                   ))}
                 </div>
               </div>
+
+              {status.failover?.enabled&&<div className="fieldNote" role="status">
+                <strong>{status.failover.backup?t("Резервный маршрут"):t("Основной маршрут")}: {status.failover.target_name}</strong>
+                {status.failover.retry_in_ms>0&&<span> · {t("Следующая попытка через {0} с",Math.ceil(status.failover.retry_in_ms/1000))}</span>}
+                <span> · {t("Переключений: {0}",status.failover.switches)}</span>
+              </div>}
 
               <ConnectionHealth
                 ssh={stateTitle(status.state)}
@@ -1637,6 +1645,14 @@ function App() {
                   <SettingLabel hint={t("Программы, которые запускают выбранные приложения (node, python, MCP-серверы, программы обновления), macOS опознаёт по их собственной подписи. Перехват замечает их за пару секунд и добавляет правило, не обрывая соединения. Командные оболочки и мелкие утилиты не добавляются.")}>{t("Подхватывать программы, запущенные выбранными приложениями")}</SettingLabel></label>}
                 <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.auto_reconnect} onChange={(event) => updateSettings("auto_reconnect", event.target.checked)} />
                   <SettingLabel hint={t("Если соединение оборвалось, приложение подключится снова с выбранным сервером и прокси.")}>{t("Переподключаться автоматически")}</SettingLabel></label>
+                <label>
+                  <span>{t("Резервный маршрут")}</span>
+                  <select value={settingsDraft.backup_server_id||""} onChange={event=>updateSettings("backup_server_id",event.target.value||null)}>
+                    <option value="">{t("Выключен")}</option>
+                    {config.servers.map(server=><option key={server.id} value={server.id} disabled={server.id===config.selected_server_id}>{server.name}</option>)}
+                  </select>
+                </label>
+                <p className="fieldNote">{t("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении.")}</p>
                 <label className="inlineNumber">
                   <span>{t("Пауза перед переподключением, с")}</span>
                   <input type="number" min={1} max={120} value={settingsDraft.reconnect_delay_seconds} onChange={(event) => updateSettings("reconnect_delay_seconds", Number(event.target.value))} />

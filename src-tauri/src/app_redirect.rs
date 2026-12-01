@@ -334,7 +334,7 @@ impl RedirectState {
         value: &Value,
         logs: Arc<Mutex<Vec<String>>>,
         hide_sensitive: bool,
-        observations: Option<crate::connection_observations::Scope>,
+        observations: Option<Arc<crate::connection_observations::Journal>>,
     ) -> Result<(), String> {
         if self.status().running {
             return Err("Перехват уже запущен; остановите его перед изменением правил".into());
@@ -407,7 +407,7 @@ impl RedirectState {
         if let Some(stdout) = child.stdout.take() {
             let logs = logs.clone();
             let stats = self.stats.clone();
-            let rules = value["Rules"].as_array().cloned().unwrap_or_default();
+            let rules = value["ProxyRules"].as_array().cloned().unwrap_or_default();
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     #[cfg(feature = "embedded-ssh")]
@@ -415,7 +415,7 @@ impl RedirectState {
                     if line.contains("ProxyBridge is running.") {
                         let _ = ready.send(());
                     }
-                    if let Some(scope) = &observations { scope.interceptor(&line); scope.rule_line(&line, &rules); }
+                    if let Some(journal) = &observations { let scope=journal.current_scope(); scope.interceptor(&line); scope.rule_line(&line, &rules); }
                     if stats.lock().map(|mut s| s.event(&line)).unwrap_or(false) {
                         continue;
                     }

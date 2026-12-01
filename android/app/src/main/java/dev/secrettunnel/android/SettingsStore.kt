@@ -90,7 +90,8 @@ data class ProxyProfile(val id:String, val name:String, val serverId:String, val
 data class TunnelSession(val route:List<SshEndpoint>, val socksPort:Int, val packages:Set<String>,
     val udpReceive:UdpWindow?, val udpAgentReceive:UdpWindow?, val ssh:SshSettings,
     val priorityUdpPackages:Set<String> = emptySet(),
-    val protectedPackages:Set<String> = emptySet())
+    val protectedPackages:Set<String> = emptySet(),
+    val backupRoute:List<SshEndpoint>? = null)
 
 internal fun isTrustedSshPin(value: String) = Regex("SHA256:[A-Za-z0-9+/]{43}").matches(value)
 
@@ -150,6 +151,8 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
         get() = prefs.getStringSet("priority_udp_packages", emptySet())!!.toSet()
         set(value) { prefs.edit().putStringSet("priority_udp_packages", value.toSet()).apply() }
     var activeProxyId:String get()=prefs.getString("active_proxy","")!!;set(v){require(proxies().any{it.id==v});prefs.edit().putString("active_proxy",v).apply()}
+    var backupServerId:String? get()=prefs.getString("backup_server_id",null)
+        set(value){require(value==null||server(value)!=null){"Резервный сервер не найден"};check(prefs.edit().putString("backup_server_id",value).commit()){"Не удалось сохранить настройки"}}
     val activeProxy:ProxyProfile? get()=proxies().firstOrNull{it.id==prefs.getString("active_proxy","")}
     fun servers():List<ServerProfile> = ids().map { id ->
         val prefix="server.$id."
@@ -235,6 +238,7 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
         if(activeProxy==null) prefs.edit().putString("active_proxy",remaining.firstOrNull()?.id.orEmpty()).apply()
     }
     fun deleteServer(id:String):Unit = synchronized(SettingsStore::class.java) {
+        require(backupServerId!=id) {"Сервер используется как резервный. Сначала измените резервный маршрут."}
         require(proxies().none{it.serverId==id}) {"Сервер используется в прокси. Сначала измените или удалите этот прокси."}
         require(servers().none { it.jumpServerId == id }) { "Сервер используется в цепочке SSH. Сначала измените её." }
         val editor=prefs.edit().putString("server_ids",org.json.JSONArray(ids().filterNot{it==id}).toString())
@@ -249,12 +253,19 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
             require(server.host.isNotBlank() && server.user.isNotBlank()) { "Настройте сервер «${server.name}»" }
             require(SettingsStore(context, server.id).hasKey()) { "Добавьте SSH-ключ для сервера «${server.name}»" }
         }
+        val backup=backupServerId?.let { id ->
+            require(id!=proxy.serverId){"Основной и резервный сервер должны различаться"}
+            route(id).also { candidates->candidates.forEach { endpoint->
+                require(isTrustedSshPin(endpoint.fingerprint)){"Подтвердите отпечаток сервера «${endpoint.profile.name}»"}
+                require(SettingsStore(context,endpoint.profile.id).hasKey()){"Добавьте SSH-ключ для сервера «${endpoint.profile.name}»"}
+            }}
+        }
         val selected = packages
         require(selected.isNotEmpty()) {"Выберите приложения"}
         val tuning=tuning
         return TunnelSession(route,proxy.port,selected,tuning.udpReceive,tuning.udpAgentReceive,tuning.ssh,
             priorityUdpPackages = priorityUdpPackages.intersect(selected),
-            protectedPackages = protectedPackages.intersect(selected))
+            protectedPackages = protectedPackages.intersect(selected), backupRoute = backup)
     }
     fun hasKey()=prefs.contains(scoped("key_cipher"))
     private fun key(): SecretKey {

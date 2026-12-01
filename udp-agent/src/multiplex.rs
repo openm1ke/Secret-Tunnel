@@ -61,16 +61,16 @@ pub enum Mode {
     Qos,
 }
 
-pub fn run(mode: Mode, elastic_tcp: bool) -> io::Result<()> {
+pub fn run(mode: Mode, elastic_tcp: bool, syslog: bool) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let result = runtime.block_on(serve(mode, elastic_tcp));
+    let result = runtime.block_on(serve(mode, elastic_tcp, syslog));
     // Stdin reads run on a blocking worker. An expired handshake can leave one
     // waiting for input, so this short-lived agent exits without joining it.
     runtime.shutdown_background();
     result
 }
 
-async fn serve(mode: Mode, elastic_tcp: bool) -> io::Result<()> {
+async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool) -> io::Result<()> {
     let limit = capacity();
     if limit < 32 {
         return Err(io::Error::other(
@@ -129,7 +129,7 @@ async fn serve(mode: Mode, elastic_tcp: bool) -> io::Result<()> {
     let buffers = DatagramBuffers::default();
     let mut tasks = JoinSet::new();
     let mut telemetry = tokio::time::interval(Duration::from_secs(5));
-    let log = DiagnosticLog::new(detailed);
+    let log = DiagnosticLog::new(detailed && syslog);
     let mut reported = None;
     loop {
         tokio::select! {

@@ -23,3 +23,6 @@ pub use secret_tunnel_hosting_catalog as hosting_catalog;
 
 #[path = "../../src-tauri/src/connection_observations.rs"]
 pub mod connection_observations;
+
+#[path = "../../session-control/src/failover.rs"]
+pub mod failover;

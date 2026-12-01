@@ -1576,5 +1576,15 @@
   "Скрыто": "Hidden",
   "Ограничение журнала не ограничивает сетевой трафик. «Пропущено» — записи диагностики.": "Journal limits do not limit network traffic. “Omitted” counts diagnostic entries.",
   "Ошибка до открытия соединения": "Failure before the connection opened",
-  "Ошибка при передаче": "Failure during transfer"
+  "Ошибка при передаче": "Failure during transfer",
+  "Резервный маршрут": "Backup route",
+  "Основной маршрут": "Primary route",
+  "Следующая попытка через {0} с": "Next attempt in {0} s",
+  "Переключений: {0}": "Switches: {0}",
+  "После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении.": "After two network failures, try the backup server and its chain. TCP and UDP are checked through the tunnel. Route changes are at least 30 s apart. Reconnect manually to return to the primary route. Changes apply on the next connection.",
+  "Резервный маршрут: {0}": "Backup route: {0}",
+  "Основной и резервный сервер должны различаться": "Primary and backup servers must be different",
+  "Резервный сервер не найден": "Backup server not found",
+  "Сервер используется как резервный. Сначала измените резервный маршрут.": "This server is used as a backup. Change the backup route first.",
+  "Автоматическое переключение включено": "Automatic failover is enabled"
 }

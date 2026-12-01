@@ -552,7 +552,9 @@ class MainActivity:LocalizedActivity() {
             false -> tr("\nUDP отмеченных приложений · Основной SSH")
             null -> ""
         }
-        update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute))
+        val routeStatus=lastStatus.optJSONObject("failover")
+        val routeInfo=if(TunnelVpnService.active && routeStatus?.optBoolean("enabled")==true)"\n"+(if(routeStatus.optBoolean("backup"))tr("Резервный маршрут") else tr("Основной маршрут"))+" · "+TunnelVpnService.connectedRoute.joinToString(" → ") else ""
+        update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute)+routeInfo)
         val checks=lastStatus.optJSONObject("checks")
         val usable=connected && phase=="Работает"
         val hasTransport=usable && lastStatus.optJSONObject("health")!=null
@@ -933,6 +935,16 @@ class MainActivity:LocalizedActivity() {
         val connection=card();connection.addView(label(tr("Подключение"),16,true))
         settingsToggle(connection,tr("Проверять прокси после подключения"),tr("Проверяет TCP, UDP, DNS и IPv6 через локальный SOCKS и запрашивает внешний IP и страну."),store.verifyProxy){store.verifyProxy=it}
         connection.addView(label(tr("При смене сети или обрыве SSH приложение переподключается автоматически, пока VPN включён."),12,false,palette.muted),spaced(14))
+        connection.addView(button(tr("Резервный маршрут: {0}",store.backupServerId?.let{store.server(it)?.name}?:tr("Выключен"))){
+            val choices=listOf(null to tr("Выключен"))+store.servers().filter{it.id!=store.activeProxy?.serverId}.map{it.id to it.name}
+            AlertDialog.Builder(uiContext).setTitle(tr("Резервный маршрут"))
+                .setSingleChoiceItems(choices.map{it.second}.toTypedArray(),choices.indexOfFirst{it.first==store.backupServerId}){dialog,index->
+                    runCatching{store.backupServerId=choices[index].first}.onFailure{toast(it.message.orEmpty())}
+                    dialog.dismiss();render(keepTvPosition=true)
+                }.setNegativeButton(tr("Отмена"),null).show()
+        },spaced(12))
+        connection.addView(label(tr("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении."),12,false,palette.muted),spaced(8))
+
         body.addView(connection,spaced(16))
         val privacy=card();privacy.addView(label(tr("Конфиденциальность"),16,true))
         settingsToggle(privacy,tr("Скрывать IP-адреса"),tr("Адреса закрыты точками, пока не нажать на них. Удобно для скриншотов."),store.hideSensitive){store.hideSensitive=it;revealIp=false}

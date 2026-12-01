@@ -91,3 +91,18 @@ jobs:
           cargo build --manifest-path udp-agent/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python udp-agent/test_echo.py udp-agent/target/debug/secret-tunnel-agent.exe
+
+  agent-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - run: cargo test --manifest-path udp-agent/Cargo.toml --locked
+      - run: cargo build --manifest-path udp-agent/Cargo.toml --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SecretTunnel-Agent-Linux-test
+          path: udp-agent/target/release/secret-tunnel-agent
+          if-no-files-found: error

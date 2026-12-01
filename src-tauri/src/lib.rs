@@ -123,6 +123,8 @@ struct AppSettings {
     verify_proxy_on_start: bool,
     #[serde(default)]
     auto_reconnect: bool,
+    #[serde(default)]
+    backup_server_id: Option<String>,
     #[serde(default = "default_reconnect_delay_seconds")]
     reconnect_delay_seconds: u16,
     #[serde(default)]
@@ -188,6 +190,7 @@ impl Default for AppSettings {
             hide_sensitive: true,
             verify_proxy_on_start: true,
             auto_reconnect: false,
+            backup_server_id: None,
             reconnect_delay_seconds: default_reconnect_delay_seconds(),
             start_tunnel_on_launch: false,
             clear_logs_on_start: false,
@@ -240,8 +243,18 @@ struct TunnelStatus {
     tx_total: u64,
     last_error: String,
     checks: connection_checks::Snapshot,
+    failover: FailoverStatus,
     #[cfg(any(target_os = "macos", windows))]
     priority_udp_ssh: Option<PriorityUdpStatus>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct FailoverStatus {
+    enabled: bool,
+    backup: bool,
+    switches: u32,
+    retry_in_ms: u64,
+    target_name: String,
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -290,6 +303,9 @@ struct TunnelRuntime {
     last_error: String,
     last_traffic: Option<TrafficSample>,
     checks: Arc<connection_checks::Checks>,
+    probe_cursor: u64,
+    probe_failures: u32,
+    next_probe: Instant,
     #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
     priority_udp: Option<embedded_ssh::EmbeddedTunnelHandle>,
     #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
@@ -423,6 +439,35 @@ impl TunnelRuntime {
     }
 }
 
+#[derive(Default)]
+struct FailoverSession {
+    policy: secret_tunnel_session_control::failover::Failover,
+    started: Option<Instant>,
+    priority_port: Option<u16>,
+    reason: String,
+    generation: u64,
+}
+impl FailoverSession {
+    fn now(&self) -> u64 { self.started.map(|s| s.elapsed().as_millis() as u64).unwrap_or(0) }
+}
+fn failover_plan(config: &AppConfig, state: &AppState) -> AppConfig {
+    let mut plan = config.clone();
+    if state.failover.lock().unwrap().policy.backup {
+        if let Some(id) = &config.settings.backup_server_id { plan.selected_server_id = id.clone(); }
+    }
+    plan
+}
+fn route_failed(state: &AppState, generation: u64, error: &str) {
+    let mut f = state.failover.lock().unwrap();
+    if f.generation != generation { return; }
+    let now = f.now();
+    if f.policy.failed(secret_tunnel_session_control::retryable(error), now) {
+        f.reason = error.chars().take(500).collect();
+        *state.ip_cache.lock().unwrap()=None;
+        log_line(&state.logs, if f.policy.backup { "Резервный маршрут: переключаемся после повторного сбоя" } else { "Резервный маршрут недоступен: повторим основной после паузы" });
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -496,6 +541,7 @@ struct AppState {
     latency: Mutex<Option<u64>>,
     logs: Arc<Mutex<Vec<String>>>,
     observations: Arc<connection_observations::Journal>,
+    failover: Mutex<FailoverSession>,
     traffic: Mutex<Vec<TrafficPoint>>,
     ip_cache: Mutex<Option<(u64, String, IpInfo)>>,
     sessions: Mutex<stats::SessionStore>,
@@ -1173,6 +1219,8 @@ fn build_status(
     config: &AppConfig,
     app_state: &AppState,
 ) -> TunnelStatus {
+    let effective = failover_plan(config, app_state);
+    let config = &effective;
     let server = runtime
         .map(|runtime| runtime.server.clone())
         .or_else(|| selected_server(config).ok())
@@ -1214,7 +1262,7 @@ fn build_status(
         }
     }
 
-    let ssh_route: Vec<String> = server_jumps(config, &server).ok().filter(|jumps| !jumps.is_empty())
+    let ssh_route: Vec<String> = server_jumps(config, &server).ok()
         .map(|jumps| jumps.into_iter().chain(std::iter::once(&server)).map(|hop| hop.name.clone()).collect())
         .unwrap_or_default();
     TunnelStatus {
@@ -1259,7 +1307,7 @@ fn build_status(
         last_error: runtime
             .map(|runtime| runtime.last_error.clone())
             .unwrap_or_default(),
-        checks: Default::default(),
+        checks: Default::default(), failover: Default::default(),
         #[cfg(any(target_os = "macos", windows))]
         priority_udp_ssh: runtime.and_then(TunnelRuntime::priority_udp_status),
     }
@@ -1294,6 +1342,7 @@ fn save_server(server: ServerProfile) -> Result<AppConfig, String> {
 #[tauri::command]
 fn delete_server(id: String) -> Result<AppConfig, String> {
     mutate_config(|config| {
+        if config.settings.backup_server_id.as_deref()==Some(&id) {return Err("Сервер используется как резервный. Сначала измените резервный маршрут.".into());}
         if let Some(server) = config.servers.iter().find(|server| server.jump_server_id.as_deref() == Some(id.as_str())) {
             return Err(format!("Сервер используется в цепочке «{}». Сначала измените её.", server.name));
         }
@@ -1366,6 +1415,7 @@ fn select_proxy(id: String) -> Result<AppConfig, String> {
 fn save_settings(settings: AppSettings) -> Result<AppConfig, String> {
     validate_settings(&settings)?;
     mutate_config(|config| {
+        if settings.backup_server_id.as_ref().is_some_and(|id|!config.servers.iter().any(|s|&s.id==id)){return Err("Резервный сервер не найден".into());}
         config.settings = settings;
         Ok(())
     })
@@ -1526,9 +1576,19 @@ fn start_tunnel(state: State<'_, AppState>) -> Result<String, String> {
     if state.closing.load(Ordering::SeqCst) {
         return Err("Application is closing".into());
     }
+    if let Some(id) = &config.settings.backup_server_id {
+        let backup = config.servers.iter().find(|s| &s.id == id).ok_or("Резервный сервер не найден")?;
+        if backup.id == server.id { return Err("Основной и резервный сервер должны различаться".into()); }
+        validate_server(backup)?;
+        server_jumps(&config, backup)?;
+    }
+    let enabled = config.settings.backup_server_id.is_some();
+    let mut failover = state.failover.lock().unwrap();
     if !state.control.request(config) {
         return Ok("Tunnel is already running or connecting".into());
     }
+    *failover = FailoverSession { policy: secret_tunnel_session_control::failover::Failover::new(enabled), generation: state.control.snapshot().generation, started: Some(Instant::now()), priority_port: failover.priority_port, ..Default::default() };
+    drop(failover);
     *state.ip_cache.lock().unwrap() = None;
     *state.latency.lock().unwrap() = None;
     Ok("Tunnel startup requested".into())
@@ -1550,6 +1610,7 @@ fn start_session_workers(app: tauri::AppHandle) {
     thread::spawn(move || {
         let mut last_ip = Instant::now() - Duration::from_secs(60);
         let mut ip_generation = 0;
+        let mut ip_revision = 0;
         loop {
             let state = telemetry_app.state::<AppState>();
             if state.closing.load(Ordering::SeqCst) {
@@ -1557,11 +1618,14 @@ fn start_session_workers(app: tauri::AppHandle) {
             }
             let snapshot = state.control.snapshot();
             if snapshot.phase == Phase::Running {
-                if ip_generation != snapshot.generation {
+                let revision=state.failover.lock().unwrap().policy.switches;
+                if ip_generation != snapshot.generation || ip_revision != revision {
                     last_ip = Instant::now() - Duration::from_secs(60);
                     ip_generation = snapshot.generation;
+                    ip_revision = revision;
                 }
                 if let Some(plan) = snapshot.plan {
+                    let plan=failover_plan(&plan,&state);
                     if let (Ok(server), Ok(proxy)) = (selected_server(&plan), selected_proxy(&plan))
                     {
                         #[cfg(feature = "embedded-ssh")]
@@ -1586,7 +1650,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                         if last_ip.elapsed() >= Duration::from_secs(60) {
                             last_ip = Instant::now();
                             match fetch_ipinfo(&plan.settings.ipinfo_token, Some(&proxy)) {
-                                Ok(Some(info)) if state.control.current(snapshot.generation) => {
+                                Ok(Some(info)) if state.control.current(snapshot.generation) && state.failover.lock().unwrap().policy.switches==revision => {
                                     *state.ip_cache.lock().unwrap() = Some((
                                         now_epoch(),
                                         format!("{}:{}", proxy.host, proxy.port),
@@ -1625,7 +1689,16 @@ fn start_session_workers(app: tauri::AppHandle) {
                     if snapshot.plan.is_none() || runtime.generation != snapshot.generation {
                         slot.take()
                     } else {
-                        match runtime.try_wait() {
+                        let path_error = if snapshot.plan.as_ref().is_some_and(|p| p.settings.backup_server_id.is_some()) {
+                            let mut f=state.failover.lock().unwrap(); let now=f.now();f.policy.healthy(now);drop(f);
+                            if Instant::now() >= runtime.next_probe { let _=runtime.check_connection();runtime.next_probe=Instant::now()+Duration::from_secs(30); }
+                            let supports_udp=runtime.ssh_engine()=="embedded";
+                            match runtime.checks.route_result(&mut runtime.probe_cursor, supports_udp) {
+                                Some(Ok(()))=>{runtime.probe_failures=0;None},
+                                Some(Err(e))=>{runtime.probe_failures+=1;(runtime.probe_failures>=2).then_some(e)}, _=>None,
+                            }
+                        } else {None};
+                        match path_error.map(|e|Ok(Some(e))).unwrap_or_else(||runtime.try_wait()) {
                             Ok(None) => {
                                 healthy_generation = Some(runtime.generation);
                                 #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
@@ -1660,19 +1733,22 @@ fn start_session_workers(app: tauri::AppHandle) {
             if let Some(runtime) = retired {
                 if let Some(error) = failure {
                     let retry = snapshot.plan.as_ref()
-                        .filter(|plan| plan.settings.auto_reconnect && secret_tunnel_session_control::retryable(&error))
+                        .filter(|plan| (plan.settings.auto_reconnect || plan.settings.backup_server_id.is_some()) && secret_tunnel_session_control::retryable(&error))
                         .map(|plan| Duration::from_secs(plan.settings.reconnect_delay_seconds.max(1).into()));
                     log_line(&state.logs, format!("Tunnel failed: {error}"));
+                    route_failed(&state, runtime.generation, &error);
                     state.control.failed(runtime.generation, error, retry, Instant::now());
                 }
                 runtime.stop(&state.logs);
                 finish_session(&state);
-                if let Err(error) = stop_application_redirect(&state) {
-                    log_line(&state.logs, error);
+                // Keep the installed proxy rules while changing SSH. Removing them
+                // here would send the selected processes directly during backoff.
+                if snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) {
+                    if let Err(error) = stop_application_redirect(&state) { log_line(&state.logs, error); }
                 }
             }
             if let Some(attempt) = state.control.attempt(Instant::now()) {
-                let plan = attempt.plan.unwrap();
+                let plan = failover_plan(&attempt.plan.unwrap(), &state);
                 let generation = attempt.generation;
                 *state.cached_status.lock().unwrap() =
                     build_status("starting", None, &plan, &state);
@@ -1696,6 +1772,16 @@ fn start_session_workers(app: tauri::AppHandle) {
                 })();
                 match result {
                     Ok(runtime) => {
+                        let path = if plan.settings.backup_server_id.is_some() {
+                            runtime.proxy.host.parse::<std::net::IpAddr>().map_err(|e: std::net::AddrParseError| e.to_string()).and_then(|ip|
+                                connection_checks::verify_route((ip, runtime.proxy.port).into(), runtime.ssh_engine() == "embedded"))
+                        } else { Ok(()) };
+                        if let Err(error) = path {
+                            runtime.stop(&state.logs);
+                            route_failed(&state, generation, &error);
+                            state.control.failed(generation, error, Some(Duration::from_secs(plan.settings.reconnect_delay_seconds.into())), Instant::now());
+                            continue;
+                        }
                         if plan.settings.verify_proxy_on_start && state.control.current(generation) {
                             if let Err(error) = runtime.check_connection() {
                                 log_line(&state.logs, format!("Проверка соединения: {error}"));
@@ -1714,7 +1800,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                         }
                     }
                     Err(error) => {
-                        let retry = if plan.settings.auto_reconnect
+                        let retry = if (plan.settings.auto_reconnect || plan.settings.backup_server_id.is_some())
                             && secret_tunnel_session_control::retryable(&error)
                         {
                             Some(Duration::from_secs(
@@ -1724,6 +1810,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                             None
                         };
                         log_line(&state.logs, format!("Tunnel startup: {error}"));
+                        route_failed(&state, generation, &error);
                         state
                             .control
                             .failed(generation, error, retry, Instant::now());
@@ -1794,6 +1881,9 @@ fn start_embedded_ssh_tunnel(
             test_port = Some(value.parse::<u16>().ok().filter(|port| *port >= 1024 && *port != proxy.port)
                 .ok_or("Укажите отдельный тестовый порт UDP Discord от 1024 до 65535")?);
         }
+        if config.settings.backup_server_id.is_some() && test_port.is_none() {
+            test_port = state.failover.lock().unwrap().priority_port;
+        }
         let router = (enabled || test_port.is_some())
             .then(|| embedded_ssh::PriorityUdpRouter::with_port(test_port.unwrap_or_default()));
         options.priority_udp = router.clone();
@@ -1810,6 +1900,8 @@ fn start_embedded_ssh_tunnel(
         options.clone(),
         &cancelled,
     )?;
+    #[cfg(any(target_os = "macos", windows))]
+    { let mut f=state.failover.lock().unwrap(); if f.generation==generation {f.priority_port=handle.priority_udp_port();} }
     #[cfg(any(target_os = "macos", windows))]
     let (priority_udp, priority_udp_error) = match priority_router {
         Some(router) if handle.priority_udp_port().is_some() => {
@@ -1839,7 +1931,7 @@ fn start_embedded_ssh_tunnel(
         started_at: now_epoch(),
         last_error: String::new(),
         last_traffic: None,
-        checks: Default::default(),
+        checks: Default::default(), probe_cursor: 0, probe_failures: 0, next_probe: Instant::now()+Duration::from_secs(30),
         #[cfg(any(target_os = "macos", windows))]
         priority_udp,
         #[cfg(any(target_os = "macos", windows))]
@@ -1967,7 +2059,7 @@ fn start_system_ssh_tunnel(
                 started_at: now_epoch(),
                 last_error: String::new(),
                 last_traffic: None,
-                checks: Default::default(),
+                checks: Default::default(), probe_cursor: 0, probe_failures: 0, next_probe: Instant::now()+Duration::from_secs(30),
                 #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
                 priority_udp: None,
                 #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
@@ -1992,15 +2084,8 @@ fn stop_tunnel(state: State<'_, AppState>) -> Result<String, String> {
 
 #[tauri::command(async)]
 fn restart_tunnel(state: State<'_, AppState>) -> Result<String, String> {
-    let config = load_config()?;
-    validate_server(&selected_server(&config)?)?;
-    validate_proxy(&selected_proxy(&config)?)?;
-    validate_settings(&config.settings)?;
     state.control.cancel();
-    *state.ip_cache.lock().unwrap() = None;
-    *state.latency.lock().unwrap() = None;
-    state.control.request(config);
-    Ok("Tunnel restart requested".into())
+    start_tunnel(state)
 }
 
 #[tauri::command]
@@ -2017,6 +2102,16 @@ fn tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
         .filter(|runtime| snapshot.phase == Phase::Running && runtime.generation == snapshot.generation)
         .map(|runtime| runtime.checks.snapshot())
         .unwrap_or_default();
+    {
+        let f=state.failover.lock().unwrap();
+        if f.generation==snapshot.generation {
+            let target=snapshot.plan.as_ref().and_then(|p| {
+                let id=if f.policy.backup {p.settings.backup_server_id.as_deref().unwrap_or(&p.selected_server_id)} else {&p.selected_server_id};
+                p.servers.iter().find(|s|s.id==id).map(|s|s.name.clone())
+            }).unwrap_or_else(||status.server_name.clone());
+            status.failover=FailoverStatus {enabled:f.policy.enabled,backup:f.policy.backup,switches:f.policy.switches,retry_in_ms:snapshot.retry_in_ms,target_name:target};
+        }
+    }
     if snapshot.phase != Phase::Running {
         #[cfg(feature = "embedded-ssh")]
         { status.transport_health = None; status.priority_udp_health = None; }
@@ -2457,7 +2552,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             priority_udp_port: _priority_udp_port,
             priority_udp_processes: priority,
             follow: config.settings.follow_child_processes,
-            observations: Some(state.observations.current_scope()),
+            observations: Some(state.observations.clone()),
         };
         let generation = state.redirect.lock().map_err(|e| e.to_string())?.start(
             Path::new(&executable),
@@ -2519,7 +2614,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             &value,
             Arc::clone(&state.logs),
             config.settings.hide_sensitive,
-            Some(state.observations.current_scope()),
+            Some(state.observations.clone()),
         )?;
         log_line(&state.logs, "Перехват выбранных приложений включён");
         Ok(

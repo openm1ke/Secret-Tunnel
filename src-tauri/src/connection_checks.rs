@@ -114,6 +114,36 @@ impl Checks {
     }
 }
 
+/// Failover validates the exit path, not merely a listening SSH port. IPv6 is optional.
+pub fn verify_route(proxy: SocketAddr, supports_udp: bool) -> Result<(), String> {
+    let (tcp, udp) = std::thread::scope(|scope| {
+        let tcp = scope.spawn(|| check_tcp(proxy, TCP4));
+        let udp = if supports_udp { Some(check_dns(proxy, DNS)) } else { None };
+        (tcp.join().unwrap(), udp)
+    });
+    let mut checks = vec![("TCP", tcp)];
+    if let Some((udp, dns)) = udp { checks.extend([("UDP", udp), ("DNS", dns)]); }
+    for (name, outcome) in checks {
+        if let Outcome::Failed { detail } = outcome { return Err(format!("ROUTE_DATA_FAILED: {name}: {detail}")); }
+    }
+    Ok(())
+}
+impl Checks {
+    /// A report is counted once; polling an old failed report is not another failure.
+    pub fn route_result(&self, cursor: &mut u64, supports_udp: bool) -> Option<Result<(), String>> {
+        let state = self.0.lock().unwrap();
+        let report = state.report.as_ref()?;
+        if report.checked_at <= *cursor { return None; }
+        *cursor = report.checked_at;
+        let mut outcomes = vec![("TCP", &report.tcp)];
+        if supports_udp { outcomes.extend([("UDP", &report.udp), ("DNS", &report.dns)]); }
+        for (name, result) in outcomes {
+            if let Outcome::Failed { detail } = result { return Some(Err(format!("ROUTE_DATA_FAILED: {name}: {detail}"))); }
+        }
+        Some(Ok(()))
+    }
+}
+
 fn epoch() -> Duration {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -328,6 +358,16 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    #[test]
+    fn route_reports_count_once_and_optional_ipv6_does_not_trigger_failover() {
+        let checks=Checks::default();let mut cursor=0;
+        let make=|at,tcp| Snapshot {running:false,report:Some(Report {tcp,udp:Outcome::Passed{ms:1},dns:Outcome::Passed{ms:1},ipv6:Outcome::Failed{detail:"no IPv6".into()},checked_at:at})};
+        *checks.0.lock().unwrap()=make(1,Outcome::Failed{detail:"TCP timeout".into()});
+        assert!(checks.route_result(&mut cursor,true).unwrap().is_err());
+        assert!(checks.route_result(&mut cursor,true).is_none());
+        *checks.0.lock().unwrap()=make(2,Outcome::Passed{ms:1});
+        assert!(checks.route_result(&mut cursor,true).unwrap().is_ok());
+    }
     #[test]
     fn udp_delivery_does_not_mean_dns_resolution_succeeded() {
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();

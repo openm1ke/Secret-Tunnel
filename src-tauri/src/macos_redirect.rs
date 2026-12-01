@@ -200,7 +200,7 @@ pub struct Plan {
     pub priority_udp_processes: Vec<String>,
     /// Add programs the selected applications start, while running.
     pub follow: bool,
-    pub observations: Option<crate::connection_observations::Scope>,
+    pub observations: Option<Arc<crate::connection_observations::Journal>>,
 }
 
 /// A program started by a selected application whose connections went direct.
@@ -664,7 +664,7 @@ impl RedirectState {
                                 continue;
                             }
                         }
-                        if let Some(scope) = &observations { scope.interceptor(&line); }
+                        if let Some(journal) = &observations { journal.current_scope().interceptor(&line); }
                         super::log_line(&logs, describe_flow(&flow, app.as_deref()));
                         continue;
                     }

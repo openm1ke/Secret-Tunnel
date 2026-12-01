@@ -52,6 +52,8 @@ async fn invalid_v3_arguments_fail_without_opening_the_protocol() {
     for args in [
         vec!["--stdio-v3", "unexpected"],
         vec!["--multiplex"],
+        vec!["--capabilities","--syslog-diagnostics"],
+        vec!["--version","--elastic-tcp","--syslog-diagnostics"],
         vec![],
     ] {
         let output = tokio::time::timeout(

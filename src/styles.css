@@ -298,6 +298,15 @@ label > span:first-child { font-weight: 560; }
 .transportChannel dt { color: var(--muted); }
 .transportChannel dd { margin: 0; overflow-wrap: anywhere; }
 .connectionError { overflow-wrap: anywhere; }
+.connectionObservations { border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
+.connectionObservations > summary, .observationRow summary { cursor: pointer; }
+.connectionObservations > .fieldNote, .connectionObservations > input { margin-top: 10px; }
+.observationControls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.observationList { list-style: none; padding: 0; margin: 10px 0; max-height: 430px; overflow: auto; }
+.observationRow { padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.observationMeta { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--muted); font-size: 12px; }
+.observationTarget { margin: 6px 0; }
+.observationRow details { margin-top: 6px; color: var(--ink-soft); font-size: 12px; }
 
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .metric { background: var(--panel); padding: 10px 12px; display: grid; gap: 3px; min-width: 0; }

@@ -200,6 +200,7 @@ pub struct Plan {
     pub priority_udp_processes: Vec<String>,
     /// Add programs the selected applications start, while running.
     pub follow: bool,
+    pub observations: Option<crate::connection_observations::Scope>,
 }
 
 /// A program started by a selected application whose connections went direct.
@@ -470,8 +471,7 @@ fn direct_process(line: &str) -> Option<&str> {
     flow_line(line).filter(|flow| flow.route == Route::Direct).map(|flow| flow.process)
 }
 
-/// A readable journal entry for a connection, with the host name the
-/// application looked up when the tunnel's DNS saw it.
+/// Keep plain logs literal. Name hints and their provenance live in the structured journal.
 fn describe_flow(flow: &FlowLine<'_>, app: Option<&str>) -> String {
     let verb = match flow.route {
         Route::Tunnel => "через туннель",
@@ -482,15 +482,7 @@ fn describe_flow(flow: &FlowLine<'_>, app: Option<&str>) -> String {
         Some(app) if !flow.process.eq_ignore_ascii_case(app) && !flow.process.starts_with(app) => format!("{} ({app})", flow.process),
         _ => flow.process.to_owned(),
     };
-    #[cfg(feature = "embedded-ssh")]
-    let name = crate::embedded_ssh::dns_names::lookup(flow.destination);
-    #[cfg(not(feature = "embedded-ssh"))]
-    let name: Option<String> = None;
-    let target = match name {
-        Some(name) => format!("{name} ({})", flow.destination),
-        None if flow.destination == "unknown" => "неизвестный адрес".to_owned(),
-        None => flow.destination.to_owned(),
-    };
+    let target = if flow.destination == "unknown" { "неизвестный адрес".to_owned() } else { flow.destination.to_owned() };
     let port = if flow.port == "unknown" { String::new() } else { format!(":{}", flow.port) };
     format!("Соединение {verb}: {who} → {target}{port} {}", flow.protocol)
 }
@@ -645,6 +637,7 @@ impl RedirectState {
             let direct = self.direct.clone();
             let related = self.related.clone();
             let wake = self.wake.clone();
+            let observations = self.plan.as_ref().and_then(|p|p.observations.clone());
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     #[cfg(feature = "embedded-ssh")]
@@ -671,6 +664,7 @@ impl RedirectState {
                                 continue;
                             }
                         }
+                        if let Some(scope) = &observations { scope.interceptor(&line); }
                         super::log_line(&logs, describe_flow(&flow, app.as_deref()));
                         continue;
                     }

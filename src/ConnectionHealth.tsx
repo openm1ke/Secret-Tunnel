@@ -1,6 +1,7 @@
 import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
 import { RefreshCcw } from "lucide-react";
 import TransportHealth, { TransportHealthSnapshot } from "./TransportHealth";
+import ConnectionObservations from "./ConnectionObservations";
 
 type Outcome =
   | { status: "passed"; ms: number }
@@ -25,11 +26,12 @@ type Props = {
   transportHealth?: TransportHealthSnapshot | null;
   priorityHealth?: TransportHealthSnapshot | null;
   route?: string[];
+  onCopyObservations: (text: string) => void;
 };
 
 export default function ConnectionHealth({
   ssh, connected, interception, interceptionError, directWarning, checks, priorityUdp, interceptionRunning, onCheck,
-  transportHealth, priorityHealth, route,
+  transportHealth, priorityHealth, route, onCopyObservations,
 }: Props) {
   const report = connected ? checks.report : null;
   const running = connected && checks.running;
@@ -49,6 +51,7 @@ export default function ConnectionHealth({
       {interceptionError && <p className="connectionError">{translateMessage(interceptionError)}</p>}
       {directWarning && <p className="fieldNote">{translateMessage(directWarning)}</p>}
       {connected && transportHealth && <TransportHealth main={transportHealth} priority={priorityHealth} route={route || []} />}
+      <ConnectionObservations onCopy={onCopyObservations}/>
       <div className="connectionProbes">
         <dl aria-label={t("Проверки через SOCKS")}>
           {results.map(([label, outcome]) => (

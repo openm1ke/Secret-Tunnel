@@ -154,6 +154,8 @@ class VpnFixtureTest {
         val priority = InstrumentationRegistry.getArguments().getString("priorityProbe") == "true"
         assumeTrue(!priority || android.os.Build.VERSION.SDK_INT >= 29)
         store.snapshot() // fail with an actionable fixture error
+        val recordObservations=InstrumentationRegistry.getArguments().getString("recordObservations")=="true"
+        if(recordObservations)NativeBridge.observations("start",false)
         val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         fun views(root: View): List<View> = listOf(root) + if(root is ViewGroup) (0 until root.childCount).flatMap { views(root.getChildAt(it)) } else emptyList()
         fun snapshot() = JSONObject().put("active", TunnelVpnService.active).put("phase", TunnelVpnService.phase)
@@ -195,7 +197,7 @@ class VpnFixtureTest {
             val deadline = System.currentTimeMillis() + sessionSeconds * 1000
             var nextSnapshot=0L
             while (!finish.isFile && System.currentTimeMillis() < deadline) {
-                if(System.currentTimeMillis()>=nextSnapshot){File(context.filesDir,"integration-live.json").writeText(snapshot().toString());nextSnapshot=System.currentTimeMillis()+1000}
+                if(System.currentTimeMillis()>=nextSnapshot){File(context.filesDir,"integration-live.json").writeText(snapshot().toString());if(recordObservations)File(context.filesDir,"integration-observations.json").writeText(NativeBridge.observations("snapshot",true));nextSnapshot=System.currentTimeMillis()+1000}
                 Thread.sleep(200)
             }
             assertTrue("Host did not complete the independent traffic probes", finish.isFile)
@@ -209,6 +211,7 @@ class VpnFixtureTest {
             val deadline = System.currentTimeMillis() + 15_000
             while (TunnelVpnService.active && System.currentTimeMillis() < deadline) Thread.sleep(100)
             File(context.filesDir, "integration-stop.json").writeText(snapshot().toString())
+            if(recordObservations)NativeBridge.observations("stop",false)
             if (protect) store.protectedPackages = previousProtection
             if (priority) {
                 store.priorityUdpPackages = previousPriority

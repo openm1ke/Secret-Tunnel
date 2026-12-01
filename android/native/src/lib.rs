@@ -100,6 +100,7 @@ struct State {
     transport: Option<embedded_ssh::TransportSnapshot>,
     checks: Arc<secret_tunnel_core::connection_checks::Checks>,
     socks_port: u16,
+    observations: Arc<secret_tunnel_core::connection_observations::Journal>,
 }
 
 struct Session {
@@ -135,6 +136,33 @@ fn logs() -> Arc<Mutex<Vec<String>>> {
 }
 fn observed() -> Arc<Mutex<Option<String>>> {
     OBSERVED.get_or_init(Default::default).clone()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_observations(mut env: JNIEnv, _: JObject, action: JString, reveal: jni::sys::jboolean) -> jstring {
+    let result=(||->Result<String,String>{
+        let action:String=env.get_string(&action).map_err(|e|e.to_string())?.into();
+        let journal=state().lock().unwrap().observations.clone();
+        journal.configure(&action)?;
+        serde_json::to_string(&journal.snapshot(reveal!=0)).map_err(|e|e.to_string())
+    })();
+    output(&mut env,result.unwrap_or_else(|e|json!({"error":e}).to_string()))
+}
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_observationToken(_: JNIEnv, _: JObject) -> jni::sys::jlong {
+    state().lock().unwrap().observations.token().min(i64::MAX as u64) as i64
+}
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_observeVpn(mut env: JNIEnv, _: JObject, session: jni::sys::jlong, token: jni::sys::jlong, batch: JString) {
+    let _=(||->Result<(),String>{
+        let raw:String=env.get_string(&batch).map_err(|e|e.to_string())?.into();
+        if raw.len()>16_384 {return Err("Observation batch too large".into())}
+        let rows:secret_tunnel_core::connection_observations::VpnBatch=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
+        let s=state().lock().unwrap();
+        if s.tunnel.is_none() || !s.error.is_empty() || session<0 || s.observations.session_id()!=session as u64 {return Ok(())}
+        s.observations.current_scope().vpn_batch(token as u64,rows);
+        Ok(())
+    })();
 }
 fn output(env: &mut JNIEnv, value: String) -> jstring {
     env.new_string(value)
@@ -234,7 +262,10 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
                 key_path: cfg.key_path,
                 strict_host_key_checking: "yes".into(),
         };
+        let observation_route = jumps.iter().map(|j|j.server.name.clone()).chain(std::iter::once(server.name.clone())).collect();
+        let observation_scope = state().lock().unwrap().observations.begin_session(observation_route, false);
         let options = EmbeddedOptions {
+            observations: Some(observation_scope),
             host_key_sha256: Some(cfg.host_key_sha256),
             observed_host_key: Some(observed()),
             protect_socket: Some(protect),
@@ -347,6 +378,7 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_stop(
         let mut s = state().lock().unwrap();
         s.checks = Default::default();
         s.socks_port = 0;
+        s.observations.end_session();
         let t = s.tunnel.take();
         if let Some(t) = &t {
             let (rx, tx) = t.totals();
@@ -409,7 +441,7 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(
     });
     let checks = if running { s.checks.snapshot() } else { Default::default() };
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
-    let value=json!({"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
+    let value=json!({"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
     output(&mut env, value)
 }
 

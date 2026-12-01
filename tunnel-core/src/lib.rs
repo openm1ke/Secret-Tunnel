@@ -20,3 +20,6 @@ pub fn log_line(logs: &std::sync::Arc<std::sync::Mutex<Vec<String>>>, line: impl
     }
 }
 pub use secret_tunnel_hosting_catalog as hosting_catalog;
+
+#[path = "../../src-tauri/src/connection_observations.rs"]
+pub mod connection_observations;

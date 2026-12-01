@@ -74,8 +74,8 @@ APKs need the signing keystore. Check debug resources with
 
 - **Timing tests on Windows.** Windows timers are coarse: count elapsed time
   against a deadline, never a number of sleeps (0.3.19's release failed on this).
-- **Global state in tests.** `app_usage` and `dns_names` are process-wide; tests
-  running in parallel share them, so assert floors, not exact totals.
+- **Global state in tests.** `app_usage` is process-wide; tests
+  running in parallel share it, so assert floors, not exact totals.
 - **ProxyBridge (macOS).** Rules match a flow by the process's *own* signing
   identifier or file name, not its parent app. The CLI reads its profile once;
   rules change without dropping connections by killing the CLI with SIGKILL

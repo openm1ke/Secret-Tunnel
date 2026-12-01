@@ -64,6 +64,16 @@ class MainActivity:LocalizedActivity() {
     private var connectionLayers:TextView?=null
     private var connectionProbes:TextView?=null
     private var connectionRecovery:TextView?=null
+    private var observationText:TextView?=null
+    private var observationCapture:Button?=null
+    private var observationState:TextView?=null
+    private var observationSnapshot=JSONObject()
+    private var observationReveal=false
+    private var observationQuery=""
+    private var observationBusy=false
+    private var observationSerial=0L
+    private val observationWorker=lazy{java.util.concurrent.Executors.newSingleThreadExecutor()}
+
     private var connectionTransport:TextView?=null
     private var transportDetailsButton:Button?=null
     private var transportExpanded=false
@@ -159,6 +169,7 @@ class MainActivity:LocalizedActivity() {
                 refreshConnectionHealth()
                 if(page=="home")refreshTraffic()
                 if(page=="logs")update(logView,diagnostics())
+                if(page=="connections")refreshObservations()
                 if(page=="about")refreshUpdateCard()
                 updateNotice?.let { notice ->
                     val version = newerRelease()?.version
@@ -296,7 +307,7 @@ class MainActivity:LocalizedActivity() {
         page!="home"->go("home")
         else->finish()
     }}
-    private val moreSections=setOf("servers","proxies","settings","logs","about","help","stats")
+    private val moreSections=setOf("servers","proxies","settings","logs","about","help","stats","connections")
     private val phoneDestinations=listOf(
         "home" to tr("Главная"), "apps" to tr("Приложения"), "catalog" to tr("Каталог"),
         "speed" to tr("Скорость"), "more" to tr("Ещё"),
@@ -304,7 +315,7 @@ class MainActivity:LocalizedActivity() {
     private val tvDestinations=listOf(
         "home" to tr("Главная"), "apps" to tr("Приложения"), "servers" to tr("Серверы"), "proxies" to tr("Прокси"),
         "catalog" to tr("Каталог серверов"),
-        "speed" to tr("Скорость"), "stats" to tr("Статистика"), "logs" to tr("Журнал"),
+        "speed" to tr("Скорость"), "stats" to tr("Статистика"), "logs" to tr("Журнал"), "connections" to tr("Наблюдаемые соединения"),
         "settings" to tr("Настройки"), "about" to tr("О программе"), "help" to tr("Справка"),
     )
     private fun go(destination:String){
@@ -352,6 +363,7 @@ class MainActivity:LocalizedActivity() {
         val focusTag = oldFocus?.tag as? String
         pageScroll = null
         heroTitle=null;heroDetail=null;connectButton=null;downSpeed=null;upSpeed=null;downTotal=null;upTotal=null;chart=null;logView=null
+        observationSerial++;observationBusy=false;observationText=null;observationCapture=null;observationState=null
         connectionLayers=null;connectionProbes=null;connectionRecovery=null;checkConnectionButton=null
         connectionTransport=null;transportDetailsButton=null
         chartPeaks=null;appTrafficList=null;appTrafficEmpty=null;appTrafficTitle=null;appTrafficRows.clear()
@@ -428,7 +440,7 @@ class MainActivity:LocalizedActivity() {
                 pageScroll=scroll
                 content.addView(scroll)
             }
-            when(page){"servers"->serversPage();"proxies"->proxiesPage();"logs"->logsPage();"serverEditor"->serverEditor();"proxyEditor"->proxyEditor()
+            when(page){"servers"->serversPage();"proxies"->proxiesPage();"logs"->logsPage();"connections"->observationsPage();"serverEditor"->serverEditor();"proxyEditor"->proxyEditor()
                 "speed"->speedPage();"stats"->statsPage();"more"->morePage();"settings"->settingsPage()
                 "about"->aboutPage();"help"->helpPage();else->{page="home";homePage()}}
         }
@@ -873,6 +885,7 @@ class MainActivity:LocalizedActivity() {
         item("proxies",tr("Прокси"),tr("Профили подключения и локальный порт SOCKS5 · {0}", store.proxies().size))
         item("settings",tr("Настройки"),tr("Тема, подключение и параметры SSH"))
         item("logs",tr("Журнал"),tr("Диагностика подключения и ошибок"))
+        item("connections",tr("Наблюдаемые соединения"),tr("Приложение, назначение и фактический SSH"))
         item("about",tr("О программе"),tr("Версия {0} · обновления, агент и справка", MobileUpdates.versionName(this)))
     }
 
@@ -1577,6 +1590,54 @@ class MainActivity:LocalizedActivity() {
             return container
         }
     }
+
+    private fun observationsPage(){
+        observationReveal=false;observationSnapshot=JSONObject()
+        body.addView(label(tr("Наблюдаемые соединения"),24,true))
+        body.addView(label(tr("Новые наблюдения хранятся только в памяти. Содержимое запросов не собирается. События разных источников не объединяются по совпадению IP."),13,false,palette.muted),spaced(8))
+        observationCapture=button(tr("Начать сбор")){refreshObservations(if(observationSnapshot.optBoolean("capturing"))"stop" else "start")}.also{body.addView(it,spaced(12))}
+        body.addView(button(tr("Очистить наблюдения")){refreshObservations("clear")},spaced(8))
+        var revealButton:Button?=null
+        revealButton=button(tr("Показать назначения и ошибки")){
+            observationReveal=!observationReveal
+            observationSerial++;observationBusy=false;observationSnapshot=JSONObject();update(observationText,"")
+            revealButton?.text=if(observationReveal)tr("Скрыть назначения и ошибки") else tr("Показать назначения и ошибки")
+            refreshObservations()
+        };body.addView(revealButton,spaced(8))
+        val search=EditText(uiContext).apply{
+            filters=arrayOf(android.text.InputFilter.LengthFilter(256));hint=tr("Приложение, TCP/UDP или назначение");setText(observationQuery);textSize=14f;setTextColor(palette.text);setHintTextColor(palette.muted)
+            addTextChangedListener(object:android.text.TextWatcher{override fun beforeTextChanged(v:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(v:CharSequence?,start:Int,before:Int,count:Int){observationQuery=v.toString();update(observationText,ObservationText.describe(observationSnapshot,observationQuery))};override fun afterTextChanged(v:android.text.Editable?){}})
+        };body.addView(search,spaced(12))
+        body.addView(button(tr("Копировать показанные")){
+            val clipboard=getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(ClipData.newPlainText("Secret Tunnel",observationText?.text?.toString().orEmpty()))
+            toast(tr("Журнал скопирован"))
+        },spaced(8))
+        body.addView(label(tr("Ограничение журнала не ограничивает сетевой трафик. «Пропущено» — записи диагностики."),12,false,palette.muted),spaced(8))
+        observationState=label("",12,false,palette.muted).also{body.addView(it,spaced(12))}
+        observationText=label("",12,false,palette.muted).apply{setTextIsSelectable(true)}.also{body.addView(it,spaced(8))}
+        body.addView(label(tr("Перехватчик подтверждает процесс и вход в прокси; только движок подтверждает выбранный SSH. Без общего идентификатора это отдельные наблюдения."),12,false,palette.muted),spaced(12))
+        refreshObservations()
+    }
+    private fun refreshObservations(action:String="snapshot"){
+        if(page!="connections" || (observationBusy&&action=="snapshot") || isDestroyed)return
+        val serial=++observationSerial;val reveal=observationReveal
+        observationBusy=true;observationCapture?.isEnabled=false
+        observationWorker.value.execute{
+            val result=runCatching{NativeBridge.requireAvailable();JSONObject(NativeBridge.observations(action,reveal)).also{check(!it.has("error")){it.optString("error")}}}
+            runOnUiThread{
+                if(serial!=observationSerial || page!="connections" || isDestroyed)return@runOnUiThread
+                observationBusy=false;observationCapture?.isEnabled=true
+                result.onSuccess{snapshot->
+                    observationSnapshot=snapshot
+                    observationCapture?.text=if(snapshot.optBoolean("capturing"))tr("Остановить сбор") else tr("Начать сбор")
+                    update(observationState,(if(snapshot.optBoolean("capturing"))tr("Сбор включён") else tr("Сбор выключен"))+" · "+tr("Вытеснено: {0} · пропущено: {1}",snapshot.optLong("evicted"),snapshot.optLong("dropped")))
+                    update(observationText,ObservationText.describe(snapshot,observationQuery))
+                }.onFailure{update(observationState,it.message.orEmpty())}
+            }
+        }
+    }
+    override fun onDestroy(){observationSerial++;if(observationWorker.isInitialized())observationWorker.value.shutdownNow();super.onDestroy()}
 
     private fun logsPage(){
         heading(tr("Журнал"),tr("Диагностика подключения и ошибок"))

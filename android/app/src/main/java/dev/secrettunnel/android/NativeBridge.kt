@@ -29,4 +29,7 @@ object NativeBridge {
     external fun status(): String
     external fun checkConnection(): String
     external fun trafficTotals(): LongArray
+    external fun observations(action: String, reveal: Boolean): String
+    external fun observationToken(): Long
+    external fun observeVpn(session: Long, token: Long, rows: String)
 }

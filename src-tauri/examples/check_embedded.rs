@@ -1,3 +1,5 @@
+#[path = "../src/connection_observations.rs"]
+mod connection_observations;
 #[path = "../src/embedded_ssh.rs"]
 mod embedded_ssh;
 #[path = "../src/udp_protocol.rs"]

@@ -120,6 +120,7 @@ class TunnelVpnService : VpnService() {
     private data class Routes(val packages: Set<String>, val ipv6: Boolean)
     private var routes: Routes? = null
     private var session:TunnelSession?=null
+    @Volatile private var observationSession=0L
     private var newSession = true
     private var verifyExit = false
     @Volatile private var priorityUids: Set<Int> = emptySet()
@@ -406,6 +407,7 @@ class TunnelVpnService : VpnService() {
         val current = checkNotNull(session)
         connectedSocksPort = current.socksPort
         connectedRoute = current.route.map { it.profile.name }
+        observationSession=JSONObject(NativeBridge.status()).optLong("observation_session")
         if (sessionId == null) {
             val accounting = if (Build.VERSION.SDK_INT >= 29) AppTrafficAccounting(this, current.packages) else null
             appTraffic = accounting
@@ -419,7 +421,7 @@ class TunnelVpnService : VpnService() {
                     val now = SystemClock.elapsedRealtime()
                     val (rx, tx) = NativeBridge.trafficTotals()
                     traffic.sample(now, rx, tx)
-                    if (accounting != null) accounting.sample(now, TProxyDrainTraffic() ?: ByteArray(0))
+                    if (accounting != null) accounting.sample(now, TProxyDrainTraffic() ?: ByteArray(0),observationSession)
                     if (now - sessionSavedAt >= 30_000) recordSession(true)
                 }
             }, 0, 250, TimeUnit.MILLISECONDS)

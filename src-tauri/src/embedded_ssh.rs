@@ -81,6 +81,7 @@ pub struct EmbeddedOptions {
     pub bind_physical_interface: bool,
     /// Filled by the first hop's connect: how the SSH connection was routed.
     pub route_note: Option<Arc<std::sync::Mutex<Option<String>>>>,
+    pub observations: Option<crate::connection_observations::Scope>,
 }
 
 #[cfg(any(target_os = "macos", target_os = "android", windows))]
@@ -249,113 +250,6 @@ impl TrafficCounters {
 /// without a line come from programs that use the proxy directly.
 /// Host names applications looked up through the tunnel, so the journal can
 /// say "api.telegram.org" instead of an address.
-pub mod dns_names {
-    use std::collections::HashMap;
-    use std::net::IpAddr;
-    use std::sync::{Mutex, OnceLock};
-
-    const LIMIT: usize = 8192;
-
-    fn names() -> &'static Mutex<HashMap<IpAddr, String>> {
-        static NAMES: OnceLock<Mutex<HashMap<IpAddr, String>>> = OnceLock::new();
-        NAMES.get_or_init(Default::default)
-    }
-
-    pub fn remember(ip: IpAddr, name: &str) {
-        let name = name.trim_end_matches('.').to_ascii_lowercase();
-        if name.is_empty() {
-            return;
-        }
-        if let Ok(mut names) = names().lock() {
-            if names.len() >= LIMIT {
-                names.clear();
-            }
-            names.insert(ip, name);
-        }
-    }
-
-    pub fn lookup(address: &str) -> Option<String> {
-        let ip: IpAddr = address.parse().ok()?;
-        names().lock().ok()?.get(&ip).cloned()
-    }
-
-    /// Remember the addresses in a DNS answer under the name that was asked.
-    pub fn learn(message: &[u8]) {
-        if let Some((name, addresses)) = answers(message) {
-            for ip in addresses {
-                remember(ip, &name);
-            }
-        }
-    }
-
-    /// A possibly compressed name, and where the record continues after it.
-    fn read_name(message: &[u8], mut at: usize) -> Option<(String, usize)> {
-        let mut labels = Vec::new();
-        let mut end = None;
-        for _ in 0..128 {
-            let length = *message.get(at)? as usize;
-            if length & 0xc0 == 0xc0 {
-                end.get_or_insert(at + 2);
-                at = ((length & 0x3f) << 8) | *message.get(at + 1)? as usize;
-                continue;
-            }
-            if length == 0 {
-                end.get_or_insert(at + 1);
-                return Some((labels.join("."), end?));
-            }
-            labels.push(String::from_utf8_lossy(message.get(at + 1..at + 1 + length)?).into_owned());
-            at += 1 + length;
-        }
-        None
-    }
-
-    fn answers(message: &[u8]) -> Option<(String, Vec<IpAddr>)> {
-        let word = |at: usize| message.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
-        if word(2)? & 0x8000 == 0 || word(4)? != 1 {
-            return None; // a query, or not a single question
-        }
-        let (name, mut at) = read_name(message, 12)?;
-        at += 4;
-        let mut addresses = Vec::new();
-        for _ in 0..word(6)?.min(64) {
-            at = read_name(message, at)?.1;
-            let (kind, length) = (word(at)?, word(at + 8)? as usize);
-            at += 10;
-            let data = message.get(at..at + length)?;
-            match (kind, length) {
-                (1, 4) => addresses.push(IpAddr::from(<[u8; 4]>::try_from(data).ok()?)),
-                (28, 16) => addresses.push(IpAddr::from(<[u8; 16]>::try_from(data).ok()?)),
-                _ => {}
-            }
-            at += length;
-        }
-        Some((name, addresses))
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn answers_name_the_addresses_including_through_a_cname() {
-            let mut message = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0];
-            for label in ["api", "example", "org"] {
-                message.push(label.len() as u8);
-                message.extend_from_slice(label.as_bytes());
-            }
-            message.extend_from_slice(&[0, 0, 1, 0, 1]);
-            // CNAME api.example.org -> edge.example.org (compressed)
-            message.extend_from_slice(&[0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 7, 4, b'e', b'd', b'g', b'e', 0xc0, 16]);
-            // A edge.example.org 203.0.113.7
-            message.extend_from_slice(&[0xc0, 45, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 203, 0, 113, 7]);
-            super::learn(&message);
-            assert_eq!(super::lookup("203.0.113.7").as_deref(), Some("api.example.org"));
-            // A query teaches nothing.
-            message[2] = 0x01;
-            assert!(super::answers(&message).is_none());
-            assert!(super::lookup("not an address").is_none());
-        }
-    }
-}
-
 pub mod app_usage {
     use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1084,6 +978,7 @@ async fn run_embedded_tunnel(
     let priority_udp_port = priority_listener.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     let priority_udp_port = None;
+    let observations = options.observations.clone();
     let probe_ipv6 = options.probe_ipv6;
     let log_tcp = options.protect_socket.is_none();
     let ssh_tuning = options.ssh_tuning.clone();
@@ -1181,16 +1076,22 @@ async fn run_embedded_tunnel(
                 let transport = transport.clone();
                 let counters = counters.clone();
                 #[cfg(any(target_os = "macos", target_os = "android", windows))]
-                let (transport, counters) = if udp_only {
-                    priority_udp.as_ref().and_then(PriorityUdpRouter::active).unwrap_or((transport, counters))
+                let (transport, counters, channel) = if udp_only {
+                    match priority_udp.as_ref().and_then(PriorityUdpRouter::active) {
+                        Some((transport, counters)) => (transport, counters, crate::connection_observations::Channel::PriorityUdp),
+                        None => (transport, counters, crate::connection_observations::Channel::Main),
+                    }
                 } else {
-                    (transport, counters)
+                    (transport, counters, crate::connection_observations::Channel::Main)
                 };
+                #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+                let channel = crate::connection_observations::Channel::Main;
+                let observation_scope = observations.as_ref().map(|scope| scope.with_channel(channel));
                 let logs = logs.clone(); let buffers = buffers.clone();
                 let capacity = capacity.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = handle_socks_client(stream, originator_addr, transport, counters, &logs, buffers, udp_only, ipv6).await {
+                    if let Err(error) = handle_socks_client(stream, originator_addr, transport, counters, &logs, buffers, udp_only, ipv6, observation_scope).await {
                         if CapacityRejections::is_capacity(&error) {
                             capacity.note(&logs, &error);
                         } else if !secret_tunnel_mux::is_flow_cancellation(&error) {
@@ -1887,6 +1788,7 @@ async fn handle_socks_client(
     buffers: DatagramBuffers,
     udp_only: bool,
     ipv6: Option<Ipv6Support>,
+    observations: Option<crate::connection_observations::Scope>,
 ) -> Result<(), String> {
     let mut request =
         match tokio::time::timeout(Duration::from_secs(10), read_socks5_request(&mut stream))
@@ -1910,6 +1812,7 @@ async fn handle_socks_client(
             buffers,
             DNS_IDLE,
             ipv6,
+            observations,
         )
         .await;
     }
@@ -1918,6 +1821,13 @@ async fn handle_socks_client(
         return Ok(());
     }
 
+    let requested = request.host.clone();
+    let mut observation = observations.as_ref().filter(|scope| scope.token() != 0).and_then(|scope| scope.begin(crate::connection_observations::Draft {
+        protocol: "TCP".into(), destination: Some(request.host.clone()), port: Some(request.port),
+        name: if request.host.parse::<std::net::IpAddr>().is_err() { crate::connection_observations::NameEvidence::exact("request", &request.host) } else { None },
+        action: crate::connection_observations::Action::Tunnel, ..Default::default()
+    }));
+    let result: Result<(), String> = async {
     // DNS over TCP goes to the same reachable resolver as DNS over UDP.
     if request.port == TUNNEL_DNS.port() && request.host.parse::<std::net::IpAddr>().is_ok() {
         request.host = TUNNEL_DNS.ip().to_string();
@@ -1925,6 +1835,7 @@ async fn handle_socks_client(
 
     if request.host.parse::<std::net::IpAddr>().is_ok_and(|ip| !ipv6::allowed(ipv6, FlowKind::Tcp,
         udp_protocol::PacketAddress::Socket(std::net::SocketAddr::new(ip, request.port)))) {
+        if let Some(item) = &mut observation { item.blocked(); }
         write_socks5_reply(&mut stream, 0x08).await?;
         return Ok(());
     }
@@ -1943,9 +1854,6 @@ async fn handle_socks_client(
             logs,
             "SOCKS: local fake-IP destination restored from TLS server name",
         );
-        if let Ok(ip) = request.host.parse() {
-            dns_names::remember(ip, &recovered.0);
-        }
         recovered
     } else {
         (request.host.clone(), Vec::new())
@@ -1960,6 +1868,11 @@ async fn handle_socks_client(
         );
     }
 
+    if let Some(item) = &observation {
+        item.target(&destination, (requested != destination).then_some(requested.as_str()),
+            if fake_ip { crate::connection_observations::NameEvidence::exact("tls", &destination) }
+            else if request.host.parse::<std::net::IpAddr>().is_err() { crate::connection_observations::NameEvidence::exact("request", &destination) } else { None });
+    }
     let target =
         udp_protocol::encode_target(&destination, request.port).map_err(|e| e.to_string())?;
     let mut flow = match transport.open(FlowKind::Tcp, target).await {
@@ -1972,6 +1885,7 @@ async fn handle_socks_client(
         }
     };
 
+    if let Some(item) = &observation { item.opened(); }
     if !fake_ip {
         write_socks5_reply(&mut stream, 0x00).await?;
     }
@@ -1998,6 +1912,9 @@ async fn handle_socks_client(
     if let Err(error) = &result {
         flow.record_tcp(secret_tunnel_mux::TcpStage::Relay, relay_started.elapsed(), Err(error));
     }
+    result
+    }.await;
+    if let Some(item) = &mut observation { item.finish(if result.is_ok() { "closed" } else { "failed" }, result.as_ref().err().map(String::as_str)); }
     result
 }
 
@@ -2147,6 +2064,42 @@ fn restore_dns_source(packet: &[u8], original: std::net::SocketAddr) -> Option<V
     udp_protocol::encode_packet(original, parsed.payload).ok()
 }
 
+#[derive(PartialEq)]
+enum ObservedTarget { Socket(std::net::SocketAddr), Domain(String,u16) }
+impl ObservedTarget {
+    fn matches(&self,address:udp_protocol::PacketAddress<'_>)->bool {
+        match (self,address) { (Self::Socket(a),udp_protocol::PacketAddress::Socket(b))=>*a==b,
+            (Self::Domain(a,p),udp_protocol::PacketAddress::Domain(b,q))=>a==b && *p==q,_=>false }
+    }
+}
+struct UdpObservations {
+    scope: Option<crate::connection_observations::Scope>,token:u64,
+    targets: Vec<(ObservedTarget,Option<crate::connection_observations::Observation>,bool)>,
+}
+impl UdpObservations {
+    fn new(scope:Option<crate::connection_observations::Scope>)->Self {Self {scope,token:0,targets:Vec::new()}}
+    fn packet(&mut self,address:udp_protocol::PacketAddress<'_>,allowed:bool)->Option<usize> {
+        let scope=self.scope.as_ref()?;let token=scope.token();if token==0 {return None}
+        if token!=self.token {self.targets.clear();self.token=token;}
+        if let Some(index)=self.targets.iter().position(|(target,_,_)|target.matches(address)) {return Some(index)}
+        if self.targets.len()>=8 {return None}
+        let (key,host,port)=match address {
+            udp_protocol::PacketAddress::Socket(a)=>(ObservedTarget::Socket(a),a.ip().to_string(),a.port()),
+            udp_protocol::PacketAddress::Domain(h,p)=>(ObservedTarget::Domain(h.into(),p),h.to_owned(),p),
+        };
+        let actual=if port==53 && matches!(address,udp_protocol::PacketAddress::Socket(_)) {TUNNEL_DNS.ip().to_string()} else {host.clone()};
+        let name=if actual.parse::<std::net::IpAddr>().is_err() {crate::connection_observations::NameEvidence::exact("request",&actual)} else {None};
+        let mut item=scope.begin(crate::connection_observations::Draft {protocol:"UDP".into(),destination:Some(actual.clone()),requested_destination:(actual!=host).then_some(host),port:Some(port),name,
+            action:crate::connection_observations::Action::Tunnel,..Default::default()});
+        if !allowed {if let Some(item)=&mut item {item.blocked();}}
+        self.targets.push((key,item,false));Some(self.targets.len()-1)
+    }
+    fn queued(&mut self,index:Option<usize>) {
+        if let Some((_,Some(item),queued))=index.and_then(|i|self.targets.get_mut(i)) {if !*queued {item.queued();*queued=true;}}
+    }
+    fn finish(&mut self,result:&Result<(),String>) {for (_,item,_) in &mut self.targets {if let Some(item)=item {item.finish(if result.is_ok() {"closed"} else {"failed"},result.as_ref().err().map(String::as_str));}}}
+}
+
 async fn relay_udp_association(
     mut control: TcpStream,
     peer: std::net::SocketAddr,
@@ -2156,6 +2109,7 @@ async fn relay_udp_association(
     buffers: DatagramBuffers,
     dns_idle: DnsIdle,
     ipv6: Option<Ipv6Support>,
+    observations: Option<crate::connection_observations::Scope>,
 ) -> Result<(), String> {
     let mut flow = match transport.open(FlowKind::Udp, Vec::new()).await {
         Ok(flow) => flow,
@@ -2188,7 +2142,8 @@ async fn relay_udp_association(
     let mut sent = false;
     let mut answered = false;
     let mut last_activity = tokio::time::Instant::now();
-    loop {
+    let mut observed = UdpObservations::new(observations.clone());
+    let result: Result<(),String> = async { loop {
         let dns_deadline = last_activity + if answered { dns_idle.answered } else { dns_idle.unanswered };
         tokio::select! {
             _ = control.read(&mut control_buffer) => return Ok(()),
@@ -2200,7 +2155,7 @@ async fn relay_udp_association(
                     error.to_string()
                 })?;
                 if source.ip() != peer.ip() || endpoint.is_some_and(|expected| expected != source) { continue; }
-                let (payload, port) = match udp_protocol::parse_packet(&packet) {
+                let (payload, port, observation_index) = match udp_protocol::parse_packet(&packet) {
                     Ok(parsed) => {
                         // Numeric DNS is redirected below to the tunnel's IPv4
                         // resolver, so it needs no IPv6 egress on the server.
@@ -2209,6 +2164,7 @@ async fn relay_udp_association(
                             address => address,
                         };
                         if !ipv6::allowed(ipv6, FlowKind::Udp, egress) {
+                            observed.packet(parsed.address,false);
                             sender.note_udp_failure(secret_tunnel_mux::UdpFailure::Send, "IPv6 UDP blocked: exit probe failed");
                             continue;
                         }
@@ -2219,7 +2175,8 @@ async fn relay_udp_association(
                             };
                             usage = Some(app_usage::FlowUsage::start(true, &destination));
                         }
-                        (parsed.payload.len(), parsed.address.port())
+                        let index=observed.packet(parsed.address,true);
+                        (parsed.payload.len(), parsed.address.port(), index)
                     }
                     Err(_) => continue,
                 };
@@ -2235,6 +2192,7 @@ async fn relay_udp_association(
                 sent = true;
                 last_activity = tokio::time::Instant::now();
                 if sender.try_send_datagram(packet)? {
+                    observed.queued(observation_index);
                     counters.add_tx(payload as u64);
                     if let Some(usage) = &usage { usage.add_tx(payload as u64); }
                 }
@@ -2253,7 +2211,7 @@ async fn relay_udp_association(
                         })?;
                     let parsed = udp_protocol::parse_packet(datagram).map_err(|e| e.to_string())?;
                     if parsed.address.port() == 53 {
-                        dns_names::learn(parsed.payload);
+                        if let Some(scope) = &observations { scope.learn_dns(parsed.payload); }
                     }
                     counters.add_rx(parsed.payload.len() as u64);
                     if let Some(usage) = &usage { usage.add_rx(parsed.payload.len() as u64); }
@@ -2263,7 +2221,9 @@ async fn relay_udp_association(
                 drop(packet);
             }
         }
-    }
+    }}.await;
+    observed.finish(&result);
+    result
 }
 
 async fn write_socks5_reply(stream: &mut TcpStream, status: u8) -> Result<(), String> {
@@ -2337,6 +2297,7 @@ mod udp_association_tests {
             DatagramBuffers::default(),
             dns_idle,
             ipv6,
+            None,
         ));
         let mut reply = [0_u8; 10];
         app_control.read_exact(&mut reply).await.unwrap();
@@ -2410,7 +2371,7 @@ mod udp_association_tests {
             let transport = client.clone();
             let task = tokio::spawn(async move {
                 handle_socks_client(stream, peer, transport, Arc::new(TrafficCounters::default()), &Default::default(), DatagramBuffers::default(), false,
-                    Some(Ipv6Support { tcp: allowed, udp: allowed, checked_at_ms: 1 })).await
+                    Some(Ipv6Support { tcp: allowed, udp: allowed, checked_at_ms: 1 }), None).await
             });
             socket.write_all(&[5, 1, 0]).await.unwrap();
             let mut method = [0; 2]; socket.read_exact(&mut method).await.unwrap();

@@ -7,6 +7,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal class AppTrafficAccounting(context: Context, packages: Set<String>) {
     data class Entry(val uid: Int, val name: String, val down: Long, val up: Long, val rate: TrafficMeter.Rate)
@@ -26,11 +28,15 @@ internal class AppTrafficAccounting(context: Context, packages: Set<String>) {
     }
     private val totals = mutableMapOf<Int, Totals>()
     private var lastRateAt = 0L
+    private val observations = ObservationGate<FlowKey>()
     @Volatile var entries: List<Entry> = emptyList()
         private set
 
-    fun sample(now: Long, rows: ByteArray) {
+    fun sample(now: Long, rows: ByteArray, observationSession:Long=0) {
         val data = ByteBuffer.wrap(rows).order(ByteOrder.nativeOrder())
+        val token=if(observationSession>0)NativeBridge.observationToken() else 0
+        observations.sample(observationSession,token)
+        val observed=if(token>0)JSONArray() else null
         var lookupsLeft = 64
         while (data.remaining() >= ROW_SIZE) {
             val start = data.position()
@@ -41,10 +47,12 @@ internal class AppTrafficAccounting(context: Context, packages: Set<String>) {
             val syn = data.get().toInt() != 0
             data.position(start + ROW_SIZE)
             var uid = UNKNOWN
+            var cachedIdentity=false
             if (protocol == 6 || protocol == 17) {
                 if (syn) owners.remove(key)
                 val cached = owners[key]
                 uid = if (cached != null && cached.expires > now) {
+                    cachedIdentity=true
                     cached.uid
                 } else if (lookupsLeft > 0) {
                     lookupsLeft--
@@ -58,6 +66,17 @@ internal class AppTrafficAccounting(context: Context, packages: Set<String>) {
                 this.down += down
                 this.up += up
             }
+            if(observed!=null && observations.observe(key)) {
+                val size=if(data.get(start+1).toInt()==4)4 else 16
+                val host=InetAddress.getByAddress(ByteArray(size){data.get(start+24+it)}).hostAddress.orEmpty()
+                val port=(data.get(start+6).toInt() and 255)*256+(data.get(start+7).toInt() and 255)
+                observed.put(JSONObject().put("protocol",protocol).put("host",host).put("port",port)
+                    .put("uid",if(uid==UNKNOWN)JSONObject.NULL else uid)
+                    .put("application",names[uid]?.take(128)?:JSONObject.NULL).put("cached",cachedIdentity))
+            }
+        }
+        if(observed!=null && (observed.length()>0 || observations.omitted>0)) {
+            NativeBridge.observeVpn(observationSession,token,JSONObject().put("rows",observed).put("omitted",observations.omitted).toString())
         }
         if (lastRateAt == 0L) lastRateAt = now - 250
         val elapsed = now - lastRateAt

@@ -28,6 +28,7 @@ fn background_command(program: &str) -> Command {
 #[cfg(feature = "embedded-ssh")]
 mod embedded_ssh;
 mod connection_checks;
+pub mod connection_observations;
 mod speedtest;
 mod updater;
 #[cfg(any(windows, test))]
@@ -494,6 +495,7 @@ struct AppState {
     closing: AtomicBool,
     latency: Mutex<Option<u64>>,
     logs: Arc<Mutex<Vec<String>>>,
+    observations: Arc<connection_observations::Journal>,
     traffic: Mutex<Vec<TrafficPoint>>,
     ip_cache: Mutex<Option<(u64, String, IpInfo)>>,
     sessions: Mutex<stats::SessionStore>,
@@ -1780,6 +1782,8 @@ fn start_embedded_ssh_tunnel(
     embedded_ssh::app_usage::reset();
     #[allow(unused_mut)]
     let mut options = embedded_route(&config, &server)?;
+    let observation_route = options.jumps.iter().map(|j|j.server.name.clone()).chain(std::iter::once(server.name.clone())).collect();
+    options.observations = Some(state.observations.begin_session(observation_route, false));
     #[cfg(any(target_os = "macos", windows))]
     let priority_router = {
         let enabled = priority_udp_requested(&config.settings, &options.ssh_tuning);
@@ -1849,6 +1853,7 @@ fn start_system_ssh_tunnel(
     proxy: ProxyProfile,
     generation: u64,
 ) -> Result<TunnelRuntime, String> {
+    state.observations.begin_session(vec![server.name.clone()], false);
     if tcp_connects(&proxy.host, proxy.port, Duration::from_millis(200)) {
         return Err(format!(
             "Local proxy {}:{} is already occupied",
@@ -1980,6 +1985,7 @@ fn start_system_ssh_tunnel(
 
 #[tauri::command(async)]
 fn stop_tunnel(state: State<'_, AppState>) -> Result<String, String> {
+    state.observations.end_session();
     state.control.cancel();
     Ok("Tunnel stop requested".into())
 }
@@ -2045,6 +2051,12 @@ fn traffic_history(state: State<'_, AppState>) -> Result<Vec<TrafficPoint>, Stri
         .lock()
         .map(|items| items.clone())
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn connection_observations(state: State<'_, AppState>, action: String, reveal: Option<bool>) -> Result<connection_observations::Snapshot, String> {
+    state.observations.configure(&action)?;
+    Ok(state.observations.snapshot(reveal.unwrap_or(false)))
 }
 
 #[tauri::command]
@@ -2445,6 +2457,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             priority_udp_port: _priority_udp_port,
             priority_udp_processes: priority,
             follow: config.settings.follow_child_processes,
+            observations: Some(state.observations.current_scope()),
         };
         let generation = state.redirect.lock().map_err(|e| e.to_string())?.start(
             Path::new(&executable),
@@ -2506,6 +2519,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             &value,
             Arc::clone(&state.logs),
             config.settings.hide_sensitive,
+            Some(state.observations.current_scope()),
         )?;
         log_line(&state.logs, "Перехват выбранных приложений включён");
         Ok(
@@ -2629,6 +2643,7 @@ pub fn run() {
             check_connection,
             traffic_history,
             get_logs,
+            connection_observations,
             clear_logs
         ])
         .build(tauri::generate_context!())

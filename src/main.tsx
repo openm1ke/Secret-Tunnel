@@ -1110,7 +1110,7 @@ function App() {
                 directWarning={isMac && redirect.component_available
                   ? t("При остановке или сбое перехвата новые соединения могут идти напрямую.") : ""}
                 checks={status.checks}
-                dnsResolver={status.dns?.resolver}
+                dnsResolver={status.dns?.resolver} dnsDomains={status.dns?.domains}
                 onCopyObservations={text=>void copyText(text,"logs")}
                 transportHealth={status.transport_health}
                 priorityHealth={status.priority_udp_health}

@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn invalid_dns_cannot_launch_a_probe_or_fall_back_to_system_dns() {
         let checks=Arc::new(Checks::default());
-        let bad=DnsPolicy {resolver:"0.0.0.0".parse().unwrap()};
+        let bad=DnsPolicy {resolver:"0.0.0.0".parse().unwrap(),..Default::default()};
         assert!(checks.start_with_dns("127.0.0.1:1".parse().unwrap(),true,bad).is_err());
         assert!(!checks.snapshot().running);
     }

@@ -39,6 +39,8 @@ pub struct Capabilities {
     /// accepts [`ELASTIC_TCP_FLAG`] to announce a larger window of its own.
     #[serde(default)]
     pub elastic_tcp: bool,
+    #[serde(default)]
+    pub domain_dns: bool,
 }
 
 /// Appended to a stdio command by a client that also sends elastically. Without
@@ -77,6 +79,7 @@ impl Capabilities {
             heartbeat: true,
             qos: false,
             elastic_tcp: false,
+            domain_dns: false,
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -318,5 +321,48 @@ mod tests {
         )
         .is_err());
         assert!(parse(Some(1), &[], b"Segmentation fault").is_err());
+    }
+}
+
+/// This prefix precedes QoS/window negotiation. It is never sent to an old agent.
+pub const DNS_CONFIG_FLAG: &str = "--dns-config";
+const DNS_CONFIG_MAGIC: &[u8; 8] = b"STDNS001";
+pub async fn write_dns_settings<W: AsyncWrite + Unpin>(writer: &mut W, policy: crate::dns::DnsPolicy) -> io::Result<()> {
+    policy.validate().map_err(|e| io::Error::new(io::ErrorKind::InvalidInput,e))?;
+    let body=serde_json::to_vec(&policy).map_err(io::Error::other)?;
+    writer.write_all(DNS_CONFIG_MAGIC).await?;
+    writer.write_all(&(body.len() as u16).to_be_bytes()).await?;
+    writer.write_all(&body).await?;
+    writer.flush().await
+}
+pub async fn read_dns_settings<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<crate::dns::DnsPolicy> {
+    let mut prefix=[0u8;10];reader.read_exact(&mut prefix).await?;
+    let length=u16::from_be_bytes([prefix[8],prefix[9]]) as usize;
+    if &prefix[..8]!=DNS_CONFIG_MAGIC || length==0 || length>1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"Invalid DNS session settings"));
+    }
+    let mut body=vec![0;length];reader.read_exact(&mut body).await?;
+    let policy:crate::dns::DnsPolicy=serde_json::from_slice(&body).map_err(io::Error::other)?;
+    policy.validate().map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
+    Ok(policy)
+}
+
+#[cfg(test)]
+mod dns_settings_tests {
+    use super::*;
+    #[tokio::test]
+    async fn policy_is_bounded_and_precedes_other_settings_without_consuming_them() {
+        let policy=crate::dns::DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),domains:crate::dns::DomainDns::Selected};
+        let mut bytes=Vec::new();write_dns_settings(&mut bytes,policy).await.unwrap();
+        write_udp_window_request(&mut bytes,crate::UDP_WINDOW).await.unwrap();
+        let mut reader=&bytes[..];assert_eq!(read_dns_settings(&mut reader).await.unwrap(),policy);
+        assert_eq!(read_udp_window_request(&mut reader).await.unwrap(),crate::UDP_WINDOW);
+        assert!(reader.is_empty());
+        for malformed in [b"STDNS001\xff\xff".to_vec(),b"STOTHER1\x00\x01x".to_vec(),b"STDNS001\x00\x02{".to_vec()] {
+            assert!(read_dns_settings(&mut malformed.as_slice()).await.is_err());
+        }
+        let old:crate::dns::DnsPolicy=serde_json::from_str("{\"resolver\":\"9.9.9.9\"}").unwrap();
+        assert_eq!(old.domains,crate::dns::DomainDns::System);
+        assert!(serde_json::from_str::<crate::dns::DnsPolicy>("{\"domains\":\"auto-fallback\"}").is_err());
     }
 }

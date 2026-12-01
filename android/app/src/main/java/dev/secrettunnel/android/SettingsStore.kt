@@ -91,7 +91,7 @@ data class TunnelSession(val route:List<SshEndpoint>, val socksPort:Int, val pac
     val udpReceive:UdpWindow?, val udpAgentReceive:UdpWindow?, val ssh:SshSettings,
     val priorityUdpPackages:Set<String> = emptySet(),
     val protectedPackages:Set<String> = emptySet(),
-    val backupRoute:List<SshEndpoint>? = null, val dnsResolver:String = DEFAULT_DNS_RESOLVER)
+    val backupRoute:List<SshEndpoint>? = null, val dnsResolver:String = DEFAULT_DNS_RESOLVER, val dnsDomainsSelected:Boolean = false)
 
 internal fun isTrustedSshPin(value: String) = Regex("SHA256:[A-Za-z0-9+/]{43}").matches(value)
 
@@ -124,6 +124,8 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
     var dnsResolver:String
         get() = prefs.getString("dns_resolver",DEFAULT_DNS_RESOLVER)!!
         set(value) { val normalized=normalizeDnsResolver(value);check(prefs.edit().putString("dns_resolver",normalized).commit()) {"Не удалось сохранить настройки"} }
+    var dnsDomainsSelected:Boolean get()=prefs.getBoolean("dns_domains_selected",false)
+        set(value){check(prefs.edit().putBoolean("dns_domains_selected",value).commit()) {"Не удалось сохранить настройки"}}
     var tuning:Tuning get()=runCatching{Tuning.fromJson(JSONObject(prefs.getString("tuning","{}")!!))}.getOrDefault(Tuning())
         set(v){check(prefs.edit().putString("tuning",v.toJson().toString()).commit()){"Не удалось сохранить настройки"}}
     /** IP addresses stay hidden until the eye is pressed, like on the desktop. */
@@ -268,7 +270,7 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
         val tuning=tuning
         return TunnelSession(route,proxy.port,selected,tuning.udpReceive,tuning.udpAgentReceive,tuning.ssh,
             priorityUdpPackages = priorityUdpPackages.intersect(selected),
-            protectedPackages = protectedPackages.intersect(selected), backupRoute = backup, dnsResolver=normalizeDnsResolver(dnsResolver))
+            protectedPackages = protectedPackages.intersect(selected), backupRoute = backup, dnsResolver=normalizeDnsResolver(dnsResolver), dnsDomainsSelected=dnsDomainsSelected)
     }
     fun hasKey()=prefs.contains(scoped("key_cipher"))
     private fun key(): SecretKey {

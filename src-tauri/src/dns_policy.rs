@@ -1,47 +1,17 @@
 //! Session-local routing of captured port-53 traffic. Never resolves a name locally.
 use crate::udp_protocol::{self, PacketAddress};
-use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct DnsPolicy {
-    #[serde(default = "default_resolver")]
-    pub resolver: Ipv4Addr,
-}
-
-pub fn default_resolver() -> Ipv4Addr {
-    Ipv4Addr::new(1, 1, 1, 1)
-}
-impl Default for DnsPolicy {
-    fn default() -> Self {
-        Self {
-            resolver: default_resolver(),
-        }
-    }
-}
-impl DnsPolicy {
-    pub fn validate(&self) -> Result<(), String> {
-        if self.resolver.octets()[0] == 0
-            || self.resolver.octets()[0] >= 224
-            || self.resolver.is_broadcast()
-        {
-            return Err("Укажите IPv4-адрес DNS-сервера, доступного с выхода SSH".into());
-        }
-        Ok(())
-    }
-    pub fn endpoint(self) -> SocketAddr {
-        SocketAddr::new(IpAddr::V4(self.resolver), 53)
-    }
-}
+pub use secret_tunnel_mux::dns::{DnsPolicy, DomainDns};
 
 struct Pending {
     ticket: u64,
     question: Vec<u8>,
     source: Vec<u8>,
+    request: Vec<u8>,
     expires: Instant,
 }
 
@@ -51,7 +21,6 @@ struct Pending {
 pub struct DnsDatagrams {
     policy: DnsPolicy,
     pending: VecDeque<Pending>,
-    opaque_source: Option<Vec<u8>>,
     next_ticket: u64,
 }
 pub struct DnsRequest {
@@ -71,7 +40,6 @@ impl DnsDatagrams {
         Self {
             policy,
             pending: VecDeque::new(),
-            opaque_source: None,
             next_ticket: 0,
         }
     }
@@ -89,24 +57,32 @@ impl DnsDatagrams {
         }
         self.expire(now);
         let source = packet[..packet.len() - parsed.payload.len()].to_vec();
-        let mut ticket = None;
-        if let Some(question) = question_key(parsed.payload) {
-            if self.pending.len() >= PENDING_LIMIT {
-                return Err("DNS pending query limit reached");
-            }
-            self.next_ticket = self.next_ticket.wrapping_add(1);
-            ticket = Some(self.next_ticket);
-            self.pending.push_back(Pending {
-                ticket: self.next_ticket,
-                question,
-                source,
-                expires: now + PENDING_TTL,
-            });
-        } else {
-            // Preserve opaque port-53 traffic without interpreting it as DNS.
-            // Such packets cannot consume the transaction table.
-            self.opaque_source = Some(source);
-        }
+        let question =
+            question_key(parsed.payload).ok_or("DNS requires one uncompressed question")?;
+        let ticket =
+            if let Some(previous) = self.pending.iter().find(|entry| entry.question == question) {
+                if previous.source != source || previous.request != parsed.payload {
+                    return Err("Conflicting DNS transaction; retry after the pending query");
+                }
+                // An exact retransmission can use the existing response reservation.
+                None
+            } else {
+                let bytes: usize = self.pending.iter().map(|entry| entry.request.len()).sum();
+                if self.pending.len() >= PENDING_LIMIT
+                    || bytes.saturating_add(parsed.payload.len()) > 64 * 1024
+                {
+                    return Err("DNS pending query capacity reached");
+                }
+                self.next_ticket = self.next_ticket.wrapping_add(1);
+                self.pending.push_back(Pending {
+                    ticket: self.next_ticket,
+                    question,
+                    source,
+                    request: parsed.payload.to_vec(),
+                    expires: now + PENDING_TTL,
+                });
+                Some(self.next_ticket)
+            };
         Ok(Some(DnsRequest {
             packet: udp_protocol::encode_packet(self.policy.endpoint(), parsed.payload)
                 .map_err(|_| "Invalid DNS frame")?,
@@ -132,21 +108,17 @@ impl DnsDatagrams {
             return DnsReply::Drop;
         }
         self.expire(now);
-        let source = if let Some(question) = question_key(parsed.payload) {
-            let Some(index) = self
-                .pending
-                .iter()
-                .position(|entry| entry.question == question)
-            else {
-                return DnsReply::Drop;
-            };
-            self.pending.remove(index).unwrap().source
-        } else {
-            let Some(source) = self.opaque_source.clone() else {
-                return DnsReply::Drop;
-            };
-            source
+        let Some(question) = question_key(parsed.payload) else {
+            return DnsReply::Drop;
         };
+        let Some(index) = self
+            .pending
+            .iter()
+            .position(|entry| entry.question == question)
+        else {
+            return DnsReply::Drop;
+        };
+        let source = self.pending.remove(index).unwrap().source;
         let mut restored = source;
         restored.extend_from_slice(parsed.payload);
         DnsReply::Restored(restored)
@@ -204,7 +176,8 @@ mod tests {
             "240.0.0.1",
         ] {
             assert!(DnsPolicy {
-                resolver: invalid.parse().unwrap()
+                resolver: invalid.parse().unwrap(),
+                ..Default::default()
             }
             .validate()
             .is_err());
@@ -212,7 +185,8 @@ mod tests {
         // These are reached by the agent on the exit, never by a client-side fallback.
         for valid in ["9.9.9.9", "8.8.8.8", "127.0.0.1", "10.20.30.53"] {
             assert!(DnsPolicy {
-                resolver: valid.parse().unwrap()
+                resolver: valid.parse().unwrap(),
+                ..Default::default()
             }
             .validate()
             .is_ok());
@@ -222,11 +196,12 @@ mod tests {
     fn rewrites_v4_v6_dns_and_restores_the_original_source_without_touching_other_traffic() {
         let policy = DnsPolicy {
             resolver: "9.9.9.9".parse().unwrap(),
+            ..Default::default()
         };
         let mut routing = DnsDatagrams::new(policy);
         let now = Instant::now();
         for original in ["192.168.1.1:53", "[fd00::53]:53"] {
-            let packet = udp_protocol::encode_packet(original.parse().unwrap(), b"opaque").unwrap();
+            let packet = udp_protocol::encode_packet(original.parse().unwrap(), &query(1)).unwrap();
             let out = routing.outgoing(&packet, now).unwrap().unwrap().packet;
             assert_eq!(
                 udp_protocol::parse_packet(&out).unwrap().address,
@@ -234,10 +209,10 @@ mod tests {
             );
             match routing.incoming(&out, now) {
                 DnsReply::Restored(restored) => assert_eq!(restored, packet),
-                _ => panic!("lost opaque reply"),
+                _ => panic!("lost DNS reply"),
             }
             let forged =
-                udp_protocol::encode_packet("8.8.8.8:53".parse().unwrap(), b"opaque").unwrap();
+                udp_protocol::encode_packet("8.8.8.8:53".parse().unwrap(), &query(1)).unwrap();
             assert!(matches!(routing.incoming(&forged, now), DnsReply::Drop));
         }
         let packet = udp_protocol::encode_packet("1.1.1.1:443".parse().unwrap(), b"voice").unwrap();
@@ -255,6 +230,7 @@ mod tests {
     fn reordered_replies_keep_their_own_original_resolver_and_payload() {
         let policy = DnsPolicy {
             resolver: "9.9.9.9".parse().unwrap(),
+            ..Default::default()
         };
         let mut routing = DnsDatagrams::new(policy);
         let now = Instant::now();
@@ -308,13 +284,69 @@ mod tests {
             routing.incoming(&upstream, now + PENDING_TTL),
             DnsReply::Drop
         ));
-        for _ in 0..PENDING_LIMIT {
+        for id in 0..PENDING_LIMIT {
+            let packet =
+                udp_protocol::encode_packet("192.168.1.1:53".parse().unwrap(), &query(id as u16))
+                    .unwrap();
             routing.outgoing(&packet, now).unwrap();
         }
-        assert!(routing.outgoing(&packet, now).is_err());
+        let extra =
+            udp_protocol::encode_packet("192.168.1.1:53".parse().unwrap(), &query(900)).unwrap();
+        assert!(routing.outgoing(&extra, now).is_err());
         assert_eq!(routing.pending.len(), PENDING_LIMIT);
         assert!(routing.outgoing(&packet, now + PENDING_TTL).is_ok());
         assert_eq!(routing.pending.len(), 1);
         assert!(question_key(&[0xff; 64]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod collision_tests {
+    use super::*;
+    fn query() -> Vec<u8> {
+        crate::connection_checks::dns_probe_query([7, 9])
+    }
+    #[test]
+    fn duplicate_ids_with_different_sources_or_edns_are_rejected_without_rewriting_ids() {
+        let mut router = DnsDatagrams::new(Default::default());
+        let now = Instant::now();
+        let body = query();
+        let first = udp_protocol::encode_packet("1.1.1.1:53".parse().unwrap(), &body).unwrap();
+        let a = router.outgoing(&first, now).unwrap().unwrap();
+        assert!(router
+            .outgoing(&first, now)
+            .unwrap()
+            .unwrap()
+            .ticket
+            .is_none());
+        let second = udp_protocol::encode_packet("8.8.8.8:53".parse().unwrap(), &body).unwrap();
+        assert!(router.outgoing(&second, now).is_err());
+        let mut different = body.clone();
+        different.extend_from_slice(b"different EDNS or TSIG");
+        let different =
+            udp_protocol::encode_packet("1.1.1.1:53".parse().unwrap(), &different).unwrap();
+        assert!(router.outgoing(&different, now).is_err());
+        assert_eq!(router.pending.len(), 1);
+        assert!(
+            matches!(router.incoming(&a.packet,now),DnsReply::Restored(ref packet) if *packet==first)
+        );
+        assert!(router.outgoing(&second, now).is_ok());
+    }
+    #[test]
+    fn bytes_as_well_as_request_count_are_bounded_and_unknown_replies_are_dropped() {
+        let mut router = DnsDatagrams::new(Default::default());
+        let now = Instant::now();
+        let mut large = query();
+        large.resize(65000, 0);
+        let frame = udp_protocol::encode_packet("1.1.1.1:53".parse().unwrap(), &large).unwrap();
+        router.outgoing(&frame, now).unwrap();
+        large[0] = 42;
+        large.resize(1000, 0);
+        let second = udp_protocol::encode_packet("1.1.1.1:53".parse().unwrap(), &large).unwrap();
+        assert!(router.outgoing(&second, now).is_err());
+        let opaque = udp_protocol::encode_packet("1.1.1.1:53".parse().unwrap(), b"opaque").unwrap();
+        assert!(router.outgoing(&opaque, now).is_err());
+        assert!(matches!(router.incoming(&opaque, now), DnsReply::Drop));
+        assert!(router.outgoing(&second, now + PENDING_TTL).is_ok());
     }
 }

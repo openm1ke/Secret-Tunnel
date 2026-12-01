@@ -26,6 +26,7 @@ async fn capabilities_exit_without_stdin_eof_and_match_the_shared_contract() {
     assert!(caps.diagnostics);
     assert!(caps.flow_control);
     assert!(caps.udp_config);
+    assert!(caps.domain_dns);
     assert_eq!(caps.agent_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(caps.arch, std::env::consts::ARCH);
     assert!(caps.max_flows >= 32);
@@ -57,6 +58,8 @@ async fn invalid_v3_arguments_fail_without_opening_the_protocol() {
         vec!["--multiplex"],
         vec!["--capabilities","--syslog-diagnostics"],
         vec!["--version","--elastic-tcp","--syslog-diagnostics"],
+        vec!["--stdio-v3","--dns-config","--dns-config"],
+        vec!["--capabilities","--dns-config"],
         vec![],
     ] {
         let output = tokio::time::timeout(

@@ -576,7 +576,7 @@ class MainActivity:LocalizedActivity() {
             "$label · $value"
         }
         val resolver=if(usable)lastStatus.optJSONObject("dns")?.optString("resolver") else null
-        update(connectionProbes,summary+(if(!resolver.isNullOrBlank()) "\n"+tr("DNS текущего сеанса: {0}",resolver) else ""))
+        update(connectionProbes,summary+(if(!resolver.isNullOrBlank()) "\n"+tr("DNS текущего сеанса: {0}",resolver)+" · "+tr("Доменные адреса SOCKS: {0}",if(lastStatus.optJSONObject("dns")?.optString("domains")=="selected")tr("Выбранный DNS") else tr("Системный DNS выхода")) else ""))
         val recovery = RecoveryDiagnostics.latest(this)
         connectionRecovery?.visibility = if (recovery == null) View.GONE else View.VISIBLE
         update(connectionRecovery, recovery?.let { tr("Последнее событие подключения\n{0}", it.summary()) }.orEmpty())
@@ -987,8 +987,15 @@ class MainActivity:LocalizedActivity() {
         connection.addView(label(tr("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении."),12,false,palette.muted),spaced(8))
 
         connection.addView(button(tr("DNS через туннель: {0}",store.dnsResolver)){showDnsSettings()}.apply{tag="dns-resolver"},spaced(14))
+        connection.addView(button(tr("DNS для доменных адресов SOCKS")+" · "+if(store.dnsDomainsSelected)tr("Выбранный DNS") else tr("Системный DNS выхода")) {
+            AlertDialog.Builder(uiContext).setTitle(tr("DNS для доменных адресов SOCKS"))
+                .setSingleChoiceItems(arrayOf(tr("Системный DNS выхода"),tr("Выбранный DNS")),if(store.dnsDomainsSelected)1 else 0){dialog,index->
+                    store.dnsDomainsSelected=index==1;dialog.dismiss();render(keepTvPosition=true)
+                }.setNegativeButton(tr("Отмена"),null).show()
+        }.apply{tag="dns-domains"},spaced(14))
+        connection.addView(label(tr("Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении."),12,false,palette.muted),spaced(8))
-        connection.addView(label(tr("Доменные адреса SOCKS разрешает система выходного сервера. DoH/DoT приложений сохраняют свои настройки."),12,false,palette.muted),spaced(8))
+        connection.addView(label(tr("Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки."),12,false,palette.muted),spaced(8))
         body.addView(connection,spaced(16))
         val privacy=card();privacy.addView(label(tr("Конфиденциальность"),16,true))
         settingsToggle(privacy,tr("Скрывать IP-адреса"),tr("Адреса закрыты точками, пока не нажать на них. Удобно для скриншотов."),store.hideSensitive){store.hideSensitive=it;revealIp=false}

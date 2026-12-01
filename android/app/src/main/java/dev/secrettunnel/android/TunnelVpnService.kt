@@ -546,7 +546,7 @@ class TunnelVpnService : VpnService() {
         SettingsStore(this).withSshConfig(route) { config ->
             if (!isCurrent(link)) return@withSshConfig
             config.put("socks_port", current.socksPort)
-                .put("dns",JSONObject().put("resolver",current.dnsResolver))
+                .put("dns",JSONObject().put("resolver",current.dnsResolver).put("domains",if(current.dnsDomainsSelected) "selected" else "system"))
                 .put("new_session", newSession)
                 .put("max_connections", connectionBudget())
                 .put("udp_receive_window", current.udpReceive?.toJson())

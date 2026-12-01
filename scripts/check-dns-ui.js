@@ -13,7 +13,7 @@ async page => {
       priority_udp_ssh:{separate:true,error:null},priority_udp_health:{...main,heartbeat:'checking',rtt_ms:null,ack_age_ms:null,payload_age_ms:null}};
     config.servers[0].name='Основной сервер';config.servers.push({...config.servers[0],id:'backup',name:'Резервный сервер',host:'198.51.100.10'});
     config.settings.backup_server_id='backup';
-    window.__transportFixture.dns={resolver:'9.9.9.9'};
+    window.__transportFixture.dns={resolver:'9.9.9.9',domains:'selected'};
     Object.assign(window.__transportFixture,{server_id:'backup',server_name:'Резервный сервер',ssh_route:['Резервный сервер'],failover:{enabled:true,backup:true,switches:1,retry_in_ms:0,target_name:'Резервный сервер'}});
     window.__TAURI_INTERNALS__ = {transformCallback:()=>0,unregisterCallback:()=>{},metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},invoke: async (command,args) => {
       if(command==='save_settings'){config.settings=args.settings;window.__savedSettings=args.settings;return config;}
@@ -30,13 +30,16 @@ async page => {
   });
   await page.setViewportSize({width:1280,height:1100});
   await page.goto('http://127.0.0.1:18443/');
-  await page.getByText('DNS текущего сеанса: 9.9.9.9',{exact:true}).waitFor();
+  await page.getByText('DNS текущего сеанса: 9.9.9.9',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   const select=page.getByRole('combobox',{name:'DNS через туннель',exact:true});
   if(await select.inputValue()!=='1.1.1.1')throw Error('Missing backward-compatible DNS default');
+  const domains=page.getByRole('combobox',{name:'DNS для доменных адресов SOCKS',exact:true});
+  if(await domains.inputValue()!=='system')throw Error('Legacy domain DNS changed');
+  await domains.selectOption('selected');
   await select.selectOption('8.8.8.8');
   await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
-  await page.waitForFunction(()=>window.__savedSettings?.dns?.resolver==='8.8.8.8');
+  await page.waitForFunction(()=>window.__savedSettings?.dns?.resolver==='8.8.8.8' && window.__savedSettings?.dns?.domains==='selected');
   await select.selectOption('custom');
   const custom=page.getByRole('textbox',{name:'Адрес DNS',exact:true});
   await custom.fill('dns.example.test');
@@ -45,13 +48,13 @@ async page => {
   if(await page.getByRole('button',{name:'Сохранить настройки',exact:true}).isEnabled())throw Error('Unspecified DNS accepted');
   await custom.fill('127.0.0.1');
   await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
-  await page.waitForFunction(()=>window.__savedSettings?.dns?.resolver==='127.0.0.1');
+  await page.waitForFunction(()=>window.__savedSettings?.dns?.resolver==='127.0.0.1' && window.__savedSettings?.dns?.domains==='selected');
   await page.getByRole('group',{name:'Подключение',exact:true}).screenshot({path:'output/playwright/dns-settings-ru-light.png'});
   await page.getByRole('button',{name:'Подключение',exact:true}).click();
-  await page.getByText('DNS текущего сеанса: 9.9.9.9',{exact:true}).waitFor();
+  await page.getByText('DNS текущего сеанса: 9.9.9.9',{exact:false}).waitFor();
   await page.evaluate(()=>{localStorage.setItem('secret-tunnel.appearance','dark');localStorage.setItem('secret-tunnel.language','en');});
   await page.reload();
-  await page.getByText('Current session DNS: 9.9.9.9',{exact:true}).waitFor();
+  await page.getByText('Current session DNS: 9.9.9.9',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('combobox',{name:'DNS through the tunnel',exact:true}).waitFor();
   await page.getByRole('group',{name:'Connection',exact:true}).screenshot({path:'output/playwright/dns-settings-en-dark.png'});

@@ -21,6 +21,7 @@ type Props = {
   directWarning: string;
   checks: ConnectionChecks;
   dnsResolver?: string;
+  dnsDomains?: "system" | "selected";
   priorityUdp?: { separate: boolean; error: string | null } | null;
   interceptionRunning: boolean;
   onCheck: () => void;
@@ -32,7 +33,7 @@ type Props = {
 
 export default function ConnectionHealth({
   ssh, connected, interception, interceptionError, directWarning, checks, priorityUdp, interceptionRunning, onCheck,
-  transportHealth, priorityHealth, route, onCopyObservations, dnsResolver,
+  transportHealth, priorityHealth, route, onCopyObservations, dnsResolver, dnsDomains,
 }: Props) {
   const report = connected ? checks.report : null;
   const running = connected && checks.running;
@@ -53,7 +54,7 @@ export default function ConnectionHealth({
       {directWarning && <p className="fieldNote">{translateMessage(directWarning)}</p>}
       {connected && transportHealth && <TransportHealth main={transportHealth} priority={priorityHealth} route={route || []} />}
       <ConnectionObservations onCopy={onCopyObservations}/>
-      {connected && dnsResolver && <p className="fieldNote">{t("DNS текущего сеанса: {0}", dnsResolver)}</p>}
+      {connected && dnsResolver && <p className="fieldNote">{t("DNS текущего сеанса: {0}", dnsResolver)} · {t("Доменные адреса SOCKS: {0}", dnsDomains === "selected" ? t("Выбранный DNS") : t("Системный DNS выхода"))}</p>}
       <div className="connectionProbes">
         <dl aria-label={t("Проверки через SOCKS")}>
           {results.map(([label, outcome]) => (

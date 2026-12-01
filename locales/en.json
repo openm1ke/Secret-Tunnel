@@ -1601,5 +1601,13 @@
   "TCP проверяется по независимым адресам, UDP и DNS — через выбранный резолвер. Проверки через SOCKS не проверяют захват приложений или системный DNS.": "TCP uses independent probe addresses; UDP and DNS use the selected resolver. SOCKS checks do not verify application interception or system DNS.",
   "Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. Захваченные DNS-запросы выбранных приложений идут к резолверу из настроек через туннель.": "Apps match their own signing identifiers, including nested .app, .xpc, .appex and bundled executables. Captured DNS requests use the configured resolver through the tunnel.",
   "Не удалось открыть TCP через туннель к независимым проверочным адресам": "Could not open TCP through the tunnel to the independent probe addresses",
-  "Доменные адреса SOCKS разрешает система выходного сервера. DoH/DoT приложений сохраняют свои настройки.": "SOCKS domain names use the exit server system resolver. App DoH/DoT retains its own settings."
+  "Доменные адреса SOCKS разрешает система выходного сервера. DoH/DoT приложений сохраняют свои настройки.": "SOCKS domain names use the exit server system resolver. App DoH/DoT retains its own settings.",
+  "DNS для доменных адресов SOCKS": "DNS for SOCKS domain names",
+  "Системный DNS выхода": "Exit system DNS",
+  "Выбранный DNS": "Selected DNS",
+  "Доменные адреса SOCKS: {0}": "SOCKS domain names: {0}",
+  "Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети.": "The agent uses the selected DNS for TCP and UDP, without falling back to system DNS on error. An updated agent is required. Exit system DNS preserves names internal to its network.",
+  "Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки.": "For internal zones, specify a DNS reachable from the SSH exit. Direct DNS to the device home network is not enabled automatically. App DoH/DoT retains its own settings.",
+  "Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки. Системный DNS Windows может обходить перехват выбранной программы.": "For internal zones, specify a DNS reachable from the SSH exit. Direct DNS to the device home network is not enabled automatically. App DoH/DoT retains its own settings. Windows system DNS may bypass interception of the selected app.",
+  "AGENT_INCOMPATIBLE: Для выбранного DNS доменных адресов SOCKS обновите серверный агент.": "AGENT_INCOMPATIBLE: Update the server agent to use the selected DNS for SOCKS domain names."
 }

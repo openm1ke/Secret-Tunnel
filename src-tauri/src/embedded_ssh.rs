@@ -1024,6 +1024,7 @@ async fn run_embedded_tunnel(
         cap_default_udp_receive_slots,
         tcp_interactive_bytes,
         ssh_tuning.tcp_receive_window_bytes,
+        dns,
     )
     .await?;
     super::log_line(&logs, agent.summary());
@@ -1243,6 +1244,7 @@ async fn start_agent_transport(
         cap_default_udp_receive_slots,
         None,
         secret_tunnel_mux::TCP_RECEIVE_WINDOW,
+        DnsPolicy::default(),
     )
     .await
 }
@@ -1255,8 +1257,12 @@ async fn start_agent_transport_qos(
     cap_default_udp_receive_slots: bool,
     tcp_interactive_bytes: Option<usize>,
     tcp_receive_window: usize,
+    dns: DnsPolicy,
 ) -> Result<(Endpoint, AgentCapabilities), String> {
     let discovery = discover_agent(session).await?;
+    if dns.domains==crate::dns_policy::DomainDns::Selected && !discovery.domain_dns {
+        return Err("AGENT_INCOMPATIBLE: Для выбранного DNS доменных адресов SOCKS обновите серверный агент.".into());
+    }
     if tcp_interactive_bytes.is_some() && !discovery.qos {
         return Err("AGENT_INCOMPATIBLE: Для приоритета UDP обновите серверный агент.".into());
     }
@@ -1296,10 +1302,14 @@ async fn start_agent_transport_qos(
         // window above the baseline; an older agent keeps the 64 KiB behaviour.
         let elastic_tcp = discovery.elastic_tcp;
         channel
-            .exec(true, agent::command(command, elastic_tcp))
+            .exec(true, {
+                let command=agent::command(command,elastic_tcp);
+                if discovery.domain_dns {format!("{command} {}",agent::DNS_CONFIG_FLAG)} else {command}
+            })
             .await
             .map_err(|e| e.to_string())?;
         let mut stream = channel.into_stream();
+        if discovery.domain_dns {agent::write_dns_settings(&mut stream,dns).await.map_err(|e|e.to_string())?;}
         if let Some(bytes) = tcp_interactive_bytes {
             agent::write_session_settings(&mut stream,agent::SessionSettings {
                 udp_window:agent_udp_receive_window.unwrap_or(secret_tunnel_mux::UDP_WINDOW), tcp_interactive_bytes:bytes,
@@ -1360,6 +1370,7 @@ pub fn diagnose_server_with_options(
         .build()
         .map_err(|e| e.to_string())?;
     let timeout = route_connect_timeout(&options) + Duration::from_secs(15);
+    let dns=options.dns;
     let tcp_interactive_bytes = options.ssh_tuning.tcp_interactive_bytes;
     let tcp_receive_window = options.ssh_tuning.tcp_receive_window_bytes;
     runtime.block_on(async {
@@ -1374,6 +1385,7 @@ pub fn diagnose_server_with_options(
                     false,
                     tcp_interactive_bytes,
                     tcp_receive_window,
+                    dns,
                 )
                 .await
                 .map(|(transport, discovery)| {
@@ -2305,7 +2317,7 @@ mod udp_association_tests {
     }
 
     async fn exchange(association: &Association, port: u16) {
-        let packet = udp_protocol::encode_packet(([1, 1, 1, 1], port).into(), b"query").unwrap();
+        let packet = udp_protocol::encode_packet(([1, 1, 1, 1], port).into(), &crate::connection_checks::dns_probe_query([1,1])).unwrap();
         association.app_udp.send_to(&packet, association.relay).await.unwrap();
         let mut buffer = [0_u8; 128];
         let (count, _) = tokio::time::timeout(
@@ -2334,7 +2346,7 @@ mod udp_association_tests {
                 assert_eq!(association.transport.snapshot().bytes_tx, 0, "blocked IPv6 reached the server");
             }
             exchange(&association, 443).await;
-            let dns = udp_protocol::encode_packet("[2001:db8::53]:53".parse().unwrap(), b"dns").unwrap();
+            let dns = udp_protocol::encode_packet("[2001:db8::53]:53".parse().unwrap(), &crate::connection_checks::dns_probe_query([1,1])).unwrap();
             association.app_udp.send_to(&dns, association.relay).await.unwrap();
             let (length, _) = tokio::time::timeout(Duration::from_secs(2), association.app_udp.recv_from(&mut buffer)).await.unwrap().unwrap();
             assert_eq!(&buffer[..length], dns, "IPv6 DNS must use the tunneled IPv4 resolver and restore its source");
@@ -2368,7 +2380,7 @@ mod udp_association_tests {
             let transport = client.clone();
             let task = tokio::spawn(async move {
                 handle_socks_client(stream, peer, transport, Arc::new(TrafficCounters::default()), &Default::default(), DatagramBuffers::default(), false,
-                    Some(Ipv6Support { tcp: allowed, udp: allowed, checked_at_ms: 1 }), None, DnsPolicy {resolver:"9.9.9.9".parse().unwrap()}).await
+                    Some(Ipv6Support { tcp: allowed, udp: allowed, checked_at_ms: 1 }), None, DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),..Default::default()}).await
             });
             socket.write_all(&[5, 1, 0]).await.unwrap();
             let mut method = [0; 2]; socket.read_exact(&mut method).await.unwrap();
@@ -2387,7 +2399,7 @@ mod udp_association_tests {
 
     #[tokio::test]
     async fn custom_dns_uses_only_the_chosen_mux_destination_and_preserves_concurrent_sources() {
-        let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap()};
+        let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),..Default::default()};
         let association=association_using_dns(FAST,true,Some(Ipv6Support {tcp:false,udp:false,checked_at_ms:1}),dns).await;
         let first=udp_protocol::encode_packet("192.168.1.1:53".parse().unwrap(),&crate::connection_checks::dns_probe_query([1,1])).unwrap();
         let second=udp_protocol::encode_packet("[fd00::53]:53".parse().unwrap(),&crate::connection_checks::dns_probe_query([2,2])).unwrap();
@@ -2421,7 +2433,7 @@ mod udp_association_tests {
     #[tokio::test]
     async fn an_unanswered_dns_association_waits_for_the_longer_limit() {
         let mut association = association(FAST, false).await;
-        let packet = udp_protocol::encode_packet(([1, 1, 1, 1], 53).into(), b"query").unwrap();
+        let packet = udp_protocol::encode_packet(([1, 1, 1, 1], 53).into(), &crate::connection_checks::dns_probe_query([1,1])).unwrap();
         association.app_udp.send_to(&packet, association.relay).await.unwrap();
         // No reply yet: a resolver may still retransmit on this socket.
         tokio::time::sleep(FAST.answered * 2).await;
@@ -2438,12 +2450,12 @@ mod udp_association_tests {
         // The echo server answers from wherever the datagram was sent.
         let association = association(FAST, true).await;
         let asked = SocketAddr::from(([114, 114, 114, 114], 53));
-        let packet = udp_protocol::encode_packet(asked, b"query").unwrap();
+        let packet = udp_protocol::encode_packet(asked, &crate::connection_checks::dns_probe_query([1,1])).unwrap();
         let mut routing=DnsDatagrams::new(DnsPolicy::default());
         let redirected=routing.outgoing(&packet,std::time::Instant::now()).unwrap().unwrap().packet;
         let parsed = udp_protocol::parse_packet(&redirected).unwrap();
         assert_eq!(parsed.address, udp_protocol::PacketAddress::Socket(TUNNEL_DNS));
-        assert_eq!(parsed.payload, b"query");
+        assert_eq!(parsed.payload, &crate::connection_checks::dns_probe_query([1,1]));
         association.app_udp.send_to(&packet, association.relay).await.unwrap();
         let mut buffer = [0_u8; 128];
         let (count, _) = tokio::time::timeout(Duration::from_secs(2), association.app_udp.recv_from(&mut buffer))

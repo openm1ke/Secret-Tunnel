@@ -34,6 +34,7 @@ class VpnFixtureTest {
             assertTrue("Probe must match independently trusted OpenSSH key", pin == observed.getString("fingerprint"))
             val store = SettingsStore(context)
             if(values.has("dns_resolver")) store.dnsResolver=values.getString("dns_resolver")
+            if(values.has("dns_domains_selected")) store.dnsDomainsSelected=values.getBoolean("dns_domains_selected")
             store.saveServer(ServerProfile("emulator-test", "SSH · эмулятор", host, port, values.getString("user")))
             val scoped = SettingsStore(context, "emulator-test")
             scoped.fingerprint = pin

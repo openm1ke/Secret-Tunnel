@@ -14,7 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** UI-only fixture: no VPN consent, socket, SSH server or real credentials. */
+/** UI-only fixture: no VPN session, SSH server or real credentials. */
 @RunWith(AndroidJUnit4::class)
 class TransportHealthUiTest {
     @Test fun inspectExpandableDiagnostics() {

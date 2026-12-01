@@ -16,8 +16,12 @@
 - [Основной CI](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46679302961):
   Windows и Linux agent — success. macOS check не получил runner за 15 минут.
   GitHub сообщил `The job was not acquired by Runner of type hosted even after
-  multiple attempts` и нехватку ёмкости macOS arm64 pool. Failed job перезапущен;
-  на момент отчёта ожидает runner. Это не ошибка компиляции или теста.
+  multiple attempts` и нехватку ёмкости macOS arm64 pool. Повторный запуск получил
+  runner и прошёл desktop-тесты/сборку, но capabilities test агента превысил
+  внешний таймаут запуска процесса 3 с. В harness увеличен только запас на
+  запуск/завершение процесса до 15 с и добавлена проверка Usage для неверных
+  аргументов. Внутренний protocol timeout и production-код не менялись.
+  Локально все три capabilities tests проходят; новый CI запущен отдельно.
   Отдельная macOS release job прошла тесты и universal build на Intel runner.
 
 ## Артефакты

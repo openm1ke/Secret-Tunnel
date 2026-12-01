@@ -1,6 +1,9 @@
 use secret_tunnel_mux::agent;
 use std::{process::Stdio, time::Duration};
 
+// Includes OS launch/code validation under hosted-runner load, not a protocol deadline.
+const PROCESS_EXIT_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[tokio::test]
 async fn capabilities_exit_without_stdin_eof_and_match_the_shared_contract() {
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_secret-tunnel-agent"))
@@ -12,7 +15,7 @@ async fn capabilities_exit_without_stdin_eof_and_match_the_shared_contract() {
         .spawn()
         .unwrap();
     let _open_stdin = child.stdin.take();
-    let output = tokio::time::timeout(Duration::from_secs(3), child.wait_with_output())
+    let output = tokio::time::timeout(PROCESS_EXIT_TIMEOUT, child.wait_with_output())
         .await
         .unwrap()
         .unwrap();
@@ -39,7 +42,7 @@ async fn udp_configuration_times_out_while_stdin_is_open() {
         .spawn()
         .unwrap();
     let _open_stdin = child.stdin.take();
-    let output = tokio::time::timeout(Duration::from_secs(8), child.wait_with_output())
+    let output = tokio::time::timeout(PROCESS_EXIT_TIMEOUT, child.wait_with_output())
         .await
         .unwrap()
         .unwrap();
@@ -57,7 +60,7 @@ async fn invalid_v3_arguments_fail_without_opening_the_protocol() {
         vec![],
     ] {
         let output = tokio::time::timeout(
-            Duration::from_secs(3),
+            PROCESS_EXIT_TIMEOUT,
             tokio::process::Command::new(env!("CARGO_BIN_EXE_secret-tunnel-agent"))
                 .args(args)
                 .stdin(Stdio::null())
@@ -71,5 +74,6 @@ async fn invalid_v3_arguments_fail_without_opening_the_protocol() {
         .unwrap();
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Usage: secret-tunnel-agent"));
     }
 }

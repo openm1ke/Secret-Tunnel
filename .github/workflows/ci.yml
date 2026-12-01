@@ -1,12 +1,18 @@
 name: CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      macos_intel:
+        description: 'Use an Intel runner if the Apple Silicon pool is unavailable'
+        type: boolean
+        default: false
   push:
   pull_request:
 
 jobs:
   check:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_intel && 'macos-26-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

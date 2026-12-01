@@ -311,6 +311,7 @@ pub extern "C" fn st_ios_status() -> *mut c_char {
             "rx": s.totals.0.saturating_add(current.0),
             "tx": s.totals.1.saturating_add(current.1),
             "agent": s.tunnel.as_ref().map(|t| t.agent_summary()),
+            "health": s.tunnel.as_ref().filter(|_| s.error.is_empty()).map(|t| t.transport_health()),
             "ipv6": s.tunnel.as_ref().and_then(|t| t.ipv6_status()),
             "observed_host_key": observed().lock().map(|o| o.clone()).unwrap_or_default(),
             "logs": tail,

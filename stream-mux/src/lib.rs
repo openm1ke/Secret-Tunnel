@@ -207,6 +207,9 @@ pub struct Snapshot {
 }
 #[derive(Debug, Clone, Default)]
 pub struct PeerSnapshot {
+    /// Age since this endpoint received the report, independent of server time.
+    pub sample_age_ms: Option<u64>,
+    received_at: Option<Instant>,
     pub active: u64,
     pub peak: u64,
     pub limit: u64,
@@ -706,7 +709,10 @@ impl Endpoint {
             peer_udp_window: Some(self.inner.peer_limits.window(FlowKind::Udp)),
             tcp_receive_window: self.inner.config.receive_window,
             peer_tcp_window: self.inner.peer_limits.window(FlowKind::Tcp).bytes,
-            peer: self.inner.peer_stats.lock().unwrap().clone(),
+            peer: self.inner.peer_stats.lock().unwrap().clone().map(|mut peer| {
+                peer.sample_age_ms = peer.received_at.map(|at| at.elapsed().as_millis().min(u64::MAX as u128) as u64);
+                peer
+            }),
         }
     }
     pub async fn accept(&self) -> Option<Incoming> {
@@ -1329,6 +1335,8 @@ fn dispatch(frame: Frame, inner: &Arc<Inner>) -> Result<()> {
         };
         let number = |i: usize| u64::from_be_bytes(data[i * 8..i * 8 + 8].try_into().unwrap());
         *inner.peer_stats.lock().unwrap() = Some(PeerSnapshot {
+            sample_age_ms: Some(0),
+            received_at: Some(Instant::now()),
             active: number(0),
             peak: number(1),
             limit: number(2),

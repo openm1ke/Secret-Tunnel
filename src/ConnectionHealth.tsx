@@ -1,5 +1,6 @@
 import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
 import { RefreshCcw } from "lucide-react";
+import TransportHealth, { TransportHealthSnapshot } from "./TransportHealth";
 
 type Outcome =
   | { status: "passed"; ms: number }
@@ -21,10 +22,14 @@ type Props = {
   priorityUdp?: { separate: boolean; error: string | null } | null;
   interceptionRunning: boolean;
   onCheck: () => void;
+  transportHealth?: TransportHealthSnapshot | null;
+  priorityHealth?: TransportHealthSnapshot | null;
+  route?: string[];
 };
 
 export default function ConnectionHealth({
   ssh, connected, interception, interceptionError, directWarning, checks, priorityUdp, interceptionRunning, onCheck,
+  transportHealth, priorityHealth, route,
 }: Props) {
   const report = connected ? checks.report : null;
   const running = connected && checks.running;
@@ -43,6 +48,7 @@ export default function ConnectionHealth({
       {priorityUdp?.error && <p className="fieldNote" title={priorityUdp.error}>{t("Второй SSH недоступен. При включённом перехвате новые UDP-соединения отмеченных приложений используют основной туннель.")}</p>}
       {interceptionError && <p className="connectionError">{translateMessage(interceptionError)}</p>}
       {directWarning && <p className="fieldNote">{translateMessage(directWarning)}</p>}
+      {connected && transportHealth && <TransportHealth main={transportHealth} priority={priorityHealth} route={route || []} />}
       <div className="connectionProbes">
         <dl aria-label={t("Проверки через SOCKS")}>
           {results.map(([label, outcome]) => (

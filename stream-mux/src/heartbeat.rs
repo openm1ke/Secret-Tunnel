@@ -22,6 +22,9 @@ pub struct HeartbeatSnapshot {
     pub unexpected_pongs: u64,
     pub timeouts: u64,
     pub last_ack_at_ms: Option<u64>,
+    /// Local monotonic ages; remote wall-clock timestamps are not freshness clocks.
+    pub last_ack_age_ms: Option<u64>,
+    pub last_payload_age_ms: Option<u64>,
     pub last_rtt_ms: Option<u64>,
     pub smoothed_rtt_ms: Option<u64>,
     pub jitter_ms: Option<u64>,
@@ -43,6 +46,7 @@ pub(super) struct Heartbeat {
     unexpected_pongs: u64,
     timeouts: u64,
     last_ack_at_ms: Option<u64>,
+    last_ack: Option<Instant>,
     last_us: Option<u64>,
     smoothed_us: Option<u64>,
     jitter_us: u64,
@@ -134,6 +138,7 @@ impl Heartbeat {
         let us = now.duration_since(sent).as_micros().min(u64::MAX as u128) as u64;
         self.acknowledged += 1;
         self.last_ack_at_ms = Some(unix_millis());
+        self.last_ack = Some(now);
         self.last_us = Some(us);
         if let Some(previous) = self.smoothed_us {
             self.jitter_us = (self.jitter_us.saturating_mul(3) + previous.abs_diff(us)) / 4;
@@ -157,6 +162,8 @@ impl Heartbeat {
             unexpected_pongs: self.unexpected_pongs,
             timeouts: self.timeouts,
             last_ack_at_ms: self.last_ack_at_ms,
+            last_ack_age_ms: self.last_ack.map(|at| now.saturating_duration_since(at).as_millis().min(u64::MAX as u128) as u64),
+            last_payload_age_ms: self.payload_at.map(|at| now.saturating_duration_since(at).as_millis().min(u64::MAX as u128) as u64),
             last_rtt_ms: self.last_us.map(|v| v / 1000),
             smoothed_rtt_ms: self.smoothed_us.map(|v| v / 1000),
             jitter_ms: self.smoothed_us.map(|_| self.jitter_us / 1000),
@@ -224,6 +231,21 @@ pub(super) async fn run(inner: Arc<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heartbeat_ack_is_not_payload_progress_and_age_ignores_wall_clock() {
+        let start = Instant::now();
+        let mut h = Heartbeat::new(true);
+        assert_eq!(h.snapshot(start).last_payload_age_ms, None);
+        h.payload_progress(100, 0, start);
+        let Action::Probe(nonce) = h.step(start) else { panic!("missing probe") };
+        h.acknowledge(nonce, start + Duration::from_secs(2));
+        h.last_ack_at_ms = Some(u64::MAX);
+        h.payload_progress(100, 0, start + Duration::from_secs(5));
+        let snapshot = h.snapshot(start + Duration::from_secs(6));
+        assert_eq!(snapshot.last_ack_age_ms, Some(4000));
+        assert_eq!(snapshot.last_payload_age_ms, Some(6000));
+    }
     #[test]
     fn only_matching_pongs_complete_a_probe_and_history_is_bounded() {
         let mut heartbeat = Heartbeat::new(true);

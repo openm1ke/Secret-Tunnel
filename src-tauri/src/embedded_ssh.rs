@@ -25,6 +25,8 @@ mod ssh_transport;
 pub mod setup;
 #[path = "ipv6.rs"]
 mod ipv6;
+#[path = "transport_health.rs"]
+pub mod transport_health;
 pub use ipv6::Ipv6Support;
 pub use ssh_transport::{CipherPolicy, SshSnapshot, SshTuning};
 use ssh_transport::{ObservedStream, TcpObserver};
@@ -139,6 +141,9 @@ impl EmbeddedTunnelHandle {
     }
     pub fn traffic_totals(&self) -> (u64, u64) {
         self.counters.totals()
+    }
+    pub fn transport_health(&self) -> transport_health::TransportHealth {
+        transport_health::TransportHealth::from(&self.transport.snapshot())
     }
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     pub fn priority_udp_port(&self) -> Option<u16> {

@@ -64,6 +64,9 @@ class MainActivity:LocalizedActivity() {
     private var connectionLayers:TextView?=null
     private var connectionProbes:TextView?=null
     private var connectionRecovery:TextView?=null
+    private var connectionTransport:TextView?=null
+    private var transportDetailsButton:Button?=null
+    private var transportExpanded=false
     private var checkConnectionButton:Button?=null
     private var downSpeed:TextView?=null
     private var upSpeed:TextView?=null
@@ -350,6 +353,7 @@ class MainActivity:LocalizedActivity() {
         pageScroll = null
         heroTitle=null;heroDetail=null;connectButton=null;downSpeed=null;upSpeed=null;downTotal=null;upTotal=null;chart=null;logView=null
         connectionLayers=null;connectionProbes=null;connectionRecovery=null;checkConnectionButton=null
+        connectionTransport=null;transportDetailsButton=null
         chartPeaks=null;appTrafficList=null;appTrafficEmpty=null;appTrafficTitle=null;appTrafficRows.clear()
         nameField=null;hostField=null;portField=null;userField=null;serverSpinner=null;exitView=null;speedViews=null
         sshCheckButton=null;fingerprintCheckButton=null;serverCheckView=null;fingerprintView=null
@@ -460,6 +464,11 @@ class MainActivity:LocalizedActivity() {
         connectionLayers=label("",14,true).also{health.addView(it)}
         connectionProbes=label("",13,false,palette.muted).also{health.addView(it,spaced(6))}
         connectionRecovery=label("",13,false,palette.muted).also{health.addView(it,spaced(8))}
+        transportDetailsButton=button(tr("Диагностика туннеля")){
+            transportExpanded=!transportExpanded
+            refreshConnectionHealth()
+        }.also{health.addView(it,spaced(8))}
+        connectionTransport=label("",13,false,palette.muted).also{health.addView(it,spaced(8))}
         checkConnectionButton=button(tr("Проверить соединение")){
             val error=NativeBridge.checkConnection()
             if(error.isNotBlank())toast(error)
@@ -534,6 +543,10 @@ class MainActivity:LocalizedActivity() {
         update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute))
         val checks=lastStatus.optJSONObject("checks")
         val usable=connected && phase=="Работает"
+        val hasTransport=usable && lastStatus.optJSONObject("health")!=null
+        transportDetailsButton?.visibility=if(hasTransport)View.VISIBLE else View.GONE
+        connectionTransport?.visibility=if(hasTransport && transportExpanded)View.VISIBLE else View.GONE
+        if(hasTransport && transportExpanded) update(connectionTransport,ConnectionTransport.describeSession(lastStatus,TunnelVpnService.connectedRoute))
         val running=usable && checks?.optBoolean("running")==true
         val report=if(usable)checks?.optJSONObject("report") else null
         val labels=listOf("tcp" to "TCP","udp" to "UDP","dns" to "DNS","ipv6" to "IPv6")
@@ -1614,17 +1627,18 @@ class MainActivity:LocalizedActivity() {
     private fun activeTunnelDetails(): String {
         val status = TunnelVpnService.detail
         val windows = lastStatus.optJSONObject("transport")?.let(TransportDiagnostics::windows)
-        val heartbeat = lastStatus.optJSONObject("transport")?.optJSONObject("diagnostics")?.optJSONObject("heartbeat")
-        val measuredAt = heartbeat?.optLong("last_ack_at_ms")?:0
-        val freshness = (heartbeat?.optLong("interval_ms",5000)?:5000).times(3).coerceAtLeast(15_000)
-        val latency = if(measuredAt>0&&System.currentTimeMillis()-measuredAt<=freshness&&!heartbeat!!.isNull("last_rtt_ms"))
-            tr("Задержка туннеля: {0} мс", heartbeat.optLong("last_rtt_ms")) else null
+        val health = lastStatus.optJSONObject("health")
+        val latency = if(health?.optString("heartbeat")=="confirmed" && !health.isNull("rtt_ms"))
+            tr("Задержка туннеля: {0} мс", health.optLong("rtt_ms")) else null
         return listOfNotNull(status,windows,latency).joinToString("\n")
     }
     private fun diagnostics():String=buildString{
         append("Secret Tunnel ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
         append(tr("Устройство: {0} {1}\n\n", Build.MANUFACTURER, Build.MODEL))
         append(TunnelVpnService.phase+"\n"+TunnelVpnService.detail+"\n\n")
+        if(lastStatus.optBoolean("running") && lastStatus.optJSONObject("health")!=null) {
+            append(ConnectionTransport.describeSession(lastStatus,TunnelVpnService.connectedRoute)+"\n\n")
+        }
         RecoveryDiagnostics.latest(this@MainActivity)?.let {
             append(tr("Последнее событие подключения\n{0}\n", it.summary()))
             append(it.json().toString()+"\n\n")

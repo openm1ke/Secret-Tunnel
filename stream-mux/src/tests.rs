@@ -51,6 +51,8 @@ async fn heartbeat_measures_both_directions_without_creating_flows() {
         assert_eq!(snapshot.bytes_tx, 0);
         assert_eq!(snapshot.protocol_errors, 0);
         assert!(snapshot.diagnostics.heartbeat.last_rtt_ms.is_some());
+        assert!(snapshot.diagnostics.heartbeat.last_ack_age_ms.is_some());
+        assert_eq!(snapshot.diagnostics.heartbeat.last_payload_age_ms, None);
         assert!(endpoint.publish_stats(true));
     }
     drop(client);
@@ -538,17 +540,21 @@ async fn tagged_probe_and_cancelled_setup_do_not_increment_tcp_errors() {
 async fn session_statistics_do_not_need_an_application_flow() {
     let (client, server) = pair(Config::default()).await;
     assert!(server.publish_stats(false));
-    for _ in 0..100 {
-        if client.snapshot().peer.is_some() {
-            break;
-        }
-        tokio::task::yield_now().await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while client.snapshot().peer.is_none() {
+        assert!(Instant::now() < deadline, "peer statistics were not received");
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
     let peer = client.snapshot().peer.unwrap();
     assert_eq!(peer.active, 0);
     assert_eq!(peer.limit, 1024);
     assert_eq!(peer.receive_budget, 64 * 1024 * 1024);
     assert!(peer.diagnostics.is_none());
+    assert!(peer.sample_age_ms.is_some());
+    // The local receipt clock determines freshness, even without remote metrics.
+    client.inner.peer_stats.lock().unwrap().as_mut().unwrap().received_at =
+        Some(Instant::now() - Duration::from_secs(20));
+    assert!(client.snapshot().peer.unwrap().sample_age_ms.unwrap() >= 20_000);
     assert!(Frame {
         kind: Kind::Data,
         id: 0,

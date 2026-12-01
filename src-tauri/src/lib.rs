@@ -221,6 +221,10 @@ struct TunnelStatus {
     ssh_route: Vec<String>,
     #[cfg(feature = "embedded-ssh")]
     ssh_transport: Option<embedded_ssh::SshSnapshot>,
+    #[cfg(feature = "embedded-ssh")]
+    transport_health: Option<embedded_ssh::transport_health::TransportHealth>,
+    #[cfg(feature = "embedded-ssh")]
+    priority_udp_health: Option<embedded_ssh::transport_health::TransportHealth>,
     proxy_id: String,
     proxy_name: String,
     proxy_host: String,
@@ -1226,6 +1230,18 @@ fn build_status(
             TunnelHandle::Embedded(tunnel) => Some(tunnel.ssh_stats()),
             _ => None,
         }),
+        #[cfg(feature = "embedded-ssh")]
+        transport_health: runtime.and_then(|runtime| match &runtime.handle {
+            TunnelHandle::Embedded(tunnel) => Some(tunnel.transport_health()),
+            _ => None,
+        }),
+        #[cfg(feature = "embedded-ssh")]
+        priority_udp_health: {
+            #[cfg(any(target_os = "macos", windows))]
+            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).map(|t| t.transport_health()) }
+            #[cfg(not(any(target_os = "macos", windows)))]
+            { None }
+        },
         proxy_id: proxy.id,
         proxy_name: proxy.name,
         proxy_host: proxy.host,
@@ -1551,9 +1567,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                             slot.as_ref().filter(|runtime| runtime.generation == snapshot.generation)
                                 .and_then(|runtime| match &runtime.handle {
                                     TunnelHandle::Embedded(tunnel) => {
-                                        let heartbeat = tunnel.transport_stats().diagnostics.heartbeat;
-                                        let fresh = heartbeat.last_ack_at_ms.is_some_and(|at| now_epoch().saturating_mul(1000).saturating_sub(at) <= heartbeat.interval_ms.saturating_mul(3).max(15_000));
-                                        Some(heartbeat.last_rtt_ms.filter(|_| fresh))
+                                        Some(tunnel.transport_health().rtt_ms)
                                     },
                                     _ => None,
                                 })
@@ -1998,6 +2012,8 @@ fn tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
         .map(|runtime| runtime.checks.snapshot())
         .unwrap_or_default();
     if snapshot.phase != Phase::Running {
+        #[cfg(feature = "embedded-ssh")]
+        { status.transport_health = None; status.priority_udp_health = None; }
         status.pid = None;
         status.started_at = None;
         status.ip.clear();

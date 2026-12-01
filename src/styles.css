@@ -287,6 +287,16 @@ label > span:first-child { font-weight: 560; }
 .connectionProbes dd { color: var(--muted); overflow-wrap: anywhere; }
 .connectionProbes dd.passed { color: var(--teal-strong); }
 .connectionProbes dd.failed, .connectionError { color: var(--red); }
+.transportHealth { border-top: 1px solid var(--line); padding-top: 10px; }
+.transportHealth summary { cursor: pointer; color: var(--ink-soft); overflow-wrap: anywhere; }
+.transportHealth > p { margin-top: 10px; }
+.transportChannels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; margin-top: 12px; }
+.transportChannel { min-width: 0; }
+.transportChannel h4 { margin: 0 0 8px; }
+.transportChannel dl { display: grid; gap: 7px; margin: 0; font-size: 13px; }
+.transportChannel dl > div { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
+.transportChannel dt { color: var(--muted); }
+.transportChannel dd { margin: 0; overflow-wrap: anywhere; }
 .connectionError { overflow-wrap: anywhere; }
 
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

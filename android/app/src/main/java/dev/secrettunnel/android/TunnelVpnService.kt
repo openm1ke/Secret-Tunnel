@@ -46,6 +46,8 @@ class TunnelVpnService : VpnService() {
             private set
         @Volatile var connectedSocksPort: Int? = null
             private set
+        @Volatile internal var connectedRoute: List<String> = emptyList()
+            private set
         val traffic=TrafficHistory()
         @Volatile internal var appTraffic: AppTrafficAccounting? = null
             private set
@@ -403,6 +405,7 @@ class TunnelVpnService : VpnService() {
         underlying.connectedOn(link)
         val current = checkNotNull(session)
         connectedSocksPort = current.socksPort
+        connectedRoute = current.route.map { it.profile.name }
         if (sessionId == null) {
             val accounting = if (Build.VERSION.SDK_INT >= 29) AppTrafficAccounting(this, current.packages) else null
             appTraffic = accounting
@@ -538,6 +541,7 @@ class TunnelVpnService : VpnService() {
     }
     private fun notifyState() { if (active) getSystemService(NotificationManager::class.java).notify(NOTICE, notification()) }
     private fun cleanup() {
+        connectedRoute = emptyList()
         prepared = false
         interceptionActive = false
         connectedSocksPort = null

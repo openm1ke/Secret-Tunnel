@@ -7,6 +7,7 @@ import StatsPanel, { SessionRecord, knownAppMatcher } from "./StatsPanel";
 import SpeedPanel, { SpeedLive, SpeedRun, emptyLive } from "./SpeedPanel";
 import AboutPanel, { Release, UpdateDownload } from "./AboutPanel";
 import ConnectionHealth, { ConnectionChecks } from "./ConnectionHealth";
+import type { TransportHealthSnapshot } from "./TransportHealth";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
@@ -157,6 +158,8 @@ type TunnelStatus = {
   tx_total: number;
   last_error: string;
   checks: ConnectionChecks;
+  transport_health?: TransportHealthSnapshot | null;
+  priority_udp_health?: TransportHealthSnapshot | null;
   priority_udp_ssh?: { separate: boolean; error: string | null } | null;
 };
 
@@ -1096,6 +1099,9 @@ function App() {
                 directWarning={isMac && redirect.component_available
                   ? t("При остановке или сбое перехвата новые соединения могут идти напрямую.") : ""}
                 checks={status.checks}
+                transportHealth={status.transport_health}
+                priorityHealth={status.priority_udp_health}
+                route={status.ssh_route?.length ? status.ssh_route : [status.server_name].filter(Boolean)}
                 priorityUdp={connected ? status.priority_udp_ssh : null}
                 interceptionRunning={redirect.running}
                 onCheck={() => invoke("check_connection").then(refreshAll).catch((error) => notify(String(error), true))}

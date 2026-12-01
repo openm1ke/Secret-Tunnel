@@ -13,7 +13,6 @@ async page => {
       priority_udp_ssh:{separate:true,error:null},priority_udp_health:{...main,heartbeat:'checking',rtt_ms:null,ack_age_ms:null,payload_age_ms:null}};
     config.servers[0].name='Основной сервер';config.servers.push({...config.servers[0],id:'backup',name:'Резервный сервер',host:'198.51.100.10'});
     config.settings.backup_server_id='backup';
-    config.settings.dns={resolver:'1.1.1.1'};
     window.__transportFixture.dns={resolver:'9.9.9.9'};
     Object.assign(window.__transportFixture,{server_id:'backup',server_name:'Резервный сервер',ssh_route:['Резервный сервер'],failover:{enabled:true,backup:true,switches:1,retry_in_ms:0,target_name:'Резервный сервер'}});
     window.__TAURI_INTERNALS__ = {transformCallback:()=>0,unregisterCallback:()=>{},metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},invoke: async (command,args) => {

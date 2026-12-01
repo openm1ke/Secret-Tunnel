@@ -1,24 +1,29 @@
-Secret Tunnel 0.3.41 улучшает восстановление после сна Android и добавляет проверку цифровой подписи обновлений.
+Secret Tunnel 0.3.42 добавляет резервные маршруты и подробную диагностику соединений.
 
-- После длительного сна или паузы Android клиент заново подключает SSH и обработчик TCP/UDP, даже если Wi-Fi не изменился. Во время Doze нет повторяющихся попыток подключения. Защищённые приложения остаются заблокированными до восстановления.
-- На главном экране и в копируемом журнале сохраняется последнее событие подключения: причина, время, число попыток и результат. Общий SSH-код сохраняет исходную ошибку, а настольное приложение увеличивает паузу при повторяющихся коротких сбоях.
-- Перед обновлением приложения или установкой агента проверяются независимая подпись, версия и SHA-256 файла. Подписанные `SHA256SUMS.txt` и `SHA256SUMS.txt.sig` входят в релиз. Интерфейс desktop использует ограничительную Content Security Policy.
-- Обновлены и проверены общие SSH-зависимости и инструменты сборки. Исправлена гонка освобождения SSH-канала после проверки серверного агента при `MaxSessions=1`.
+- Desktop и Android/TV: выберите «Настройки → Подключение → Резервный маршрут». После двух повторяемых сетевых ошибок приложение пробует резервный сервер или цепочку, проверяя TCP и UDP/DNS. Между переключениями проходит минимум 30 секунд; обычные задержки повторных попыток сохраняются. Резерв по умолчанию выключен, изменения действуют со следующего подключения. Desktop использует встроенный SSH.
+- Исправный резерв остаётся активным до ручного переподключения. Основной профиль в настройках не меняется. Ошибки ключа, аутентификации и доверия к серверу не обходятся переключением. Уже открытые соединения не переносятся между независимыми SSH-сеансами.
+- Во время восстановления сохраняются правила перехвата desktop и защитный VPN для отмеченных Android-приложений. На Android отдельно включите «Блокировать при обрыве туннеля»; защита действует, пока ОС удерживает VPN. Это не гарантия системной блокировки при полном падении перехватчика или VPN.
+- Диагностика отдельно показывает SSH heartbeat, передачу данных, очереди, свежесть метрик агента и второй SSH для приоритетного UDP. Журнал соединений включается по желанию, ограничен по объёму и различает источники процесса/UID, правила, DNS и фактического маршрута, не выдавая предположение за точное соответствие.
+- Агент больше не отправляет периодические подробные метрики в системный журнал по умолчанию. Stats внутри SSH сохранены; серверный syslog можно явно включить флагом `--syslog-diagnostics`.
 
-Проверены Rust-тесты, Android/TV unit tests и lint, компиляция общего ядра для iOS и сборка интерфейса. На Android 14 emulator после имитации сна и зависания старого канала новая сборка восстановилась за 7,18 секунды; затем прошли 63 TCP-передачи и 72 UDP-пакета без ошибок. Также проверены блокировка при недоступном сервере и автоматическое восстановление после его возврата. Это контрольный стендовый замер; ночной сценарий на Realme ещё требует проверки.
+Для цепочки RU → FR резервом может служить отдельный профиль FR напрямую, без RU в «Подключаться через». Резерв с тем же неисправным шлюзом независимого пути не даёт.
 
-**Обновите приложение и агент на конечном SSH-сервере до 0.3.41: они используют общую версию.**
+На Android 14 emulator проверены TCP/UDP, отказ шлюза, переход на прямой резерв за 13,4 секунды, блокировка защищённого приложения при отказе обоих путей и автоматическое восстановление. Это контрольный стендовый прогон; Windows 10 с реальным WinDivert и длительная работа физического телефона требуют отдельной проверки. Проверочные назначения пока используют Cloudflare; недоступность только этого оператора может вызвать ложный отказ маршрута.
 
-В релиз входят macOS universal (Apple Silicon и Intel), Windows x64 (установщик и portable), Android, Android TV и агент Linux x86_64. Экспериментальный iOS-клиент в публичный релиз не входит.
+**Обновите приложение и агент на конечном SSH-сервере до 0.3.42: они используют общую версию.** Сборка релиза сама рабочие серверы не обновляет.
+
+В релиз входят macOS universal (Apple Silicon и Intel), Windows x64 (установщик и portable), Android, Android TV, агент Linux x86_64 и независимо подписанные `SHA256SUMS.txt` / `SHA256SUMS.txt.sig`. Экспериментальный iOS-клиент в публичный релиз не входит.
 
 ---
 
-Secret Tunnel 0.3.41 improves Android wake-up recovery and introduces signed update verification.
+Secret Tunnel 0.3.42 adds optional backup routes and detailed connection diagnostics.
 
-After prolonged Android sleep, the client reconnects SSH and packet forwarding even on the same Wi-Fi network. Protected applications remain blocked during recovery. The connection screen and copyable log retain the latest recovery reason, attempt count, duration and outcome. Shared SSH status preserves the original failure, and desktop retry backoff resets only after stable operation.
+Select a backup server or chain under Settings → Connection on desktop or Android/TV. After two retryable route failures, the app tries the other route and checks TCP and UDP/DNS through it. Route changes are at least 30 seconds apart, with the existing retry backoff. Backup routing is off by default, applies on the next connection and requires embedded SSH on desktop. A healthy backup remains active until manual reconnect; the configured primary is unchanged. Authentication and host-key errors stop recovery. Existing connections are not migrated.
 
-Application updates and agent installation now require independently signed checksums, the expected version and matching payload hashes. This release includes `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`. The desktop interface also uses a restrictive Content Security Policy. Shared dependencies and build toolchains have been stabilized, including a bounded fix for OpenSSH session-slot release after agent discovery.
+Desktop interception rules and the Android VPN block for protected applications remain during recovery. Enable “Block when tunnel disconnects” for the relevant Android apps; protection depends on the OS retaining the VPN. This does not promise a system-wide kill switch after the interceptor or VPN terminates.
 
-Android 14 emulator testing recovered from forced Doze and an intentionally stalled old channel in 7.18 seconds, followed by 63 successful TCP transfers and 72 UDP exchanges. Server outage/return retained protection and recovered automatically. This is a controlled measurement; overnight Realme behavior still needs physical-device validation.
+Diagnostics separate SSH acknowledgements, payload progress, queue budgets, fresh agent statistics and the priority UDP SSH. An optional bounded connection journal records independent process/UID, rule, DNS and actual-route observations without inventing exact relationships. The agent no longer sends periodic snapshots to syslog by default; in-band SSH Stats remain available and server logging can be enabled explicitly with `--syslog-diagnostics`.
 
-**Update both the app and the final SSH server's agent to 0.3.41.** Downloads include macOS universal, Windows x64 installer/portable, Android, Android TV and the Linux x86_64 agent. The experimental iOS client remains source-only.
+Android 14 emulator testing covered real VPN TCP/UDP, chain-to-direct recovery in 13.4 seconds, protected traffic during a dual-route outage and automatic restoration. These are controlled measurements, not guaranteed recovery times. Physical Windows 10 interception and prolonged phone use still need validation. Route probes currently depend on Cloudflare; an outage affecting only that operator can cause a false route failure.
+
+**Update both the app and the final SSH server's agent to 0.3.42.** Downloads include macOS universal, Windows x64 installer/portable, Android, Android TV, Linux x86_64 agent and independently signed checksums. The experimental iOS client remains source-only. Release builds do not update existing SSH servers automatically.

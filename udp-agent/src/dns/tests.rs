@@ -23,6 +23,7 @@ struct Fixture {
     tcp: Arc<AtomicUsize>,
     failure: Arc<AtomicUsize>,
     jobs: Vec<JoinHandle<()>>,
+    gate: Arc<Semaphore>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -113,6 +114,8 @@ impl Fixture {
         let queries = Arc::new(AtomicUsize::new(0));
         let tcp = Arc::new(AtomicUsize::new(0));
         let failure = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(Semaphore::new(1));
+        let reply_gate = gate.clone();
         let count = queries.clone();
         let bad = failure.clone();
         let udp_job = tokio::spawn(async move {
@@ -122,8 +125,8 @@ impl Fixture {
                 tokio::select! {
                     received=udp.recv_from(&mut buf)=>{
                         let (len,peer)=received.unwrap();count.fetch_add(1,Ordering::SeqCst);
-                        let bytes=answer(&buf[..len],false,bad.load(Ordering::SeqCst));let udp=udp.clone();
-                        workers.spawn(async move{tokio::time::sleep(delay).await;let _=udp.send_to(&bytes,peer).await;});
+                        let bytes=answer(&buf[..len],false,bad.load(Ordering::SeqCst));let udp=udp.clone();let gate=reply_gate.clone();
+                        workers.spawn(async move{drop(gate.acquire_owned().await.unwrap());tokio::time::sleep(delay).await;let _=udp.send_to(&bytes,peer).await;});
                     }
                     Some(_)=workers.join_next(),if !workers.is_empty()=>{}
                 }
@@ -154,6 +157,7 @@ impl Fixture {
             tcp,
             failure,
             jobs: vec![udp_job, tcp_job],
+            gate,
         }
     }
     fn count(&self) -> usize {
@@ -390,6 +394,7 @@ async fn actual_tcp_and_udp_flows_share_resolver_and_udp_does_not_keep_stale_thi
 async fn distinct_query_capacity_is_bounded_and_released_after_a_burst() {
     let dns = Fixture::start(Duration::from_millis(50)).await;
     let resolver = dns.resolver(128);
+    let hold = dns.gate.clone().acquire_owned().await.unwrap();
     let mut tasks = tokio::task::JoinSet::new();
     for n in 0..MAX_LOOKUPS + 16 {
         let resolver = resolver.clone();
@@ -399,7 +404,17 @@ async fn distinct_query_capacity_is_bounded_and_released_after_a_burst() {
                 .await
         });
     }
-    let (mut passed, mut rejected) = (0, 0);
+    for _ in 0..16 {
+        let done = tokio::time::timeout(Duration::from_secs(3), tasks.join_next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(done.unwrap_err().to_string().contains("capacity"));
+    }
+    assert_eq!(resolver.0.permits.available_permits(), 0);
+    drop(hold);
+    let (mut passed, mut rejected) = (0, 16);
     while let Some(done) = tasks.join_next().await {
         match done.unwrap() {
             Ok(_) => passed += 1,

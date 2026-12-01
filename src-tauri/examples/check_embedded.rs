@@ -6,6 +6,8 @@ mod embedded_ssh;
 mod udp_protocol;
 #[path = "../src/connection_checks.rs"]
 mod connection_checks;
+#[path = "../src/dns_policy.rs"]
+mod dns_policy;
 use std::sync::{Arc, Mutex};
 fn log_line(_: &Arc<Mutex<Vec<String>>>, message: impl Into<String>) {
     eprintln!("{}", message.into());

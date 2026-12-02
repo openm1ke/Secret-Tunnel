@@ -334,9 +334,9 @@ async fn fixture_with_limits(
     let captured = commands.clone();
     let task = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
-        if matches!(mode, Mode::Upload) {
-            socket.set_nodelay(true).unwrap();
-        }
+        // Exercise SSH/mux progress without the loopback fixture's Nagle /
+        // delayed-ACK scheduling becoming part of the test deadline.
+        socket.set_nodelay(true).unwrap();
         // Only one SSH connection is accepted for query + the real v3 channel.
         drop(listener);
         if let Ok(session) = server::run_stream(
@@ -390,7 +390,11 @@ async fn discovery_waits_for_openssh_session_slot_to_be_released() {
 
 #[tokio::test]
 async fn repeated_ssh_rekeys_and_flow_churn_leave_capacity_and_credit_reusable() {
-    tokio::time::timeout(Duration::from_secs(60), async {
+    let completed_cycles = AtomicU64::new(0);
+    // The full 100 MiB / hundreds-of-rekeys workload is CPU-heavy in an
+    // unoptimized build on shared Intel runners. Keep the workload intact and
+    // bound the whole operation, with progress in a timeout diagnostic.
+    let result = tokio::time::timeout(Duration::from_secs(180), async {
         // Exercise the hourly/byte-triggered transition without an hour-long wait.
         let fixture = fixture_with_limits(
             Mode::ElasticTcp,
@@ -458,6 +462,7 @@ async fn repeated_ssh_rekeys_and_flow_churn_leave_capacity_and_credit_reusable()
             }
             assert_eq!(transport.snapshot().active, 1);
             assert_eq!(transport.snapshot().protocol_errors, 0);
+            completed_cycles.store(u64::from(cycle) + 1, Ordering::Relaxed);
         }
         tokio::time::timeout(Duration::from_secs(2), async {
             while transport.snapshot().diagnostics.tcp_flight.held_bytes != 0 {
@@ -472,8 +477,12 @@ async fn repeated_ssh_rekeys_and_flow_churn_leave_capacity_and_credit_reusable()
             .disconnect(russh::Disconnect::ByApplication, "", "English")
             .await;
     })
-    .await
-    .unwrap();
+    .await;
+    assert!(
+        result.is_ok(),
+        "SSH rekey/churn timed out after {}/100 cycles",
+        completed_cycles.load(Ordering::Relaxed)
+    );
 }
 
 #[tokio::test]

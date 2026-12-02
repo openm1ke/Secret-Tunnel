@@ -125,7 +125,8 @@ scope; перед ответом проверяет существование �
 Прежний Windows desktop compile/test прошёл в
 [CI](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46901901837)
 (Windows/UI/agent успешны, macOS job отменён). Новый общий CI на Intel macOS
-и Windows: [прогон 46910235617](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46910235617).
+и Windows [46910235617](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46910235617)
+полностью успешен: macOS check, Windows compile/tests, desktop UI и Linux agent.
 
 ## Тестовый пакет и оставшиеся проверки
 

@@ -236,18 +236,19 @@ class Observer:
                 if not self.closed.is_set():
                     self.error = ctypes.get_last_error()
                 break
-            body = packet.raw[:length.value].lower()
+            raw = packet.raw[:length.value]
+            body = raw.lower()
             with self.lock:
                 self.count += 1
-                if self.sample_headers and len(self.samples) < 8 and len(body) >= 20 and body[0] >> 4 == 4:
+                if self.sample_headers and len(self.samples) < 8 and len(raw) >= 20 and raw[0] >> 4 == 4:
                     # Diagnostics for synthetic probes only: no payload or real
                     # source/destination addresses are retained in the report.
-                    offset = (body[0] & 15) * 4
-                    sample = {'protocol': body[9], 'bytes': len(body), 'impostor': bool(address.raw[10] & 8)}
-                    if body[9] in (6, 17) and len(body) >= offset + 4:
-                        sample['source_port'], sample['destination_port'] = struct.unpack_from('!HH', body, offset)
-                    if body[9] == 6 and len(body) >= offset + 14:
-                        sample['tcp_flags'] = body[offset + 13]
+                    offset = (raw[0] & 15) * 4
+                    sample = {'protocol': raw[9], 'bytes': len(raw), 'impostor': bool(address.raw[10] & 8)}
+                    if raw[9] in (6, 17) and len(raw) >= offset + 4:
+                        sample['source_port'], sample['destination_port'] = struct.unpack_from('!HH', raw, offset)
+                    if raw[9] == 6 and len(raw) >= offset + 14:
+                        sample['tcp_flags'] = raw[offset + 13]
                     self.samples.append(sample)
                 for label, pattern in self.patterns.items():
                     if pattern in body:

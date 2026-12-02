@@ -295,31 +295,32 @@ def query(name, tcp=False, timeout=8, system_api=False):
         return False
 
 
-def concurrent_dns(prefix, high, low, count=16):
+def concurrent_dns(prefix, high, low, count=16, identical=False, ipv6=None):
     # All clients deliberately use the same transaction ID and DNS destination.
     # Returning an answer to the most recently active socket is not sufficient.
     clients, questions, pending, received = [], {}, set(), set()
     wrong = 0
     try:
         for index in range(count):
-            name = prefix + f"-parallel-{index}.test."
+            name = prefix + ("-identical.test." if identical else f"-parallel-{index}.test.")
             high.watch(f"parallel-{index}", name)
             question = b"".join(bytes([len(part)]) + part.encode("ascii") for part in name.rstrip(".").split(".")) + b"\0" + struct.pack("!HH", 1, 1)
             payload = struct.pack("!6H", 0x6159, 0x0100, 1, 0, 0, 0) + question
-            client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            client = socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET, socket.SOCK_DGRAM)
             clients.append(client)
-            client.bind(("0.0.0.0", 0))
+            client.bind((ipv6["address"], 0, 0, ipv6["scope"]) if ipv6 else ("0.0.0.0", 0))
             client.setblocking(False)
             questions[client] = question
             pending.add(client)
-            client.sendto(payload, ("203.0.113.53", 53))
+            client.sendto(payload, ("fe80::5353", 53, 0, ipv6["scope"]) if ipv6 else ("203.0.113.53", 53))
         deadline = time.monotonic() + 5
         while pending and time.monotonic() < deadline:
             ready, _, _ = select.select(clients, [], [], min(.2, max(0, deadline - time.monotonic())))
             for client in ready:
                 response, peer = client.recvfrom(65535)
                 question = questions[client]
-                valid = (peer == ("203.0.113.53", 53) and response[:2] == b"\x61\x59"
+                valid_peer = (peer[0].split("%")[0] == "fe80::5353" and peer[1] == 53 and peer[3] == ipv6["scope"]) if ipv6 else peer == ("203.0.113.53", 53)
+                valid = (valid_peer and response[:2] == b"\x61\x59"
                          and response[12:12+len(question)] == question
                          and response[-4:] == socket.inet_aton(ANSWER))
                 if valid:
@@ -336,6 +337,40 @@ def concurrent_dns(prefix, high, low, count=16):
             client.close()
 
 
+def ipv6_control(api):
+    # Read capability only; never edit an adapter, route, DNS, or firewall setting.
+    command = ("Get-NetIPAddress -AddressFamily IPv6 | Where-Object { "
+               "$_.IPAddress -like 'fe80:*' -and $_.InterfaceIndex -ne 1 -and $_.AddressState -eq 'Preferred' } "
+               "| Select-Object -First 1 IPAddress,InterfaceIndex | ConvertTo-Json -Compress")
+    try:
+        output = subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",command],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+        item = json.loads(output.stdout.decode(errors="replace") or "null")
+    except (ValueError, subprocess.TimeoutExpired):
+        return None, "IPv6 interface discovery unavailable"
+    if output.returncode or not isinstance(item, dict):
+        return None, "No preferred link-local IPv6 interface on the runner"
+    link = {"address":item["IPAddress"].split("%")[0],"scope":int(item["InterfaceIndex"])}
+    socket.inet_pton(socket.AF_INET6, link["address"])
+    observer = Observer(api, -2000, "outbound and not loopback and ipv6 and udp.DstPort == 53")
+    try:
+        with socket.socket(socket.AF_INET6,socket.SOCK_DGRAM) as client:
+            client.bind((link["address"],0,0,link["scope"]))
+            client.sendto(b"st-dns-ipv6-baseline",("fe80::5353",53,0,link["scope"]))
+        deadline = time.monotonic() + 3
+        while not observer.count and time.monotonic() < deadline:
+            time.sleep(.02)
+        if observer.error:
+            raise RuntimeError("IPv6 packet observer failed")
+        if not observer.count:
+            return None, "Runner did not produce an outbound link-local IPv6 packet"
+        return link, None
+    except OSError as error:
+        return None, f"Runner IPv6 route unavailable (socket error {error.errno})"
+    finally:
+        observer.stop()
+
+
 def run(component, guard_exe):
     api = WinDivert(component)
     baseline = Observer(api, -2000, "outbound and udp.DstPort == 53 and ip.DstAddr == 203.0.113.53")
@@ -348,6 +383,7 @@ def run(component, guard_exe):
         assert baseline.count > 0 and not baseline.error, "Physical capture control failed"
     finally:
         baseline.stop()
+    ipv6_link, ipv6_reason = ipv6_control(api)
 
     expression = (ROOT / "src-tauri/src/windows_dns_filter.txt").read_text().strip()
     guard = start_ready([str(guard_exe), str(component)], component, b"DNS_GUARD_READY")
@@ -385,8 +421,13 @@ def run(component, guard_exe):
             assert main.queries > 0 and secondary.queries == 0, "DNS did not use the main SOCKS"
             main.response_delay = .1
             concurrency = concurrent_dns(prefix, high, low)
+            identical = concurrent_dns(prefix, high, low, identical=True)
+            ipv6 = ({"status":"PASS", **concurrent_dns(prefix, high, low, ipv6=ipv6_link)}
+                    if ipv6_link else {"status":"SKIP","reason":ipv6_reason})
             main.response_delay = 0
-            checks.append("concurrent-udp")
+            checks.extend(["concurrent-udp", "identical-query-fanout"])
+            if ipv6_link:
+                checks.append("ipv6-link-local")
             main_port, udp_port = main.port, main.udp_port
             main.stop()
             probe("socks-down", False)
@@ -425,6 +466,8 @@ def run(component, guard_exe):
                     "synthetic_packets_after_explicit_stop":low.counts["guard-stopped"],
                     "initial_dns_transports":protocols,
                     "concurrent_dns":concurrency,
+                    "identical_queries":identical,
+                    "ipv6_link_local":ipv6,
                     "main_proxy_queries":main.queries, "secondary_proxy_queries":secondary.queries,
                     "scope":"actual Windows DNS, production Rust guard and native CLI; local fake SOCKS exit, no SSH server"}
     finally:

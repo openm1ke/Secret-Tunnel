@@ -1,6 +1,7 @@
 """Add explicit system DNS routing to disposable, pinned ProxyBridge sources."""
 import argparse
 import json
+import shutil
 from pathlib import Path
 
 
@@ -131,6 +132,36 @@ static RuleAction st_system_dns_action(DWORD *pid, UINT32 *proxy) {
     source = replace(source, '                        t6.sin6_port = htons(target_port);',
         '                        t6.sin6_port = htons(target_port);\n'
         '                        t6.sin6_scope_id = target_scope;')
+    shutil.copyfile(Path(__file__).parent / 'native/windows_dns_relay.h', root / 'st_dns_relay.h')
+    source = replace(source, '#include "pb_internal.h"', '#include "pb_internal.h"\n#include "st_dns_relay.h"')
+    source = replace(source, '    int recv_len, from_len = 0;',
+        '    int recv_len, from_len = 0;\n    st_dns_reset();')
+    source = replace(source, '                    send_buf[0] = 0;\n                    send_buf[1] = 0;',
+        '''                    if (dest_port == 53 && !st_dns_track(proxy_config_id, FALSE, from_port,
+                        &dest_ip, &from_addr.sin_addr, recv_buf, (size_t)recv_len)) goto st_dns_v4_done;
+                    send_buf[0] = 0;
+                    send_buf[1] = 0;''')
+    source = replace(source, '        if (assoc_replaced) continue;   // rebuild read_fds before inspecting new sockets',
+        'st_dns_v4_done:\n        if (assoc_replaced) continue;   // rebuild read_fds before inspecting new sockets')
+    source = replace(source, '                    UINT16 src_port = (recv_buf[8]<<8)|recv_buf[9];',
+        '''                    UINT16 src_port = (recv_buf[8]<<8)|recv_buf[9];
+                    if (src_port == 53) {
+                        if (recv_buf[0] || recv_buf[1] || !st_dns_proxy_peer(cfg, &from_addr)) continue;
+                        st_dns_deliver(cfg->config_id, FALSE, &src_ip, &recv_buf[10], (size_t)(recv_len-10));
+                        continue;
+                    }''')
+    source = replace(source, '                    UINT16 src_port = (recv_buf[20]<<8)|recv_buf[21];',
+        '''                    UINT16 src_port = (recv_buf[20]<<8)|recv_buf[21];
+                    if (src_port == 53) {
+                        if (recv_buf[0] || recv_buf[1] || !st_dns_proxy_peer(cfg, &from_addr)) continue;
+                        st_dns_deliver(cfg->config_id, TRUE, src_ip6, &recv_buf[22], (size_t)(recv_len-22));
+                        continue;
+                    }''')
+    source = replace(source, '                            send_buf[0] = 0; send_buf[1] = 0; send_buf[2] = 0;',
+        '''                            if (dest_port == 53 && !st_dns_track(proxy_config_id, TRUE, from_port,
+                                dest_ip6, &from_addr6.sin6_addr, recv_buf, (size_t)recv_len)) continue;
+                            send_buf[0] = 0; send_buf[1] = 0; send_buf[2] = 0;''')
+    source = replace(source, '    // Clean up all proxy UDP sockets', '    st_dns_reset();\n    // Clean up all proxy UDP sockets')
     path.write_text(source, encoding='utf-8')
 
 

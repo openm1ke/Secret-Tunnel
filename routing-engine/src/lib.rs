@@ -1,4 +1,7 @@
 use regex::{Regex, RegexBuilder};
+mod dns_transactions;
+#[path = "../../stream-mux/src/dns_wire.rs"]
+mod dns_wire;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

@@ -2,6 +2,7 @@
 #include "pb_internal.h"
 #include <assert.h>
 #include "st_dns_guard_filter.h"
+#include "st_dns_relay.h"
 extern int st_regex_match(const char *, const char *);
 extern BOOL st_find_webview_owner(DWORD pid, const char *image, char *owner, DWORD capacity);
 extern __declspec(thread) char st_webview_owner[MAX_PROCESS_NAME];
@@ -43,6 +44,27 @@ static void check_dns_guard_filter(void) {
 static void encode(const char *pattern, char *out) {
     strcpy(out,"stregex:"); out+=8;
     while(*pattern) {sprintf(out,"%02x",(unsigned char)*pattern++);out+=2;}
+}
+static void check_dns_relay_ffi(UINT32 proxy) {
+    UINT32 source = inet_addr("192.0.2.7"), resolver = inet_addr("203.0.113.53"), stranger = inet_addr("192.0.2.8");
+    UINT8 packet[] = {0x61,0x59,1,0,0,1,0,0,0,0,0,0,1,'a',0,0,1,0,1};
+    st_dns_reset();
+    add_connection(23452,TRUE,source,resolver,53,proxy,0,0);
+    add_connection(23453,TRUE,source,resolver,53,proxy,0,0);
+    assert(!st_dns_track(proxy,FALSE,23452,&resolver,&stranger,packet,sizeof(packet)));
+    assert(st_dns_track(proxy,FALSE,23452,&resolver,&resolver,packet,sizeof(packet)));
+    assert(st_dns_track(proxy,FALSE,23453,&resolver,&resolver,packet,sizeof(packet)));
+    ST_DNS_ENDPOINT dns = st_dns_resolver(FALSE,&resolver), clients[64];
+    packet[2] |= 0x80;
+    assert(st_dns_reply(proxy+100,&dns,packet,sizeof(packet),clients,64) == 0);
+    assert(st_dns_reply(proxy,&dns,packet,sizeof(packet),clients,64) == 2);
+    assert(clients[0].family == 4 && clients[0].port == 23452 && memcmp(clients[0].address,&source,4) == 0);
+    assert(clients[1].port == 23453);
+    assert(st_dns_target_active(proxy,&dns,&clients[0],sizeof(packet)));
+    remove_connection(23452,TRUE,FALSE);
+    assert(!st_dns_target_active(proxy,&dns,&clients[0],sizeof(packet)));
+    remove_connection(23453,TRUE,FALSE);
+    st_dns_reset();
 }
 static void check_ipv6_reply_scope(UINT32 proxy) {
     const UINT8 client[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2};
@@ -93,6 +115,7 @@ int main(void) {
     dns_cache_init();
     UINT32 cfg=ProxyBridge_AddProxyConfig(PROXY_TYPE_SOCKS5,"127.0.0.1",1080,"","",TRUE);
     assert(cfg);
+    check_dns_relay_ffi(cfg);
     check_ipv6_reply_scope(cfg);
     char specific[2200]={0}, all[2200]={0}, comma[2200]={0};
     encode("(?:.*\\.)?example\\.com",specific);

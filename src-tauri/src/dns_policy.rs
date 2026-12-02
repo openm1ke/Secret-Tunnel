@@ -6,6 +6,7 @@ use std::{
 };
 
 pub use secret_tunnel_mux::dns::{DnsPolicy, DomainDns};
+use secret_tunnel_mux::dns_wire::question_key;
 
 struct Pending {
     ticket: u64,
@@ -123,36 +124,6 @@ impl DnsDatagrams {
         restored.extend_from_slice(parsed.payload);
         DnsReply::Restored(restored)
     }
-}
-
-// With one question, the first name has no earlier name to point to. Reject
-// compression there instead of following attacker-controlled pointer chains.
-fn question_key(payload: &[u8]) -> Option<Vec<u8>> {
-    if payload.len() < 12 || payload[4..6] != [0, 1] {
-        return None;
-    }
-    let mut at = 12;
-    let mut key = payload[..2].to_vec();
-    loop {
-        let length = *payload.get(at)? as usize;
-        at += 1;
-        if length > 63 || at - 12 + length > 255 {
-            return None;
-        }
-        key.push(length as u8);
-        if length == 0 {
-            break;
-        }
-        key.extend(
-            payload
-                .get(at..at + length)?
-                .iter()
-                .map(u8::to_ascii_lowercase),
-        );
-        at += length;
-    }
-    key.extend_from_slice(payload.get(at..at + 4)?);
-    Some(key)
 }
 
 #[cfg(test)]

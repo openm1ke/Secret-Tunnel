@@ -1,5 +1,6 @@
 //! Small, independent SOCKS probes. These exercise the proxy, not OS interception.
 use crate::udp_protocol::{self, PacketAddress};
+use crate::dns_policy::DnsPolicy;
 use serde::Serialize;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
@@ -17,8 +18,11 @@ const TCP6: SocketAddr = SocketAddr::new(
     )),
     443,
 );
+const TCP4_BACKUP: SocketAddr = SocketAddr::new(
+    std::net::IpAddr::V4(std::net::Ipv4Addr::new(9,9,9,9)), 443);
+#[cfg(test)]
 const DNS: SocketAddr = SocketAddr::new(TCP4.ip(), 53);
-const QUESTION: &[u8] = b"\x0acloudflare\x03com\x00\x00\x01\x00\x01";
+const QUESTION: &[u8] = b"\x07example\x03com\x00\x00\x01\x00\x01";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -58,6 +62,7 @@ struct Report {
     dns: Outcome,
     ipv6: Outcome,
     checked_at: u64,
+    dns_resolver: String,
 }
 
 #[derive(Default, Clone, Debug, Serialize)]
@@ -75,6 +80,11 @@ impl Checks {
     }
 
     pub fn start(self: &Arc<Self>, proxy: SocketAddr, supports_udp: bool) -> io::Result<bool> {
+        self.start_with_dns(proxy, supports_udp, DnsPolicy::default())
+    }
+
+    pub fn start_with_dns(self: &Arc<Self>, proxy: SocketAddr, supports_udp: bool, dns: DnsPolicy) -> io::Result<bool> {
+        dns.validate().map_err(|error| invalid(&error))?;
         if !proxy.ip().is_loopback() {
             return Err(invalid("Проверка доступна только для локального прокси"));
         }
@@ -85,11 +95,12 @@ impl Checks {
         let checks = Arc::clone(self);
         let worker = std::thread::Builder::new().name("connection-checks".into());
         worker.spawn(move || {
+            let dns_resolver = dns.resolver.to_string();
             let (tcp, ipv6, (udp, dns)) = std::thread::scope(|scope| {
-                let tcp = scope.spawn(|| check_tcp(proxy, TCP4));
+                let tcp = scope.spawn(|| check_tcp_any(proxy, &[TCP4, TCP4_BACKUP]));
                 let ipv6 = scope.spawn(|| check_tcp(proxy, TCP6));
                 let datagrams = if supports_udp {
-                    check_dns(proxy, DNS)
+                    check_dns(proxy, dns.endpoint())
                 } else {
                     (Outcome::Unsupported, Outcome::Unsupported)
                 };
@@ -103,6 +114,7 @@ impl Checks {
                     dns,
                     ipv6,
                     checked_at: epoch().as_secs(),
+                    dns_resolver,
                 }),
             };
         })?;
@@ -116,9 +128,14 @@ impl Checks {
 
 /// Failover validates the exit path, not merely a listening SSH port. IPv6 is optional.
 pub fn verify_route(proxy: SocketAddr, supports_udp: bool) -> Result<(), String> {
+    verify_route_with_dns(proxy, supports_udp, DnsPolicy::default())
+}
+
+pub fn verify_route_with_dns(proxy: SocketAddr, supports_udp: bool, dns: DnsPolicy) -> Result<(), String> {
+    dns.validate()?;
     let (tcp, udp) = std::thread::scope(|scope| {
-        let tcp = scope.spawn(|| check_tcp(proxy, TCP4));
-        let udp = if supports_udp { Some(check_dns(proxy, DNS)) } else { None };
+        let tcp = scope.spawn(|| check_tcp_any(proxy, &[TCP4, TCP4_BACKUP]));
+        let udp = if supports_udp { Some(check_dns(proxy, dns.endpoint())) } else { None };
         (tcp.join().unwrap(), udp)
     });
     let mut checks = vec![("TCP", tcp)];
@@ -230,6 +247,20 @@ fn socks_request(
             u16::from_be_bytes(port),
         ),
     ))
+}
+
+// A single operator's TCP outage is not evidence that the whole exit is dead.
+// Both bounded SOCKS requests stay inside the tunnel and run concurrently.
+fn check_tcp_any(proxy: SocketAddr, targets: &[SocketAddr]) -> Outcome {
+    let results = std::thread::scope(|scope| {
+        let pending: Vec<_> = targets.iter().map(|&target| scope.spawn(move || check_tcp(proxy,target))).collect();
+        pending.into_iter().map(|task| task.join().unwrap()).collect::<Vec<_>>()
+    });
+    if let Some(ms) = results.iter().filter_map(|outcome| match outcome { Outcome::Passed {ms} => Some(*ms), _=>None }).min() {
+        Outcome::Passed {ms}
+    } else {
+        Outcome::Failed {detail:"Не удалось открыть TCP через туннель к независимым проверочным адресам".into()}
+    }
 }
 
 fn check_tcp(proxy: SocketAddr, target: SocketAddr) -> Outcome {
@@ -361,13 +392,46 @@ mod tests {
     #[test]
     fn route_reports_count_once_and_optional_ipv6_does_not_trigger_failover() {
         let checks=Checks::default();let mut cursor=0;
-        let make=|at,tcp| Snapshot {running:false,report:Some(Report {tcp,udp:Outcome::Passed{ms:1},dns:Outcome::Passed{ms:1},ipv6:Outcome::Failed{detail:"no IPv6".into()},checked_at:at})};
+        let make=|at,tcp| Snapshot {running:false,report:Some(Report {tcp,udp:Outcome::Passed{ms:1},dns:Outcome::Passed{ms:1},ipv6:Outcome::Failed{detail:"no IPv6".into()},checked_at:at,dns_resolver:"1.1.1.1".into()})};
         *checks.0.lock().unwrap()=make(1,Outcome::Failed{detail:"TCP timeout".into()});
         assert!(checks.route_result(&mut cursor,true).unwrap().is_err());
         assert!(checks.route_result(&mut cursor,true).is_none());
         *checks.0.lock().unwrap()=make(2,Outcome::Passed{ms:1});
         assert!(checks.route_result(&mut cursor,true).unwrap().is_ok());
     }
+    #[test]
+    fn a_single_unreachable_tcp_operator_does_not_fail_the_route() {
+        let proxy=TcpListener::bind("127.0.0.1:0").unwrap();
+        let address=proxy.local_addr().unwrap();
+        let targets=["203.0.113.1:443".parse().unwrap(),"198.51.100.1:443".parse().unwrap()];
+        std::thread::scope(|scope| {
+            let server=scope.spawn(|| {
+                let mut seen=Vec::new();
+                for _ in 0..2 {
+                    let (mut client,_)=proxy.accept().unwrap();
+                    client.set_read_timeout(Some(TIMEOUT)).unwrap();
+                    let mut greeting=[0;3];client.read_exact(&mut greeting).unwrap();
+                    client.write_all(&[5,0]).unwrap();
+                    let mut request=[0;10];client.read_exact(&mut request).unwrap();
+                    let destination=SocketAddr::from(([request[4],request[5],request[6],request[7]],u16::from_be_bytes([request[8],request[9]])));
+                    seen.push(destination);
+                    let reply=if destination==targets[0] {5} else {0};
+                    client.write_all(&[5,reply,0,1,0,0,0,0,0,0]).unwrap();
+                }
+                seen.sort();let mut expected=targets.to_vec();expected.sort();assert_eq!(seen,expected);
+            });
+            assert!(matches!(check_tcp_any(address,&targets),Outcome::Passed {..}));
+            server.join().unwrap();
+        });
+    }
+    #[test]
+    fn invalid_dns_cannot_launch_a_probe_or_fall_back_to_system_dns() {
+        let checks=Arc::new(Checks::default());
+        let bad=DnsPolicy {resolver:"0.0.0.0".parse().unwrap(),..Default::default()};
+        assert!(checks.start_with_dns("127.0.0.1:1".parse().unwrap(),true,bad).is_err());
+        assert!(!checks.snapshot().running);
+    }
+
     #[test]
     fn udp_delivery_does_not_mean_dns_resolution_succeeded() {
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();

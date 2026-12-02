@@ -11,6 +11,7 @@ const UPLOAD_TEST_STDOUT: usize = 2 * UPLOAD_TEST_WINDOW as usize;
 #[derive(Clone, Copy)]
 enum Mode {
     Current,
+    DomainDns,
     DelayedSessionRelease,
     /// Like `Current`, and announces elastic TCP sending.
     ElasticTcp,
@@ -135,10 +136,11 @@ impl server::Handler for Handler {
                 _ => {
                     let mut caps = agent::Capabilities::current("0.1.0", 64);
                     caps.udp = !matches!(self.mode, Mode::NoUdp);
-                    let current = matches!(self.mode, Mode::Current | Mode::ElasticTcp | Mode::DelayedSessionRelease);
+                    let current = matches!(self.mode, Mode::Current | Mode::DomainDns | Mode::ElasticTcp | Mode::DelayedSessionRelease);
                     caps.flow_control = current || matches!(self.mode, Mode::LimitedUdpSlots);
                     caps.udp_config = current;
                     caps.qos = current;
+                    caps.domain_dns = matches!(self.mode,Mode::DomainDns);
                     caps.elastic_tcp = matches!(self.mode, Mode::ElasticTcp);
                     if matches!(self.mode, Mode::LimitedUdpSlots) {
                         caps.max_udp_slots = 128;
@@ -160,12 +162,15 @@ impl server::Handler for Handler {
             self.channels.remove(&id);
             self.deferred_session_open = matches!(self.mode, Mode::DelayedSessionRelease);
         } else {
+            let dns_config=command.ends_with(agent::DNS_CONFIG_FLAG);
+            let command=command.strip_suffix(agent::DNS_CONFIG_FLAG).map(str::trim_end).unwrap_or(command);
+            assert_eq!(dns_config,matches!(self.mode,Mode::DomainDns));
             // The elastic flag reaches only an agent that announced the capability.
             let flagged = command.strip_suffix(agent::ELASTIC_TCP_FLAG).map(str::trim_end);
             let elastic_tcp = flagged.is_some();
             assert_eq!(elastic_tcp, matches!(self.mode, Mode::ElasticTcp));
             let command = flagged.unwrap_or(command);
-            let current = matches!(self.mode, Mode::Current | Mode::ElasticTcp | Mode::DelayedSessionRelease);
+            let current = matches!(self.mode, Mode::Current | Mode::DomainDns | Mode::ElasticTcp | Mode::DelayedSessionRelease);
             let flow_control = current || matches!(self.mode, Mode::LimitedUdpSlots);
             let qos = current && command == agent::QOS_COMMAND;
             let configured = flow_control && command == agent::UDP_CONFIG_COMMAND;
@@ -190,6 +195,11 @@ impl server::Handler for Handler {
                 let channel = self.channels.remove(&id).unwrap();
                 tokio::spawn(async move {
                     let mut stream = channel.into_stream();
+                    if dns_config {
+                        let policy=agent::read_dns_settings(&mut stream).await.unwrap();
+                        assert_eq!(policy.domains,crate::dns_policy::DomainDns::Selected);
+                        assert_eq!(policy.resolver.to_string(),"9.9.9.9");
+                    }
                     let settings = if qos {
                         Some(agent::read_session_settings(&mut stream).await.unwrap())
                     } else {
@@ -324,9 +334,9 @@ async fn fixture_with_limits(
     let captured = commands.clone();
     let task = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
-        if matches!(mode, Mode::Upload) {
-            socket.set_nodelay(true).unwrap();
-        }
+        // Exercise SSH/mux progress without the loopback fixture's Nagle /
+        // delayed-ACK scheduling becoming part of the test deadline.
+        socket.set_nodelay(true).unwrap();
         // Only one SSH connection is accepted for query + the real v3 channel.
         drop(listener);
         if let Ok(session) = server::run_stream(
@@ -380,7 +390,11 @@ async fn discovery_waits_for_openssh_session_slot_to_be_released() {
 
 #[tokio::test]
 async fn repeated_ssh_rekeys_and_flow_churn_leave_capacity_and_credit_reusable() {
-    tokio::time::timeout(Duration::from_secs(60), async {
+    let completed_cycles = AtomicU64::new(0);
+    // The full 100 MiB / hundreds-of-rekeys workload is CPU-heavy in an
+    // unoptimized build on shared Intel runners. Keep the workload intact and
+    // bound the whole operation, with progress in a timeout diagnostic.
+    let result = tokio::time::timeout(Duration::from_secs(180), async {
         // Exercise the hourly/byte-triggered transition without an hour-long wait.
         let fixture = fixture_with_limits(
             Mode::ElasticTcp,
@@ -407,6 +421,7 @@ async fn repeated_ssh_rekeys_and_flow_churn_leave_capacity_and_credit_reusable()
             false,
             Some(96 * 1024),
             secret_tunnel_mux::TCP_RECEIVE_WINDOW,
+            DnsPolicy::default(),
         )
         .await
         .unwrap();
@@ -447,6 +462,7 @@ async fn repeated_ssh_rekeys_and_flow_churn_leave_capacity_and_credit_reusable()
             }
             assert_eq!(transport.snapshot().active, 1);
             assert_eq!(transport.snapshot().protocol_errors, 0);
+            completed_cycles.store(u64::from(cycle) + 1, Ordering::Relaxed);
         }
         tokio::time::timeout(Duration::from_secs(2), async {
             while transport.snapshot().diagnostics.tcp_flight.held_bytes != 0 {
@@ -461,8 +477,12 @@ async fn repeated_ssh_rekeys_and_flow_churn_leave_capacity_and_credit_reusable()
             .disconnect(russh::Disconnect::ByApplication, "", "English")
             .await;
     })
-    .await
-    .unwrap();
+    .await;
+    assert!(
+        result.is_ok(),
+        "SSH rekey/churn timed out after {}/100 cycles",
+        completed_cycles.load(Ordering::Relaxed)
+    );
 }
 
 #[tokio::test]
@@ -831,6 +851,7 @@ async fn negotiated_qos_budgets_keep_tcp_streaming_with_short_udp_active() {
                 false,
                 Some(budget),
                 secret_tunnel_mux::TCP_RECEIVE_WINDOW,
+            DnsPolicy::default(),
             )
             .await
             .unwrap();
@@ -930,4 +951,24 @@ async fn elastic_tcp_windows_need_an_agent_that_announces_them() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn chosen_domain_dns_requires_capability_and_is_sent_before_qos() {
+    for mode in [Mode::Current,Mode::DomainDns] {
+        let fixture=fixture(mode).await;
+        let session=connect_ssh(&fixture.server,(&*fixture.server.host,fixture.server.port),fixture.options.clone()).await.unwrap();
+        let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),domains:crate::dns_policy::DomainDns::Selected};
+        let result=start_agent_transport_qos(&session,64,None,None,false,Some(65536),secret_tunnel_mux::TCP_RECEIVE_WINDOW,dns).await;
+        if matches!(mode,Mode::Current) {
+            let error=result.err().expect("old agent silently accepted chosen DNS");
+            assert!(error.starts_with("AGENT_INCOMPATIBLE:"));
+            assert_eq!(fixture.commands.lock().unwrap().len(),1,"no data channel before capability validation");
+        } else {
+            let (transport,caps)=result.unwrap();assert!(caps.domain_dns);
+            transport.shutdown();
+            assert!(fixture.commands.lock().unwrap().last().unwrap().ends_with(agent::DNS_CONFIG_FLAG));
+        }
+        session.disconnect(russh::Disconnect::ByApplication,"done","").await.unwrap();
+    }
 }

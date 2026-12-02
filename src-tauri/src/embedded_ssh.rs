@@ -1,4 +1,5 @@
 use crate::udp_protocol;
+use crate::dns_policy::{DnsPolicy, DnsDatagrams, DnsReply};
 use russh::client;
 use russh::keys::known_hosts::{check_known_hosts_path, known_host_keys_path, learn_known_hosts};
 use russh::keys::{load_secret_key, ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
@@ -59,6 +60,7 @@ pub struct EmbeddedJump {
 /// in the Android adapter; an empty pin observes the host key but rejects it.
 #[derive(Clone, Default)]
 pub struct EmbeddedOptions {
+    pub dns: DnsPolicy,
     pub host_key_sha256: Option<String>,
     pub observed_host_key: Option<Arc<std::sync::Mutex<Option<String>>>>,
     pub protect_socket: Option<Arc<dyn Fn(i32) -> bool + Send + Sync>>,
@@ -108,6 +110,7 @@ impl PriorityUdpRouter {
 
 #[derive(Debug)]
 pub struct EmbeddedTunnelHandle {
+    dns: DnsPolicy,
     stop_tx: tokio::sync::watch::Sender<bool>,
     join: Option<JoinHandle<()>>,
     counters: Arc<TrafficCounters>,
@@ -122,6 +125,7 @@ pub struct EmbeddedTunnelHandle {
 }
 
 impl EmbeddedTunnelHandle {
+    pub fn dns_policy(&self) -> DnsPolicy { self.dns }
     pub fn agent_summary(&self) -> String {
         self.agent.summary()
     }
@@ -866,6 +870,8 @@ fn start_embedded_worker(
     options: EmbeddedOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<EmbeddedTunnelHandle, String> {
+    options.dns.validate()?;
+    let dns = options.dns;
     let counters = Arc::new(TrafficCounters::default());
     let tunnel_counters = Arc::clone(&counters);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -925,6 +931,7 @@ fn start_embedded_worker(
 
     let (ipv6, transport, agent, outer_tcp, ssh_tuning, _priority_udp_port) = readiness.unwrap();
     Ok(EmbeddedTunnelHandle {
+        dns,
         stop_tx,
         join: Some(join),
         counters,
@@ -979,6 +986,7 @@ async fn run_embedded_tunnel(
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     let priority_udp_port = None;
     let observations = options.observations.clone();
+    let dns = options.dns;
     let probe_ipv6 = options.probe_ipv6;
     let log_tcp = options.protect_socket.is_none();
     let ssh_tuning = options.ssh_tuning.clone();
@@ -1016,6 +1024,7 @@ async fn run_embedded_tunnel(
         cap_default_udp_receive_slots,
         tcp_interactive_bytes,
         ssh_tuning.tcp_receive_window_bytes,
+        dns,
     )
     .await?;
     super::log_line(&logs, agent.summary());
@@ -1091,7 +1100,7 @@ async fn run_embedded_tunnel(
                 let capacity = capacity.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = handle_socks_client(stream, originator_addr, transport, counters, &logs, buffers, udp_only, ipv6, observation_scope).await {
+                    if let Err(error) = handle_socks_client(stream, originator_addr, transport, counters, &logs, buffers, udp_only, ipv6, observation_scope, dns).await {
                         if CapacityRejections::is_capacity(&error) {
                             capacity.note(&logs, &error);
                         } else if !secret_tunnel_mux::is_flow_cancellation(&error) {
@@ -1235,6 +1244,7 @@ async fn start_agent_transport(
         cap_default_udp_receive_slots,
         None,
         secret_tunnel_mux::TCP_RECEIVE_WINDOW,
+        DnsPolicy::default(),
     )
     .await
 }
@@ -1247,8 +1257,12 @@ async fn start_agent_transport_qos(
     cap_default_udp_receive_slots: bool,
     tcp_interactive_bytes: Option<usize>,
     tcp_receive_window: usize,
+    dns: DnsPolicy,
 ) -> Result<(Endpoint, AgentCapabilities), String> {
     let discovery = discover_agent(session).await?;
+    if dns.domains==crate::dns_policy::DomainDns::Selected && !discovery.domain_dns {
+        return Err("AGENT_INCOMPATIBLE: Для выбранного DNS доменных адресов SOCKS обновите серверный агент.".into());
+    }
     if tcp_interactive_bytes.is_some() && !discovery.qos {
         return Err("AGENT_INCOMPATIBLE: Для приоритета UDP обновите серверный агент.".into());
     }
@@ -1288,10 +1302,14 @@ async fn start_agent_transport_qos(
         // window above the baseline; an older agent keeps the 64 KiB behaviour.
         let elastic_tcp = discovery.elastic_tcp;
         channel
-            .exec(true, agent::command(command, elastic_tcp))
+            .exec(true, {
+                let command=agent::command(command,elastic_tcp);
+                if discovery.domain_dns {format!("{command} {}",agent::DNS_CONFIG_FLAG)} else {command}
+            })
             .await
             .map_err(|e| e.to_string())?;
         let mut stream = channel.into_stream();
+        if discovery.domain_dns {agent::write_dns_settings(&mut stream,dns).await.map_err(|e|e.to_string())?;}
         if let Some(bytes) = tcp_interactive_bytes {
             agent::write_session_settings(&mut stream,agent::SessionSettings {
                 udp_window:agent_udp_receive_window.unwrap_or(secret_tunnel_mux::UDP_WINDOW), tcp_interactive_bytes:bytes,
@@ -1352,6 +1370,7 @@ pub fn diagnose_server_with_options(
         .build()
         .map_err(|e| e.to_string())?;
     let timeout = route_connect_timeout(&options) + Duration::from_secs(15);
+    let dns=options.dns;
     let tcp_interactive_bytes = options.ssh_tuning.tcp_interactive_bytes;
     let tcp_receive_window = options.ssh_tuning.tcp_receive_window_bytes;
     runtime.block_on(async {
@@ -1366,6 +1385,7 @@ pub fn diagnose_server_with_options(
                     false,
                     tcp_interactive_bytes,
                     tcp_receive_window,
+                    dns,
                 )
                 .await
                 .map(|(transport, discovery)| {
@@ -1789,6 +1809,7 @@ async fn handle_socks_client(
     udp_only: bool,
     ipv6: Option<Ipv6Support>,
     observations: Option<crate::connection_observations::Scope>,
+    dns: DnsPolicy,
 ) -> Result<(), String> {
     let mut request =
         match tokio::time::timeout(Duration::from_secs(10), read_socks5_request(&mut stream))
@@ -1813,6 +1834,7 @@ async fn handle_socks_client(
             DNS_IDLE,
             ipv6,
             observations,
+            dns,
         )
         .await;
     }
@@ -1829,8 +1851,8 @@ async fn handle_socks_client(
     }));
     let result: Result<(), String> = async {
     // DNS over TCP goes to the same reachable resolver as DNS over UDP.
-    if request.port == TUNNEL_DNS.port() && request.host.parse::<std::net::IpAddr>().is_ok() {
-        request.host = TUNNEL_DNS.ip().to_string();
+    if request.port == 53 {
+        request.host = dns.resolver.to_string();
     }
 
     if request.host.parse::<std::net::IpAddr>().is_ok_and(|ip| !ipv6::allowed(ipv6, FlowKind::Tcp,
@@ -2036,34 +2058,9 @@ const DNS_IDLE: DnsIdle = DnsIdle {
     unanswered: Duration::from_secs(15),
 };
 
-/// Resolver for DNS that intercepted applications send through the tunnel.
-/// The system resolver is often reachable only from this computer: a home
-/// router, or another VPN's TUN that hijacks port 53 (Clash answers its
-/// 114.114.114.114 locally). Sent from the server, such queries time out and
-/// the application cannot resolve anything.
+#[cfg(test)]
 const TUNNEL_DNS: std::net::SocketAddr =
     std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(1, 1, 1, 1)), 53);
-
-/// A DNS datagram re-addressed to [`TUNNEL_DNS`], with the server it was for.
-fn redirect_dns(packet: &[u8]) -> Option<(Vec<u8>, std::net::SocketAddr)> {
-    let parsed = udp_protocol::parse_packet(packet).ok()?;
-    let udp_protocol::PacketAddress::Socket(address) = parsed.address else { return None };
-    if address.port() != 53 || address == TUNNEL_DNS {
-        return None;
-    }
-    Some((udp_protocol::encode_packet(TUNNEL_DNS, parsed.payload).ok()?, address))
-}
-
-/// A reply from [`TUNNEL_DNS`] shown as coming from the server the
-/// application asked, since resolvers drop answers from other addresses.
-fn restore_dns_source(packet: &[u8], original: std::net::SocketAddr) -> Option<Vec<u8>> {
-    let parsed = udp_protocol::parse_packet(packet).ok()?;
-    if parsed.address != udp_protocol::PacketAddress::Socket(TUNNEL_DNS) {
-        return None;
-    }
-    udp_protocol::encode_packet(original, parsed.payload).ok()
-}
-
 #[derive(PartialEq)]
 enum ObservedTarget { Socket(std::net::SocketAddr), Domain(String,u16) }
 impl ObservedTarget {
@@ -2075,9 +2072,10 @@ impl ObservedTarget {
 struct UdpObservations {
     scope: Option<crate::connection_observations::Scope>,token:u64,
     targets: Vec<(ObservedTarget,Option<crate::connection_observations::Observation>,bool)>,
+    dns: DnsPolicy,
 }
 impl UdpObservations {
-    fn new(scope:Option<crate::connection_observations::Scope>)->Self {Self {scope,token:0,targets:Vec::new()}}
+    fn new(scope:Option<crate::connection_observations::Scope>,dns:DnsPolicy)->Self {Self {scope,token:0,targets:Vec::new(),dns}}
     fn packet(&mut self,address:udp_protocol::PacketAddress<'_>,allowed:bool)->Option<usize> {
         let scope=self.scope.as_ref()?;let token=scope.token();if token==0 {return None}
         if token!=self.token {self.targets.clear();self.token=token;}
@@ -2087,7 +2085,7 @@ impl UdpObservations {
             udp_protocol::PacketAddress::Socket(a)=>(ObservedTarget::Socket(a),a.ip().to_string(),a.port()),
             udp_protocol::PacketAddress::Domain(h,p)=>(ObservedTarget::Domain(h.into(),p),h.to_owned(),p),
         };
-        let actual=if port==53 && matches!(address,udp_protocol::PacketAddress::Socket(_)) {TUNNEL_DNS.ip().to_string()} else {host.clone()};
+        let actual=if port==53 {self.dns.resolver.to_string()} else {host.clone()};
         let name=if actual.parse::<std::net::IpAddr>().is_err() {crate::connection_observations::NameEvidence::exact("request",&actual)} else {None};
         let mut item=scope.begin(crate::connection_observations::Draft {protocol:"UDP".into(),destination:Some(actual.clone()),requested_destination:(actual!=host).then_some(host),port:Some(port),name,
             action:crate::connection_observations::Action::Tunnel,..Default::default()});
@@ -2110,6 +2108,7 @@ async fn relay_udp_association(
     dns_idle: DnsIdle,
     ipv6: Option<Ipv6Support>,
     observations: Option<crate::connection_observations::Scope>,
+    dns: DnsPolicy,
 ) -> Result<(), String> {
     let mut flow = match transport.open(FlowKind::Udp, Vec::new()).await {
         Ok(flow) => flow,
@@ -2137,12 +2136,11 @@ async fn relay_udp_association(
     let mut usage: Option<Arc<app_usage::FlowUsage>> = None;
     // True while every datagram of this association went to port 53.
     let mut dns_only = true;
-    // The resolver the application asked, while its queries go to TUNNEL_DNS.
-    let mut dns_server: Option<std::net::SocketAddr> = None;
+    let mut dns_datagrams = DnsDatagrams::new(dns);
     let mut sent = false;
     let mut answered = false;
     let mut last_activity = tokio::time::Instant::now();
-    let mut observed = UdpObservations::new(observations.clone());
+    let mut observed = UdpObservations::new(observations.clone(), dns);
     let result: Result<(),String> = async { loop {
         let dns_deadline = last_activity + if answered { dns_idle.answered } else { dns_idle.unanswered };
         tokio::select! {
@@ -2160,7 +2158,7 @@ async fn relay_udp_association(
                         // Numeric DNS is redirected below to the tunnel's IPv4
                         // resolver, so it needs no IPv6 egress on the server.
                         let egress = match parsed.address {
-                            udp_protocol::PacketAddress::Socket(address) if address.port() == TUNNEL_DNS.port() => udp_protocol::PacketAddress::Socket(TUNNEL_DNS),
+                            address if address.port() == 53 => udp_protocol::PacketAddress::Socket(dns.endpoint()),
                             address => address,
                         };
                         if !ipv6::allowed(ipv6, FlowKind::Udp, egress) {
@@ -2182,12 +2180,10 @@ async fn relay_udp_association(
                 };
                 endpoint = Some(source);
                 dns_only &= port == 53;
-                let packet = match redirect_dns(&packet) {
-                    Some((redirected, original)) => {
-                        dns_server = Some(original);
-                        redirected
-                    }
-                    None => packet,
+                let (packet,dns_ticket) = match dns_datagrams.outgoing(&packet, std::time::Instant::now()) {
+                    Ok(Some(request)) => (request.packet,request.ticket),
+                    Ok(None) => (packet,None),
+                    Err(error) => {sender.note_udp_failure(secret_tunnel_mux::UdpFailure::Dns,error);continue;}
                 };
                 sent = true;
                 last_activity = tokio::time::Instant::now();
@@ -2195,11 +2191,15 @@ async fn relay_udp_association(
                     observed.queued(observation_index);
                     counters.add_tx(payload as u64);
                     if let Some(usage) = &usage { usage.add_tx(payload as u64); }
-                }
+                } else {dns_datagrams.discard_unsent(dns_ticket);}
             }
             received = flow.recv() => {
                 let Some(packet) = received? else { return Ok(()); };
-                let restored = dns_server.and_then(|original| restore_dns_source(&packet, original));
+                let restored = match dns_datagrams.incoming(&packet, std::time::Instant::now()) {
+                    DnsReply::Pass => None,
+                    DnsReply::Restored(restored) => Some(restored),
+                    DnsReply::Drop => continue,
+                };
                 let datagram: &[u8] = restored.as_deref().unwrap_or(&packet);
                 if let Some(endpoint) = endpoint {
                     secret_tunnel_mux::send_datagram(&sender, &socket, datagram, endpoint)
@@ -2251,6 +2251,7 @@ mod udp_association_tests {
         app_udp: UdpSocket,
         relay: SocketAddr,
         task: tokio::task::JoinHandle<Result<(), String>>,
+        targets: Arc<std::sync::Mutex<Vec<SocketAddr>>>,
     }
 
     /// A real multiplexer pair in memory whose server side echoes datagrams
@@ -2260,6 +2261,11 @@ mod udp_association_tests {
     }
 
     async fn association_with_ipv6(dns_idle: DnsIdle, echo: bool, ipv6: Option<Ipv6Support>) -> Association {
+        association_using_dns(dns_idle,echo,ipv6,DnsPolicy::default()).await
+    }
+    async fn association_using_dns(dns_idle: DnsIdle, echo: bool, ipv6: Option<Ipv6Support>, dns:DnsPolicy) -> Association {
+        let targets=Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured=targets.clone();
         let (a, b) = tokio::io::duplex(1 << 16);
         let config = MuxConfig {
             max_flows: 8,
@@ -2273,11 +2279,13 @@ mod udp_association_tests {
         let (transport, server) = (transport.unwrap(), server.unwrap());
         tokio::spawn(async move {
             while let Some(incoming) = server.accept().await {
+                let captured=captured.clone();
                 tokio::spawn(async move {
                     let mut flow = incoming.flow;
                     flow.accept().unwrap();
                     let sender = flow.sender();
                     while let Ok(Some(packet)) = flow.recv().await {
+                        if let udp_protocol::PacketAddress::Socket(target)=udp_protocol::parse_packet(&packet).unwrap().address {captured.lock().unwrap().push(target);}
                         if echo {
                             let _ = sender.try_send_datagram(packet.to_vec());
                         }
@@ -2298,17 +2306,18 @@ mod udp_association_tests {
             dns_idle,
             ipv6,
             None,
+            dns,
         ));
         let mut reply = [0_u8; 10];
         app_control.read_exact(&mut reply).await.unwrap();
         assert_eq!(reply[..4], [5, 0, 0, 1]);
         let relay = SocketAddr::from(([127, 0, 0, 1], u16::from_be_bytes([reply[8], reply[9]])));
         let app_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        Association { transport, app_control, app_udp, relay, task }
+        Association { transport, app_control, app_udp, relay, task, targets }
     }
 
     async fn exchange(association: &Association, port: u16) {
-        let packet = udp_protocol::encode_packet(([1, 1, 1, 1], port).into(), b"query").unwrap();
+        let packet = udp_protocol::encode_packet(([1, 1, 1, 1], port).into(), &crate::connection_checks::dns_probe_query([1,1])).unwrap();
         association.app_udp.send_to(&packet, association.relay).await.unwrap();
         let mut buffer = [0_u8; 128];
         let (count, _) = tokio::time::timeout(
@@ -2337,7 +2346,7 @@ mod udp_association_tests {
                 assert_eq!(association.transport.snapshot().bytes_tx, 0, "blocked IPv6 reached the server");
             }
             exchange(&association, 443).await;
-            let dns = udp_protocol::encode_packet("[2001:db8::53]:53".parse().unwrap(), b"dns").unwrap();
+            let dns = udp_protocol::encode_packet("[2001:db8::53]:53".parse().unwrap(), &crate::connection_checks::dns_probe_query([1,1])).unwrap();
             association.app_udp.send_to(&dns, association.relay).await.unwrap();
             let (length, _) = tokio::time::timeout(Duration::from_secs(2), association.app_udp.recv_from(&mut buffer)).await.unwrap().unwrap();
             assert_eq!(&buffer[..length], dns, "IPv6 DNS must use the tunneled IPv4 resolver and restore its source");
@@ -2356,7 +2365,7 @@ mod udp_association_tests {
             let remote = tokio::spawn(async move {
                 if let Some(incoming) = server.accept().await {
                     if destination.ends_with(":53") {
-                        assert_eq!(udp_protocol::parse_packet(&incoming.target).unwrap().address, udp_protocol::PacketAddress::Socket(TUNNEL_DNS));
+                        assert_eq!(udp_protocol::parse_packet(&incoming.target).unwrap().address, udp_protocol::PacketAddress::Socket("9.9.9.9:53".parse().unwrap()));
                     }
                     let mut flow = incoming.flow;
                     flow.accept().unwrap();
@@ -2371,7 +2380,7 @@ mod udp_association_tests {
             let transport = client.clone();
             let task = tokio::spawn(async move {
                 handle_socks_client(stream, peer, transport, Arc::new(TrafficCounters::default()), &Default::default(), DatagramBuffers::default(), false,
-                    Some(Ipv6Support { tcp: allowed, udp: allowed, checked_at_ms: 1 }), None).await
+                    Some(Ipv6Support { tcp: allowed, udp: allowed, checked_at_ms: 1 }), None, DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),..Default::default()}).await
             });
             socket.write_all(&[5, 1, 0]).await.unwrap();
             let mut method = [0; 2]; socket.read_exact(&mut method).await.unwrap();
@@ -2386,6 +2395,24 @@ mod udp_association_tests {
             if expected == 8 { assert_eq!(client.snapshot().peak, 0); }
             remote.abort(); client.shutdown(); server_owner.shutdown();
         }
+    }
+
+    #[tokio::test]
+    async fn custom_dns_uses_only_the_chosen_mux_destination_and_preserves_concurrent_sources() {
+        let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),..Default::default()};
+        let association=association_using_dns(FAST,true,Some(Ipv6Support {tcp:false,udp:false,checked_at_ms:1}),dns).await;
+        let first=udp_protocol::encode_packet("192.168.1.1:53".parse().unwrap(),&crate::connection_checks::dns_probe_query([1,1])).unwrap();
+        let second=udp_protocol::encode_packet("[fd00::53]:53".parse().unwrap(),&crate::connection_checks::dns_probe_query([2,2])).unwrap();
+        for packet in [&first,&second] {association.app_udp.send_to(packet,association.relay).await.unwrap();}
+        let mut replies=Vec::new();
+        for _ in 0..2 {
+            let mut buffer=[0;512];
+            let (n,_)=tokio::time::timeout(Duration::from_secs(2),association.app_udp.recv_from(&mut buffer)).await.unwrap().unwrap();
+            replies.push(buffer[..n].to_vec());
+        }
+        replies.sort();let mut expected=vec![first,second];expected.sort();assert_eq!(replies,expected);
+        assert_eq!(*association.targets.lock().unwrap(),vec![dns.endpoint(),dns.endpoint()]);
+        drop(association.app_control);association.task.await.unwrap().unwrap();
     }
 
     #[tokio::test]
@@ -2406,7 +2433,7 @@ mod udp_association_tests {
     #[tokio::test]
     async fn an_unanswered_dns_association_waits_for_the_longer_limit() {
         let mut association = association(FAST, false).await;
-        let packet = udp_protocol::encode_packet(([1, 1, 1, 1], 53).into(), b"query").unwrap();
+        let packet = udp_protocol::encode_packet(([1, 1, 1, 1], 53).into(), &crate::connection_checks::dns_probe_query([1,1])).unwrap();
         association.app_udp.send_to(&packet, association.relay).await.unwrap();
         // No reply yet: a resolver may still retransmit on this socket.
         tokio::time::sleep(FAST.answered * 2).await;
@@ -2423,12 +2450,12 @@ mod udp_association_tests {
         // The echo server answers from wherever the datagram was sent.
         let association = association(FAST, true).await;
         let asked = SocketAddr::from(([114, 114, 114, 114], 53));
-        let packet = udp_protocol::encode_packet(asked, b"query").unwrap();
-        let (redirected, original) = redirect_dns(&packet).unwrap();
-        assert_eq!(original, asked);
+        let packet = udp_protocol::encode_packet(asked, &crate::connection_checks::dns_probe_query([1,1])).unwrap();
+        let mut routing=DnsDatagrams::new(DnsPolicy::default());
+        let redirected=routing.outgoing(&packet,std::time::Instant::now()).unwrap().unwrap().packet;
         let parsed = udp_protocol::parse_packet(&redirected).unwrap();
         assert_eq!(parsed.address, udp_protocol::PacketAddress::Socket(TUNNEL_DNS));
-        assert_eq!(parsed.payload, b"query");
+        assert_eq!(parsed.payload, &crate::connection_checks::dns_probe_query([1,1]));
         association.app_udp.send_to(&packet, association.relay).await.unwrap();
         let mut buffer = [0_u8; 128];
         let (count, _) = tokio::time::timeout(Duration::from_secs(2), association.app_udp.recv_from(&mut buffer))
@@ -2438,7 +2465,7 @@ mod udp_association_tests {
         // The application sees the answer from the server it asked.
         assert_eq!(&buffer[..count], &packet[..]);
         // Other traffic is untouched.
-        assert!(redirect_dns(&udp_protocol::encode_packet(([9, 9, 9, 9], 443).into(), b"x").unwrap()).is_none());
+        assert!(routing.outgoing(&udp_protocol::encode_packet(([9, 9, 9, 9], 443).into(), b"x").unwrap(), std::time::Instant::now()).unwrap().is_none());
     }
 
     #[tokio::test]

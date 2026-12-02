@@ -10,7 +10,7 @@ type Outcome =
 
 export type ConnectionChecks = {
   running: boolean;
-  report: { tcp: Outcome; udp: Outcome; dns: Outcome; ipv6: Outcome; checked_at: number } | null;
+  report: { tcp: Outcome; udp: Outcome; dns: Outcome; ipv6: Outcome; checked_at: number; dns_resolver?: string } | null;
 };
 
 type Props = {
@@ -20,6 +20,8 @@ type Props = {
   interceptionError: string;
   directWarning: string;
   checks: ConnectionChecks;
+  dnsResolver?: string;
+  dnsDomains?: "system" | "selected";
   priorityUdp?: { separate: boolean; error: string | null } | null;
   interceptionRunning: boolean;
   onCheck: () => void;
@@ -31,7 +33,7 @@ type Props = {
 
 export default function ConnectionHealth({
   ssh, connected, interception, interceptionError, directWarning, checks, priorityUdp, interceptionRunning, onCheck,
-  transportHealth, priorityHealth, route, onCopyObservations,
+  transportHealth, priorityHealth, route, onCopyObservations, dnsResolver, dnsDomains,
 }: Props) {
   const report = connected ? checks.report : null;
   const running = connected && checks.running;
@@ -52,6 +54,7 @@ export default function ConnectionHealth({
       {directWarning && <p className="fieldNote">{translateMessage(directWarning)}</p>}
       {connected && transportHealth && <TransportHealth main={transportHealth} priority={priorityHealth} route={route || []} />}
       <ConnectionObservations onCopy={onCopyObservations}/>
+      {connected && dnsResolver && <p className="fieldNote">{t("DNS текущего сеанса: {0}", dnsResolver)} · {t("Доменные адреса SOCKS: {0}", dnsDomains === "selected" ? t("Выбранный DNS") : t("Системный DNS выхода"))}</p>}
       <div className="connectionProbes">
         <dl aria-label={t("Проверки через SOCKS")}>
           {results.map(([label, outcome]) => (
@@ -70,7 +73,7 @@ export default function ConnectionHealth({
         </button>
       </div>
       <p className="fieldNote">
-        {t("TCP и IPv6 проверяют открытие соединения, UDP и DNS используют запрос к 1.1.1.1. Проверки идут через локальный SOCKS и не проверяют захват приложений или системный DNS.")}{report && t(" Проверено в {0}.", new Date(report.checked_at * 1000).toLocaleTimeString(formatLocale()))}
+        {t("TCP проверяется по независимым адресам, UDP и DNS — через выбранный резолвер. Проверки через SOCKS не проверяют захват приложений или системный DNS.")}{report && t(" Проверено в {0}.", new Date(report.checked_at * 1000).toLocaleTimeString(formatLocale()))}
       </p>
     </section>
   );

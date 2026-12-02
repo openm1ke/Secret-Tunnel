@@ -13,7 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.*;
 
-/** Separate UID, no SOCKS support: every request uses ordinary Android sockets. */
+/** Separate UID: ordinary Android sockets by default, explicit SOCKS mode only for DNS fixtures. */
 public class ProbeActivity extends Activity {
     private static byte[] dnsQuery(int id) {
         byte[] query = {0,0,1,0,0,1,0,0,0,0,0,0,7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
@@ -78,6 +78,14 @@ public class ProbeActivity extends Activity {
         super.onCreate(state);
         TextView output = new TextView(this); output.setPadding(24, 48, 24, 24);
         output.setText("Checking raw TCP, UDP and DNS…"); setContentView(output);
+        if (getIntent().getBooleanExtra("socks_domain_fixture", false)) {
+            new Thread(() -> SocksDomainProbe.run(this, output), "socks-domain-probe").start();
+            return;
+        }
+        if (getIntent().getBooleanExtra("dns_policy_fixture", false)) {
+            new Thread(() -> DnsPolicyProbe.run(this, output), "dns-policy-probe").start();
+            return;
+        }
         if (getIntent().getBooleanExtra("ipv6_fixture", false)) {
             new Thread(() -> Ipv6Probe.run(this, output), "ipv6-fixture-probe").start();
             return;

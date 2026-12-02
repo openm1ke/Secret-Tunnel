@@ -10,6 +10,8 @@ pub mod udp_protocol;
 pub mod agent_update;
 #[path = "../../src-tauri/src/connection_checks.rs"]
 pub mod connection_checks;
+#[path = "../../src-tauri/src/dns_policy.rs"]
+pub mod dns_policy;
 
 pub fn log_line(logs: &std::sync::Arc<std::sync::Mutex<Vec<String>>>, line: impl Into<String>) {
     if let Ok(mut logs) = logs.lock() {

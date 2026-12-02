@@ -490,7 +490,7 @@ class TunnelVpnService : VpnService() {
         if (next == routes) return
         ConnectionAttempt.mark(this, "Создание VPN-интерфейса Android")
         val builder = Builder().setSession("Secret Tunnel SSH").setMtu(1500)
-            .addAddress("198.18.0.1", 30).addRoute("0.0.0.0", 0).addDnsServer("1.1.1.1")
+            .addAddress("198.18.0.1", 30).addRoute("0.0.0.0", 0).addDnsServer(VPN_DNS_ADDRESS)
             .setUnderlyingNetworks(underlyingNetworks())
         // Android blocks IPv6 when the VPN does not configure the family.
         if (next.ipv6) builder.addAddress("fd00:198:18::1", 126).addRoute("::", 0)
@@ -546,6 +546,7 @@ class TunnelVpnService : VpnService() {
         SettingsStore(this).withSshConfig(route) { config ->
             if (!isCurrent(link)) return@withSshConfig
             config.put("socks_port", current.socksPort)
+                .put("dns",JSONObject().put("resolver",current.dnsResolver).put("domains",if(current.dnsDomainsSelected) "selected" else "system"))
                 .put("new_session", newSession)
                 .put("max_connections", connectionBudget())
                 .put("udp_receive_window", current.udpReceive?.toJson())

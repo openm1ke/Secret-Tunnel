@@ -103,7 +103,7 @@ async fn agent(max_flows: usize) -> (Endpoint, tokio::process::Child) {
 async fn configured_agent_advertises_its_session_window_and_relays_udp() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_secret-tunnel-agent"))
-            .arg("--stdio-v3-udp-config")
+            .arg("--stdio-v3-udp-config").arg(agent_protocol::DNS_CONFIG_FLAG)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -115,6 +115,7 @@ async fn configured_agent_advertises_its_session_window_and_relays_udp() {
             output: child.stdin.take().unwrap(),
         };
         let upload = FlowWindow { bytes: 256 * 1024, slots: 160 };
+        agent_protocol::write_dns_settings(&mut io,Default::default()).await.unwrap();
         agent_protocol::write_udp_window_request(&mut io, upload).await.unwrap();
         let endpoint = Endpoint::start(io, Role::Client, Config {
             udp_window: Some(secret_tunnel_mux::UDP_WINDOW),

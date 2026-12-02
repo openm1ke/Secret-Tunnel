@@ -61,16 +61,16 @@ pub enum Mode {
     Qos,
 }
 
-pub fn run(mode: Mode, elastic_tcp: bool, syslog: bool) -> io::Result<()> {
+pub fn run(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let result = runtime.block_on(serve(mode, elastic_tcp, syslog));
+    let result = runtime.block_on(serve(mode, elastic_tcp, syslog, dns_config));
     // Stdin reads run on a blocking worker. An expired handshake can leave one
     // waiting for input, so this short-lived agent exits without joining it.
     runtime.shutdown_background();
     result
 }
 
-async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool) -> io::Result<()> {
+async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool) -> io::Result<()> {
     let limit = capacity();
     if limit < 32 {
         return Err(io::Error::other(
@@ -82,6 +82,11 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool) -> io::Result<()> {
         input: tokio::io::stdin(),
         output: tokio::io::stdout(),
     };
+    let policy=if dns_config {
+        tokio::time::timeout(Duration::from_secs(5),secret_tunnel_mux::agent::read_dns_settings(&mut stream)).await
+            .map_err(|_|io::Error::new(io::ErrorKind::TimedOut,"DNS configuration timed out"))??
+    } else {secret_tunnel_mux::dns::DnsPolicy::default()};
+    let resolver=crate::dns::Resolver::new(policy)?;
     let qos = if matches!(mode, Mode::Qos) {
         Some(
             tokio::time::timeout(
@@ -134,11 +139,11 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool) -> io::Result<()> {
     loop {
         tokio::select! {
             incoming=endpoint.accept()=>{
-                let Some(incoming)=incoming else {break};let buffers=buffers.clone();
+                let Some(incoming)=incoming else {break};let buffers=buffers.clone();let resolver=resolver.clone();
                 tasks.spawn(async move {
                     let result=match incoming.kind {
-                        FlowKind::Tcp=>tcp(incoming.flow,incoming.target).await,
-                        FlowKind::Udp=>udp(incoming.flow,buffers).await,
+                        FlowKind::Tcp=>tcp_with(incoming.flow,incoming.target,resolver).await,
+                        FlowKind::Udp=>udp(incoming.flow,buffers,resolver).await,
                     };
                     if let Err(error)=result {
                         if !secret_tunnel_mux::is_flow_cancellation(&error) {
@@ -173,6 +178,7 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 async fn resolve(target: PacketAddress<'_>) -> io::Result<Vec<SocketAddr>> {
     match target {
         PacketAddress::Socket(address) => Ok(vec![address]),
@@ -185,12 +191,15 @@ async fn resolve(target: PacketAddress<'_>) -> io::Result<Vec<SocketAddr>> {
         .map(|addresses| addresses.take(8).collect()),
     }
 }
-async fn resolve_tcp(target: &[u8]) -> io::Result<Vec<SocketAddr>> {
+async fn resolve_tcp(target: &[u8], resolver: &crate::dns::Resolver) -> io::Result<Vec<SocketAddr>> {
     let parsed = udp_protocol::parse_packet(target)?;
     if !parsed.payload.is_empty() {
         return Err(io::Error::other("Invalid TCP target"));
     }
-    resolve(parsed.address).await
+    match parsed.address {
+        PacketAddress::Socket(address)=>Ok(vec![address]),
+        PacketAddress::Domain(host,port)=>resolver.lookup(host,port).await,
+    }
 }
 
 async fn connect(mut addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
@@ -233,12 +242,12 @@ async fn connect(mut addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
     }
     Err(last)
 }
-async fn tcp(mut flow: Flow, target: Vec<u8>) -> secret_tunnel_mux::Result<()> {
+pub(crate) async fn tcp_with(mut flow: Flow, target: Vec<u8>, resolver: crate::dns::Resolver) -> secret_tunnel_mux::Result<()> {
     let sender = flow.sender();
     let deadline = tokio::time::Instant::now() + secret_tunnel_mux::TCP_DESTINATION_TIMEOUT;
     let dns_started = Instant::now();
     let addresses = tokio::select! {
-        addresses = resolve_tcp(&target) => addresses,
+        addresses = resolve_tcp(&target, &resolver) => addresses,
         _ = sender.closed() => {
             flow.record_tcp(TcpStage::Dns, dns_started.elapsed(), Err("Flow cancelled"));
             return Ok(());
@@ -292,6 +301,7 @@ type Lookup = Pin<Box<dyn std::future::Future<Output = io::Result<Vec<SocketAddr
 /// Resolves a UDP destination name; injectable so tests can model a slow DNS.
 pub(crate) type Resolver = Arc<dyn Fn(String, u16) -> Lookup + Send + Sync>;
 
+#[cfg(test)]
 pub(crate) fn system_resolver() -> Resolver {
     Arc::new(|host, port| Box::pin(async move { resolve(PacketAddress::Domain(&host, port)).await }))
 }
@@ -304,6 +314,7 @@ const DNS_PENDING_PACKETS: usize = 32;
 const DNS_PENDING_BYTES: usize = 64 * 1024;
 /// Resolved names are reused within an association for this long.
 const DNS_CACHE: Duration = Duration::from_secs(30);
+const DNS_CACHE_ENTRIES: usize = 128;
 
 /// Sockets and peer filter of one SOCKS UDP association on the exit server.
 struct Relay {
@@ -371,19 +382,25 @@ impl Relay {
     }
 }
 
-async fn udp(flow: Flow, buffers: DatagramBuffers) -> secret_tunnel_mux::Result<()> {
-    udp_with(flow, buffers, system_resolver()).await
+pub(crate) async fn udp(flow: Flow, buffers: DatagramBuffers, resolver: crate::dns::Resolver) -> secret_tunnel_mux::Result<()> {
+    let cache= !resolver.selected_mode();
+    let lookup: Resolver=Arc::new(move |host,port| {let resolver=resolver.clone();Box::pin(async move {resolver.lookup(&host,port).await})});
+    udp_with_cache(flow,buffers,lookup,cache).await
 }
 
 /// Relay one association. Datagrams to an IP address go out at once; those to
 /// a name wait for their own lookup in a bounded queue, so a slow resolver no
 /// longer holds back unrelated datagrams of the association. Nothing queued
 /// is sent once the flow has been closed or aborted.
+#[cfg(test)]
 pub(crate) async fn udp_with(
     flow: Flow,
     buffers: DatagramBuffers,
     resolver: Resolver,
 ) -> secret_tunnel_mux::Result<()> {
+    udp_with_cache(flow,buffers,resolver,true).await
+}
+async fn udp_with_cache(flow:Flow,buffers:DatagramBuffers,resolver:Resolver,cache_names:bool)->secret_tunnel_mux::Result<()> {
     flow.accept()?;
     let sender = flow.sender();
     let activity = Arc::new(Mutex::new(Instant::now()));
@@ -396,13 +413,14 @@ pub(crate) async fn udp_with(
         v6: None,
         readers: JoinSet::new(),
     };
-    udp_association(flow, relay, resolver).await
+    udp_association(flow, relay, resolver, cache_names).await
 }
 
 async fn udp_association(
     mut flow: Flow,
     mut relay: Relay,
     resolver: Resolver,
+    cache_names: bool,
 ) -> secret_tunnel_mux::Result<()> {
     let sender = flow.sender();
     let activity = relay.activity.clone();
@@ -468,7 +486,13 @@ async fn udp_association(
                 pending_bytes -= queued.iter().map(|packet| packet.len()).sum::<usize>();
                 match result {
                     Ok(addresses) => {
-                        cache.insert(key, (addresses.clone(), Instant::now()));
+                        if cache_names {
+                            cache.retain(|_,(_,at)|at.elapsed()<DNS_CACHE);
+                            if cache.len()>=DNS_CACHE_ENTRIES {
+                                if let Some(oldest)=cache.iter().min_by_key(|(_,(_,at))|*at).map(|(key,_)|key.clone()) {cache.remove(&oldest);}
+                            }
+                            cache.insert(key, (addresses.clone(), Instant::now()));
+                        }
                         for packet in queued {
                             // A delayed answer must not send after Abort/Close.
                             if sender.is_closed() {
@@ -544,7 +568,7 @@ mod dns_tests {
                     v6: None,
                     readers,
                 };
-                let worker = tokio::spawn(udp_association(accepted, relay, system_resolver()));
+                let worker = tokio::spawn(udp_association(accepted, relay, system_resolver(),true));
                 // A dead receive task must not leave a write-only association
                 // alive until its idle timer, which outgoing QUIC keeps resetting.
                 assert!(
@@ -695,4 +719,22 @@ mod dns_tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(bench.lookups.load(Ordering::SeqCst), DNS_PARALLEL);
     }
+    #[tokio::test]
+    async fn legacy_system_name_cache_evicts_old_entries_without_wedging_the_udp_flow() {
+        tokio::time::timeout(Duration::from_secs(15),async {
+            let bench=bench(Duration::ZERO).await;
+            let mut flow=bench.client.open(FlowKind::Udp,vec![]).await.unwrap();
+            for index in 0..DNS_CACHE_ENTRIES {
+                assert!(flow.sender().try_send_datagram(to_name(&format!("name{index}.test"),bench.echo.port(),b"fill")).unwrap());
+                assert!(flow.recv().await.unwrap().unwrap().ends_with(b"fill"));
+            }
+            assert_eq!(bench.lookups.load(Ordering::SeqCst),DNS_CACHE_ENTRIES);
+            for (name,expected) in [("name0.test".to_owned(),DNS_CACHE_ENTRIES),(format!("name{DNS_CACHE_ENTRIES}.test"),DNS_CACHE_ENTRIES+1),("name0.test".to_owned(),DNS_CACHE_ENTRIES+2)] {
+                assert!(flow.sender().try_send_datagram(to_name(&name,bench.echo.port(),b"reuse")).unwrap());
+                assert!(flow.recv().await.unwrap().unwrap().ends_with(b"reuse"));
+                assert_eq!(bench.lookups.load(Ordering::SeqCst),expected);
+            }
+        }).await.unwrap();
+    }
+
 }

@@ -486,7 +486,7 @@ class MainActivity:LocalizedActivity() {
             if(error.isNotBlank())toast(error)
             else { lastStatus=JSONObject(NativeBridge.status());refreshConnectionHealth() }
         }.also{health.addView(it,spaced(8))}
-        health.addView(label(tr("TCP и IPv6 проверяют открытие соединения. UDP и DNS используют запрос к 1.1.1.1. Проверки через SOCKS не проверяют захват приложений."),12,false,palette.muted),spaced(6))
+        health.addView(label(tr("TCP проверяется по независимым адресам, UDP и DNS — через выбранный резолвер. Проверки через SOCKS не проверяют захват приложений или системный DNS."),12,false,palette.muted),spaced(6))
         body.addView(health,spaced(12))
         refreshConnectionHealth()
         val proxy=store.activeProxy;val server=proxy?.let{store.server(it.serverId)};val profile=card()
@@ -575,7 +575,8 @@ class MainActivity:LocalizedActivity() {
             }
             "$label · $value"
         }
-        update(connectionProbes,summary)
+        val resolver=if(usable)lastStatus.optJSONObject("dns")?.optString("resolver") else null
+        update(connectionProbes,summary+(if(!resolver.isNullOrBlank()) "\n"+tr("DNS текущего сеанса: {0}",resolver)+" · "+tr("Доменные адреса SOCKS: {0}",if(lastStatus.optJSONObject("dns")?.optString("domains")=="selected")tr("Выбранный DNS") else tr("Системный DNS выхода")) else ""))
         val recovery = RecoveryDiagnostics.latest(this)
         connectionRecovery?.visibility = if (recovery == null) View.GONE else View.VISIBLE
         update(connectionRecovery, recovery?.let { tr("Последнее событие подключения\n{0}", it.summary()) }.orEmpty())
@@ -904,6 +905,44 @@ class MainActivity:LocalizedActivity() {
             parent.addView(line,spaced(14))
     }
 
+    private fun showDnsSettings() {
+        val values=listOf("1.1.1.1","9.9.9.9","8.8.8.8")
+        val labels=listOf("Cloudflare · 1.1.1.1","Quad9 · 9.9.9.9","Google · 8.8.8.8",tr("Свой IPv4-адрес"))
+        val selected=values.indexOf(store.dnsResolver).takeIf{it>=0}?:3
+        AlertDialog.Builder(uiContext).setTitle(tr("DNS через туннель"))
+            .setSingleChoiceItems(labels.toTypedArray(),selected){dialog,index->
+                dialog.dismiss()
+                if(index<values.size){store.dnsResolver=values[index];render(keepTvPosition=true)}
+                else {
+                    val input=EditText(uiContext).apply {
+                        setSingleLine(true);setText(store.dnsResolver);hint=tr("Адрес DNS")
+                        inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+                        setPadding(dp(20),dp(12),dp(20),dp(12));minimumHeight=dp(54)
+                        contentDescription=tr("Адрес DNS")
+                    }
+                    val validation=label("",12,false,palette.error).apply {
+                        visibility=View.GONE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+                    }
+                    val content=LinearLayout(uiContext).apply {
+                        orientation=LinearLayout.VERTICAL;setPadding(dp(20),0,dp(20),0)
+                        addView(input,LinearLayout.LayoutParams(-1,-2))
+                        addView(validation,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+                    }
+                    val custom=AlertDialog.Builder(uiContext).setTitle(tr("Свой IPv4-адрес")).setView(content)
+                        .setNegativeButton(tr("Отмена"),null).setPositiveButton(tr("Сохранить"),null).create()
+                    custom.setOnShowListener {
+                        custom.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                            runCatching { store.dnsResolver=input.text.toString() }
+                                .onSuccess { custom.dismiss();render(keepTvPosition=true) }
+                                .onFailure { validation.text=tr("Укажите IPv4-адрес DNS-сервера, доступного с выхода SSH");validation.visibility=View.VISIBLE }
+                        }
+                    }
+                    custom.show()
+                }
+            }.setNegativeButton(tr("Отмена"),null).show()
+    }
+
     private fun settingsPage(){
         heading(tr("Настройки"),tr("Общие для всех подключений, как в приложении для компьютера"))
         val appearance = card()
@@ -947,6 +986,17 @@ class MainActivity:LocalizedActivity() {
         },spaced(12))
         connection.addView(label(tr("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении."),12,false,palette.muted),spaced(8))
 
+        connection.addView(button(tr("DNS через туннель: {0}",store.dnsResolver)){showDnsSettings()}.apply{tag="dns-resolver"},spaced(14))
+        connection.addView(button(tr("DNS для доменных адресов SOCKS")+" · "+if(store.dnsDomainsSelected)tr("Выбранный DNS") else tr("Системный DNS выхода")) {
+            AlertDialog.Builder(uiContext).setTitle(tr("DNS для доменных адресов SOCKS"))
+                .setSingleChoiceItems(arrayOf(tr("Системный DNS выхода"),tr("Выбранный DNS")),if(store.dnsDomainsSelected)1 else 0){dialog,index->
+                    store.dnsDomainsSelected=index==1;dialog.dismiss();render(keepTvPosition=true)
+                }.setNegativeButton(tr("Отмена"),null).show()
+        }.apply{tag="dns-domains"},spaced(14))
+        connection.addView(label(tr("Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети."),12,false,palette.muted),spaced(8))
+        connection.addView(label(tr("Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении."),12,false,palette.muted),spaced(8))
+        connection.addView(label(tr("Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки."),12,false,palette.muted),spaced(8))
+        connection.addView(label(tr("Строгий Private DNS Android использует своего провайдера и может не разрешать внутренние имена выхода. Эта настройка управляет портом 53, а не DoT/DoH. Проверьте системную настройку Private DNS."),12,false,palette.muted),spaced(8))
         body.addView(connection,spaced(16))
         val privacy=card();privacy.addView(label(tr("Конфиденциальность"),16,true))
         settingsToggle(privacy,tr("Скрывать IP-адреса"),tr("Адреса закрыты точками, пока не нажать на них. Удобно для скриншотов."),store.hideSensitive){store.hideSensitive=it;revealIp=false}

@@ -181,6 +181,9 @@ IPv6 link-local остаётся **SKIP**, а не PASS.
 Служба, borrowed-handle API и экспериментальный handoff launcher в эту
 DNS-ветку не переносятся. Архив `e19c81a` ниже предшествует этому усилению;
 его внешний DNS DROP уже защищает от указанного FIN/ACK.
+[Проверка DNS-ветки](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46961220601)
+прошла на `bf52a9d`: native C-проверки, настоящий WinDivert, обычные DNS
+сценарии и переключение настройки без закрытия приложения.
 
 [Новая сборка portable test app](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46950089206)
 успешна после настоящего kernel proof. Версия остаётся 0.3.44; production

@@ -1,4 +1,10 @@
-import DnsSettings, { defaultDns, validDnsResolver, DnsPolicy } from "./DnsSettings";
+import { AppSettings, SshTuning, TunnelStatus, InstalledApp, Leak, Followed, Tab, balancedTcpBudget, voiceTcpBudget, defaultSshTuning, selectedServer, selectedProxy, serverChain, maskValue } from "./appModel";
+import { SettingLabel, UdpWindowField } from "./SettingsFields";
+import ServerProfilesPanel from "./ServerProfilesPanel";
+import ProxyProfilesPanel from "./ProxyProfilesPanel";
+import { useDesktopState } from "./hooks/useDesktopState";
+import { useProfileEditors } from "./hooks/useProfileEditors";
+import DnsSettings, { defaultDns, validDnsResolver } from "./DnsSettings";
 import { t, translateMessage, formatLocale, getLanguage, useLanguage } from "./i18n";
 import DomainsPanel from "./DomainsPanel";
 import SetupWizard from "./SetupWizard";
@@ -7,8 +13,7 @@ import ProfileTransfer from "./ProfileTransfer";
 import StatsPanel, { SessionRecord, knownAppMatcher } from "./StatsPanel";
 import SpeedPanel, { SpeedLive, SpeedRun, emptyLive } from "./SpeedPanel";
 import AboutPanel, { Release, UpdateDownload } from "./AboutPanel";
-import ConnectionHealth, { ConnectionChecks } from "./ConnectionHealth";
-import type { TransportHealthSnapshot } from "./TransportHealth";
+import ConnectionHealth from "./ConnectionHealth";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
@@ -27,7 +32,6 @@ import {
   FolderOpen,
   Gauge,
   Globe,
-  HelpCircle,
   Info,
   LayoutGrid,
   Network,
@@ -39,9 +43,6 @@ import {
   Search,
   Server,
   Settings,
-  Star,
-  Terminal,
-  Trash2,
 } from "lucide-react";
 import appIconUrl from "./assets/app-icon.png";
 import {
@@ -50,8 +51,6 @@ import {
   RouteNode,
   RouteRibbon,
   TrafficChart,
-  TrafficPoint,
-  maskAddresses,
   countryName,
   formatBitRate,
   formatBytes,
@@ -69,114 +68,6 @@ function readAppearance(): Appearance {
   return "system";
 }
 
-type ServerProfile = {
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  user: string;
-  key_path: string;
-  host_key_sha256?: string | null;
-  jump_server_id: string | null;
-  compression: boolean;
-  strict_host_key_checking: string;
-  connect_timeout: number;
-  server_alive_interval: number;
-  server_alive_count_max: number;
-};
-
-type ProxyProfile = { id: string; name: string; host: string; port: number };
-
-type SshTuning = {
-  cipher: "auto" | "aes128_gcm" | "chacha20_poly1305";
-  channel_buffer_messages: number;
-  channel_receive_window_bytes: number;
-  tcp_interactive_bytes?: number | null;
-};
-const balancedTcpBudget = 96 * 1024;
-const voiceTcpBudget = 64 * 1024;
-const defaultSshTuning: SshTuning = { cipher: "auto", channel_buffer_messages: 32, channel_receive_window_bytes: 4194304, tcp_interactive_bytes: balancedTcpBudget };
-
-type AppSettings = {
-  dns?: DnsPolicy;
-  redirect_cli_path: string;
-  redirect_processes: string[];
-  domain_rules: DomainRule[];
-  ipinfo_token: string;
-  ssh_engine: string;
-  ssh_tuning?: SshTuning | null;
-  priority_udp_ssh?: boolean;
-  priority_udp_processes?: string[];
-  hide_sensitive: boolean;
-  verify_proxy_on_start: boolean;
-  auto_reconnect: boolean;
-  backup_server_id?: string | null;
-  reconnect_delay_seconds: number;
-  start_tunnel_on_launch: boolean;
-  clear_logs_on_start: boolean;
-  bypass_vpn_for_ssh?: boolean;
-  follow_child_processes?: boolean;
-  close_to_tray?: boolean;
-  check_updates?: boolean;
-  udp_receive_window?: UdpWindow | null;
-  agent_udp_receive_window?: UdpWindow | null;
-  app_added_at?: Record<string, number>;
-};
-
-type UdpWindow = { bytes: number; slots: number };
-// The same choices as on Android, so a profile reads the same on both.
-const udpPresets: { id: string; label: string; value: UdpWindow | null }[] = [
-  { id: "auto", get label() { return t("По умолчанию"); }, value: null },
-  { id: "256", get label() { return t("256 КиБ · 192 слота"); }, value: { bytes: 262144, slots: 192 } },
-  { id: "1024", get label() { return t("1 МиБ · 512 слотов"); }, value: { bytes: 1048576, slots: 512 } },
-];
-
-type AppConfig = {
-  selected_server_id: string;
-  selected_proxy_id: string;
-  servers: ServerProfile[];
-  proxies: ProxyProfile[];
-  settings: AppSettings;
-};
-
-type TunnelStatus = {
-  dns?: DnsPolicy | null;
-  failover?: {enabled:boolean;backup:boolean;switches:number;retry_in_ms:number;target_name:string};
-  state: string;
-  state_emoji: string;
-  app_version: string;
-  ssh_engine: string;
-  server_id: string;
-  server_name: string;
-  ssh_route: string[];
-  proxy_id: string;
-  proxy_name: string;
-  proxy_host: string;
-  proxy_port: number;
-  pid: number | null;
-  started_at: number | null;
-  ip: string;
-  country_code: string;
-  country_name: string;
-  country_flag: string;
-  rx_total: number;
-  tx_total: number;
-  last_error: string;
-  checks: ConnectionChecks;
-  transport_health?: TransportHealthSnapshot | null;
-  priority_udp_health?: TransportHealthSnapshot | null;
-  priority_udp_ssh?: { separate: boolean; error: string | null } | null;
-};
-
-/** A program started by a selected application that went around the tunnel. */
-type Leak = { app: string; process: string; path: string; rule: string; flows: number };
-/** A program a selected application started that was given a rule while running. */
-type Followed = { app: string; process: string; rule: string };
-type Tab = "connect" | "servers" | "catalog" | "proxies" | "applications" | "domains" | "stats" | "speed" | "settings" | "about";
-type DomainRule = { id: string; pattern: string; enabled: boolean; action: "tunnel" | "direct" };
-type DomainStats = { events: number; unknown: number; rules: { id: string; observed: number; tunnel: number; direct: number }[] };
-type RedirectStatus = { running: boolean; starting: boolean; platform: string; requires_administrator: boolean; supports_system_ssh: boolean; supports_domains: boolean; setup_message: string; pid: number | null; administrator: boolean; component_available: boolean; last_error: string; domain_stats?: DomainStats };
-type InstalledApp = { id: string; name: string; executable: string; patterns: string[]; source: string; primary?: string };
 const normalizeAppPattern = (value: string) => value.trim().replace(/\//g, "\\").toLowerCase();
 /** Every rule an application contributes, including its helpers. */
 const appAliases = (app: InstalledApp) => (app.source === "macos" ? app.patterns : [...app.patterns, app.executable.split(/[\\/]/).pop() || ""]).map(normalizeAppPattern);
@@ -184,97 +75,8 @@ const appAliases = (app: InstalledApp) => (app.source === "macos" ? app.patterns
  * such as Sparkle's or Mozilla's are shared by many applications, so only the
  * bundle's own identifier counts. */
 const appOwnKeys = (app: InstalledApp) => (app.source === "macos" && app.primary ? [normalizeAppPattern(app.primary)] : appAliases(app));
-type BusyAction = "connect" | "disconnect" | "restart" | "save" | "delete" | "logs" | null;
 type CopyField = "proxy-ip" | "server-host" | "ipinfo-token" | "logs" | null;
 type Phase = "up" | "busy" | "down" | "error";
-
-const emptyServer: ServerProfile = {
-  id: "", name: "", host: "", port: 22, user: "", key_path: "~/.ssh/id_ed25519", jump_server_id: null, compression: false,
-  strict_host_key_checking: "yes", connect_timeout: 8, server_alive_interval: 15, server_alive_count_max: 3,
-};
-const emptyProxy: ProxyProfile = { id: "", name: "", host: "127.0.0.1", port: 1080 };
-const emptyConfig: AppConfig = {
-  selected_server_id: "", selected_proxy_id: "", servers: [], proxies: [],
-  settings: {
-    redirect_cli_path: "", redirect_processes: [], domain_rules: [], ipinfo_token: "", ssh_engine: "embedded", hide_sensitive: true,
-    verify_proxy_on_start: true, auto_reconnect: false, reconnect_delay_seconds: 3, start_tunnel_on_launch: false, clear_logs_on_start: false,
-  },
-};
-const emptyStatus: TunnelStatus = {
-  state: "stopped", state_emoji: "", app_version: "", ssh_engine: "embedded", server_id: "", server_name: "", ssh_route: [],
-  proxy_id: "", proxy_name: "", proxy_host: "127.0.0.1", proxy_port: 1080, pid: null, started_at: null, ip: "",
-  country_code: "", country_name: "", country_flag: "", rx_total: 0, tx_total: 0, last_error: "",
-  checks: { running: false, report: null },
-};
-
-// Backend messages that are still in English, as people read them here.
-const messageText: Record<string, string> = {
-  get "Tunnel startup requested"() { return t("Запускаем туннель…"); },
-  get "Tunnel stop requested"() { return t("Останавливаем туннель…"); },
-  get "Tunnel restart requested"() { return t("Перезапускаем туннель…"); },
-  get "TCP and SSH key authentication OK"() { return t("SSH и ключ: OK."); },
-};
-
-function SettingHint({ text }: { text: string }) {
-  return (
-    <span className="settingHint" tabIndex={0} aria-label={text}>
-      <HelpCircle size={14} />
-      <span className="tooltip" role="tooltip">{text}</span>
-    </span>
-  );
-}
-
-function SettingLabel({ children, hint }: { children: React.ReactNode; hint: string }) {
-  return <span className="settingLabel"><span>{children}</span><SettingHint text={hint} /></span>;
-}
-
-const TRANSLIT: Record<string, string> = {
-  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m",
-  н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch",
-  ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
-};
-
-// Russian names are the norm here, so they are transliterated: an empty ID
-// would leave «Сохранить» disabled.
-function UdpWindowField({ title, hint, value, onChange }: { title: string; hint: string; value?: UdpWindow | null; onChange: (value: UdpWindow | null) => void }) {
-  const preset = !value ? "auto" : udpPresets.find((item) => item.value?.bytes === value.bytes && item.value?.slots === value.slots)?.id ?? "manual";
-  return (
-    <>
-      <label>
-        <SettingLabel hint={hint}>{title}</SettingLabel>
-        <select value={preset} onChange={(event) => {
-          const id = event.target.value;
-          onChange(id === "manual" ? { bytes: 524288, slots: 256 } : udpPresets.find((item) => item.id === id)?.value ?? null);
-        }}>
-          {udpPresets.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-          <option value="manual">{t("Вручную")}</option>
-        </select>
-      </label>
-      {preset === "manual" && value && (
-        <div className="udpManual">
-          <label className="inlineNumber"><span>{t("Окно, КиБ (64–1024)")}</span>
-            <input type="number" min={64} max={1024} value={value.bytes / 1024} onChange={(event) => onChange({ ...value, bytes: Math.round(Number(event.target.value)) * 1024 })} /></label>
-          <label className="inlineNumber"><span>{t("Слоты (4–512)")}</span>
-            <input type="number" min={4} max={512} value={value.slots} onChange={(event) => onChange({ ...value, slots: Math.round(Number(event.target.value)) })} /></label>
-        </div>
-      )}
-    </>
-  );
-}
-
-function makeId(name: string) {
-  return [...name.trim().toLowerCase()].map((char) => TRANSLIT[char] ?? char).join("")
-    .replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-}
-
-// The ID follows the name while it is still the one derived from it and the
-// profile is unsaved; a typed ID or a saved one stays as it is.
-function nextId(key: string, value: unknown, current: { id: string; name: string }, saved: { id: string }[]) {
-  if (key === "id") return String(value);
-  const derived = !current.id || current.id === makeId(current.name);
-  if (key === "name" && derived && !saved.some((profile) => profile.id === current.id)) return makeId(String(value));
-  return current.id;
-}
 
 function phaseOf(status: TunnelStatus): Phase {
   if (status.state === "running") return "up";
@@ -299,29 +101,6 @@ function engineLabel(engine: string) {
   return engine === "embedded" ? t("Встроенный SSH") : t("Системный OpenSSH");
 }
 
-function selectedServer(config: AppConfig) {
-  return config.servers.find((server) => server.id === config.selected_server_id) ?? config.servers[0] ?? emptyServer;
-}
-
-function selectedProxy(config: AppConfig) {
-  return config.proxies.find((proxy) => proxy.id === config.selected_proxy_id) ?? config.proxies[0] ?? emptyProxy;
-}
-
-/** Names from the first hop to the server itself, or null for a broken chain. */
-function serverChain(server: ServerProfile, servers: ServerProfile[]): string[] | null {
-  const route = [server.name];
-  const seen = new Set([server.id]);
-  let next = server.jump_server_id;
-  while (next) {
-    const hop = servers.find((item) => item.id === next);
-    if (!hop || seen.has(next) || route.length >= 4) return null;
-    seen.add(next);
-    route.unshift(hop.name);
-    next = hop.jump_server_id;
-  }
-  return route;
-}
-
 function formatUptime(startedAt: number | null, now: number) {
   if (!startedAt) return "—";
   const seconds = Math.max(0, Math.floor(now / 1000 - startedAt));
@@ -330,10 +109,6 @@ function formatUptime(startedAt: number | null, now: number) {
   if (hours) return t("{0} ч {1} мин", hours, minutes);
   if (minutes) return t("{0} мин", minutes);
   return t("{0} с", seconds);
-}
-
-function maskValue(value: string) {
-  return value ? "••••••••" : "—";
 }
 
 function dedupePatterns(patterns: string[]) {
@@ -398,14 +173,12 @@ function App() {
     } catch { /* Tauri window metadata is unavailable */ }
   }, [appearance]);
 
-  const [config, setConfig] = useState<AppConfig>(emptyConfig);
-  const [status, setStatus] = useState<TunnelStatus>(emptyStatus);
-  const [serverDraft, setServerDraft] = useState<ServerProfile>(emptyServer);
-  const [proxyDraft, setProxyDraft] = useState<ProxyProfile>(emptyProxy);
-  const [settingsDraft, setSettingsDraft] = useState<AppSettings>(emptyConfig.settings);
-  const [traffic, setTraffic] = useState<TrafficPoint[]>([]);
-  const [logs, setLogs] = useState<string[]>([]);
-  const [redirect, setRedirect] = useState<RedirectStatus>({ running: false, starting: false, platform: "unknown", requires_administrator: true, supports_system_ssh: false, supports_domains: false, setup_message: "", pid: null, administrator: false, component_available: false, last_error: "" });
+  const desktop = useDesktopState();
+  const { config, status, traffic, logs, redirect, now, busy, message, setMessage, notify,
+    settingsDraft, settings: settingsEditor, updateSettings, persistSettings,
+    getConfig, mutateConfig, reloadConfig, refreshAll, runAction } = desktop;
+  const profiles = useProfileEditors(desktop);
+  const openServerDraft = profiles.server.open;
   const [scannedApps, setScannedApps] = useState<InstalledApp[]>([]);
   const [addedApps, setAddedApps] = useState<InstalledApp[]>([]);
   const [appIcons, setAppIcons] = useState<Record<string, string>>({});
@@ -425,26 +198,13 @@ function App() {
   const appMenuRef = useRef<HTMLDivElement>(null);
   const [appTip, setAppTip] = useState<{ app: InstalledApp; x: number; y: number } | null>(null);
   const appTipTimer = useRef<number>();
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [release, setRelease] = useState<Release | null>(null);
   const [updatePrompt, setUpdatePrompt] = useState<Release | null>(null);
-  const [serverCheck, setServerCheck] = useState<{ id: string; state: "running" | "ok" | "error"; text: string; at: number } | null>(null);
-  const [busy, setBusy] = useState<BusyAction>(null);
-  const [showServerHost, setShowServerHost] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupPurchased, setSetupPurchased] = useState(false);
   const [transfer, setTransfer] = useState<{ serverId: string | null } | null>(null);
   const [showIpinfoToken, setShowIpinfoToken] = useState(false);
   const [copiedField, setCopiedField] = useState<CopyField>(null);
-  const [now, setNow] = useState(Date.now());
-  const serverDraftDirtyRef = useRef(false);
-  const proxyDraftDirtyRef = useRef(false);
-  // A save may finish after the user switches profiles or continues typing.
-  const serverDraftRevisionRef = useRef(0);
-  const proxyDraftRevisionRef = useRef(0);
-  const configRevisionRef = useRef(0);
-  const settingsDirtyRef = useRef(false);
-  const refreshInFlightRef = useRef(false);
   const appScanInFlightRef = useRef(false);
   const appsLoadedRef = useRef(false);
   const iconRequestsRef = useRef(new Set<string>());
@@ -532,16 +292,6 @@ function App() {
     ...routeNames.filter(Boolean).map((name, index, all) => ({ label: name, kind: index === all.length - 1 ? "exit" as const : "hop" as const })),
     { label: t("Интернет"), kind: "internet", flag: connected ? status.country_code : undefined },
   ];
-
-  function notify(text: string, error = false) {
-    setMessage({ text: messageText[text] ?? text, error });
-  }
-
-  useEffect(() => {
-    if (!message || message.error) return;
-    const timer = window.setTimeout(() => setMessage(null), 4500);
-    return () => window.clearTimeout(timer);
-  }, [message]);
 
   const scanApplications = useCallback(async (manual = false) => {
     if (appScanInFlightRef.current) {
@@ -705,143 +455,18 @@ function App() {
     };
   }
 
-  function applyConfig(next: AppConfig) {
-    // Ignore older polls once a command has returned a newer configuration.
-    configRevisionRef.current += 1;
-    setConfig(next);
-  }
-
-  async function refreshAll() {
-    if (refreshInFlightRef.current) return;
-    refreshInFlightRef.current = true;
-    const revision = configRevisionRef.current;
-    try {
-      const [nextConfig, nextStatus, nextTraffic, nextLogs, nextRedirect] = await Promise.all([
-        invoke<AppConfig>("get_config"),
-        invoke<TunnelStatus>("tunnel_status"),
-        invoke<TrafficPoint[]>("traffic_history"),
-        invoke<string[]>("get_logs"),
-        invoke<RedirectStatus>("redirect_status"),
-      ]);
-      setStatus(nextStatus);
-      setTraffic(nextTraffic);
-      setLogs(nextLogs);
-      setRedirect(nextRedirect);
-      setNow(Date.now());
-      if (revision === configRevisionRef.current) {
-        setConfig(nextConfig);
-        if (!settingsDirtyRef.current) setSettingsDraft(nextConfig.settings);
-        // The profile being edited is independent of the one used to connect.
-        setServerDraft((current) => revision !== configRevisionRef.current || serverDraftDirtyRef.current ? current
-          : nextConfig.servers.find((server) => server.id === current.id) ?? selectedServer(nextConfig));
-        setProxyDraft((current) => revision !== configRevisionRef.current || proxyDraftDirtyRef.current ? current
-          : nextConfig.proxies.find((proxy) => proxy.id === current.id) ?? selectedProxy(nextConfig));
-      }
-    } catch (error) {
-      notify(String(error), true);
-    } finally {
-      refreshInFlightRef.current = false;
-    }
-  }
-
   /** Saves the picked programs and starts interception; used on «Приложения» and «Подключение». */
   function startInterception() {
     return runAction("connect", async () => {
       const settings = applicationSettings();
-      await invoke<AppConfig>("save_settings", { settings });
-      setSettingsDraft(settings);
-      settingsDirtyRef.current = false;
+      await persistSettings(settingsEditor.snapshot(), settings);
       return invoke<string>("start_redirect");
     });
   }
 
-  const usesEmbeddedCheck = (server: ServerProfile) => Boolean(server.jump_server_id) || config.settings.ssh_engine === "embedded";
-  const checksAgent = (server: ServerProfile) =>
-    usesEmbeddedCheck(server) && !config.servers.some((profile) => profile.jump_server_id === server.id);
-  const checkingServer = serverCheck?.state === "running";
-
-  async function checkServer(server: ServerProfile) {
-    if (checkingServer) return;
-    const started = Math.floor(Date.now() / 1000);
-    // Allow time for the backend's deadline and IPC to return the diagnostic.
-    const timeout = usesEmbeddedCheck(server) ? (server.jump_server_id ? 45 : 35) : server.connect_timeout + 10;
-    let timer: number | undefined;
-    setServerCheck({ id: server.id, state: "running", at: started,
-      text: checksAgent(server) ? t("Проверяем вход по ключу и совместимость агента.") : t("Проверяем вход на сервер по ключу.") });
-    try {
-      const output = await Promise.race([
-        invoke<string>("test_server", { server }),
-        new Promise<never>((_, reject) => {
-          timer = window.setTimeout(() => reject(t("Проверка SSH не вернула ответ вовремя. Повторите проверку.")), timeout * 1000);
-        }),
-      ]);
-      setServerCheck({ id: server.id, state: "ok", at: Math.floor(Date.now() / 1000), text: messageText[output] ?? output });
-    } catch (error) {
-      setServerCheck({ id: server.id, state: "error", at: Math.floor(Date.now() / 1000), text: String(error) });
-    } finally {
-      window.clearTimeout(timer);
-    }
-  }
-
-  async function runAction(action: BusyAction, callback: () => Promise<string | void>) {
-    setBusy(action);
-    setMessage(null);
-    try {
-      const output = await callback();
-      if (output) notify(output);
-    } catch (error) {
-      notify(String(error), true);
-    } finally {
-      await refreshAll();
-      setBusy(null);
-    }
-  }
-
-  function openServerDraft(server: ServerProfile, dirty = false) {
-    serverDraftRevisionRef.current += 1;
-    serverDraftDirtyRef.current = dirty;
-    setServerDraft(server);
-  }
-
-  function openProxyDraft(proxy: ProxyProfile, dirty = false) {
-    proxyDraftRevisionRef.current += 1;
-    proxyDraftDirtyRef.current = dirty;
-    setProxyDraft(proxy);
-  }
-
-  function updateServer<K extends keyof ServerProfile>(key: K, value: ServerProfile[K]) {
-    serverDraftRevisionRef.current += 1;
-    serverDraftDirtyRef.current = true;
-    setServerDraft((current) => ({ ...current, [key]: value,
-      host_key_sha256: key === "host" || key === "port" ? null : current.host_key_sha256,
-      id: nextId(key, value, current, config.servers) }));
-  }
-
-  function updateProxy<K extends keyof ProxyProfile>(key: K, value: ProxyProfile[K]) {
-    proxyDraftRevisionRef.current += 1;
-    proxyDraftDirtyRef.current = true;
-    setProxyDraft((current) => ({ ...current, [key]: value, id: nextId(key, value, current, config.proxies) }));
-  }
-
-  function updateSettings<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
-    settingsDirtyRef.current = true;
-    setSettingsDraft((current) => ({ ...current, [key]: value }));
-  }
-
-  async function choosePrivateKey() {
-    try {
-      const selected = await open({ multiple: false, directory: false, title: t("Выберите приватный ключ SSH") });
-      if (typeof selected === "string" && selected.trim()) updateServer("key_path", selected);
-    } catch (error) {
-      notify(String(error), true);
-    }
-  }
-
   async function setSensitiveVisible(visible: boolean) {
     await runAction("save", async () => {
-      const nextConfig = await invoke<AppConfig>("save_settings", { settings: { ...config.settings, hide_sensitive: !visible } });
-      applyConfig(nextConfig);
-      if (!settingsDirtyRef.current) setSettingsDraft(nextConfig.settings);
+      await mutateConfig("save_settings", { settings: { ...getConfig().settings, hide_sensitive: !visible } });
     });
   }
 
@@ -867,12 +492,6 @@ function App() {
       notify(String(error), true);
     }
   }
-
-  useEffect(() => {
-    refreshAll();
-    const timer = window.setInterval(refreshAll, 2500);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     if (activeTab !== "applications") return;
@@ -1117,14 +736,14 @@ function App() {
                 route={status.ssh_route?.length ? status.ssh_route : [status.server_name].filter(Boolean)}
                 priorityUdp={connected ? status.priority_udp_ssh : null}
                 interceptionRunning={redirect.running}
-                onCheck={() => invoke("check_connection").then(refreshAll).catch((error) => notify(String(error), true))}
+                onCheck={() => invoke("check_connection").then(() => refreshAll()).catch((error) => notify(String(error), true))}
               />
 
               <div className="pickers">
                 <label>
                   <span>{t("Сервер")}</span>
                   <select value={config.selected_server_id} disabled={sessionActive}
-                    onChange={(event) => runAction("save", async () => { await invoke<AppConfig>("select_server", { id: event.target.value }); })}>
+                    onChange={event => { const id = event.target.value; void runAction("save", async () => { await mutateConfig("select_server", { id }); }); }}>
                     {config.servers.map((server) => {
                       const route = serverChain(server, config.servers);
                       return <option key={server.id} value={server.id}>{route && route.length > 1 ? route.join(" → ") : server.name}</option>;
@@ -1134,7 +753,7 @@ function App() {
                 <label>
                   <span>{t("Локальный прокси для приложений")}</span>
                   <select value={config.selected_proxy_id} disabled={sessionActive}
-                    onChange={(event) => runAction("save", async () => { await invoke<AppConfig>("select_proxy", { id: event.target.value }); })}>
+                    onChange={event => { const id = event.target.value; void runAction("save", async () => { await mutateConfig("select_proxy", { id }); }); }}>
                     {config.proxies.map((proxy) => <option key={proxy.id} value={proxy.id}>{proxy.name} — {proxy.host}:{proxy.port}</option>)}
                   </select>
                 </label>
@@ -1181,181 +800,11 @@ function App() {
           )}
 
           {activeTab === "catalog" && <HostingCatalog tunnelActive={sessionActive} onPurchased={() => { setSetupPurchased(true); setSetupOpen(true); }}/>}
-          {activeTab === "servers" && (
-            <div className="split">
-              <section className="panel listPanel">
-                <header className="panelHead">
-                  <h2>{t("Серверы")}</h2>
-                  <button className="ghost" onClick={() => setActiveTab("catalog")}>{t("Каталог серверов")}</button>
-                  <button className="ghost" onClick={() => setTransfer({ serverId: null })}>{t("Импортировать")}</button>
-                  <button className="primary" onClick={() => setSetupOpen(true)}>{t("Мастер настройки")}</button>
-                  <button className="ghost" onClick={() => openServerDraft(emptyServer, true)}><Plus size={15} />{t("Добавить")}</button>
-                </header>
-                <div className="profileList" role="listbox" aria-label={t("SSH-серверы")}>
-                  {config.servers.map((server) => {
-                    const route = serverChain(server, config.servers);
-                    const active = server.id === config.selected_server_id;
-                    return (
-                      <button key={server.id} role="option" aria-selected={server.id === serverDraft.id}
-                        className={`profileItem${server.id === serverDraft.id ? " editing" : ""}`}
-                        onClick={() => openServerDraft(server)}>
-                        <span className="profileName">{server.name}{active && <em className="activeBadge"><Star size={11} />{t("для подключения")}</em>}</span>
-                        <span className="profileMeta">{server.user}@{showSensitive ? server.host : maskValue(server.host)}:{server.port}</span>
-                        {route && route.length > 1 && <span className="profileMeta">{t("через ")}{route.slice(0, -1).join(" → ")}</span>}
-                      </button>
-                    );
-                  })}
-                  {!config.servers.length && <p className="emptyHint">{t("Серверов пока нет. Нажмите «Добавить» и укажите адрес, пользователя и ключ SSH.")}</p>}
-                </div>
-              </section>
-
-              <section className="panel">
-                <header className="panelHead">
-                  <h2>{serverDraft.name || t("Новый сервер")}</h2>
-                  {serverDraft.id && serverDraft.id === config.selected_server_id ? <span className="chip good">{t("Используется для подключения")}</span>
-                    : serverDraft.id && config.servers.some((server) => server.id === serverDraft.id) ? (
-                      <button className="ghost" disabled={busy !== null || sessionActive} onClick={() => runAction("save", async () => { await invoke<AppConfig>("select_server", { id: serverDraft.id }); return t("Подключение пойдёт через {0}", serverDraft.name); })}>
-                        <Star size={15} />{t("Использовать для подключения")}</button>) : null}
-                </header>
-                <div className="formGrid">
-                  <label><span>{t("Название")}</span><input value={serverDraft.name} onChange={(event) => updateServer("name", event.target.value)} placeholder={t("Франция")} /></label>
-                  <label><span>ID</span><input value={serverDraft.id} onChange={(event) => updateServer("id", event.target.value)} placeholder="fr" /></label>
-                  <label>
-                    <span>{t("Адрес сервера")}</span>
-                    <div className="secretField">
-                      <input type={showServerHost ? "text" : "password"} value={serverDraft.host} onChange={(event) => updateServer("host", event.target.value)} placeholder="example.com" />
-                      <button type="button" className="iconButton" title={showServerHost ? t("Скрыть адрес") : t("Показать адрес")} aria-label={showServerHost ? t("Скрыть адрес") : t("Показать адрес")} onClick={() => setShowServerHost((value) => !value)}>
-                        {showServerHost ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                      <button type="button" className="iconButton" title={t("Скопировать адрес")} aria-label={t("Скопировать адрес")} disabled={!serverDraft.host} onClick={() => copyText(serverDraft.host, "server-host")}>
-                        {copiedField === "server-host" ? <Check size={16} /> : <Copy size={16} />}
-                      </button>
-                    </div>
-                  </label>
-                  <label><span>{t("Порт SSH")}</span><input type="number" value={serverDraft.port} onChange={(event) => updateServer("port", Number(event.target.value))} /></label>
-                  <label><span>{t("Пользователь")}</span><input value={serverDraft.user} onChange={(event) => updateServer("user", event.target.value)} placeholder="user" /></label>
-                  <label>
-                    <span>{t("Подключаться через")}</span>
-                    <select value={serverDraft.jump_server_id ?? ""} onChange={(event) => updateServer("jump_server_id", event.target.value || null)}>
-                      <option value="">{t("Напрямую")}</option>
-                      {config.servers.filter((server) => server.id !== serverDraft.id).map((server) => <option key={server.id} value={server.id}>{server.name}</option>)}
-                    </select>
-                  </label>
-                  {serverDraft.jump_server_id && (
-                    <p className="wide fieldNote">{t("Маршрут: ")}{serverChain(serverDraft, config.servers)?.join(" → ") ?? t("проверьте цепочку SSH")}{t(". Агент нужен только на последнем сервере.")}</p>
-                  )}
-                  <label className="wide">
-                    <span>{t("Приватный ключ SSH")}</span>
-                    <div className="fileField">
-                      <input value={serverDraft.key_path} onChange={(event) => updateServer("key_path", event.target.value)} placeholder="~/.ssh/id_ed25519" />
-                      <button type="button" className="iconButton" title={t("Выбрать файл ключа")} aria-label={t("Выбрать файл ключа")} onClick={choosePrivateKey}><FolderOpen size={16} /></button>
-                    </div>
-                  </label>
-                </div>
-                <details className="advanced">
-                  <summary>{t("Для опытных: проверка ключа хоста, таймауты")}</summary>
-                  <div className="formGrid">
-                    <label>
-                      <SettingLabel hint={t("yes — подключаться только к серверу из known_hosts; accept-new — один раз запомнить новый ключ хоста; no — не проверять (небезопасно).")}>{t("Проверка ключа хоста")}</SettingLabel>
-                      <select value={serverDraft.strict_host_key_checking} onChange={(event) => updateServer("strict_host_key_checking", event.target.value)}>
-                        <option value="yes">{t("Строго (yes)")}</option>
-                        <option value="accept-new">{t("Запомнить новый (accept-new)")}</option>
-                        <option value="no">{t("Не проверять (no)")}</option>
-                      </select>
-                    </label>
-                    <label><span>{t("Таймаут подключения, с")}</span><input type="number" min={1} max={120} value={serverDraft.connect_timeout} onChange={(event) => updateServer("connect_timeout", Number(event.target.value))} /></label>
-                    <label><span>{t("Проверка связи каждые, с")}</span><input type="number" min={1} max={300} value={serverDraft.server_alive_interval} onChange={(event) => updateServer("server_alive_interval", Number(event.target.value))} /></label>
-                    <label><span>{t("Пропусков до разрыва")}</span><input type="number" min={1} max={20} value={serverDraft.server_alive_count_max} onChange={(event) => updateServer("server_alive_count_max", Number(event.target.value))} /></label>
-                    <label className="checkboxLine wide"><input type="checkbox" checked={serverDraft.compression} onChange={(event) => updateServer("compression", event.target.checked)} />{t("Сжатие SSH (только для системного OpenSSH)")}</label>
-                  </div>
-                </details>
-                <div className="actions">
-                  <button className="primary" disabled={busy !== null || !serverDraft.id} onClick={() => runAction("save", async () => {
-                    const saved = serverDraft;
-                    const revision = serverDraftRevisionRef.current;
-                    applyConfig(await invoke<AppConfig>("save_server", { server: saved }));
-                    if (revision === serverDraftRevisionRef.current) serverDraftDirtyRef.current = false;
-                    return t("Сервер «{0}» сохранён", saved.name);
-                  })}><Save size={15} />{t("Сохранить")}</button>
-                  {config.servers.some(server => server.id === serverDraft.id) && <button onClick={() => setTransfer({ serverId: serverDraft.id })}>{t("Поделиться")}</button>}
-                  <button disabled={checkingServer || busy !== null || !serverDraft.id} onClick={() => checkServer(serverDraft)}>
-                    <Terminal size={15} />
-                    {checkingServer && serverCheck.id === serverDraft.id ? t("Проверяем…") : checksAgent(serverDraft) ? t("Проверить SSH и агент") : t("Проверить SSH")}
-                  </button>
-                  <button className="quietDanger" disabled={busy !== null || !serverDraft.id || sessionActive} onClick={() => runAction("delete", async () => {
-                    const revision = serverDraftRevisionRef.current;
-                    const next = await invoke<AppConfig>("delete_server", { id: serverDraft.id });
-                    applyConfig(next);
-                    if (revision === serverDraftRevisionRef.current) openServerDraft(selectedServer(next));
-                    return t("Сервер удалён");
-                  })}><Trash2 size={15} />{t("Удалить")}</button>
-                </div>
-                {serverCheck && serverCheck.id === serverDraft.id && (
-                  <div className={`checkResult ${serverCheck.state}`} role={serverCheck.state === "error" ? "alert" : "status"}>
-                    <strong>{serverCheck.state === "running" ? t("Проверяем…") : serverCheck.state === "ok" ? t("Проверка пройдена") : t("Проверка не прошла")}</strong>
-                    <span>{translateMessage(showSensitive || showServerHost ? serverCheck.text : maskAddresses(serverCheck.text))}</span>
-                    {serverCheck.state !== "running" && <small>{new Date(serverCheck.at * 1000).toLocaleTimeString(formatLocale())} {t(" · подробности в журнале внизу")}</small>}
-                  </div>
-                )}
-              </section>
-            </div>
-          )}
-
-          {activeTab === "proxies" && (
-            <div className="split">
-              <section className="panel listPanel">
-                <header className="panelHead">
-                  <h2>{t("Локальные прокси")}</h2>
-                  <button className="ghost" onClick={() => openProxyDraft(emptyProxy, true)}><Plus size={15} />{t("Добавить")}</button>
-                </header>
-                <p className="panelIntro">{t("SOCKS5-адрес на этом компьютере. Его можно указать в браузере или программе, а перехват приложений использует его сам.")}</p>
-                <div className="profileList" role="listbox" aria-label={t("Локальные прокси")}>
-                  {config.proxies.map((proxy) => (
-                    <button key={proxy.id} role="option" aria-selected={proxy.id === proxyDraft.id}
-                      className={`profileItem${proxy.id === proxyDraft.id ? " editing" : ""}`}
-                      onClick={() => openProxyDraft(proxy)}>
-                      <span className="profileName">{proxy.name}{proxy.id === config.selected_proxy_id && <em className="activeBadge"><Star size={11} />{t("для подключения")}</em>}</span>
-                      <span className="profileMeta mono">{proxy.host}:{proxy.port}</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-              <section className="panel">
-                <header className="panelHead">
-                  <h2>{proxyDraft.name || t("Новый прокси")}</h2>
-                  {proxyDraft.id && proxyDraft.id === config.selected_proxy_id ? <span className="chip good">{t("Используется для подключения")}</span>
-                    : proxyDraft.id && config.proxies.some((proxy) => proxy.id === proxyDraft.id) ? (
-                      <button className="ghost" disabled={busy !== null || sessionActive} onClick={() => runAction("save", async () => { await invoke<AppConfig>("select_proxy", { id: proxyDraft.id }); return t("Туннель будет слушать {0}:{1}", proxyDraft.host, proxyDraft.port); })}>
-                        <Star size={15} />{t("Использовать для подключения")}</button>) : null}
-                </header>
-                <div className="formGrid">
-                  <label><span>{t("Название")}</span><input value={proxyDraft.name} onChange={(event) => updateProxy("name", event.target.value)} placeholder="Local 1080" /></label>
-                  <label><span>ID</span><input value={proxyDraft.id} onChange={(event) => updateProxy("id", event.target.value)} placeholder="local-1080" /></label>
-                  <label>
-                    <SettingLabel hint={t("127.0.0.1 — прокси доступен только этому компьютеру. Другой адрес откроет его для сети, без пароля это небезопасно.")}>{t("Адрес")}</SettingLabel>
-                    <input value={proxyDraft.host} disabled={sessionActive} onChange={(event) => updateProxy("host", event.target.value)} placeholder="127.0.0.1" />
-                  </label>
-                  <label><span>{t("Порт")}</span><input type="number" disabled={sessionActive} value={proxyDraft.port} onChange={(event) => updateProxy("port", Number(event.target.value))} /></label>
-                </div>
-                <div className="actions">
-                  <button className="primary" disabled={busy !== null || sessionActive || !proxyDraft.id} onClick={() => runAction("save", async () => {
-                    const saved = proxyDraft;
-                    const revision = proxyDraftRevisionRef.current;
-                    applyConfig(await invoke<AppConfig>("save_proxy", { proxy: saved }));
-                    if (revision === proxyDraftRevisionRef.current) proxyDraftDirtyRef.current = false;
-                    return t("Прокси «{0}» сохранён", saved.name);
-                  })}><Save size={15} />{t("Сохранить")}</button>
-                  <button className="quietDanger" disabled={busy !== null || !proxyDraft.id || sessionActive} onClick={() => runAction("delete", async () => {
-                    const revision = proxyDraftRevisionRef.current;
-                    const next = await invoke<AppConfig>("delete_proxy", { id: proxyDraft.id });
-                    applyConfig(next);
-                    if (revision === proxyDraftRevisionRef.current) openProxyDraft(selectedProxy(next));
-                    return t("Прокси удалён");
-                  })}><Trash2 size={15} />{t("Удалить")}</button>
-                </div>
-              </section>
-            </div>
-          )}
+          {activeTab === "servers" && <ServerProfilesPanel config={config} editor={profiles} busy={busy}
+            sessionActive={sessionActive} showSensitive={showSensitive} copiedField={copiedField}
+            onCopy={value => copyText(value, "server-host")} onCatalog={() => setActiveTab("catalog")}
+            onSetup={() => setSetupOpen(true)} onTransfer={serverId => setTransfer({ serverId })} />}
+          {activeTab === "proxies" && <ProxyProfilesPanel config={config} editor={profiles} busy={busy} sessionActive={sessionActive} />}
 
           {activeTab === "applications" && (
             <section className="panel appsPanel">
@@ -1401,9 +850,7 @@ function App() {
                     <button className="primary" disabled={busy !== null} onClick={() => runAction("save", async () => {
                       const settings = { ...applicationSettings() };
                       settings.redirect_processes = dedupePatterns([...settings.redirect_processes, ...leaks.map((leak) => leak.rule)]);
-                      await invoke<AppConfig>("save_settings", { settings });
-                      setSettingsDraft(settings);
-                      settingsDirtyRef.current = false;
+                      await persistSettings(settingsEditor.snapshot(), settings);
                       setLeaks([]);
                       await invoke<string>("stop_redirect");
                       await invoke<string>("start_redirect");
@@ -1541,9 +988,7 @@ function App() {
                 </details>
                 <button disabled={busy !== null} onClick={() => runAction("save", async () => {
                   const settings = applicationSettings();
-                  await invoke<AppConfig>("save_settings", { settings });
-                  setSettingsDraft(settings);
-                  settingsDirtyRef.current = false;
+                  await persistSettings(settingsEditor.snapshot(), settings);
                   if (redirectActive) {
                     await invoke<string>("stop_redirect");
                     if (settings.redirect_processes.length || (settings.domain_rules || []).some((r) => r.enabled)) return invoke<string>("start_redirect");
@@ -1562,8 +1007,7 @@ function App() {
                 running={redirect.running} busy={busy !== null} canStart={canRedirect && redirect.supports_domains}
                 onChange={(rules) => updateSettings("domain_rules", rules)}
                 onSave={() => runAction("save", async () => {
-                  await invoke<AppConfig>("save_settings", { settings: settingsDraft });
-                  settingsDirtyRef.current = false;
+                  await persistSettings(settingsEditor.snapshot(), settingsDraft);
                   if (redirect.running) {
                     await invoke<string>("stop_redirect");
                     return invoke<string>("start_redirect");
@@ -1571,8 +1015,7 @@ function App() {
                   return t("Правила доменов сохранены. Включите перехват, чтобы применить их");
                 })}
                 onStart={() => runAction("connect", async () => {
-                  await invoke<AppConfig>("save_settings", { settings: settingsDraft });
-                  settingsDirtyRef.current = false;
+                  await persistSettings(settingsEditor.snapshot(), settingsDraft);
                   return invoke<string>("start_redirect");
                 })}
                 onStop={() => runAction("disconnect", () => invoke<string>("stop_redirect"))} />
@@ -1600,10 +1043,8 @@ function App() {
           {activeTab === "about" && (
             <AboutPanel platform={redirect.platform} version={status.app_version || "—"} checkUpdates={config.settings.check_updates ?? true}
               onCheckUpdates={(value) => runAction("save", async () => {
-                const settings = { ...config.settings, check_updates: value };
-                const next = await invoke<AppConfig>("save_settings", { settings });
-                applyConfig(next);
-                if (!settingsDirtyRef.current) setSettingsDraft(next.settings);
+                const settings = { ...getConfig().settings, check_updates: value };
+                await mutateConfig("save_settings", { settings });
                 return value ? t("Обновления будут проверяться при запуске") : t("Проверка обновлений при запуске выключена");
               })}
               servers={config.servers.map((server) => ({ id: server.id, name: server.name }))}
@@ -1651,7 +1092,7 @@ function App() {
                   <SettingLabel hint={t("Если соединение оборвалось, приложение подключится снова с выбранным сервером и прокси.")}>{t("Переподключаться автоматически")}</SettingLabel></label>
                 <label>
                   <span>{t("Резервный маршрут")}</span>
-                  <select value={settingsDraft.backup_server_id||""} onChange={event=>setSettingsDraft(current=>({...current,backup_server_id:event.target.value||null,...(event.target.value?{ssh_engine:"embedded"}:{})}))}>
+                  <select value={settingsDraft.backup_server_id||""} onChange={event=>settingsEditor.update(current=>({...current,backup_server_id:event.target.value||null,...(event.target.value?{ssh_engine:"embedded"}:{})}))}>
                     <option value="">{t("Выключен")}</option>
                     {config.servers.map(server=><option key={server.id} value={server.id} disabled={server.id===config.selected_server_id}>{server.name}</option>)}
                   </select>
@@ -1742,18 +1183,13 @@ function App() {
 
               <div className="actions">
                 <button className="primary" disabled={busy !== null || !validDnsResolver(settingsDraft.dns?.resolver ?? defaultDns)} onClick={() => runAction("save", async () => {
-                  const nextConfig = await invoke<AppConfig>("save_settings", { settings: settingsDraft });
-                  settingsDirtyRef.current = false;
-                  applyConfig(nextConfig);
-                  setSettingsDraft(nextConfig.settings);
+                  await persistSettings(settingsEditor.snapshot(), settingsDraft);
                   return t("Настройки сохранены");
                 })}><Save size={15} />{t("Сохранить настройки")}</button>
                 <button className="ghost" disabled={busy !== null} onClick={() => runAction("save", async () => {
+                  const request = settingsEditor.snapshot();
                   const settings = await invoke<AppSettings>("default_settings");
-                  const nextConfig = await invoke<AppConfig>("save_settings", { settings });
-                  settingsDirtyRef.current = false;
-                  applyConfig(nextConfig);
-                  setSettingsDraft(nextConfig.settings);
+                  await persistSettings(request, settings);
                   return t("Настройки сброшены");
                 })}><RefreshCcw size={15} />{t("Вернуть по умолчанию")}</button>
               </div>
@@ -1787,19 +1223,21 @@ function App() {
           </div>
         )}
         {setupOpen && <SetupWizard serverPurchased={setupPurchased} onClose={() => { setSetupOpen(false); setSetupPurchased(false); }} onSaved={id => {
-          void invoke<AppConfig>("get_config").then(next => {
-            applyConfig(next);
+          const request = profiles.server.snapshot();
+          void reloadConfig().then(next => {
+            if (!next || !profiles.server.isCurrent(request)) return;
             const saved = next.servers.find(server => server.id === id);
             if (saved) openServerDraft(saved);
-          });
+          }).catch(error => notify(String(error), true));
           setActiveTab("servers");
         }}/>}
         {transfer && <ProfileTransfer serverId={transfer.serverId} servers={config.servers} onClose={() => setTransfer(null)} onImported={ids => {
-          void invoke<AppConfig>("get_config").then(next => {
-            applyConfig(next);
+          const request = profiles.server.snapshot();
+          void reloadConfig().then(next => {
+            if (!next || !profiles.server.isCurrent(request)) return;
             const imported = next.servers.find(server => server.id === ids[0]);
             if (imported) openServerDraft(imported);
-          });
+          }).catch(error => notify(String(error), true));
           setActiveTab("servers");
         }}/>}
         {/* Messages sit above the journal, clear of the buttons at the top right. */}

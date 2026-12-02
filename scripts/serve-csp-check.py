@@ -2,6 +2,7 @@
 """Serve the built UI with the production CSP for an isolated browser check."""
 import http.server
 import json
+import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Security-Policy", CSP)
         super().end_headers()
 
+    def do_GET(self):
+        if self.path == "/__test_ready":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ready")
+        else:
+            super().do_GET()
+
 
 if __name__ == "__main__":
-    http.server.ThreadingHTTPServer(("127.0.0.1", 18443), Handler).serve_forever()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=18443)
+    args = parser.parse_args()
+    http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()

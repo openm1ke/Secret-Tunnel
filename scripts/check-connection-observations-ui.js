@@ -44,7 +44,7 @@ async page => {
     }};
   });
   await page.setViewportSize({width:1180,height:1100});
-  await page.goto('http://127.0.0.1:18443/');
+  await page.goto(new URL(page.url()).origin + '/');
   const detail=page.locator('details.connectionObservations');
   await detail.locator(':scope > summary').click();
   await detail.getByText('Сбор выключен',{exact:false}).first().waitFor();

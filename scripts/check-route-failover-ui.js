@@ -28,7 +28,7 @@ async page => {
     }};
   });
   await page.setViewportSize({width:1280,height:1000});
-  await page.goto('http://127.0.0.1:18443/');
+  await page.goto(new URL(page.url()).origin + '/');
   await page.getByText('Резервный маршрут: Резервный сервер',{exact:true}).waitFor();
   await page.getByRole('complementary').getByText('Резервный сервер',{exact:true}).waitFor();
   await page.locator('.workspace').screenshot({path:'output/playwright/route-failover-active.png'});

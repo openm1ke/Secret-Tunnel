@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { TrafficPoint } from "../components";
+import { AppConfig, AppSettings, BusyAction, RedirectStatus, TunnelStatus, emptyConfig, emptyRedirect, emptyStatus } from "../appModel";
+import { messageText } from "../desktopMessages";
+import { DraftSnapshot, useDraft } from "./useDraft";
+
+type ConfigCommand = "save_server" | "delete_server" | "select_server" | "save_proxy" | "delete_proxy" | "select_proxy" | "save_settings";
+
+/** Native data and command ordering live outside the app's presentation. */
+export function useDesktopState() {
+  const [config, setConfig] = useState(emptyConfig);
+  const [status, setStatus] = useState<TunnelStatus>(emptyStatus);
+  const [traffic, setTraffic] = useState<TrafficPoint[]>([]);
+  const [logs, setLogs] = useState<string[]>([]);
+  const [redirect, setRedirect] = useState<RedirectStatus>(emptyRedirect);
+  const [now, setNow] = useState(Date.now());
+  const [busy, setBusy] = useState<BusyAction>(null);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const settings = useDraft<AppSettings>(emptyConfig.settings);
+  const alive = useRef(true);
+  const lifetime = useRef(0);
+  const canonical = useRef(emptyConfig);
+  const configEpoch = useRef(0);
+  const writesPending = useRef(0);
+  const writeTail = useRef(Promise.resolve());
+  const actionTail = useRef(Promise.resolve());
+  const actionsPending = useRef(0);
+  const poll = useRef<Promise<void> | null>(null);
+  const refreshAgain = useRef(false);
+
+  const notify = useCallback((text: string, error = false) => {
+    if (alive.current) setMessage({ text: messageText[text] ?? text, error });
+  }, []);
+  const getConfig = useCallback(() => canonical.current, []);
+
+  const commitConfig = useCallback((next: AppConfig) => {
+    canonical.current = next;
+    setConfig(next);
+    settings.reconcile(next.settings);
+  }, [settings.reconcile]);
+
+  const applyConfig = useCallback((next: AppConfig) => {
+    if (!alive.current) return;
+    configEpoch.current += 1;
+    commitConfig(next);
+  }, [commitConfig]);
+
+  const mutateConfig = useCallback((command: ConfigCommand, args: Record<string, unknown>) => {
+    // Invalidate a poll at submission, including time spent waiting in the queue.
+    configEpoch.current += 1;
+    writesPending.current += 1;
+    const owner = lifetime.current;
+    const work = writeTail.current.then(async () => {
+      if (!alive.current || owner !== lifetime.current) throw new Error("Window closed");
+      const epoch = ++configEpoch.current;
+      const next = await invoke<AppConfig>(command, args);
+      if (alive.current && owner === lifetime.current && epoch === configEpoch.current) applyConfig(next);
+      return next;
+    }).finally(() => { writesPending.current -= 1; });
+    writeTail.current = work.then(() => undefined, () => undefined);
+    return work;
+  }, [applyConfig]);
+
+  const reloadConfig = useCallback(async () => {
+    await writeTail.current;
+    if (!alive.current) return null;
+    const owner = lifetime.current;
+    const epoch = ++configEpoch.current;
+    const next = await invoke<AppConfig>("get_config");
+    if (!alive.current || owner !== lifetime.current || epoch !== configEpoch.current || writesPending.current) return null;
+    applyConfig(next);
+    return next;
+  }, [applyConfig]);
+
+  const refreshAll = useCallback(async () => {
+    if (!alive.current) return;
+    if (poll.current) {
+      // A command's refresh must not be lost behind an already running poll.
+      refreshAgain.current = true;
+      return poll.current;
+    }
+    const owner = lifetime.current;
+    const work = async () => {
+      do {
+        refreshAgain.current = false;
+        const epoch = configEpoch.current;
+        try {
+          const [nextConfig, nextStatus, nextTraffic, nextLogs, nextRedirect] = await Promise.all([
+            invoke<AppConfig>("get_config"), invoke<TunnelStatus>("tunnel_status"),
+            invoke<TrafficPoint[]>("traffic_history"), invoke<string[]>("get_logs"), invoke<RedirectStatus>("redirect_status"),
+          ]);
+          if (!alive.current || owner !== lifetime.current) return;
+          setStatus(nextStatus); setTraffic(nextTraffic); setLogs(nextLogs); setRedirect(nextRedirect); setNow(Date.now());
+          if (epoch === configEpoch.current && !writesPending.current) commitConfig(nextConfig);
+        } catch (error) {
+          if (owner === lifetime.current) notify(String(error), true);
+        }
+      } while (refreshAgain.current && alive.current && owner === lifetime.current);
+    };
+    poll.current = work();
+    try { await poll.current; } finally {
+      poll.current = null;
+      if (refreshAgain.current && alive.current) void refreshAll();
+    }
+  }, [commitConfig, notify]);
+
+  const runAction = useCallback((action: BusyAction, callback: () => Promise<string | void>) => {
+    const owner = lifetime.current;
+    if (!alive.current) return Promise.resolve();
+    actionsPending.current += 1;
+    setBusy(action);
+    const work = actionTail.current.then(async () => {
+      if (!alive.current || owner !== lifetime.current) return;
+      setBusy(action); setMessage(null);
+      try {
+        const output = await callback();
+        if (output && owner === lifetime.current) notify(output);
+      } catch (error) {
+        if (owner === lifetime.current) notify(String(error), true);
+      } finally {
+        if (alive.current && owner === lifetime.current) await refreshAll();
+      }
+    }).finally(() => {
+      actionsPending.current -= 1;
+      if (alive.current && owner === lifetime.current && actionsPending.current === 0) setBusy(null);
+    });
+    actionTail.current = work.then(() => undefined, () => undefined);
+    return work;
+  }, [notify, refreshAll]);
+
+  const persistSettings = useCallback(async (request: DraftSnapshot<AppSettings>, value = request.value) => {
+    const next = await mutateConfig("save_settings", { settings: value });
+    if (alive.current) settings.saved(request, next.settings);
+    return next;
+  }, [mutateConfig, settings.saved]);
+
+  const updateSettings = useCallback(<K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
+    settings.update(previous => ({ ...previous, [key]: value }));
+  }, [settings.update]);
+
+  useEffect(() => {
+    alive.current = true;
+    void refreshAll();
+    const timer = window.setInterval(() => { if (!poll.current) void refreshAll(); }, 2500);
+    return () => { alive.current = false; lifetime.current += 1; window.clearInterval(timer); };
+  }, [refreshAll]);
+
+  useEffect(() => {
+    if (!message || message.error) return;
+    const timer = window.setTimeout(() => setMessage(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  return { config, status, traffic, logs, redirect, now, busy, message, setMessage, notify,
+    settings, settingsDraft: settings.value, updateSettings, persistSettings,
+    applyConfig, getConfig, mutateConfig, reloadConfig, refreshAll, runAction };
+}

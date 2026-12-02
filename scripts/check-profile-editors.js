@@ -1,0 +1,172 @@
+// Run through playwright-cli run-code --filename. Real DOM, isolated Tauri IPC.
+async page => {
+  const testUrl = new URL(page.url()).origin + '/';
+  const errors = [], passed = [];
+  await page.evaluate(() => { localStorage.removeItem('editor-test-language'); localStorage.removeItem('editor-test-theme'); });
+  page.on('pageerror', error => errors.push(error.message));
+  const assert = (value, message) => { if (!value) throw Error(message); };
+  await page.addInitScript(() => {
+    localStorage.setItem('secret-tunnel.language', localStorage.getItem('editor-test-language') || 'ru');
+    localStorage.setItem('secret-tunnel.appearance', localStorage.getItem('editor-test-theme') || 'light');
+    const clone = value => JSON.parse(JSON.stringify(value));
+    const server = (id,name,host) => ({id,name,host,port:22,user:'demo',key_path:'/demo/'+id+'.key',host_key_sha256:'SHA256:'+'A'.repeat(43),jump_server_id:null,compression:false,strict_host_key_checking:'yes',connect_timeout:1,server_alive_interval:15,server_alive_count_max:3});
+    const f = window.__editorFixture = {
+      config: {selected_server_id:'alpha',selected_proxy_id:'one',servers:[server('alpha','Alpha SSH','203.0.113.10'),server('beta','Beta SSH','198.51.100.20')],proxies:[{id:'one',name:'Proxy One',host:'127.0.0.1',port:1080},{id:'two',name:'Proxy Two',host:'127.0.0.1',port:1081}],settings:{redirect_cli_path:'',redirect_processes:[],domain_rules:[],ipinfo_token:'',ssh_engine:'embedded',hide_sensitive:true,verify_proxy_on_start:false,auto_reconnect:false,reconnect_delay_seconds:3,start_tunnel_on_launch:false,clear_logs_on_start:false,check_updates:false}},
+      calls: [], holds: {}, pending: {}, failures: {},
+      hold(command) { this.holds[command] = (this.holds[command] || 0) + 1; },
+      release(command, override) { const item = this.pending[command]?.shift(); if (!item) throw Error('No pending '+command); item.resolve(override === undefined ? item.output : override); },
+    };
+    window.__TAURI_INTERNALS__ = {transformCallback:()=>0,unregisterCallback:()=>{},metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},invoke: async (command,args) => {
+      f.calls.push({command,args:clone(args || {})});
+      if(f.failures[command]) {delete f.failures[command];throw Error('fixture write failed');}
+      let output=null;
+      if(command==='get_config') output=clone(f.config);
+      if(command==='save_server') {f.config.servers=f.config.servers.filter(s=>s.id!==args.server.id).concat(clone(args.server));output=clone(f.config);}
+      if(command==='save_proxy') {f.config.proxies=f.config.proxies.filter(p=>p.id!==args.proxy.id).concat(clone(args.proxy));output=clone(f.config);}
+      if(command==='delete_server') {f.config.servers=f.config.servers.filter(s=>s.id!==args.id);if(f.config.selected_server_id===args.id)f.config.selected_server_id=f.config.servers[0]?.id || '';output=clone(f.config);}
+      if(command==='delete_proxy') {f.config.proxies=f.config.proxies.filter(p=>p.id!==args.id);if(f.config.selected_proxy_id===args.id)f.config.selected_proxy_id=f.config.proxies[0]?.id || '';output=clone(f.config);}
+      if(command==='select_server') {f.config.selected_server_id=args.id;output=clone(f.config);}
+      if(command==='select_proxy') {f.config.selected_proxy_id=args.id;output=clone(f.config);}
+      if(command==='save_settings') {f.config.settings=clone(args.settings);output=clone(f.config);}
+      if(command==='default_settings') output={...clone(f.config.settings),reconnect_delay_seconds:3,ipinfo_token:'',auto_reconnect:false};
+      if(command==='test_server') output='fixture SSH passed';
+      if(command==='plugin:dialog|open') output='/demo/chosen.key';
+      if(command==='tunnel_status') output={state:'stopped',app_version:'0.3.43',ssh_engine:'embedded',ssh_route:[],ip:'',country_code:'',country_name:'',rx_total:0,tx_total:0,last_error:'',checks:{running:false,report:null}};
+      if(['get_logs','traffic_history','scan_installed_applications','session_history','speedtest_history'].includes(command))output=[];
+      if(command==='redirect_status')output={running:false,starting:false,platform:'windows',requires_administrator:true,supports_system_ssh:true,supports_domains:true,administrator:false,component_available:false,last_error:''};
+      if(command==='application_icons')output={};
+      if(command==='update_status')output={running:false,ready:false,error:''};
+      if(f.holds[command]) {f.holds[command]--;return new Promise(resolve => (f.pending[command] ||= []).push({resolve,output}));}
+      return output;
+    }};
+  });
+  const nav = title => page.getByRole('navigation').getByRole('button',{name:title==='Серверы'?/^Серверы(?:\s|$)/:title==='Servers'?/^Servers(?:\s|$)/:title,exact:!['Серверы','Servers'].includes(title)});
+  const reset = async (tab='Серверы') => {await page.goto(testUrl);await nav(tab).click();await page.getByRole('listbox').getByRole('option').first().waitFor();};
+  const option = name => page.getByRole('listbox').getByRole('option',{name:new RegExp(name)});
+  const name = () => page.getByRole('textbox',{name:'Название',exact:true});
+  const save = () => page.getByRole('button',{name:'Сохранить',exact:true});
+  const idle = async () => {await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сохранить')?.disabled);};
+  const hold = command => page.evaluate(command=>window.__editorFixture.hold(command),command);
+  const pending = command => page.waitForFunction(command=>window.__editorFixture.pending[command]?.length,command);
+  const release = command => page.evaluate(command=>window.__editorFixture.release(command),command);
+  const caseOf = async (title,run) => {try {await run();passed.push(title);}catch(error){throw Error(title+': '+error.message);}};
+
+  await caseOf('save keeps the edited server independent of the connection',async()=>{
+    await reset();await option('Beta SSH').click();await name().fill('Beta edited');await save().click();await idle();
+    assert(await name().inputValue()==='Beta edited','editor jumped after save');
+    assert(await page.evaluate(()=>window.__editorFixture.config.selected_server_id)==='alpha','save changed connection profile');
+    assert(await option('Beta edited').getAttribute('aria-selected')==='true','wrong editing highlight');
+  });
+  await caseOf('new Russian name creates an ID; manual ID stays fixed',async()=>{
+    await reset();await page.getByRole('button',{name:'Добавить',exact:true}).click();await name().fill('Москва');
+    const id=page.getByRole('textbox',{name:'ID',exact:true});assert(await id.inputValue()==='moskva','missing transliteration');
+    await id.fill('manual-id');await name().fill('Омск');await page.getByLabel('Адрес сервера',{exact:true}).fill('203.0.113.30');await save().click();await idle();
+    assert(await id.inputValue()==='manual-id','manual ID changed');assert(await name().inputValue()==='Омск','new profile lost focus');
+  });
+  await caseOf('unsaved draft survives tab changes and polling',async()=>{
+    await reset();await page.getByRole('button',{name:'Добавить',exact:true}).click();await name().fill('Unsaved new server');
+    await page.getByRole('button',{name:'Подключение',exact:true}).click();await nav('Серверы').click();
+    await page.waitForTimeout(2700);assert(await name().inputValue()==='Unsaved new server','tab or poll discarded draft');
+  });
+  await caseOf('late server save cannot move focus or overwrite another draft',async()=>{
+    await reset();await option('Beta SSH').click();await name().fill('Beta submitted');await hold('save_server');await save().click();await pending('save_server');
+    await option('Alpha SSH').click();await name().fill('Alpha still editing');await release('save_server');await idle();
+    assert(await name().inputValue()==='Alpha still editing','late save overwrote another editor');
+  });
+  await caseOf('edits made during save remain dirty through the next poll',async()=>{
+    await reset();await option('Beta SSH').click();await name().fill('Beta submitted');await hold('save_server');await save().click();await pending('save_server');
+    await name().fill('Beta newer unsaved');await release('save_server');await idle();await page.waitForTimeout(2700);
+    assert(await name().inputValue()==='Beta newer unsaved','late save erased newer typing');await save().click();await idle();
+    assert(await page.evaluate(()=>window.__editorFixture.config.servers.find(s=>s.id==='beta').name)==='Beta newer unsaved','newer edit not persisted');
+  });
+  await caseOf('stale configuration poll cannot undo a saved profile',async()=>{
+    await reset();await option('Beta SSH').click();await hold('get_config');await pending('get_config');await name().fill('Beta after old poll');
+    await save().click();await pending('get_config');await page.waitForFunction(()=>window.__editorFixture.config.servers.find(s=>s.id==='beta').name==='Beta after old poll');
+    await release('get_config');await idle();assert(await name().inputValue()==='Beta after old poll','old poll replaced saved profile');
+    assert(await option('Beta after old poll').count()===1,'old canonical list won');
+  });
+  await caseOf('failed save preserves the input and selection',async()=>{
+    await reset();await option('Beta SSH').click();await name().fill('Beta unsaved after failure');await page.evaluate(()=>window.__editorFixture.failures.save_server=true);
+    await save().click();await idle();await page.getByRole('alert').filter({hasText:'fixture write failed'}).waitFor();
+    assert(await name().inputValue()==='Beta unsaved after failure','failure discarded draft');
+  });
+  await caseOf('deletion chooses a surviving profile without stealing newer focus',async()=>{
+    await reset();await option('Beta SSH').click();await hold('delete_server');await page.getByRole('button',{name:'Удалить',exact:true}).click();await pending('delete_server');
+    await option('Alpha SSH').click();await name().fill('Alpha during delete');await release('delete_server');await idle();
+    assert(await name().inputValue()==='Alpha during delete','delete replaced later selection');assert(await option('Beta SSH').count()===0,'deleted row retained');
+  });
+  await caseOf('proxy save keeps its editor and connection selections separate',async()=>{
+    await reset('Локальный прокси');await option('Proxy Two').click();await page.getByRole('spinbutton',{name:'Порт',exact:true}).fill('1088');await save().click();await idle();
+    assert(await page.getByRole('spinbutton',{name:'Порт',exact:true}).inputValue()==='1088','proxy draft reset');
+    assert(await page.evaluate(()=>window.__editorFixture.config.selected_proxy_id)==='one','proxy save changed connection');
+  });
+  await caseOf('late proxy save does not replace newer edits',async()=>{
+    await reset('Локальный прокси');await option('Proxy Two').click();await name().fill('Proxy submitted');await hold('save_proxy');await save().click();await pending('save_proxy');
+    await option('Proxy One').click();await name().fill('Proxy One unsaved');await release('save_proxy');await idle();
+    assert(await name().inputValue()==='Proxy One unsaved','late proxy save changed draft');
+  });
+  await caseOf('key dialog result cannot modify a different server',async()=>{
+    await reset();await option('Beta SSH').click();await hold('plugin:dialog|open');await page.getByRole('button',{name:'Выбрать файл ключа',exact:true}).click();await pending('plugin:dialog|open');
+    await option('Alpha SSH').click();await release('plugin:dialog|open');await page.waitForTimeout(100);
+    assert(await page.getByLabel('Приватный ключ SSH',{exact:true}).inputValue()==='/demo/alpha.key','key written to different server');
+  });
+  await caseOf('SSH result for the old host is not displayed on changed input',async()=>{
+    await reset();await option('Beta SSH').click();await hold('test_server');await page.getByRole('button',{name:'Проверить SSH и агент',exact:true}).click();await pending('test_server');
+    await page.getByLabel('Адрес сервера',{exact:true}).fill('203.0.113.99');await release('test_server');await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Проверить SSH и агент')?.disabled);
+    assert(await page.locator('.checkResult.ok').count()===0,'stale host check shown as success');
+    await save().click();await idle();assert(await page.evaluate(()=>window.__editorFixture.config.servers.find(s=>s.id==='beta').host_key_sha256)===null,'changed host kept old trusted pin');
+  });
+  await caseOf('settings save cannot erase changes made while it was pending',async()=>{
+    await reset();await page.getByRole('button',{name:'Настройки',exact:true}).click();const dns=page.getByRole('combobox',{name:'DNS через туннель',exact:true});
+    await dns.selectOption('9.9.9.9');await hold('save_settings');await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();await pending('save_settings');
+    await dns.selectOption('8.8.8.8');await release('save_settings');await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сохранить настройки')?.disabled);await page.waitForTimeout(2700);
+    assert(await dns.inputValue()==='8.8.8.8','late settings save lost newer DNS choice');
+  });
+  await caseOf('backup selection is an unsaved edit and survives polling',async()=>{
+    await reset();await page.getByRole('button',{name:'Настройки',exact:true}).click();const backup=page.getByRole('combobox',{name:'Резервный маршрут',exact:true});await backup.selectOption('beta');await page.waitForTimeout(2700);
+    assert(await backup.inputValue()==='beta','poll discarded backup change');
+  });
+  await caseOf('settings reset retains edits made while defaults were loading',async()=>{
+    await reset();await page.getByRole('button',{name:'Настройки',exact:true}).click();await hold('default_settings');await page.getByRole('button',{name:'Вернуть по умолчанию',exact:true}).click();await pending('default_settings');
+    const dns=page.getByRole('combobox',{name:'DNS через туннель',exact:true});await dns.selectOption('9.9.9.9');await release('default_settings');await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сохранить настройки')?.disabled);
+    assert(await dns.inputValue()==='9.9.9.9','defaults erased later edit');
+  });
+  await caseOf('connection selection accepts the command before an older poll returns',async()=>{
+    await reset();await page.getByRole('button',{name:'Подключение',exact:true}).click();await hold('get_config');await pending('get_config');
+    await page.getByRole('combobox',{name:'Сервер',exact:true}).selectOption('beta');await page.locator('.sideStatus').getByText('Beta SSH',{exact:true}).waitFor();
+    await release('get_config');await nav('Серверы').click();await idle();assert(await name().inputValue()==='Alpha SSH','connection selection moved the independent editor');
+  });
+  await caseOf('deleting the current server opens the surviving selection',async()=>{
+    await reset();await option('Beta SSH').click();await page.getByRole('button',{name:'Удалить',exact:true}).click();await idle();
+    assert(await name().inputValue()==='Alpha SSH','deleted server stayed in a clean form');
+  });
+  await caseOf('new proxy keeps its manual ID and editing focus',async()=>{
+    await reset('Локальный прокси');await page.getByRole('button',{name:'Добавить',exact:true}).click();await name().fill('Москва');await page.getByRole('textbox',{name:'ID',exact:true}).fill('three');
+    await page.getByRole('spinbutton',{name:'Порт',exact:true}).fill('1082');await save().click();await idle();assert(await page.getByRole('textbox',{name:'ID',exact:true}).inputValue()==='three','new proxy lost focus');
+  });
+  await caseOf('failed proxy save retains newer input',async()=>{
+    await reset('Локальный прокси');await option('Proxy Two').click();await page.getByRole('spinbutton',{name:'Порт',exact:true}).fill('1099');await page.evaluate(()=>window.__editorFixture.failures.save_proxy=true);await save().click();await idle();
+    assert(await page.getByRole('spinbutton',{name:'Порт',exact:true}).inputValue()==='1099','failed proxy save erased input');
+  });
+  await caseOf('deleting the current proxy opens the surviving selection',async()=>{
+    await reset('Локальный прокси');await option('Proxy Two').click();await page.getByRole('button',{name:'Удалить',exact:true}).click();await idle();assert(await name().inputValue()==='Proxy One','deleted proxy stayed in form');
+  });
+  await caseOf('key dialog does not overwrite a manually edited key path',async()=>{
+    await reset();await option('Beta SSH').click();await hold('plugin:dialog|open');await page.getByRole('button',{name:'Выбрать файл ключа',exact:true}).click();await pending('plugin:dialog|open');
+    await page.getByLabel('Приватный ключ SSH',{exact:true}).fill('/demo/manually-entered.key');await release('plugin:dialog|open');await page.waitForTimeout(100);
+    assert(await page.getByLabel('Приватный ключ SSH',{exact:true}).inputValue()==='/demo/manually-entered.key','dialog erased manual key path');
+  });
+  await caseOf('English/dark and minimum-width form keep their controls',async()=>{
+    await page.evaluate(()=>{localStorage.setItem('editor-test-language','en');localStorage.setItem('editor-test-theme','dark');});await page.reload();await page.setViewportSize({width:860,height:900});await nav('Servers').click();
+    await page.getByRole('button',{name:'Save',exact:true}).waitFor();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow at minimum size');
+    await page.screenshot({path:'output/playwright/editors-en-dark-860.png'});await page.evaluate(()=>{localStorage.removeItem('editor-test-language');localStorage.removeItem('editor-test-theme');});
+    await page.setViewportSize({width:1280,height:1000});await reset();await page.screenshot({path:'output/playwright/editors-ru-light.png'});
+  });
+  await caseOf('SSH timeout releases the check button and ignores its late success',async()=>{
+    await reset();await option('Beta SSH').click();await page.clock.install();await hold('test_server');await page.getByRole('button',{name:'Проверить SSH и агент',exact:true}).click();await pending('test_server');await page.clock.fastForward(36000);
+    await page.locator('.checkResult.error').waitFor();assert(await page.getByRole('button',{name:'Проверить SSH и агент',exact:true}).isEnabled(),'check stayed blocked after timeout');await release('test_server');await page.waitForTimeout(50);
+    assert(await page.locator('.checkResult.ok').count()===0,'late native success replaced timeout');await page.clock.resume();
+  });
+  assert(errors.length===0,errors.join('\n'));
+  return {passed:passed.length,scenarios:passed,native:'mocked; no user configuration or networking touched'};
+}

@@ -11,6 +11,28 @@ on:
   pull_request:
 
 jobs:
+  desktop-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Ensure Chrome is available for the pinned browser CLI
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            npx --yes --package @playwright/cli@0.1.25 playwright-cli install-browser chrome --with-deps
+          fi
+      - run: npm run test:editors
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-editor-ui
+          path: output/playwright/
+
   check:
     runs-on: ${{ inputs.macos_intel && 'macos-26-intel' || 'macos-latest' }}
     steps:

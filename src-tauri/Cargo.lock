@@ -4127,7 +4127,7 @@ dependencies = [
 
 [[package]]
 name = "secret-tunnel"
-version = "0.3.43"
+version = "0.3.44"
 dependencies = [
  "base64 0.22.1",
  "libc",

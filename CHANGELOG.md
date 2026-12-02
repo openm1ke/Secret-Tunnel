@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.44 — 2026-12-02
+
+- Desktop: separate profile editors and native request coordination from the application shell. Keep connection selection independent of the edited server/proxy and preserve newer input across delayed saves, deletes, background polls and file dialogs.
+- Preserve unsaved settings during save/reset requests and retain an unsaved backup-route selection across polling. Bind SSH diagnostic results to the tested form and connection settings so an older result cannot validate a changed address.
+- Match the embedded SSH diagnostic deadline for profiles with a pinned host key even when system OpenSSH is selected. Align the desktop CSS minimum width with the native window's 860 px minimum.
+- Add permanent browser regressions to CI: 24 editor scenarios plus DNS, route failover, transport health and connection-observation suites. Validate Russian/English, light/dark themes, native macOS saves and Windows/macOS/Linux CI.
+- Publish matching Windows, macOS universal, Android/TV and Linux agent versions together with independently signed update checksums. The networking behavior and DNS controls introduced in 0.3.43 are preserved.
+
 ## 0.3.43 — 2026-12-02
 
 - Desktop and Android/TV: choose the DNS server for captured TCP/UDP port 53 traffic, including a custom numeric IPv4 address. Apply one immutable DNS policy to the main SSH, priority UDP SSH and backup route; saved changes take effect on the next manual connection.

@@ -3,7 +3,7 @@
 > **AI assistants:** helping someone install or set up Secret Tunnel? Follow [docs/SETUP-FOR-AI.md](docs/SETUP-FOR-AI.md) (in Russian, with rules for you at the top). Changing the code? Read [AGENTS.md](AGENTS.md).
 > Website, knowledge base and downloads: https://openm1ke.github.io/Secret-Tunnel/
 
-Desktop app for managing SSH dynamic SOCKS tunnels.
+Route selected applications through your own SSH server, on desktop, Android and Android TV. No mandatory service account is required. The embedded Rust engine carries TCP and UDP over SSH, optionally through a chain of servers.
 
 macOS supports selecting installed `.app` programs and routing their traffic through SSH using the signed ProxyBridge Network Extension. Embedded SSH supports TCP/UDP with the server agent; System OpenSSH supports TCP and blocks selected UDP. Setup, the five-process Discord family, limitations and real macOS validation: [macOS per-app tunneling](docs/MACOS.md). Current desktop findings: [macOS audit, 8 November 2026](docs/AUDIT-2026-11-08-MACOS.md).
 
@@ -13,23 +13,29 @@ Signed Android and Android TV APKs, complete Windows setup/portable packages, un
 
 Select installed programs using the searchable checkbox list in Applications. See [selector and UDP performance validation](docs/APPLICATION-SELECTOR.md).
 
-Experimental Windows per-app interception: [implementation and validation status](docs/APPLICATION-REDIRECT.md).
+Windows uses the packaged ProxyBridge/WinDivert component for per-app TCP/UDP interception. macOS uses the signed ProxyBridge Network Extension; Android/TV use a selected-app VPN. Linux desktop provides the local SOCKS endpoint without the same automatic application capture. iOS remains an experimental app and Packet Tunnel extension, outside public releases.
 
-Experimental UDP-over-SSH work: [architecture and validation plan](docs/UDP-OVER-SSH.md).
-The embedded engine multiplexes TCP and SOCKS5 UDP ASSOCIATE using the v0.2.3 `secret-tunnel-agent`
+The embedded engine multiplexes TCP and SOCKS5 UDP ASSOCIATE using `secret-tunnel-agent`
 installed at `~/.local/bin/secret-tunnel-agent` on the server. It opens an exec channel on the existing
-SSH connection with bounded per-flow credit. Update both client and server agent; an older agent is rejected. System OpenSSH `-D` remains TCP-only. This does not yet capture
-traffic from Windows applications automatically. See the [baseline audit](docs/AUDIT-2026-11-07.md).
+SSH connection with bounded per-flow credit and queues. Apps and the agent use the same release version; update them together. An incompatible agent is rejected. System OpenSSH `-D` remains a TCP-only alternative; it does not provide the embedded agent's UDP transport.
 
-![Secret Tunnel connection screen](docs/screenshots/connection.svg)
+Current setup instructions and screenshots: [installation and user guide](https://openm1ke.github.io/Secret-Tunnel/guide.html). Older audits and protocol plans under `docs/` describe their dated snapshots, not the current release by themselves.
 
-![Secret Tunnel settings screen](docs/screenshots/settings.svg)
+## Connection reliability and privacy
+
+- Server setup wizard, confirmed SSH fingerprints, chained routes, encrypted profile transfer and a hosting catalog are available in the applications.
+- Automatic recovery, an optional backup route, bounded connection observations and transport diagnostics help distinguish SSH failure, stale heartbeat and queue saturation. A separate SSH session can isolate voice UDP when enabled in the voice profile; it does not guarantee a higher total bandwidth.
+- Captured ordinary DNS uses the session's selected resolver at the SSH exit. SOCKS domain names use the exit's system resolver by default, or the selected DNS with a bounded TTL cache when enabled. The device-to-exit segment is encrypted by SSH; the current ordinary DNS connection from the exit to its resolver is not DoT/DoH.
+- Windows system DNS can be emitted by a shared service outside selected-process rules. An explicit system-wide port-53 guard is being tested separately in `codex/windows-dns-protection`: [scope, packet checks and limitations](docs/WINDOWS-SYSTEM-DNS-2026-12-02.md). It is not part of the unchanged v0.3.44 release and is not a full application kill switch.
+- Signed update metadata is verified by an embedded Ed25519 public key for the apps and agent. This is separate from Windows Authenticode and macOS notarization: [update trust](docs/SIGNED-UPDATES-2026-11-30.md).
+
+The [development roadmap](docs/PRODUCT-ROADMAP.md) prioritizes leak tests, protection during failures, key storage and observable diagnostics. An SSH connection or a successful public-IP test alone does not establish that every process and protocol is captured.
 
 ## What is inside
 
 - `src/` - React/Vite interface.
 - `src-tauri/` - Tauri 2 Rust backend.
-- The backend starts and stops tunnels directly from Rust. The stable engine uses the system OpenSSH client; the experimental embedded engine is behind the `embedded-ssh` Cargo feature.
+- Release builds include the embedded SSH engine (`embedded-ssh` Cargo feature). The backend owns SSH sessions, SOCKS, agent multiplexing, recovery and application commands; System OpenSSH is an optional desktop TCP engine.
 - Server profiles, local proxy profiles, selected connection, and IPinfo token are stored in:
 
 ```bash
@@ -56,7 +62,9 @@ The Settings tab has inline `?` tooltips for each option.
 
 | Setting | What it does | Recommended value |
 | --- | --- | --- |
-| `SSH engine` | Chooses how the tunnel is created. `System OpenSSH` starts the system `ssh` binary. `Embedded Rust SSH` runs SSH/SOCKS forwarding inside the app via `russh`. | Use `System OpenSSH` for the most stable mode. Use `Embedded Rust SSH` when you build with `--embedded` or need Windows operation without `ssh.exe`. |
+| `SSH engine` | `Embedded Rust SSH` runs the SSH/SOCKS engine and TCP/UDP agent transport. `System OpenSSH` starts the system `ssh` binary for TCP. | Embedded SSH for Windows per-app capture, UDP and chained routes. |
+| `DNS through the tunnel` | Resolver for captured ordinary DNS at the exit; `127.0.0.1` refers to the SSH server, not the device. | Default `1.1.1.1`, or a resolver reachable from the exit. |
+| `DNS for SOCKS domain names` | Exit system DNS preserves its hosts/internal zones. Selected DNS uses the configured resolver and bounded cache. | Exit system DNS is the compatible default; selected mode requires a matching agent. |
 | `IPinfo token` | Enables proxy IP, country, and flag lookup through the running SOCKS proxy. | Optional. Leave empty if you do not need IP/country display. |
 | `Hide IPs and tokens by default` | Masks sensitive values in the UI until the eye button is clicked. | On. Useful for screenshots, streams, and support tickets. |
 | `Verify SOCKS proxy after startup` | Runs a test request through the local SOCKS proxy after the tunnel starts. | On. It catches broken tunnels early. |
@@ -284,7 +292,7 @@ src-tauri/target/release/bundle/macos/Secret Tunnel.app
 
 The app no longer depends on the Bash/autossh SwiftBar helper for normal tunnel operation.
 
-The SSH tunnel mechanism is controlled by Rust. In the stable `System OpenSSH` mode, the SSH protocol itself is handled by the system `ssh` executable. Secret Tunnel launches a child process equivalent to:
+The SSH tunnel mechanism is controlled by Rust. In the optional `System OpenSSH` mode, the system `ssh` executable handles the SSH protocol. Secret Tunnel launches a child process equivalent to:
 
 ```bash
 ssh -NT -D 127.0.0.1:1080 -p 22 -i ~/.ssh/id_ed25519 user@example.com
@@ -294,23 +302,24 @@ Rust owns the app state, config, process lifecycle, logs, traffic sampling, IP l
 
 The Settings tab has an `SSH engine` selector:
 
-- `System OpenSSH` - current working engine, uses the system `ssh` executable.
-- `Embedded Rust SSH` - experimental in-process `russh` implementation. Normal release builds return a clear error unless built with `--features embedded-ssh`.
+- `Embedded Rust SSH` - the in-process `russh` implementation included in releases; carries TCP/UDP with the server agent.
+- `System OpenSSH` - the system `ssh` executable, with TCP SOCKS forwarding. Selected UDP is blocked on supported macOS interception; Windows per-app capture requires the embedded engine.
 
-The Rust project already has an `embedded-ssh` Cargo feature as the compile-time slot for this work:
+For source builds, enable the embedded engine explicitly:
 
 ```bash
 cd src-tauri
 cargo check --features embedded-ssh
 ```
 
-At the moment this feature enables `russh`/`tokio`, starts a local SOCKS5 listener, authenticates with the configured private key, opens SSH `direct-tcpip` channels for SOCKS CONNECT requests, and counts RX/TX bytes in-process for the traffic graph. This path is still experimental; keep `System OpenSSH` as the stable default until the embedded engine is tested against your real server.
+The engine authenticates with the configured key, checks server trust, starts the agent over an authenticated exec channel and multiplexes TCP/UDP over STMUX003. The local SOCKS endpoint is also usable by applications with native proxy settings. Build without this feature only when deliberately testing the System OpenSSH path.
 
 ## Security Notes
 
 - Do not commit real server IPs, usernames, private keys, IPinfo tokens, or local config files.
 - The app stores its config at `~/.config/secret-tunnel/config.json`.
 - The app stores the configured IPinfo token in that local config file.
-- SSH private keys are not copied into config; the app reads the key from the configured path.
-- In `Embedded Rust SSH`, `StrictHostKeyChecking=yes` requires a matching key in `~/.ssh/known_hosts`, `accept-new` records the first key, and `no` accepts any server key.
-- Encrypted private keys with passphrases are not supported by the embedded engine yet. Use `System OpenSSH` or a dedicated key without passphrase for current embedded testing.
+- Desktop profiles store a key path; private keys are not embedded in config JSON. Android encrypts imported key material with Android Keystore. iOS currently uses files with platform data protection in its shared container, not a Keychain-backed SSH key store.
+- A confirmed profile fingerprint pins the actual SSH host key, including when a server presents a certificate. Without a pin, legacy desktop modes use `known_hosts`: `yes` requires a match, `accept-new` trusts the first observed key, and `no` disables that check. Verify a new fingerprint through a trusted source; the setup wizard's observation alone is not independent proof of server identity.
+- Private keys protected by a passphrase are not yet supported by the embedded engine. System OpenSSH can use its normal key handling; improved embedded passphrase and secret-store support is on the roadmap.
+- Fail-closed coverage differs by platform and failure type. Desktop process crashes are not covered by the temporary Windows DNS guard. HTTPS retains its own end-to-end TLS protection; SSH does not hide all connection metadata from the exit server's operator.

@@ -73,11 +73,29 @@ SSH; явная остановка освобождает его. Для отв�
 
 Локально: 115 успешных Rust-тестов (6 намеренно игнорируются), выбранный
 bootstrap-тест повторён после уточнения проверки SSH engine; production UI,
-локализация и 24 сценария редакторов с четырьмя desktop-state suites проходят.
+локализация и 24 сценария редакторов с пятью desktop-state suites проходят.
 Патчи применяются к закреплённому исходнику. Контролируемый SOCKS fixture
-проверен через TCP/UDP на loopback. Эти результаты **не доказывают** захват
-Windows Dnscache: реальная сборка native engine и kernel proof подготовлены
-в отдельном Windows workflow, но пока не выполнены.
+проверен через TCP/UDP на loopback.
+
+[Windows kernel proof](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46901901604)
+прошёл на commit `1fb0c44`: настоящий подписанный WinDivert, production Rust
+guard и адаптированный native CLI. Восемь сценариев: UDP, TCP, системный
+name lookup API, отказ/восстановление SOCKS, принудительное завершение/
+восстановление CLI, явное освобождение guard. За guard не обнаружено ни
+одного прямого DNS-пакета, второй SOCKS не получил запросов. После явного
+Stop контрольный синтетический пакет снова достиг физического пути.
+Native matching и сохранение IPv6 scope проверены настоящими C unit tests.
+UI suite подтверждает opt-in, DNS-only запуск, перезагрузку правил без Stop,
+раздельность черновика и действующей защиты, отказ CLI, явный Stop и RU/EN.
+
+Это контролируемый тест на disposable Windows runner с локальным fake SOCKS,
+а не end-to-end SSH/VPS или физический Windows 10. Реальная IPv6/link-local
+сеть, смена адаптеров и конкурентные UDP-клиенты к одному DNS ещё требуют
+отдельного прогона. У upstream UDP reverse lookup выбирает самый свежий
+поток для одинакового назначения; для системного DNS нужно отдельно
+проверить доставку ответов при нескольких одновременно отправляющих сокетах.
+Полный Windows desktop compile/test запущен в
+[CI](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46901901837).
 
 Это защита обычного DNS, **не полный kill switch приложений**. После падения
 самого desktop процесса его handle освобождается. Если остановлен только CLI,

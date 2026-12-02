@@ -64,7 +64,7 @@ def transfer(child, handle):
 
 
 class Worker:
-    def __init__(self, component, profile, handle, library=False, malformed=None):
+    def __init__(self, component, profile, handle, library=False, malformed=None, withhold=False):
         command = ([sys.executable, str(Path(__file__).resolve()), '--native-worker', '--component', str(component),
                     '--socks-port', str(profile[1])] if library else
                    [str(component / 'ProxyBridge_CLI.exe'), '--profile', str(profile[0]), '--verbose', '1', '--capture-stdin'])
@@ -74,7 +74,9 @@ class Worker:
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
         try:
-            if malformed is None:
+            if withhold:
+                pass
+            elif malformed is None:
                 transfer(self.child, handle)
             else:
                 self.child.stdin.write(malformed)
@@ -133,6 +135,17 @@ def native_worker(component, socks_port):
         core.ProxyBridge_StartWithCapture.argtypes = [wt.HANDLE]
         core.ProxyBridge_StartWithCapture.restype = wt.BOOL
         core.ProxyBridge_Stop.restype = wt.BOOL
+        assert not core.ProxyBridge_StartWithCapture(None)
+        assert not core.ProxyBridge_StartWithCapture(wt.HANDLE(-1))
+        api = kernel()
+        api.CreateEventW.argtypes = [wt.LPVOID, wt.BOOL, wt.BOOL, wt.LPCWSTR]
+        api.CreateEventW.restype = wt.HANDLE
+        ordinary = api.CreateEventW(None, True, False, None)
+        assert ordinary
+        try:
+            assert not core.ProxyBridge_StartWithCapture(ordinary), 'Non-WinDivert handle was accepted'
+        finally:
+            api.CloseHandle(ordinary)
         proxy = core.ProxyBridge_AddProxyConfig(1, b'127.0.0.1', socks_port, b'', b'', 0)
         assert proxy and core.ProxyBridge_SetSystemDnsProxy(proxy)
         assert core.ProxyBridge_AddRule(b'*', b'*', b'*', b'*', 2, 1, 0, False)
@@ -143,6 +156,7 @@ def native_worker(component, socks_port):
                 if command == b'start':
                     assert not active and core.ProxyBridge_StartWithCapture(handle), ctypes.get_last_error()
                     active = True
+                    assert not core.ProxyBridge_StartWithCapture(handle), 'Second Start replaced active capture'
                     print('NATIVE_READY', flush=True)
                 elif command == b'stop':
                     assert active and core.ProxyBridge_Stop()
@@ -199,6 +213,40 @@ def wait_forwarded(observer, label):
     assert observer.counts[label] > 0 and not observer.error, label + ': physical control did not pass'
 
 
+class ProbeLoad:
+    def __init__(self, prefix):
+        self.done = threading.Event()
+        self.ready = threading.Event()
+        self.sent = 0
+        self.error = None
+        self.prefix = prefix
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+                while not self.done.is_set():
+                    name = self.prefix + f'-load-{self.sent}.test.'
+                    client.sendto(question(name), (DESTINATION, 53))
+                    self.sent += 1
+                    if self.sent >= 10:
+                        self.ready.set()
+                    self.done.wait(.01)
+        except BaseException as error:
+            self.error = error
+            self.ready.set()
+
+    def close(self):
+        self.done.set()
+        self.thread.join(3)
+
+    def stop(self):
+        self.close()
+        assert not self.thread.is_alive() and self.error is None, self.error
+        assert self.sent >= 10, 'Stop-under-load did not generate enough probes'
+
+
 def assert_held(dns, direct, prefix, label, queue_ms):
     raw_probe(direct, prefix, label)
     raw_probe(dns, prefix, label, 53)
@@ -218,7 +266,7 @@ def run(component):
     api.dll.WinDivertGetParam.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)]
     api.dll.WinDivertGetParam.restype = wt.BOOL
     prefix = 'st-native-' + secrets.token_hex(4)
-    handle = worker = socks = None
+    handle = worker = socks = load = None
     dns = proof.Observer(api, -2000, DNS_FILTER)
     direct = proof.Observer(api, -2000, DIRECT_FILTER)
     checks, stop_ms = [], {}
@@ -249,6 +297,9 @@ def run(component):
                 query(prefix + '-' + mode + '-tcp.test.', tcp=True)
                 raw_probe(direct, prefix, 'live-' + mode)
                 wait_forwarded(direct, 'live-' + mode)
+                if mode == 'command':
+                    load = ProbeLoad(prefix)
+                    assert load.ready.wait(3) and load.error is None
                 started = time.monotonic()
                 if mode == 'command':
                     worker.send('stop')
@@ -260,10 +311,19 @@ def run(component):
                 if mode != 'kill':
                     assert exit_code == 0, 'Graceful native Stop failed: ' + ' | '.join(worker.lines)
                 stop_ms[mode] = round((time.monotonic() - started) * 1000)
+                if load:
+                    load.stop()
+                    load = None
                 worker.close()
                 worker = None
                 assert_held(dns, direct, prefix, 'held-' + mode, queue_ms.value)
-                checks.append('cli-' + mode)
+                checks.append('cli-' + mode + ('-under-load' if mode == 'command' else ''))
+
+            worker = Worker(component, setup, handle)
+            worker.close()  # Kill before waiting for READY; the keeper must remain.
+            worker = None
+            assert_held(dns, direct, prefix, 'startup-crash', queue_ms.value)
+            checks.append('cli-startup-crash')
 
             for label, payload in [('zero', b'0\n'), ('sign', b'-1\n'), ('overflow', b'18446744073709551616\n'), ('missing', b'')]:
                 worker = Worker(component, setup, handle, malformed=payload)
@@ -272,6 +332,13 @@ def run(component):
                 worker = None
             assert_held(dns, direct, prefix, 'invalid-transfer', queue_ms.value)
             checks.append('invalid-transfer-no-fallback')
+
+            worker = Worker(component, setup, handle, withhold=True)
+            assert worker.child.wait(15) != 0, 'Unresponsive launcher had no startup deadline'
+            worker.close()
+            worker = None
+            assert_held(dns, direct, prefix, 'transfer-timeout', queue_ms.value)
+            checks.append('transfer-timeout-no-fallback')
 
             worker = Worker(component, setup, handle, library=True)
             for cycle in range(2):
@@ -287,7 +354,7 @@ def run(component):
             assert worker.child.wait(5) == 0
             worker.close()
             worker = None
-            checks.append('dll-same-process-restart')
+            checks.extend(['dll-invalid-handle-rejection', 'dll-same-process-restart'])
 
         protected = dns.count
         assert protected == 0 and not dns.error
@@ -301,6 +368,8 @@ def run(component):
                 'direct_dns_while_held': protected, 'queue_time_ms': queue_ms.value, 'stop_ms': stop_ms,
                 'scope': 'actual native CLI/DLL on one keeper capture context, synthetic DNS and relay tuples; no SSH, service, production per-app policy or keeper-crash guarantee'}
     finally:
+        if load:
+            load.close()
         if worker:
             worker.close()
         if handle:

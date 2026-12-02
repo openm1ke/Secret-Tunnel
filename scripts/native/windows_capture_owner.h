@@ -99,7 +99,9 @@ PROXYBRIDGE_API BOOL ProxyBridge_StartWithCapture(HANDLE source)
     HANDLE duplicate = INVALID_HANDLE_VALUE;
     if (!DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(),
                          &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        DWORD error = GetLastError();
         st_capture_clear_stop();
+        SetLastError(error);
         return FALSE;
     }
     st_capture_pending = duplicate;

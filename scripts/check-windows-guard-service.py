@@ -58,7 +58,7 @@ class EchoSocks(proof.Socks):
 
 
 def command(executable,*args,ok=True,timeout=25):
-    result=subprocess.run([str(executable),*map(str,args)],capture_output=True,text=True,timeout=timeout)
+    result=subprocess.run([str(executable),*map(str,args)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout)
     if ok and result.returncode:raise AssertionError('Guard fixture failed: '+result.stderr[-1800:])
     return result
 

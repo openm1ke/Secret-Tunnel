@@ -101,13 +101,7 @@ pub fn installed_directory() -> Result<PathBuf, String> {
     }
 }
 fn manager() -> Result<ServiceHandle, String> {
-    let h = unsafe {
-        OpenSCManagerW(
-            null(),
-            null(),
-            SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE,
-        )
-    };
+    let h = unsafe { OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT) };
     if h.is_null() {
         Err(error("Нужны права администратора для службы защиты"))
     } else {
@@ -305,7 +299,16 @@ pub fn install(component: &Path, hashes: &str) -> Result<(), String> {
         "\"{}\" --windows-guard-service",
         executable.display()
     ));
-    let m = manager()?;
+    let m = ServiceHandle(unsafe {
+        OpenSCManagerW(
+            null(),
+            null(),
+            SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE,
+        )
+    });
+    if m.0.is_null() {
+        return Err(error("Нужны права администратора для установки службы"));
+    }
     let existing = open_service(SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_QUERY_STATUS)?;
     let s = if let Some(s) = existing {
         if unsafe {
@@ -874,16 +877,29 @@ fn write_frame(handle: HANDLE, value: &impl Serialize) -> Result<(), String> {
 }
 pub fn probe() -> Result<Option<Status>, String> {
     if service_pid()?.is_none() {
+        if installed_directory()?.join("policy.json").exists() {
+            return Err(
+                "Служба защиты восстанавливается; состояние фильтров пока не подтверждено".into(),
+            );
+        }
         return Ok(None);
     }
     request(&Request::Status {}).map(Some)
 }
 pub fn request(request: &Request) -> Result<Status, String> {
-    let pid = service_pid()?.ok_or("Служба защиты не запущена")?;
     let name = pipe_name();
-    if unsafe { WaitNamedPipeW(name.as_ptr(), 3000) } == 0 {
-        return Err(error("Служба защиты не отвечает"));
-    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let pid = loop {
+        if let Some(pid) = service_pid()? {
+            if unsafe { WaitNamedPipeW(name.as_ptr(), 200) } != 0 {
+                break pid;
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(error("Служба защиты не отвечает"));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
     let h = Handle(unsafe {
         CreateFileW(
             name.as_ptr(),

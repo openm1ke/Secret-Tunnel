@@ -26,7 +26,7 @@ PROXYBRIDGE_API BOOL ProxyBridge_SetSystemDnsProxy(UINT32 id) {
     if (running) return FALSE;
     if (id) {
         PROXY_CONFIG *cfg = find_proxy_config(id);
-        if (!cfg || cfg->type != PROXY_TYPE_SOCKS5 || !cfg->host[0] || !cfg->port)
+        if (!cfg || cfg->id != id || cfg->type != PROXY_TYPE_SOCKS5 || !cfg->host[0] || !cfg->port)
             return FALSE;
     }
     InterlockedExchange(&st_system_dns_proxy_id, (LONG)id);
@@ -41,7 +41,7 @@ static RuleAction st_system_dns_action(DWORD *pid, UINT32 *proxy) {
     if (pid) *pid = 0;
     if (proxy) *proxy = id;
     PROXY_CONFIG *cfg = find_proxy_config(id);
-    return cfg && cfg->type == PROXY_TYPE_SOCKS5 && cfg->host[0] && cfg->port
+    return cfg && cfg->id == id && cfg->type == PROXY_TYPE_SOCKS5 && cfg->host[0] && cfg->port
         ? RULE_ACTION_PROXY : RULE_ACTION_BLOCK;
 }
 ''')

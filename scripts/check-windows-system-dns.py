@@ -277,9 +277,11 @@ def stop_cli(child):
     child.stdout.close()
 
 
-def query(name, tcp=False, timeout=8):
-    command = (f"$ErrorActionPreference='Stop'; (Resolve-DnsName -Name '{name}' -Type A -DnsOnly "
-               f"-NoHostsFile -QuickTimeout {'-TcpOnly' if tcp else ''} -ErrorAction Stop).IPAddress")
+def query(name, tcp=False, timeout=8, system_api=False):
+    expression = (f"[System.Net.Dns]::GetHostAddresses('{name}').IPAddressToString" if system_api else
+                  f"(Resolve-DnsName -Name '{name}' -Type A -DnsOnly -NoHostsFile "
+                  f"-QuickTimeout {'-TcpOnly' if tcp else ''} -ErrorAction Stop).IPAddress")
+    command = "$ErrorActionPreference='Stop'; " + expression
     try:
         result = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
@@ -318,16 +320,20 @@ def run(component, guard_exe):
                 "ProxyRules":[{"Name":"Other applications direct","ProcessName":"*","TargetHosts":"*",
                                "TargetPorts":"*","TargetDomains":"*","Protocol":"BOTH","Action":"DIRECT","IsEnabled":True}]}))
             child = start_cli(component, profile)
-            def probe(label, expected, tcp=False):
+            def probe(label, expected, tcp=False, system_api=False):
                 name = prefix + "-" + label + ".test."
                 high.watch(label, name)
-                ok = query(name, tcp=tcp, timeout=8 if expected else 3)
+                ok = query(name, tcp=tcp, timeout=8 if expected else 3, system_api=system_api)
                 assert ok == expected, label + ": unexpected system DNS result"
+                deadline = time.monotonic() + 1
+                while not high.counts[label] and time.monotonic() < deadline:
+                    time.sleep(.02)
                 assert high.counts[label] > 0, label + ": probe never reached the capture point"
                 assert low.count == 0 and not high.error and not low.error, label + ": direct port-53 traffic escaped"
                 checks.append(label)
             probe("udp", True)
             probe("tcp", True, tcp=True)
+            probe("system-api", True, system_api=True)
             assert main.udp_queries > 0 and main.tcp_queries > 0, "Both DNS transports were not exercised"
             protocols = {"udp": main.udp_queries, "tcp": main.tcp_queries}
             assert main.queries > 0 and secondary.queries == 0, "DNS did not use the main SOCKS"
@@ -346,7 +352,27 @@ def run(component, guard_exe):
             probe("cli-killed", False)
             child = start_cli(component, profile)
             probe("cli-restored", True)
-            return {"status":"PASS", "scenarios":checks, "physical_dns_after_guard":low.count,
+            protected_dns_packets = low.count
+            # Explicit stop must release the real guard, not leave the machine
+            # with a hidden firewall rule. Send only a synthetic documentation-IP
+            # probe after both owned processes have stopped.
+            stop_cli(child)
+            child = None
+            stop_cli(guard)
+            guard = None
+            release_name = prefix + "-guard-stopped.test."
+            low.watch("guard-stopped", release_name)
+            question = b"".join(bytes([len(part)]) + part.encode("ascii") for part in release_name.rstrip(".").split(".")) + b"\0"
+            payload = struct.pack("!6H", 1, 0x0100, 1, 0, 0, 0) + question + struct.pack("!HH", 1, 1)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe_socket:
+                probe_socket.sendto(payload, ("203.0.113.53", 53))
+            deadline = time.monotonic() + 3
+            while not low.counts["guard-stopped"] and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert low.counts["guard-stopped"] > 0 and not low.error, "Explicit stop did not restore ordinary DNS"
+            checks.append("guard-stopped")
+            return {"status":"PASS", "scenarios":checks, "physical_dns_after_guard":protected_dns_packets,
+                    "synthetic_packets_after_explicit_stop":low.counts["guard-stopped"],
                     "initial_dns_transports":protocols,
                     "main_proxy_queries":main.queries, "secondary_proxy_queries":secondary.queries,
                     "scope":"actual Windows DNS, production Rust guard and native CLI; local fake SOCKS exit, no SSH server"}

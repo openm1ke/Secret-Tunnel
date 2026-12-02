@@ -36,7 +36,7 @@ async page => {
           case 'start_redirect': case 'restart_redirect':
             Object.assign(fixture.redirect,{running:true,system_dns_protected:true,system_dns_blocking:false}); return 'Started';
           case 'stop_redirect':
-            Object.assign(fixture.redirect,{running:false,system_dns_protected:false,system_dns_blocking:false}); return 'Stopped';
+            Object.assign(fixture.redirect,{running:false,starting:false,application_guard:null,system_dns_protected:false,system_dns_blocking:false}); return 'Stopped';
           case 'traffic_history': case 'get_logs': case 'scan_installed_applications': case 'session_history': return [];
           case 'update_status': return {running:false,ready:false,error:''};
           case 'application_icons': return {};
@@ -84,6 +84,16 @@ async page => {
   await page.getByRole('button',{name:'Подключение',exact:true}).click();
   await page.getByRole('button',{name:'Выключить защиту DNS',exact:true}).click();
   await page.getByText('Защита системного DNS Windows выключена.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Приложения',exact:true}).click();
+  await page.getByRole('checkbox',{name:'Блокировать выбранные приложения при сбое туннеля',exact:true}).check();
+  await page.getByText('Дополнительно: правила вручную и компонент перехвата',{exact:true}).click();
+  await page.getByRole('textbox',{name:'Имена exe или полные пути через запятую',exact:true}).fill('demo.exe');
+  await page.getByRole('button',{name:'Сохранить выбор',exact:true}).click();
+  await page.waitForFunction(()=>window.__dnsFixture.config.settings.windows_app_guard===true && window.__dnsFixture.config.settings.windows_system_dns===true && window.__dnsFixture.config.settings.ssh_engine==='embedded');
+  await page.evaluate(()=>{window.__dnsFixture.status.state='stopped';Object.assign(window.__dnsFixture.redirect,{running:false,starting:true,system_dns_protected:true,application_guard:{active:true,ready:false,error:''}});});
+  await page.getByText('Служба удерживает трафик и восстанавливает перехватчик',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Остановить защиту приложений',exact:true}).click();
+  await page.waitForFunction(()=>window.__dnsFixture.redirect.application_guard===null && !window.__dnsFixture.redirect.system_dns_protected);
   await page.evaluate(()=>{localStorage.setItem('secret-tunnel.language','en');localStorage.setItem('secret-tunnel.appearance','dark');});
   await page.reload();
   await page.getByRole('button',{name:'Settings',exact:true}).click();

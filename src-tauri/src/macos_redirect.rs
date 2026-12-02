@@ -521,6 +521,7 @@ impl RedirectState {
         }
         let progress = self.progress.lock().unwrap_or_else(|p| p.into_inner());
         RedirectStatus {
+            application_guard:None,
             running: self.child.is_some() && progress.ready,
             starting: self.child.is_some() && !progress.ready,
             pid: self.child.as_ref().map(Child::id),

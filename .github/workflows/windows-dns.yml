@@ -116,13 +116,15 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
           cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked windows_dns_test_config_isolation
           if($LASTEXITCODE -ne 0){throw 'Test build isolation failed'}
-          npm run tauri -- build --debug --no-bundle --features embedded-ssh --config src-tauri/tauri.dns-test.conf.json --ci
+          npm run tauri -- build --debug --no-bundle --features embedded-ssh,windows-guard-test --config src-tauri/tauri.dns-test.conf.json --ci
           if($LASTEXITCODE -ne 0){throw 'Test application build failed'}
           $stage='artifacts/windows-dns-test'
           New-Item -ItemType Directory -Force -Path "$stage/tools/proxybridge" | Out-Null
           Copy-Item src-tauri/target/debug/secret-tunnel.exe "$stage/SecretTunnelDnsTest.exe"
           Copy-Item src-tauri/resources/proxybridge/* "$stage/tools/proxybridge" -Recurse
           Copy-Item docs/WINDOWS-DNS-TEST.md "$stage/README.md"
+          python scripts/check-windows-guard-service.py --component "$stage/tools/proxybridge" --fixture "$stage/SecretTunnelDnsTest.exe" --output artifacts/windows-guard-gui-service.json
+          if($LASTEXITCODE -ne 0){throw 'Packaged GUI service proof failed'}
           Copy-Item LICENSE "$stage/LICENSE.txt"
           [IO.File]::WriteAllText((Join-Path $PWD "$stage/REVISION.txt"), $env:SOURCE_REVISION + "`n")
           $manifest=Get-ChildItem $stage -File -Recurse | Sort-Object FullName | ForEach-Object {

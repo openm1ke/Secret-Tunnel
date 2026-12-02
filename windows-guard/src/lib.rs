@@ -139,8 +139,12 @@ pub fn policy_sha256(value: &Value) -> String {
 
 #[cfg(windows)]
 mod native;
+#[cfg(all(windows, feature = "qa"))]
+pub mod qa;
 #[cfg(windows)]
-pub use native::{install, installed_directory, probe, request, run_service, uninstall};
+pub use native::{
+    configured, install, installed_directory, probe, release, request, run_service, uninstall,
+};
 
 #[cfg(test)]
 mod tests {

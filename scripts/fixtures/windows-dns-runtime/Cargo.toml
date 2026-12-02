@@ -10,3 +10,6 @@ embedded-ssh = []
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 secret-tunnel-routing = { path = "../../../routing-engine" }
+
+[target.'cfg(windows)'.dependencies]
+secret-tunnel-windows-guard = { path = "../../../windows-guard" }

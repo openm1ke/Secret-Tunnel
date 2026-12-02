@@ -973,6 +973,14 @@ function App() {
               )}
 
               <footer className="appsFooter">
+                {redirect.platform === "windows" && <div>
+                  <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.windows_app_guard ?? false} disabled={busy !== null || redirectActive}
+                    onChange={event => { const checked=event.target.checked; settingsEditor.update(current=>({...current,windows_app_guard:checked,...(checked?{windows_system_dns:true,ssh_engine:"embedded"}:{})})); }} />
+                    {t("Блокировать выбранные приложения при сбое туннеля")}</label>
+                  <p className="fieldNote">{t("Устанавливается системная служба с правами администратора. Защита сохраняется после выхода из программы; выключайте её кнопкой остановки перехвата. Системный DNS компьютера тоже идёт через SSH. При восстановлении перехватчика возможна краткая пауза TCP/UDP у остальных приложений.")}</p>
+                  {redirect.application_guard?.active && <p className="fieldNote" role="status">{redirect.application_guard.ready ? t("Служба защиты активна") : t("Служба удерживает трафик и восстанавливает перехватчик")}</p>}
+                  {redirect.application_guard && <button className="danger" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>}
+                </div>}
                 <details className="advanced">
                   <summary>{t("Дополнительно: правила вручную и компонент перехвата")}</summary>
                   <label>
@@ -993,7 +1001,7 @@ function App() {
                       }}><FolderOpen size={16} /></button>
                     </div>
                   </label>
-                  <p className="fieldNote">{isMac ? t("Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. Захваченные DNS-запросы выбранных приложений идут к резолверу из настроек через туннель.") : t("Нужен проверенный комплект ProxyBridge с WinDivert. Системный DNS может идти напрямую.")} {t(" При аварии перехвата прямой выход не блокируется.")}</p>
+                  <p className="fieldNote">{isMac ? t("Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. Захваченные DNS-запросы выбранных приложений идут к резолверу из настроек через туннель.") : t("Нужен проверенный комплект ProxyBridge с WinDivert. Системный DNS может идти напрямую.")} {(isMac || !settingsDraft.windows_app_guard) && t(" При аварии перехвата прямой выход не блокируется.")}</p>
                 </details>
                 <button disabled={busy !== null} onClick={() => runAction("save", async () => {
                   const settings = applicationSettings();
@@ -1110,7 +1118,7 @@ function App() {
                 <DnsSettings value={settingsDraft.dns} onChange={dns=>updateSettings("dns",dns)} disabled={settingsDraft.ssh_engine!=="embedded"}/>
                 {redirect.platform === "windows" && <>
                   <label className="checkboxLine"><input type="checkbox" aria-label={t("Системный DNS Windows через SSH")}
-                    checked={settingsDraft.windows_system_dns ?? false} disabled={settingsDraft.ssh_engine !== "embedded"}
+                    checked={settingsDraft.windows_system_dns ?? false} disabled={settingsDraft.ssh_engine !== "embedded" || settingsDraft.windows_app_guard}
                     onChange={event => updateSettings("windows_system_dns", event.target.checked)} />
                     <span>{t("Системный DNS Windows через SSH")}</span></label>
                   <p className="fieldNote">{t("Пока включён перехват, обычный DNS на порт 53 всех программ идёт через SSH. При сбое SSH или движка прямой DNS блокируется. Собственные DoH/DoT приложений не входят в этот режим.")}</p>

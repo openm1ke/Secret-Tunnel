@@ -8,6 +8,7 @@ extern BOOL st_find_webview_owner(DWORD pid, const char *image, char *owner, DWO
 extern __declspec(thread) char st_webview_owner[MAX_PROCESS_NAME];
 extern BOOL ProxyBridge_SetSystemDnsProxy(UINT32 id);
 extern BOOL st_system_dns_port(UINT16 port);
+extern BOOL ProxyBridge_SetStrictGuard(BOOL);
 extern BOOL st_system_dns_blocks_send(const void *, UINT, const WINDIVERT_ADDRESS *);
 static void check_dns_send_guard(BOOL enabled) {
     for (int ipv6 = 0; ipv6 <= 1; ++ipv6) for (int tcp = 0; tcp <= 1; ++tcp) {
@@ -208,6 +209,10 @@ int main(void) {
     assert(ProxyBridge_SetSystemDnsProxy(0));
     check_dns_send_guard(FALSE);
     assert(!st_system_dns_port(53));
+    assert(ProxyBridge_SetStrictGuard(TRUE));
+    assert(check_process_rule(0,0,known,443,TRUE,NULL,NULL)==RULE_ACTION_BLOCK);
+    assert(check_process_rule_v6(ip6,0,ip6,443,TRUE,NULL,NULL)==RULE_ACTION_BLOCK);
+    assert(ProxyBridge_SetStrictGuard(FALSE));
     check_webview_owner();
     puts("PASS: native IPv4/IPv6 TCP/UDP routing, independent system DNS, unknown-owner DNS, priority isolation, reset and process rules.");
     return 0;

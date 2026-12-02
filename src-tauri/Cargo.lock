@@ -4140,6 +4140,7 @@ dependencies = [
  "secret-tunnel-release-trust",
  "secret-tunnel-routing",
  "secret-tunnel-session-control",
+ "secret-tunnel-windows-guard",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4208,6 +4209,16 @@ dependencies = [
 [[package]]
 name = "secret-tunnel-session-control"
 version = "0.1.0"
+
+[[package]]
+name = "secret-tunnel-windows-guard"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "selectors"

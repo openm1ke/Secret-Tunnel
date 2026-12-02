@@ -33,7 +33,7 @@ const DIRECTORY: &str = "Secret Tunnel Guard QA";
 const EXE: &str = "SecretTunnelGuard.exe";
 const CLI: &str = "ProxyBridge_CLI.exe";
 const PIPE_ACCESS_DUPLEX_: u32 = 3;
-const SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)";
+const SDDL: &str = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 const PAYLOAD: &[&str] = &[
     CLI,
     "ProxyBridgeCore.dll",
@@ -405,15 +405,30 @@ fn stop_service() -> Result<(), String> {
     }
     Ok(())
 }
-pub fn uninstall() -> Result<(), String> {
-    if service_pid()?.is_some() {
-        request(&Request::Stop {})?;
+pub fn configured() -> bool {
+    installed_directory().is_ok_and(|root| root.join("policy.json").exists())
+}
+/// Only an explicit user release may use this recovery path. Automatic errors
+/// retain filters; they never invoke this function.
+pub fn release() -> Result<(), String> {
+    if service_pid()?.is_some() && request(&Request::Stop {}).is_ok() {
+        return Ok(());
     }
     stop_service()?;
     let root = installed_directory()?;
     kill_orphans(&root)?;
-    let _ = fs::remove_file(root.join("policy.json"));
+    match fs::remove_file(root.join("policy.json")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
     let _ = fs::remove_file(root.join("workers.json"));
+    Ok(())
+}
+pub fn uninstall() -> Result<(), String> {
+    release()?;
+    stop_service()?;
+    let root = installed_directory()?;
     if let Some(s) = open_service(DELETE)? {
         if unsafe { DeleteService(s.0) } == 0 {
             return Err(error("Не удалось удалить службу"));
@@ -651,6 +666,18 @@ impl Session {
     }
     fn spawn(&mut self, profile: &Value) -> Result<(), String> {
         let mut previous = records(&self.root)?;
+        previous.retain(|record| unsafe {
+            let h = Handle(OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                0,
+                record.pid,
+            ));
+            if h.0.is_null() {
+                return GetLastError() != ERROR_INVALID_PARAMETER;
+            }
+            WaitForSingleObject(h.0, 0) != WAIT_OBJECT_0
+                && creation(h.0).is_ok_and(|t| t == record.created)
+        });
         if previous.len() >= 8 {
             return Err("Слишком много незавершённых процессов защиты".into());
         }
@@ -1167,6 +1194,11 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
         let _ = server.join();
         Ok::<(), String>(())
     })();
+    if let Err(error) = &result {
+        if let Ok(root) = installed_directory() {
+            let _ = atomic_json(&root.join("last-error.json"), error);
+        }
+    }
     report(
         SERVICE_STOPPED,
         if result.is_ok() {

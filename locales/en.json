@@ -1620,5 +1620,10 @@
   "Тестовая сборка DNS обновляется вручную": "The DNS test build is updated manually",
   "Нужны числовой IP первого SSH-сервера и порт SSH, отличный от 53, для основного и резервного маршрутов. Локальные имена могут стать недоступны.": "The first SSH server needs a numeric IP and an SSH port other than 53 on both primary and backup routes. Local names may become unavailable.",
   "Защита пока включена. Нажмите «Сохранить настройки», чтобы выключить её.": "Protection is still on. Click “Save settings” to turn it off.",
-  "При работающем перехвате сохранение сразу применяет эту защиту DNS. Если перехват выключен, включённая защита сработает при его запуске.": "Saving applies this DNS protection setting immediately when interception is running. Otherwise, enabling takes effect when interception starts."
+  "При работающем перехвате сохранение сразу применяет эту защиту DNS. Если перехват выключен, включённая защита сработает при его запуске.": "Saving applies this DNS protection setting immediately when interception is running. Otherwise, enabling takes effect when interception starts.",
+  "Блокировать выбранные приложения при сбое туннеля": "Block selected apps if the tunnel fails",
+  "Остановить защиту приложений": "Stop application protection",
+  "Служба защиты активна": "Protection service is active",
+  "Служба удерживает трафик и восстанавливает перехватчик": "The service is holding traffic while interception recovers",
+  "Устанавливается системная служба с правами администратора. Защита сохраняется после выхода из программы; выключайте её кнопкой остановки перехвата. Системный DNS компьютера тоже идёт через SSH. При восстановлении перехватчика возможна краткая пауза TCP/UDP у остальных приложений.": "Installs a system service with administrator privileges. Protection remains after the app exits; use Stop interception to disable it. System DNS also uses SSH. Other apps may briefly pause TCP/UDP traffic while interception recovers."
 }

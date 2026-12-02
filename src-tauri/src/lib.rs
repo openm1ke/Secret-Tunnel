@@ -60,6 +60,17 @@ pub use macos_redirect::guardian_if_requested as run_redirect_guardian_if_reques
 #[cfg(target_os = "macos")]
 pub use macos_redirect::profile as macos_application_profile;
 
+#[cfg(windows)]
+const WINDOWS_GUARD_MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/windows-guard-manifest.json"));
+#[cfg(windows)]
+pub fn run_windows_guard_service() -> Result<(), String> {
+    secret_tunnel_windows_guard::run_service(WINDOWS_GUARD_MANIFEST)
+}
+#[cfg(all(windows,feature="windows-guard-test"))]
+pub fn run_windows_guard_qa()->bool {
+    secret_tunnel_windows_guard::qa::run_cli(std::env::args().skip(1).collect(),WINDOWS_GUARD_MANIFEST)
+}
+
 /// Local application inventory, also used by the diagnostic example.
 pub fn application_catalog() -> Result<Vec<InstalledApp>, String> {
     installed_apps::scan()
@@ -108,6 +119,8 @@ struct AppSettings {
     dns: dns_policy::DnsPolicy,
     #[serde(default)]
     windows_system_dns: bool,
+    #[serde(default)]
+    windows_app_guard: bool,
     #[serde(default = "default_redirect_cli")]
     redirect_cli_path: String,
     #[serde(default = "default_redirect_processes")]
@@ -187,6 +200,7 @@ impl Default for AppSettings {
         Self {
             dns: Default::default(),
             windows_system_dns: false,
+            windows_app_guard: false,
             redirect_cli_path: default_redirect_cli(),
             redirect_processes: default_redirect_processes(),
             domain_rules: Vec::new(),
@@ -1482,6 +1496,9 @@ fn select_proxy(id: String) -> Result<AppConfig, String> {
 #[tauri::command(async)]
 fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<AppConfig, String> {
     validate_settings(&settings)?;
+    if cfg!(windows) && settings.windows_app_guard && (!settings.windows_system_dns || settings.ssh_engine != "embedded" || settings.redirect_processes.is_empty()) {
+        return Err("Для защиты выберите приложения, встроенный SSH и системный DNS через SSH".into());
+    }
     #[cfg(windows)]
     if settings.windows_system_dns {
         if settings.ssh_engine != "embedded" {
@@ -1495,6 +1512,7 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
         }
     }
     let enabled = settings.windows_system_dns;
+    let app_guard = settings.windows_app_guard;
     // Persist intent first. A failed runtime transition keeps the old guard and
     // reports an error instead of silently announcing that protection is off.
     let config = mutate_config(|config| {
@@ -1503,9 +1521,11 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
         Ok(())
     })?;
     #[cfg(windows)]
+    if !app_guard {state.redirect.lock().map_err(|e|e.to_string())?.disable_guard()?;}
+    #[cfg(windows)]
     state.redirect.lock().map_err(|e| e.to_string())?.apply_system_dns_setting(enabled)?;
     #[cfg(not(windows))]
-    let _ = (state, enabled);
+    let _ = (state, enabled, app_guard);
     Ok(config)
 }
 
@@ -2176,7 +2196,7 @@ fn start_system_ssh_tunnel(
 #[tauri::command(async)]
 fn stop_tunnel(state: State<'_, AppState>) -> Result<String, String> {
     #[cfg(windows)]
-    if system_dns_protected(&state) {
+    if system_dns_protected(&state) && !state.redirect.lock().map_err(|e|e.to_string())?.guard_active() {
         stop_application_redirect(&state)?;
         log_line(&state.logs, "Защита системного DNS выключена по запросу пользователя");
     }
@@ -2277,6 +2297,8 @@ fn clear_logs(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn redirect_status(state: State<'_, AppState>) -> Result<app_redirect::RedirectStatus, String> {
+    #[cfg(windows)]
+    state.redirect.lock().map_err(|e|e.to_string())?.expect_guard(load_config()?.settings.windows_app_guard);
     let mut status = state.redirect.lock().map_err(|e| e.to_string())?.status();
     if status.system_dns_protected && state.control.snapshot().phase != Phase::Running {
         status.system_dns_blocking = true;
@@ -2560,8 +2582,7 @@ fn stop_application_redirect(state: &AppState) -> Result<(), String> {
     return state.redirect.lock().map_err(|e| e.to_string())?.stop();
     #[cfg(not(target_os = "macos"))]
     {
-        state.redirect.lock().map_err(|e| e.to_string())?.stop();
-        Ok(())
+        state.redirect.lock().map_err(|e| e.to_string())?.stop_checked()
     }
 }
 
@@ -2716,6 +2737,21 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             _priority_udp_port.map(|port| (port, config.settings.priority_udp_processes.as_slice())),
         )?;
         value["SecretTunnelSystemDns"] = serde_json::json!(config.settings.windows_system_dns);
+        #[cfg(windows)]
+        if config.settings.windows_app_guard {
+            if windows_dns_test_build() && !cfg!(feature="windows-guard-test") {
+                return Err("Эта тестовая сборка не содержит изолированную службу защиты".into());
+            }
+            let builtin=default_redirect_cli();
+            let component=Path::new(&builtin).canonicalize().map_err(|e|e.to_string())?;
+            if !config.settings.redirect_cli_path.trim().is_empty() && Path::new(&config.settings.redirect_cli_path).canonicalize().map_err(|e|e.to_string())?!=component {
+                return Err("Защита приложений использует только встроенный проверенный компонент".into());
+            }
+            let value=app_redirect::guard_profile(value)?;
+            state.redirect.lock().map_err(|e|e.to_string())?.start_guard(&component,&value,WINDOWS_GUARD_MANIFEST)?;
+            log_line(&state.logs,"Защита выбранных приложений включена; служба сохранит правила после выхода из программы");
+            return Ok("Защита приложений включена".into());
+        }
         let profile_path = app_config_dir("secret-tunnel")?.join("applications.pbprofile");
         let executable = if config.settings.redirect_cli_path.trim().is_empty() {
             default_redirect_cli()
@@ -2930,7 +2966,9 @@ mod recovery_storage_tests {
     fn old_settings_do_not_enable_global_dns_and_bootstrap_never_needs_local_dns() {
         let mut old = serde_json::to_value(AppSettings::default()).unwrap();
         old.as_object_mut().unwrap().remove("windows_system_dns");
-        assert!(!serde_json::from_value::<AppSettings>(old).unwrap().windows_system_dns);
+        old.as_object_mut().unwrap().remove("windows_app_guard");
+        let old=serde_json::from_value::<AppSettings>(old).unwrap();
+        assert!(!old.windows_system_dns && !old.windows_app_guard);
         let mut config = default_config();
         config.settings.ssh_engine = "system".into();
         assert!(validate_system_dns_bootstrap(&config).is_err());

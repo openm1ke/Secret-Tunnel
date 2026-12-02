@@ -13,13 +13,14 @@ replace = capture.replace
 def core(root):
     path = root / 'pb_internal.h'
     with path.open('a', encoding='utf-8') as out:
-        out.write('\nextern volatile LONG st_guard_enabled;\nDWORD st_guard_owner(BOOL,const void*,UINT16,const void*,UINT16,BOOL);\n')
+        out.write('\nextern volatile LONG st_guard_enabled;\nDWORD st_guard_owner(BOOL,const void*,UINT16,const void*,UINT16,BOOL);\nextern __declspec(thread) char st_webview_owner[MAX_PROCESS_NAME];\nBOOL st_find_webview_owner(DWORD,const char*,char*,DWORD);\n')
     header = Path(__file__).with_name('native') / 'windows_strict_owner.h'
     shutil.copyfile(header, root / 'st_strict_owner.h')
     with (root / 'pb_process.c').open('a', encoding='utf-8') as out:
         out.write('\n#include "st_strict_owner.h"\n')
     path = root / 'pb_rules.c'
     source = path.read_text(encoding='utf-8-sig')
+    source = source.replace('if (g_proxy_config_count > 1)', 'if (g_proxy_config_count > 1 || st_guard_enabled)')
     source += '''
 volatile LONG st_guard_enabled = 0;
 PROXYBRIDGE_API BOOL ProxyBridge_SetStrictGuard(BOOL enabled) {
@@ -57,6 +58,9 @@ static BOOL st_guard_blocks_direct(PVOID packet, UINT length, const WINDIVERT_AD
     if (pid == g_current_process_id) return FALSE;
     char image[MAX_PROCESS_NAME];
     if (!get_process_name_from_pid(pid, image, sizeof(image))) return TRUE;
+    st_webview_owner[0] = 0;
+    BOOL owner = st_find_webview_owner(pid,image,st_webview_owner,sizeof(st_webview_owner));
+    if (!owner && _stricmp(extract_filename(image),"msedgewebview2.exe") == 0) return TRUE;
     UINT32 proxy = 0;
     RuleAction action = ip ? match_rule(image, ip->DstAddr, remote, udp != NULL, &proxy)
         : match_rule_v6(image,(const UINT8 *)ip6->DstAddr,remote,udp != NULL,&proxy);

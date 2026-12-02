@@ -133,6 +133,8 @@ Process handle count после Stop: **146, 146, 146, 146, 146**. Измере�
 SKIP; IPv6 здесь проверяется C unit tests, а не физической IPv6-сетью.
 Финальный DNS send guard и его C-проверки отдельно перенесены в DNS-ветку
 `bf52a9d`, без экспериментального capture API.
+Её отдельный [Windows proof](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46961220601)
+тоже прошёл, включая применение настройки при открытом приложении.
 
 API не умеет получить исходное выражение/слой/флаги переданного фильтра
 через WinDivertGetParam. Проверка queue parameter отвергает посторонние

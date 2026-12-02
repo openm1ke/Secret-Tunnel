@@ -1479,14 +1479,34 @@ fn select_proxy(id: String) -> Result<AppConfig, String> {
     })
 }
 
-#[tauri::command]
-fn save_settings(settings: AppSettings) -> Result<AppConfig, String> {
+#[tauri::command(async)]
+fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<AppConfig, String> {
     validate_settings(&settings)?;
-    mutate_config(|config| {
+    #[cfg(windows)]
+    if settings.windows_system_dns {
+        if settings.ssh_engine != "embedded" {
+            return Err("Для защиты системного DNS выберите Embedded Rust SSH".into());
+        }
+        let mut redirect = state.redirect.lock().map_err(|e| e.to_string())?;
+        if !redirect.protects_system_dns() && redirect.status().running {
+            // Validate the active route, not a server selected for a future session.
+            let active_plan = state.control.snapshot().plan;
+            validate_system_dns_bootstrap(active_plan.as_ref().unwrap_or(&load_config()?))?;
+        }
+    }
+    let enabled = settings.windows_system_dns;
+    // Persist intent first. A failed runtime transition keeps the old guard and
+    // reports an error instead of silently announcing that protection is off.
+    let config = mutate_config(|config| {
         if settings.backup_server_id.as_ref().is_some_and(|id|!config.servers.iter().any(|s|&s.id==id)){return Err("Резервный сервер не найден".into());}
         config.settings = settings;
         Ok(())
-    })
+    })?;
+    #[cfg(windows)]
+    state.redirect.lock().map_err(|e| e.to_string())?.apply_system_dns_setting(enabled)?;
+    #[cfg(not(windows))]
+    let _ = (state, enabled);
+    Ok(config)
 }
 
 #[tauri::command]
@@ -1815,7 +1835,13 @@ fn start_session_workers(app: tauri::AppHandle) {
                 finish_session(&state);
                 // Keep the installed proxy rules while changing SSH. Removing them
                 // here would send the selected processes directly during backoff.
-                if snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) && !system_dns_protected(&state) {
+                if snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) {
+                    #[cfg(windows)]
+                    match state.redirect.lock() {
+                        Ok(mut redirect) => redirect.stop_if_unprotected(),
+                        Err(error) => log_line(&state.logs, format!("Не удалось обновить перехват: {error}")),
+                    }
+                    #[cfg(not(windows))]
                     if let Err(error) = stop_application_redirect(&state) { log_line(&state.logs, error); }
                 }
             }

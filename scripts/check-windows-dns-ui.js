@@ -25,7 +25,14 @@ async page => {
           case 'get_config': return fixture.config;
           case 'tunnel_status': return fixture.status;
           case 'redirect_status': return fixture.redirect;
-          case 'save_settings': fixture.config.settings = args.settings; return fixture.config;
+          case 'save_settings':
+            fixture.config.settings = args.settings;
+            if(fixture.failDnsApply) throw Error('Fixture DNS apply failed; protection retained');
+            if(fixture.redirect.running || fixture.redirect.system_dns_protected) {
+              fixture.redirect.system_dns_protected = Boolean(args.settings.windows_system_dns);
+              fixture.redirect.system_dns_blocking = fixture.redirect.system_dns_protected && !fixture.redirect.running;
+            }
+            return fixture.config;
           case 'start_redirect': case 'restart_redirect':
             Object.assign(fixture.redirect,{running:true,system_dns_protected:true,system_dns_blocking:false}); return 'Started';
           case 'stop_redirect':
@@ -58,6 +65,18 @@ async page => {
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   await setting.uncheck();
   await page.getByText('Защита DNS включена: обычный DNS направляется через SSH.',{exact:true}).waitFor();
+  await page.getByText('Защита пока включена. Нажмите «Сохранить настройки», чтобы выключить её.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
+  await page.getByText('Защита системного DNS Windows выключена.',{exact:true}).waitFor();
+  await setting.check();
+  await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
+  await page.getByText('Защита DNS включена: обычный DNS направляется через SSH.',{exact:true}).waitFor();
+  await page.evaluate(()=>window.__dnsFixture.failDnsApply=true);
+  await setting.uncheck();
+  await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
+  await page.getByText('Fixture DNS apply failed; protection retained',{exact:false}).waitFor();
+  await page.getByText('Защита DNS включена: обычный DNS направляется через SSH.',{exact:true}).waitFor();
+  await page.evaluate(()=>window.__dnsFixture.failDnsApply=false);
   // A draft is not the state of the running guard, including a failed redirector.
   await page.evaluate(()=>Object.assign(window.__dnsFixture.redirect,{running:false,system_dns_blocking:true}));
   await page.getByText('Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.',{exact:true}).waitFor();
@@ -73,5 +92,5 @@ async page => {
   await page.evaluate(()=>window.__dnsFixture.redirect.platform='macos');
   await page.getByRole('checkbox',{name:'Windows system DNS through SSH',exact:true}).waitFor({state:'detached'});
   if (errors.length) throw Error(errors.join('\n'));
-  return 'PASS: Windows-only opt-in, legacy default, DNS-only start, guard-preserving apply, actual state independent of drafts, failure and explicit stop, RU/EN and themes. IPC mocked.';
+  return 'PASS: Windows-only opt-in, legacy default, DNS-only start, guard-preserving apply, save applies DNS on/off, failed apply retains protection, actual state independent of drafts, explicit stop, RU/EN and themes. IPC mocked.';
 }

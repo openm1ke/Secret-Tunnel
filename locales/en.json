@@ -1613,10 +1613,12 @@
   "Строгий Private DNS Android использует своего провайдера и может не разрешать внутренние имена выхода. Эта настройка управляет портом 53, а не DoT/DoH. Проверьте системную настройку Private DNS.": "Android strict Private DNS uses its own provider and may not resolve names internal to the exit network. This setting controls port 53, not DoT/DoH. Check the system Private DNS setting.",
   "Системный DNS Windows через SSH": "Windows system DNS through SSH",
   "Пока включён перехват, обычный DNS на порт 53 всех программ идёт через SSH. При сбое SSH или движка прямой DNS блокируется. Собственные DoH/DoT приложений не входят в этот режим.": "While interception is enabled, ordinary DNS on port 53 for all programs uses SSH. Direct DNS is blocked if SSH or the interception engine fails. Applications’ own DoH/DoT is outside this mode.",
-  "Нужны числовой IP первого SSH-сервера и порт SSH, отличный от 53, для основного и резервного маршрутов. Локальные имена могут стать недоступны. Сохраните настройку и запустите перехват.": "The first SSH server needs a numeric IP and an SSH port other than 53 on both primary and backup routes. Local names may become unavailable. Save the setting and start interception.",
   "Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.": "DNS protection is on: direct queries are blocked while waiting for SSH and interception.",
   "Защита DNS включена: обычный DNS направляется через SSH.": "DNS protection is on: ordinary DNS is routed through SSH.",
   "Защита системного DNS Windows выключена.": "Windows system DNS protection is off.",
   "Выключить защиту DNS": "Turn off DNS protection",
-  "Тестовая сборка DNS обновляется вручную": "The DNS test build is updated manually"
+  "Тестовая сборка DNS обновляется вручную": "The DNS test build is updated manually",
+  "Нужны числовой IP первого SSH-сервера и порт SSH, отличный от 53, для основного и резервного маршрутов. Локальные имена могут стать недоступны.": "The first SSH server needs a numeric IP and an SSH port other than 53 on both primary and backup routes. Local names may become unavailable.",
+  "Защита пока включена. Нажмите «Сохранить настройки», чтобы выключить её.": "Protection is still on. Click “Save settings” to turn it off.",
+  "При работающем перехвате сохранение сразу применяет эту защиту DNS. Если перехват выключен, включённая защита сработает при его запуске.": "Saving applies this DNS protection setting immediately when interception is running. Otherwise, enabling takes effect when interception starts."
 }

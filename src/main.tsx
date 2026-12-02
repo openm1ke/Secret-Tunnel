@@ -1114,7 +1114,9 @@ function App() {
                     onChange={event => updateSettings("windows_system_dns", event.target.checked)} />
                     <span>{t("Системный DNS Windows через SSH")}</span></label>
                   <p className="fieldNote">{t("Пока включён перехват, обычный DNS на порт 53 всех программ идёт через SSH. При сбое SSH или движка прямой DNS блокируется. Собственные DoH/DoT приложений не входят в этот режим.")}</p>
-                  <p className="fieldNote">{t("Нужны числовой IP первого SSH-сервера и порт SSH, отличный от 53, для основного и резервного маршрутов. Локальные имена могут стать недоступны. Сохраните настройку и запустите перехват.")}</p>
+                  <p className="fieldNote">{t("Нужны числовой IP первого SSH-сервера и порт SSH, отличный от 53, для основного и резервного маршрутов. Локальные имена могут стать недоступны.")}</p>
+                  <p className="fieldNote">{t("При работающем перехвате сохранение сразу применяет эту защиту DNS. Если перехват выключен, включённая защита сработает при его запуске.")}</p>
+                  {redirect.system_dns_protected && !settingsDraft.windows_system_dns && <p className="fieldNote">{t("Защита пока включена. Нажмите «Сохранить настройки», чтобы выключить её.")}</p>}
                   <p className="fieldNote" role="status">{redirect.system_dns_protected
                     ? redirect.system_dns_blocking ? t("Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.") : t("Защита DNS включена: обычный DNS направляется через SSH.")
                     : t("Защита системного DNS Windows выключена.")}</p>

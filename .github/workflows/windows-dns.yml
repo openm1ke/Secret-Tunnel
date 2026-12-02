@@ -36,11 +36,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustc --edition=2021 scripts/fixtures/windows-dns-guard-fixture.rs -o "$env:RUNNER_TEMP/secret-tunnel-dns-proof/dns-guard-fixture.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --manifest-path scripts/fixtures/windows-dns-runtime/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise Windows DNS with the real driver and independent packet observers
         shell: pwsh
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
           python scripts/check-windows-system-dns.py --component src-tauri/resources/proxybridge --guard-exe "$env:RUNNER_TEMP/secret-tunnel-dns-proof/dns-guard-fixture.exe" --output artifacts/windows-system-dns/results.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-windows-dns-setting.py --component src-tauri/resources/proxybridge --runtime scripts/fixtures/windows-dns-runtime/target/debug/secret-tunnel-dns-runtime-fixture.exe --output artifacts/windows-system-dns/settings.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()

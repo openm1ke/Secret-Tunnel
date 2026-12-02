@@ -54,6 +54,7 @@ class Socks:
         self.queries = 0
         self.udp_queries = 0
         self.tcp_queries = 0
+        self.query_names = {}
         self.response_delay = 0
         self.workers = threading.BoundedSemaphore(16)
         self.tcp = socket.socket()
@@ -90,6 +91,8 @@ class Socks:
         with self.lock:
             if ours:
                 self.queries += 1
+                name = ".".join(labels)
+                self.query_names[name] = self.query_names.get(name, 0) + 1
                 if protocol == "udp":
                     self.udp_queries += 1
                 else:

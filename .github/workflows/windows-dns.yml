@@ -9,10 +9,13 @@ on:
         type: boolean
         default: false
   push:
-    branches: ['codex/windows-dns-protection']
+    branches: ['main', 'codex/windows-dns-protection']
     paths:
       - 'scripts/**'
       - 'src-tauri/src/windows_dns*'
+      - 'src-tauri/src/app_redirect.rs'
+      - 'src-tauri/src/lib.rs'
+      - 'routing-engine/**'
       - '.github/workflows/windows-dns.yml'
 jobs:
   kernel-proof:

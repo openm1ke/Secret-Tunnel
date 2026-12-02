@@ -29,6 +29,26 @@ fn status(state: &mut app_redirect::RedirectState) {
     io::stdout().flush().unwrap();
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref()==Some("--probe") {
+        let name=std::env::args().nth(2).ok_or("probe name")?;
+        let mut question=Vec::new();
+        for label in name.trim_end_matches('.').split('.') {
+            if label.is_empty() || label.len()>63 {return Err("Invalid probe name".into());}
+            question.push(label.len() as u8);question.extend_from_slice(label.as_bytes());
+        }
+        question.extend_from_slice(&[0,0,1,0,1]);
+        let mut packet=vec![0x3e,0,1,0,0,1,0,0,0,0,0,0];packet.extend_from_slice(&question);
+        let socket=std::net::UdpSocket::bind("0.0.0.0:0")?;
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+        socket.send_to(&packet,"203.0.113.54:53")?;
+        let mut reply=[0;4096];let (length,peer)=socket.recv_from(&mut reply)?;
+        if peer!="203.0.113.54:53".parse()? || length<12+question.len()
+            || reply[..2]!=packet[..2] || reply[12..12+question.len()]!=question
+            || reply[..length].get(length.saturating_sub(4)..)!=Some(&[203,0,113,77]) {
+            return Err("Probe did not get a matching DNS answer".into());
+        }
+        println!("PROBE_OK");return Ok(());
+    }
     let component=PathBuf::from(std::env::args_os().nth(1).ok_or("component")?);
     let profile=PathBuf::from(std::env::args_os().nth(2).ok_or("profile")?);
     let value=serde_json::from_slice(&std::fs::read(&profile)?)?;

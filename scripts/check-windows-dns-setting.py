@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import queue
 import secrets
+import shutil
 import socket
 import struct
 import subprocess
@@ -58,6 +59,8 @@ def run(component,executable):
     checks=[]
     try:
         with tempfile.TemporaryDirectory(prefix='st-setting-') as tmp:
+            selected_exe=Path(tmp)/'DnsRuntimeDummy.exe'
+            shutil.copyfile(executable,selected_exe)
             profile=Path(tmp)/'test.pbprofile'
             value={'Version':'1.0','SecretTunnelSystemDns':True,
                 'ProxyConfigs':[{'Id':1,'Type':'SOCKS5','Host':'127.0.0.1','Port':str(server.port),'SendDomainToProxy':False}],
@@ -73,6 +76,11 @@ def run(component,executable):
                 result=runtime.state('off')
                 assert not result['system_dns_protected'] and result['running'],'Off removed unrelated application rules'
                 assert runtime.child.poll() is None,'Off closed the application'
+                selected_name=prefix+f'-selected-after-off-{cycle}.test.'
+                observer.watch('selected',selected_name)
+                selected=subprocess.run([str(selected_exe),'--probe',selected_name],capture_output=True,timeout=8)
+                assert selected.returncode==0 and b'PROBE_OK' in selected.stdout,'Selected application stopped using SOCKS after DNS off'
+                assert observer.counts['selected']==0,'Selected application DNS went direct after the global guard was disabled'
                 direct_prefix=prefix+f'-off-{cycle}'
                 direct_probe(observer,direct_prefix)
                 assert server.query_names.get(direct_prefix+'-direct.test',0)==0,'Disabled DNS was still proxied'
@@ -84,6 +92,10 @@ def run(component,executable):
             result=runtime.state('status')
             subprocess.run(['taskkill','/PID',str(result['pid']),'/F'],check=True,capture_output=True)
             result=runtime.state('status')
+            deadline=time.monotonic()+5
+            while result['running'] and time.monotonic()<deadline:
+                time.sleep(.05)
+                result=runtime.state('status')
             assert not result['running'] and result['system_dns_protected']
             result=runtime.state('off')
             assert not result['system_dns_protected'] and runtime.child.poll() is None

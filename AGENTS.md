@@ -82,7 +82,9 @@ APKs need the signing keystore. Check debug resources with
   (the extension keeps its tunnel) and starting a new one (`reload` /
   guardian `handoff`). A plain stop (EOF/SIGTERM) clears the rules.
 - **Clash and similar VPNs.** Fake-IP DNS hands apps 198.18.x.x; the engine
-  recovers TLS names and sends tunnelled DNS to 1.1.1.1. SSH to the server is
+  recovers TLS names and sends captured DNS to the session's selected exit DNS
+  (1.1.1.1 by default). SOCKS domain names use the exit's system resolver unless
+  selected DNS mode is explicitly enabled. SSH to the server is
   bound to the physical interface on macOS (`bind_physical_interface`).
 - **Speed tests.** Cloudflare rate-limits large downloads (HTTP 429); requests
   stay at 25 MB and fall back to Hetzner. Don't run the full test in a loop.

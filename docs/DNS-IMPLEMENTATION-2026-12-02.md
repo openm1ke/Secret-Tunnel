@@ -164,15 +164,49 @@ VM и эмулятор остановлены, Private DNS эмулятора в
 capability не имеет. Обновляйте тестовый сервер приложенным кандидатом,
 не пытайтесь выдавать его за подписанное production-обновление.
 
-[Полный CI](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46752331755)
-от `f27d99a` — success (macOS Intel, Windows, Linux).
-[Android CI](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46752332131)
-и [зависимости](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46752332105)
-— success. Первоначальный CI нашёл optional dependency в system build:
-общий тип DNS теперь доступен и без embedded SSH. Автоматический ARM CI не
-получил runner; успешный Intel запуск приведён отдельно. Дополнительные
-ограничения системного cache и completed query проверены локально; итоговая
-сборка кандидатов проверяет текущий commit повторно, без публикации.
+[Полный CI](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46835538382)
+от `19ccc53` — success (macOS Apple Silicon, Windows, Linux).
+[Android CI](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46835538388)
+— success. [Проверка зависимостей](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46752332105)
+от `f27d99a` также успешна. Первоначальный CI нашёл optional dependency в system
+build: общий тип DNS теперь доступен и без embedded SSH. Все итоговые защиты
+кэша и completed query включены в повторную проверку.
+
+Первый [кандидат `50dfead`](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46757903354)
+собрал Android, Windows и agent, но Intel macOS остановился на 60-секундном
+дедлайне старого нагрузочного теста SSH rekey/churn (112 других тестов прошли).
+Локально исходный тест проходил за 5,18 с. В loopback fixture отключён Nagle,
+общий дедлайн увеличен до 180 с и добавлен счётчик завершённых циклов в ошибку.
+Сохранены все 100 циклов, 800 TCP-потоков, 100 МиБ данных в каждом направлении,
+UDP и многократные rekey; рабочий SSH-код этим изменением не меняется.
+После изменения полный локальный desktop — 113 passed / 6 ignored за 5,37 с.
+Это стабилизация тестового стенда, а не доказанная оптимизация туннеля.
+
+Итоговый [кандидат `19ccc53`](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46835538413)
+— success: Windows x64 (portable + setup), macOS universal (ZIP + DMG), Android,
+Android TV, статический Linux x86_64 musl agent и независимая подпись семи
+артефактов. `publish` — skipped. Полный набор desktop на Intel в этой сборке
+прошёл за 42,59 с. Дополнительный [полный Intel CI](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46836225388)
+также завершился успешно. Тег и публичный релиз 0.3.42 остались прежними.
+
+Скачанные семь файлов проверены локально по Ed25519-подписи кандидата и
+SHA-256; production verifier ожидаемо отвергает candidate signature.
+Windows ZIP: CRC, x64 PE и SHA-256 всех 744 внутренних файлов. macOS: arm64 +
+x86_64, версия, ad-hoc codesign, ZIP/DMG, реальный guardian с изолированным
+фиктивным CLI (без изменения сетевого расширения). Агент в обоих desktop
+архивах побайтово совпадает с серверным архивом. ELF — static PIE без
+интерпретатора и DT_NEEDED; SHA-256 агента:
+`2d81f471f582438b08162b00beac2ead4feff7e92b4cd063818d43c7c0bd6329`.
+Оба CI APK: v2 подпись тем же сертификатом, что публичный 0.3.42, три ABI,
+JNI и 16 КиБ alignment. Это release-конфигурация с обычным application ID,
+поэтому для проверки рядом с рабочим приложением подготовлены отдельные debug APK.
+
+Локальная выдача в основном checkout: `artifacts/dns-resolver-test/` —
+изолированные APK телефона/TV, серверный архив, инструкция, отчёт, измерения
+и verification.json. `artifacts/dns-resolver-candidate-19ccc53/` — полный
+подписанный build-only комплект и отдельный verification.json. Desktop и
+release APK из этого комплекта используют обычные настройки приложения;
+автоматически поверх рабочей версии они не устанавливались.
 
 Открытые аппаратные границы: Windows 10 DNS Client/broker и реальный WinDivert;
 физический Android с Private DNS/DoH на Wi-Fi и мобильной сети. Сам выбор DNS

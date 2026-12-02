@@ -51,6 +51,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check-windows-guard-handoff.py --component src-tauri/resources/proxybridge --output artifacts/windows-system-dns/handoff.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-windows-native-handoff.py --component src-tauri/resources/proxybridge --output artifacts/windows-system-dns/native-handoff.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

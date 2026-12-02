@@ -40,8 +40,6 @@ CAPTURE_FILTER = ('not impostor and (' + DNS_FILTER + ' or ' + DIRECT_FILTER +
 def kernel():
     api = ctypes.WinDLL('kernel32', use_last_error=True)
     api.GetCurrentProcess.restype = wt.HANDLE
-    api.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
-    api.OpenProcess.restype = wt.HANDLE
     api.DuplicateHandle.argtypes = [wt.HANDLE, wt.HANDLE, wt.HANDLE, ctypes.POINTER(wt.HANDLE), wt.DWORD, wt.BOOL, wt.DWORD]
     api.DuplicateHandle.restype = wt.BOOL
     api.CloseHandle.argtypes = [wt.HANDLE]
@@ -51,16 +49,14 @@ def kernel():
 
 def transfer(child, handle):
     api = kernel()
-    process = api.OpenProcess(0x40, False, child.pid)  # Only our newly spawned child.
+    # Popen retains the original CreateProcess handle. Do not resolve a PID
+    # supplied by another process or reopen a potentially recycled identifier.
+    process = wt.HANDLE(int(child._handle))
     remote = wt.HANDLE()
-    try:
-        if not process or not api.DuplicateHandle(api.GetCurrentProcess(), handle, process, ctypes.byref(remote), 0, False, 2):
-            raise ctypes.WinError(ctypes.get_last_error())
-        child.stdin.write((str(remote.value) + '\n').encode())
-        child.stdin.flush()
-    finally:
-        if process:
-            api.CloseHandle(process)
+    if not api.DuplicateHandle(api.GetCurrentProcess(), handle, process, ctypes.byref(remote), 0, False, 2):
+        raise ctypes.WinError(ctypes.get_last_error())
+    child.stdin.write((str(remote.value) + '\n').encode())
+    child.stdin.flush()
 
 
 class Worker:
@@ -70,6 +66,7 @@ class Worker:
                    [str(component / 'ProxyBridge_CLI.exe'), '--profile', str(profile[0]), '--verbose', '1', '--capture-stdin'])
         self.child = subprocess.Popen(command, cwd=component, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.lines = deque(maxlen=24)
+        self.handle_counts = []
         self.events = queue.Queue()
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
@@ -92,7 +89,8 @@ class Worker:
             self.lines.append(text)
             if 'ProxyBridge is running.' in text or text == 'NATIVE_READY':
                 self.events.put('ready')
-            elif text == 'NATIVE_STOPPED':
+            elif text.startswith('NATIVE_STOPPED '):
+                self.handle_counts.append(int(text.split()[1]))
                 self.events.put('stopped')
 
     def wait(self, marker):
@@ -138,6 +136,8 @@ def native_worker(component, socks_port):
         assert not core.ProxyBridge_StartWithCapture(None)
         assert not core.ProxyBridge_StartWithCapture(wt.HANDLE(-1))
         api = kernel()
+        api.GetProcessHandleCount.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+        api.GetProcessHandleCount.restype = wt.BOOL
         api.CreateEventW.argtypes = [wt.LPVOID, wt.BOOL, wt.BOOL, wt.LPCWSTR]
         api.CreateEventW.restype = wt.HANDLE
         ordinary = api.CreateEventW(None, True, False, None)
@@ -161,7 +161,9 @@ def native_worker(component, socks_port):
                 elif command == b'stop':
                     assert active and core.ProxyBridge_Stop()
                     active = False
-                    print('NATIVE_STOPPED', flush=True)
+                    count = wt.DWORD()
+                    assert api.GetProcessHandleCount(api.GetCurrentProcess(), ctypes.byref(count))
+                    print('NATIVE_STOPPED', count.value, flush=True)
                 else:
                     raise ValueError('Unknown native worker command')
         finally:
@@ -269,7 +271,7 @@ def run(component):
     handle = worker = socks = load = None
     dns = proof.Observer(api, -2000, DNS_FILTER)
     direct = proof.Observer(api, -2000, DIRECT_FILTER)
-    checks, stop_ms = [], {}
+    checks, stop_ms, handle_counts = [], {}, []
     try:
         raw_probe(dns, prefix, 'baseline-dns', 53)
         wait_forwarded(dns, 'baseline-dns')
@@ -341,17 +343,20 @@ def run(component):
             checks.append('transfer-timeout-no-fallback')
 
             worker = Worker(component, setup, handle, library=True)
-            for cycle in range(2):
+            for cycle in range(5):
                 worker.wait('ready')
                 query(prefix + f'-same-process-{cycle}-udp.test.')
                 query(prefix + f'-same-process-{cycle}-tcp.test.', tcp=True)
                 worker.send('stop')
                 worker.wait('stopped')
                 assert_held(dns, direct, prefix, f'same-process-held-{cycle}', queue_ms.value)
-                if cycle == 0:
+                if cycle < 4:
                     worker.send('start')
             worker.child.stdin.close()
             assert worker.child.wait(5) == 0
+            handle_counts = worker.handle_counts[:]
+            assert len(handle_counts) == 5
+            assert handle_counts[-1] <= handle_counts[0] + 2, 'Native handles accumulated over restarts: ' + str(handle_counts)
             worker.close()
             worker = None
             checks.extend(['dll-invalid-handle-rejection', 'dll-same-process-restart'])
@@ -366,6 +371,7 @@ def run(component):
         wait_forwarded(direct, 'released-direct')
         return {'status': 'PASS', 'scenarios': checks + ['last-handle-release'],
                 'direct_dns_while_held': protected, 'queue_time_ms': queue_ms.value, 'stop_ms': stop_ms,
+                'native_handle_counts_after_stop': handle_counts,
                 'scope': 'actual native CLI/DLL on one keeper capture context, synthetic DNS and relay tuples; no SSH, service, production per-app policy or keeper-crash guarantee'}
     finally:
         if load:

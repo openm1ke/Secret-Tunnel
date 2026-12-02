@@ -29,7 +29,7 @@ async page => {
     }};
   });
   await page.setViewportSize({width:1280,height:1100});
-  await page.goto('http://127.0.0.1:18443/');
+  await page.goto(new URL(page.url()).origin + '/');
   await page.getByText('DNS текущего сеанса: 9.9.9.9',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   const select=page.getByRole('combobox',{name:'DNS через туннель',exact:true});

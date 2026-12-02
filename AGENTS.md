@@ -13,7 +13,7 @@ carries TCP and UDP inside a single SSH channel.
 
 | Path | What it is |
 | --- | --- |
-| `src/` | Desktop UI: React + TypeScript (Vite). `main.tsx` is the app shell and most tabs; `StatsPanel.tsx`, `SpeedPanel.tsx`, `DomainsPanel.tsx`; shared pieces in `components.tsx`; one stylesheet `styles.css` with design tokens on `:root`. |
+| `src/` | Desktop UI: React + TypeScript (Vite). `main.tsx` composes the app and remaining tabs; `hooks/useDesktopState.ts` coordinates native commands/polling, `hooks/useProfileEditors.ts` owns versioned profile drafts, `ServerProfilesPanel.tsx` / `ProxyProfilesPanel.tsx` render the editors. Shared IPC types/defaults live in `appModel.ts`; other panels include `StatsPanel.tsx`, `SpeedPanel.tsx`, `DomainsPanel.tsx`; shared pieces in `components.tsx`; one stylesheet `styles.css` with design tokens on `:root`. |
 | `src-tauri/` | Desktop backend (Tauri 2). `lib.rs`: state, commands, config, run loop. `embedded_ssh.rs`: the embedded SSH engine, SOCKS server, per-app usage, DNS names. `macos_redirect.rs` / `macos_apps.rs`: macOS per-app interception through ProxyBridge and app scanning. `app_redirect.rs`: Windows interception (WinDivert/ProxyBridge). `speedtest.rs`, `stats.rs`, `tray.rs`, `windows_icons.rs`, `icon_png.rs`. |
 | `stream-mux/` | `secret-tunnel-mux`: the STMUX003 multiplexer (flows, credit windows, QoS) shared by all clients and the agent. |
 | `udp-agent/` | `secret-tunnel-agent`: the server agent (Linux), started over SSH exec. |
@@ -34,6 +34,7 @@ Rust 1.100.1 (pinned in `rust-toolchain.toml`), Node 22. From the repository roo
 ```bash
 npm ci && npm run build                         # tsc + vite (desktop UI)
 npx tsc --noEmit -p .                           # type-check only
+npm run test:editors                            # browser editor/state regressions; Chrome + Python 3
 python3 scripts/check-dependencies.py           # shared dependency/toolchain pins (Python 3.11+)
 cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --locked
 cargo test --manifest-path stream-mux/Cargo.toml --locked

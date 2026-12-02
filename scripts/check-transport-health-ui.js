@@ -24,7 +24,7 @@ async page => {
     }};
   });
   await page.setViewportSize({width:1180,height:1000});
-  await page.goto('http://127.0.0.1:18443/');
+  await page.goto(new URL(page.url()).origin + '/');
   const detail = page.locator('details.transportHealth');
   await detail.locator('summary').click();
   await page.getByText('Маршрут сеанса: Entry → Exit',{exact:true}).waitFor();

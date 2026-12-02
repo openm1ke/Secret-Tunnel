@@ -533,6 +533,8 @@ impl RedirectState {
             supports_domains: false,
             setup_message: progress.message.clone(),
             domain_stats: DomainStats::default(),
+            system_dns_protected: false,
+            system_dns_blocking: false,
         }
     }
 

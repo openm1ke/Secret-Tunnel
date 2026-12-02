@@ -29,6 +29,7 @@ fn background_command(program: &str) -> Command {
 mod embedded_ssh;
 mod connection_checks;
 mod dns_policy;
+mod windows_dns_guard;
 pub mod connection_observations;
 mod speedtest;
 mod updater;
@@ -105,6 +106,8 @@ struct ProxyProfile {
 struct AppSettings {
     #[serde(default)]
     dns: dns_policy::DnsPolicy,
+    #[serde(default)]
+    windows_system_dns: bool,
     #[serde(default = "default_redirect_cli")]
     redirect_cli_path: String,
     #[serde(default = "default_redirect_processes")]
@@ -183,6 +186,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             dns: Default::default(),
+            windows_system_dns: false,
             redirect_cli_path: default_redirect_cli(),
             redirect_processes: default_redirect_processes(),
             domain_rules: Vec::new(),
@@ -827,6 +831,31 @@ fn server_jumps<'a>(config: &'a AppConfig, destination: &ServerProfile) -> Resul
     }
     jumps.reverse();
     Ok(jumps)
+}
+
+fn validate_system_dns_bootstrap(config: &AppConfig) -> Result<(), String> {
+    if config.settings.ssh_engine != "embedded" {
+        return Err("Для защиты системного DNS выберите встроенный SSH".into());
+    }
+    let primary = selected_server(config)?;
+    let backup = config.settings.backup_server_id.as_ref().map(|id|
+        config.servers.iter().find(|s| &s.id == id).ok_or("Резервный сервер не найден")
+    ).transpose()?;
+    for destination in std::iter::once(&primary).chain(backup) {
+        let jumps = server_jumps(config, destination)?;
+        let first = jumps.first().copied().unwrap_or(destination);
+        if first.host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_err() || first.port == 53 {
+            return Err(format!("Для защиты системного DNS укажите числовой IP и порт SSH, отличный от 53, для первого сервера маршрута «{}»", destination.name));
+        }
+    }
+    Ok(())
+}
+
+fn system_dns_protected(state: &AppState) -> bool {
+    #[cfg(windows)]
+    return state.redirect.lock().map(|r| r.protects_system_dns()).unwrap_or(true);
+    #[cfg(not(windows))]
+    { let _ = state; false }
 }
 
 #[cfg(feature = "embedded-ssh")]
@@ -1584,6 +1613,10 @@ fn start_tunnel(state: State<'_, AppState>) -> Result<String, String> {
     server_jumps(&config, &server)?;
     validate_proxy(&proxy)?;
     validate_settings(&config.settings)?;
+    #[cfg(windows)]
+    if config.settings.windows_system_dns || system_dns_protected(&state) {
+        validate_system_dns_bootstrap(&config)?;
+    }
 
     if config.settings.clear_logs_on_start {
         if let Ok(mut logs) = state.logs.lock() {
@@ -1761,7 +1794,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                 finish_session(&state);
                 // Keep the installed proxy rules while changing SSH. Removing them
                 // here would send the selected processes directly during backoff.
-                if snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) {
+                if snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) && !system_dns_protected(&state) {
                     if let Err(error) = stop_application_redirect(&state) { log_line(&state.logs, error); }
                 }
             }
@@ -2095,6 +2128,11 @@ fn start_system_ssh_tunnel(
 
 #[tauri::command(async)]
 fn stop_tunnel(state: State<'_, AppState>) -> Result<String, String> {
+    #[cfg(windows)]
+    if system_dns_protected(&state) {
+        stop_application_redirect(&state)?;
+        log_line(&state.logs, "Защита системного DNS выключена по запросу пользователя");
+    }
     state.observations.end_session();
     state.control.cancel();
     Ok("Tunnel stop requested".into())
@@ -2193,6 +2231,9 @@ fn clear_logs(state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command(async)]
 fn redirect_status(state: State<'_, AppState>) -> Result<app_redirect::RedirectStatus, String> {
     let mut status = state.redirect.lock().map_err(|e| e.to_string())?.status();
+    if status.system_dns_protected && state.control.snapshot().phase != Phase::Running {
+        status.system_dns_blocking = true;
+    }
     let config = load_config()?;
     let executable = if config.settings.redirect_cli_path.trim().is_empty() {
         default_redirect_cli()
@@ -2612,7 +2653,11 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("Не удалось определить имя клиента")?;
-        let value = app_redirect::domain_profile_with_priority_udp(
+        if config.settings.windows_system_dns {
+            let active_plan = state.control.snapshot().plan;
+            validate_system_dns_bootstrap(active_plan.as_ref().unwrap_or(&config))?;
+        }
+        let mut value = app_redirect::domain_profile_with_priority_udp(
             &config.settings.redirect_processes,
             &config.settings.domain_rules,
             &proxy.host,
@@ -2620,6 +2665,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             own_exe,
             _priority_udp_port.map(|port| (port, config.settings.priority_udp_processes.as_slice())),
         )?;
+        value["SecretTunnelSystemDns"] = serde_json::json!(config.settings.windows_system_dns);
         let profile_path = app_config_dir("secret-tunnel")?.join("applications.pbprofile");
         let executable = if config.settings.redirect_cli_path.trim().is_empty() {
             default_redirect_cli()
@@ -2640,6 +2686,15 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
                 .into(),
         )
     }
+}
+
+#[tauri::command(async)]
+fn restart_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    #[cfg(windows)]
+    state.redirect.lock().map_err(|e| e.to_string())?.stop_for_reload();
+    #[cfg(not(windows))]
+    stop_application_redirect(&state)?;
+    start_redirect(app, state)
 }
 
 #[tauri::command(async)]
@@ -2737,6 +2792,7 @@ pub fn run() {
             redirect_leaks,
             redirect_followed,
             start_redirect,
+            restart_redirect,
             stop_redirect,
             save_server,
             delete_server,
@@ -2805,6 +2861,32 @@ fn shutdown(state: &AppState) {
 #[cfg(test)]
 mod recovery_storage_tests {
     use super::*;
+
+    #[test]
+    fn old_settings_do_not_enable_global_dns_and_bootstrap_never_needs_local_dns() {
+        let mut old = serde_json::to_value(AppSettings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("windows_system_dns");
+        assert!(!serde_json::from_value::<AppSettings>(old).unwrap().windows_system_dns);
+        let mut config = default_config();
+        config.settings.ssh_engine = "system".into();
+        assert!(validate_system_dns_bootstrap(&config).is_err());
+        config.settings.ssh_engine = "embedded".into();
+        assert!(validate_system_dns_bootstrap(&config).is_err());
+        config.servers[0].host = "203.0.113.10".into();
+        assert!(validate_system_dns_bootstrap(&config).is_ok());
+        config.servers[0].port = 53;
+        assert!(validate_system_dns_bootstrap(&config).is_err());
+        config.servers[0].port = 2222;
+        let mut exit = config.servers[0].clone();
+        exit.id = "exit".into(); exit.host = "exit.example.test".into(); exit.jump_server_id = Some("example".into());
+        config.servers.push(exit); config.selected_server_id = "exit".into();
+        assert!(validate_system_dns_bootstrap(&config).is_ok());
+        let mut backup = config.servers[0].clone(); backup.id = "backup".into(); backup.host = "backup.example.test".into();
+        config.servers.push(backup); config.settings.backup_server_id = Some("backup".into());
+        assert!(validate_system_dns_bootstrap(&config).is_err());
+        config.servers.last_mut().unwrap().host = "2001:db8::1".into();
+        assert!(validate_system_dns_bootstrap(&config).is_ok());
+    }
 
     #[test]
     fn settings_without_dns_keep_the_old_resolver_and_custom_values_round_trip() {

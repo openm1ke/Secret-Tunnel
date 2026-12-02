@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Isolated Windows DNS/WinDivert proof. Temporarily affects system port 53.
+
+Run only on a disposable Windows runner. No adapter/NRPT settings are changed.
+Only synthetic .test names receive answers; other names receive SERVFAIL while
+the short test is active. All handles are process-owned and closed on exit.
+"""
+import argparse
+from collections import deque
+import ctypes
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+ANSWER = "203.0.113.77"
+
+
+def read_exact(sock, count):
+    result = b""
+    while len(result) < count:
+        part = sock.recv(count - len(result))
+        if not part:
+            raise OSError("EOF")
+        result += part
+    return result
+
+
+def socks_address(sock, atyp):
+    if atyp == 1:
+        return read_exact(sock, 4)
+    if atyp == 4:
+        return read_exact(sock, 16)
+    if atyp == 3:
+        return read_exact(sock, read_exact(sock, 1)[0])
+    raise ValueError("Invalid SOCKS address")
+
+
+class Socks:
+    """Local fake exit: preserve DNS IDs/questions, never resolve a real name."""
+    def __init__(self, prefix, port=0, udp_port=0):
+        self.prefix = prefix
+        self.closed = threading.Event()
+        self.lock = threading.Lock()
+        self.clients = set()
+        self.queries = 0
+        self.udp_queries = 0
+        self.tcp_queries = 0
+        self.workers = threading.BoundedSemaphore(16)
+        self.tcp = socket.socket()
+        self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.tcp.bind(("127.0.0.1", port))
+        self.tcp.listen(16)
+        self.tcp.settimeout(.2)
+        self.port = self.tcp.getsockname()[1]
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.bind(("127.0.0.1", udp_port))
+        self.udp.settimeout(.2)
+        self.udp_port = self.udp.getsockname()[1]
+        self.threads = [threading.Thread(target=self.accept, daemon=True),
+                        threading.Thread(target=self.datagrams, daemon=True)]
+        for thread in self.threads:
+            thread.start()
+
+    def answer(self, body, protocol):
+        if len(body) < 17 or struct.unpack_from("!H", body, 4)[0] != 1:
+            raise ValueError("Invalid test DNS query")
+        pos, labels = 12, []
+        while pos < len(body) and body[pos]:
+            size = body[pos]
+            if size > 63 or pos + size + 1 >= len(body):
+                raise ValueError("Invalid test DNS question")
+            labels.append(body[pos + 1:pos + 1 + size].decode("ascii").lower())
+            pos += size + 1
+        end = pos + 5
+        if end > len(body):
+            raise ValueError("Truncated DNS question")
+        ours = ".".join(labels).startswith(self.prefix + "-") and labels[-1] == "test"
+        qtype, qclass = struct.unpack_from("!HH", body, pos + 1)
+        record = ours and qtype == 1 and qclass == 1
+        with self.lock:
+            if ours:
+                self.queries += 1
+                if protocol == "udp":
+                    self.udp_queries += 1
+                else:
+                    self.tcp_queries += 1
+        flags = 0x8180 if ours else 0x8182  # No fabricated answers for runner services.
+        response = body[:2] + struct.pack("!5H", flags, 1, int(record), 0, 0) + body[12:end]
+        if record:
+            response += b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 0, 4) + socket.inet_aton(ANSWER)
+        return response
+
+    def accept(self):
+        while not self.closed.is_set():
+            try:
+                client, _ = self.tcp.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not self.workers.acquire(blocking=False):
+                client.close()
+                continue
+            with self.lock:
+                self.clients.add(client)
+            threading.Thread(target=self.connection, args=(client,), daemon=True).start()
+
+    def connection(self, client):
+        try:
+            client.settimeout(4)
+            version, methods = read_exact(client, 2)
+            assert version == 5
+            read_exact(client, methods)
+            client.sendall(b"\x05\x00")
+            version, command, _, atyp = read_exact(client, 4)
+            socks_address(client, atyp)
+            port = struct.unpack("!H", read_exact(client, 2))[0]
+            if command == 3:
+                client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01" + struct.pack("!H", self.udp_port))
+                client.settimeout(.2)
+                while not self.closed.is_set():
+                    try:
+                        if not client.recv(1):
+                            break
+                    except socket.timeout:
+                        continue
+            elif command == 1 and port == 53:
+                client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+                while not self.closed.is_set():
+                    size = struct.unpack("!H", read_exact(client, 2))[0]
+                    response = self.answer(read_exact(client, size), "tcp")
+                    client.sendall(struct.pack("!H", len(response)) + response)
+        except (OSError, ValueError, AssertionError, struct.error):
+            pass
+        finally:
+            with self.lock:
+                self.clients.discard(client)
+            client.close()
+            self.workers.release()
+
+    def datagrams(self):
+        while not self.closed.is_set():
+            try:
+                data, peer = self.udp.recvfrom(65535)
+                if len(data) < 10 or data[:3] != b"\0\0\0":
+                    continue
+                atyp = data[3]
+                offset = 10 if atyp == 1 else 22 if atyp == 4 else 7 + data[4] if atyp == 3 else 0
+                if not offset or len(data) <= offset:
+                    continue
+                self.udp.sendto(data[:offset] + self.answer(data[offset:], "udp"), peer)
+            except socket.timeout:
+                continue
+            except (OSError, ValueError, struct.error):
+                if self.closed.is_set():
+                    break
+
+    def stop(self):
+        self.closed.set()
+        self.tcp.close()
+        self.udp.close()
+        for thread in self.threads:
+            thread.join(1)
+        with self.lock:
+            clients = list(self.clients)
+        for client in clients:
+            try:
+                client.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            client.close()
+
+
+class WinDivert:
+    def __init__(self, component):
+        from ctypes import wintypes
+        self.dll = ctypes.CDLL(str(component / "WinDivert.dll"), use_last_error=True)
+        self.dll.WinDivertOpen.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int16, ctypes.c_uint64]
+        self.dll.WinDivertOpen.restype = wintypes.HANDLE
+        self.dll.WinDivertClose.argtypes = [wintypes.HANDLE]
+        self.dll.WinDivertClose.restype = wintypes.BOOL
+        self.dll.WinDivertShutdown.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        self.dll.WinDivertShutdown.restype = wintypes.BOOL
+        self.dll.WinDivertRecv.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_uint,
+                                         ctypes.POINTER(ctypes.c_uint), ctypes.c_void_p]
+        self.dll.WinDivertRecv.restype = wintypes.BOOL
+
+    def open(self, expression, priority, flags):
+        handle = self.dll.WinDivertOpen(expression.encode("ascii"), 0, priority, flags)
+        if not handle or handle == ctypes.c_void_p(-1).value:
+            raise OSError(ctypes.get_last_error(), "WinDivertOpen unavailable")
+        return handle
+
+
+class Observer:
+    def __init__(self, api, priority, expression):
+        self.api = api
+        self.handle = api.open(expression, priority, 1 | 4)  # SNIFF + RECV_ONLY
+        self.patterns = {}
+        self.counts = {}
+        self.count = 0
+        self.error = 0
+        self.closed = threading.Event()
+        self.lock = threading.Lock()
+        self.thread = threading.Thread(target=self.read, daemon=True)
+        self.thread.start()
+
+    def watch(self, label, name):
+        encoded = b"".join(bytes([len(part)]) + part.encode("ascii") for part in name.rstrip(".").split(".")) + b"\0"
+        with self.lock:
+            self.patterns[label] = encoded
+            self.counts[label] = 0
+
+    def read(self):
+        packet, address, length = ctypes.create_string_buffer(65575), ctypes.create_string_buffer(128), ctypes.c_uint()
+        while not self.closed.is_set():
+            if not self.api.dll.WinDivertRecv(self.handle, packet, len(packet), ctypes.byref(length), address):
+                if not self.closed.is_set():
+                    self.error = ctypes.get_last_error()
+                break
+            body = packet.raw[:length.value].lower()
+            with self.lock:
+                self.count += 1
+                for label, pattern in self.patterns.items():
+                    if pattern in body:
+                        self.counts[label] += 1
+
+    def stop(self):
+        self.closed.set()
+        self.api.dll.WinDivertShutdown(self.handle, 1)
+        self.thread.join(3)
+        self.api.dll.WinDivertClose(self.handle)
+
+
+def start_ready(arguments, directory, marker):
+    child = subprocess.Popen(arguments, cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    ready = threading.Event()
+    recent = deque(maxlen=12)
+    def logs():
+        for line in child.stdout:
+            recent.append(line.decode("utf-8", errors="replace").strip())
+            if marker in line:
+                ready.set()
+    threading.Thread(target=logs, daemon=True).start()
+    if not ready.wait(12):
+        child.kill()
+        child.wait(5)
+        raise RuntimeError("Child did not acknowledge startup: " + " | ".join(recent))
+    return child
+
+
+def start_cli(component, profile):
+    return start_ready([str(component / "ProxyBridge_CLI.exe"), "--profile", str(profile), "--verbose", "1"],
+                       component, b"ProxyBridge is running.")
+
+
+def stop_cli(child):
+    if child is None:
+        return
+    if child.poll() is None:
+        try:
+            child.stdin.write(b"stop\n")
+            child.stdin.flush()
+            child.wait(7)
+        except (OSError, subprocess.TimeoutExpired):
+            child.kill()
+            child.wait(5)
+    child.stdin.close()
+    child.stdout.close()
+
+
+def query(name, tcp=False, timeout=8):
+    command = (f"$ErrorActionPreference='Stop'; (Resolve-DnsName -Name '{name}' -Type A -DnsOnly "
+               f"-NoHostsFile -QuickTimeout {'-TcpOnly' if tcp else ''} -ErrorAction Stop).IPAddress")
+    try:
+        result = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        return result.returncode == 0 and ANSWER in result.stdout.decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def run(component, guard_exe):
+    api = WinDivert(component)
+    baseline = Observer(api, -2000, "outbound and udp.DstPort == 53 and ip.DstAddr == 203.0.113.53")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.sendto(b"st-dns-baseline", ("203.0.113.53", 53))
+        deadline = time.monotonic() + 3
+        while not baseline.count and time.monotonic() < deadline:
+            time.sleep(.02)
+        assert baseline.count > 0 and not baseline.error, "Physical capture control failed"
+    finally:
+        baseline.stop()
+
+    expression = (ROOT / "src-tauri/src/windows_dns_filter.txt").read_text().strip()
+    guard = start_ready([str(guard_exe), str(component)], component, b"DNS_GUARD_READY")
+    high = low = main = secondary = child = None
+    prefix = "st-dns-" + secrets.token_hex(4)
+    checks = []
+    try:
+        high, low = Observer(api, 200, expression), Observer(api, -2000, expression)
+        main, secondary = Socks(prefix), Socks(prefix)
+        with tempfile.TemporaryDirectory(prefix="st-dns-proof-") as temp:
+            profile = Path(temp) / "test.pbprofile"
+            # Reverse config order proves that profile IDs are mapped, not guessed.
+            profile.write_text(json.dumps({"Version":"1.0", "SecretTunnelSystemDns":True,
+                "ProxyConfigs":[{"Id":i,"Type":"SOCKS5","Host":"127.0.0.1","Port":str(p),"SendDomainToProxy":False}
+                                for i,p in [(2,secondary.port),(1,main.port)]],
+                "ProxyRules":[{"Name":"Other applications direct","ProcessName":"*","TargetHosts":"*",
+                               "TargetPorts":"*","TargetDomains":"*","Protocol":"BOTH","Action":"DIRECT","IsEnabled":True}]}))
+            child = start_cli(component, profile)
+            def probe(label, expected, tcp=False):
+                name = prefix + "-" + label + ".test."
+                high.watch(label, name)
+                ok = query(name, tcp=tcp, timeout=8 if expected else 3)
+                assert ok == expected, label + ": unexpected system DNS result"
+                assert high.counts[label] > 0, label + ": probe never reached the capture point"
+                assert low.count == 0 and not high.error and not low.error, label + ": direct port-53 traffic escaped"
+                checks.append(label)
+            probe("udp", True)
+            probe("tcp", True, tcp=True)
+            assert main.udp_queries > 0 and main.tcp_queries > 0, "Both DNS transports were not exercised"
+            protocols = {"udp": main.udp_queries, "tcp": main.tcp_queries}
+            assert main.queries > 0 and secondary.queries == 0, "DNS did not use the main SOCKS"
+            main_port, udp_port = main.port, main.udp_port
+            main.stop()
+            probe("socks-down", False)
+            main = Socks(prefix, main_port, udp_port)
+            # Reopen the CLI as a graceful reload while keeping the parent guard.
+            stop_cli(child)
+            child = start_cli(component, profile)
+            probe("socks-restored", True)
+            child.kill()
+            child.wait(5)
+            stop_cli(child)
+            child = None
+            probe("cli-killed", False)
+            child = start_cli(component, profile)
+            probe("cli-restored", True)
+            return {"status":"PASS", "scenarios":checks, "physical_dns_after_guard":low.count,
+                    "initial_dns_transports":protocols,
+                    "main_proxy_queries":main.queries, "secondary_proxy_queries":secondary.queries,
+                    "scope":"actual Windows DNS, production Rust guard and native CLI; local fake SOCKS exit, no SSH server"}
+    finally:
+        stop_cli(child)
+        stop_cli(guard)
+        for observer in [high, low]:
+            if observer:
+                observer.stop()
+        for server in [main, secondary]:
+            if server:
+                server.stop()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--component", type=Path, required=True)
+    parser.add_argument("--guard-exe", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if os.name != "nt":
+        raise SystemExit("This proof requires an isolated Windows host")
+    result = {"status":"FAIL"}
+    try:
+        result = run(args.component.resolve(), args.guard_exe.resolve())
+    except BaseException as error:
+        result["reason"] = str(error)
+        raise
+    finally:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result))

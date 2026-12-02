@@ -32,6 +32,7 @@ export const defaultSshTuning: SshTuning = { cipher: "auto", channel_buffer_mess
 
 export type AppSettings = {
   dns?: DnsPolicy;
+  windows_system_dns?: boolean;
   redirect_cli_path: string;
   redirect_processes: string[];
   domain_rules: DomainRule[];
@@ -101,7 +102,7 @@ export type Followed = { app: string; process: string; rule: string };
 export type Tab = "connect" | "servers" | "catalog" | "proxies" | "applications" | "domains" | "stats" | "speed" | "settings" | "about";
 export type DomainRule = { id: string; pattern: string; enabled: boolean; action: "tunnel" | "direct" };
 export type DomainStats = { events: number; unknown: number; rules: { id: string; observed: number; tunnel: number; direct: number }[] };
-export type RedirectStatus = { running: boolean; starting: boolean; platform: string; requires_administrator: boolean; supports_system_ssh: boolean; supports_domains: boolean; setup_message: string; pid: number | null; administrator: boolean; component_available: boolean; last_error: string; domain_stats?: DomainStats };
+export type RedirectStatus = { running: boolean; starting: boolean; platform: string; requires_administrator: boolean; supports_system_ssh: boolean; supports_domains: boolean; setup_message: string; pid: number | null; administrator: boolean; component_available: boolean; last_error: string; domain_stats?: DomainStats; system_dns_protected?: boolean; system_dns_blocking?: boolean };
 export type InstalledApp = { id: string; name: string; executable: string; patterns: string[]; source: string; primary?: string };
 
 export type BusyAction = "connect" | "disconnect" | "restart" | "save" | "delete" | "logs" | null;

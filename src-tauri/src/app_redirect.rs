@@ -13,6 +13,7 @@ use std::{
 #[derive(Default)]
 pub struct RedirectState {
     child: Option<Child>,
+    dns_guard: Option<crate::windows_dns_guard::DnsGuard>,
     error: String,
     stats: Arc<Mutex<DomainStats>>,
 }
@@ -30,6 +31,8 @@ pub struct RedirectStatus {
     pub last_error: String,
     pub component_available: bool,
     pub domain_stats: DomainStats,
+    pub system_dns_protected: bool,
+    pub system_dns_blocking: bool,
 }
 #[derive(Clone, Default, Serialize)]
 pub struct RuleStats {
@@ -325,6 +328,8 @@ impl RedirectState {
             last_error: self.error.clone(),
             component_available: false,
             domain_stats: self.stats.lock().map(|s| s.clone()).unwrap_or_default(),
+            system_dns_protected: self.dns_guard.is_some(),
+            system_dns_blocking: self.dns_guard.is_some() && self.child.is_none(),
         }
     }
     pub fn start(
@@ -338,6 +343,10 @@ impl RedirectState {
     ) -> Result<(), String> {
         if self.status().running {
             return Err("Перехват уже запущен; остановите его перед изменением правил".into());
+        }
+        let system_dns = value["SecretTunnelSystemDns"].as_bool().unwrap_or(false);
+        if self.dns_guard.is_some() && !system_dns {
+            return Err("Сначала остановите перехват, чтобы выключить защиту системного DNS".into());
         }
         if !cfg!(windows) {
             return Err("Перехват пока поддерживается только в Windows".into());
@@ -383,12 +392,19 @@ impl RedirectState {
         {
             return Err("Для второго SSH обновите компонент перехвата в разделе «Приложения» → «Дополнительно».".into());
         }
+        if system_dns && !revision.lines().any(|line| line.trim() == crate::windows_dns_guard::COMPONENT_MARKER) {
+            return Err("Для защиты системного DNS обновите компонент перехвата Windows".into());
+        }
         self.stats = Arc::new(Mutex::new(DomainStats::from_profile(value)));
         std::fs::write(
             profile_path,
             serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
+        if system_dns && self.dns_guard.is_none() {
+            self.dns_guard = Some(crate::windows_dns_guard::DnsGuard::open(directory)?);
+            super::log_line(&logs, "Защита системного DNS включена: прямой TCP/UDP порт 53 заблокирован");
+        }
         let mut child =
             super::background_command(executable.to_str().ok_or("Некорректный путь движка")?)
                 .args([
@@ -443,7 +459,8 @@ impl RedirectState {
         self.child = Some(child);
         self.error.clear();
         if result.recv_timeout(Duration::from_secs(12)).is_err() {
-            self.stop();
+            // A failed CLI must not remove the independently owned DNS filter.
+            self.stop_child();
             self.error =
                 "Движок не подтвердил запуск. Проверьте Runtime logs и комплект драйвера".into();
             return Err(self.error.clone());
@@ -451,6 +468,16 @@ impl RedirectState {
         Ok(())
     }
     pub fn stop(&mut self) {
+        self.stop_child();
+        self.dns_guard.take();
+    }
+    pub fn protects_system_dns(&self) -> bool {
+        self.dns_guard.is_some()
+    }
+    pub fn stop_for_reload(&mut self) {
+        self.stop_child();
+    }
+    fn stop_child(&mut self) {
         if let Some(mut child) = self.child.take() {
             if let Some(mut input) = child.stdin.take() {
                 let _ = input.write_all(b"stop\n");
@@ -479,6 +506,28 @@ impl Drop for RedirectState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parent_dns_guard_survives_cli_exit_and_is_released_only_by_explicit_stop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let closed = Arc::new(AtomicUsize::new(0));
+        let mut state = RedirectState::default();
+        state.dns_guard = Some(crate::windows_dns_guard::DnsGuard::for_test(closed.clone()));
+        let mut child = std::process::Command::new("rustc").arg("--version")
+            .stdout(Stdio::null()).spawn().unwrap();
+        child.wait().unwrap();
+        state.child = Some(child);
+        let status = state.status();
+        assert!(!status.running);
+        assert!(status.system_dns_protected && status.system_dns_blocking);
+        state.stop_for_reload();
+        assert_eq!(closed.load(Ordering::SeqCst), 0);
+        assert!(state.protects_system_dns());
+        state.stop();
+        assert!(!state.status().system_dns_protected);
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        drop(state);
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+    }
     #[test]
     fn scoped_processes_and_transport() {
         for name in [

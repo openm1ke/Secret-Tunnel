@@ -1,0 +1,44 @@
+name: Windows system DNS proof
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/windows-dns-protection']
+    paths:
+      - 'scripts/**'
+      - 'src-tauri/src/windows_dns*'
+      - '.github/workflows/windows-dns.yml'
+jobs:
+  kernel-proof:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build and verify the pinned native component
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/prepare-windows-component.ps1 -WorkDirectory "$env:RUNNER_TEMP/secret-tunnel-dns-proof"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --edition=2021 scripts/fixtures/windows-dns-guard-fixture.rs -o "$env:RUNNER_TEMP/secret-tunnel-dns-proof/dns-guard-fixture.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise Windows DNS with the real driver and independent packet observers
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          python scripts/check-windows-system-dns.py --component src-tauri/resources/proxybridge --guard-exe "$env:RUNNER_TEMP/secret-tunnel-dns-proof/dns-guard-fixture.exe" --output artifacts/windows-system-dns/results.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-system-dns-proof
+          path: artifacts/windows-system-dns/

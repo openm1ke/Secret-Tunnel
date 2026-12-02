@@ -1,12 +1,65 @@
 // Uses actual native matching/DNS cache without starting WinDivert.
 #include "pb_internal.h"
 #include <assert.h>
+#include "st_dns_guard_filter.h"
 extern int st_regex_match(const char *, const char *);
 extern BOOL st_find_webview_owner(DWORD pid, const char *image, char *owner, DWORD capacity);
 extern __declspec(thread) char st_webview_owner[MAX_PROCESS_NAME];
+extern BOOL ProxyBridge_SetSystemDnsProxy(UINT32 id);
+extern BOOL st_system_dns_port(UINT16 port);
+static void check_dns_guard_filter(void) {
+    // Evaluate the production filter with the real WinDivert parser, without
+    // loading a driver. Both stacks/protocols must match only outbound DNS.
+    for (int ipv6 = 0; ipv6 <= 1; ++ipv6) for (int tcp = 0; tcp <= 1; ++tcp) {
+        UINT8 packet[80] = {0};
+        UINT offset = ipv6 ? 40 : 20;
+        UINT size = offset + (tcp ? 20 : 8);
+        if (ipv6) {
+            WINDIVERT_IPV6HDR *ip = (WINDIVERT_IPV6HDR *)packet;
+            ip->Version = 6; ip->Length = htons((UINT16)(size - offset));
+            ip->NextHdr = tcp ? IPPROTO_TCP : IPPROTO_UDP; ip->HopLimit = 64;
+        } else {
+            WINDIVERT_IPHDR *ip = (WINDIVERT_IPHDR *)packet;
+            ip->Version = 4; ip->HdrLength = 5; ip->Length = htons((UINT16)size);
+            ip->Protocol = tcp ? IPPROTO_TCP : IPPROTO_UDP; ip->TTL = 64;
+        }
+        UINT16 *ports = (UINT16 *)(packet + offset);
+        ports[0] = htons(23456); ports[1] = htons(53);
+        if (tcp) ((WINDIVERT_TCPHDR *)(packet + offset))->HdrLength = 5;
+        else ((WINDIVERT_UDPHDR *)(packet + offset))->Length = htons(8);
+        WINDIVERT_ADDRESS address = {0};
+        address.Layer = WINDIVERT_LAYER_NETWORK; address.IPv6 = ipv6; address.Outbound = 1;
+        assert(WinDivertHelperEvalFilter(ST_DNS_GUARD_FILTER, packet, size, &address));
+        address.Impostor = 1;
+        assert(WinDivertHelperEvalFilter(ST_DNS_GUARD_FILTER, packet, size, &address));
+        address.Loopback = 1;
+        assert(!WinDivertHelperEvalFilter(ST_DNS_GUARD_FILTER, packet, size, &address));
+        address.Loopback = 0; address.Outbound = 0;
+        assert(!WinDivertHelperEvalFilter(ST_DNS_GUARD_FILTER, packet, size, &address));
+        address.Outbound = 1; ports[1] = htons(443);
+        assert(!WinDivertHelperEvalFilter(ST_DNS_GUARD_FILTER, packet, size, &address));
+    }
+}
 static void encode(const char *pattern, char *out) {
     strcpy(out,"stregex:"); out+=8;
     while(*pattern) {sprintf(out,"%02x",(unsigned char)*pattern++);out+=2;}
+}
+static void check_ipv6_reply_scope(UINT32 proxy) {
+    const UINT8 client[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2};
+    const UINT8 router[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    UINT8 result[16] = {0};
+    UINT16 port = 0;
+    UINT32 scope = 0;
+    add_connection_v6(23451, TRUE, client, router, 53, proxy, 0, 0, 17);
+    assert(find_v6_udp_sender(router, 53, result, &port, &scope, 0));
+    assert(port == 23451 && scope == 17 && memcmp(result, client, 16) == 0);
+    add_connection_v6(23451, TRUE, client, router, 53, proxy, 0, 0, 23);
+    assert(find_v6_udp_sender(router, 53, result, &port, &scope, 0) && scope == 23);
+    remove_connection(23451, TRUE, TRUE);
+    const UINT8 global[16] = {0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2};
+    add_connection_v6(23451, TRUE, global, router, 53, proxy, 0, 0, 17);
+    assert(find_v6_udp_sender(router, 53, result, &port, &scope, 0) && scope == 0);
+    remove_connection(23451, TRUE, TRUE);
 }
 static void check_webview_owner(void) {
     char exe[MAX_PATH], directory[MAX_PATH], child[MAX_PATH], command[MAX_PATH + 32];
@@ -36,9 +89,11 @@ static void check_webview_owner(void) {
 }
 
 int main(void) {
+    check_dns_guard_filter();
     dns_cache_init();
     UINT32 cfg=ProxyBridge_AddProxyConfig(PROXY_TYPE_SOCKS5,"127.0.0.1",1080,"","",TRUE);
     assert(cfg);
+    check_ipv6_reply_scope(cfg);
     char specific[2200]={0}, all[2200]={0}, comma[2200]={0};
     encode("(?:.*\\.)?example\\.com",specific);
     encode(".*",all); encode("[a-z]{1,4}\\.example\\.com",comma);
@@ -77,7 +132,25 @@ int main(void) {
     strcpy_s(st_webview_owner, MAX_PROCESS_NAME, "C:\\Apps\\Other.exe");
     assert(match_rule("msedgewebview2.exe",unknown,443,TRUE,&winner)==RULE_ACTION_DIRECT);
     st_webview_owner[0] = 0;
+    // A broker/no-owner packet must not escape via the ordinary PID=0 bypass.
+    // DNS always uses the main proxy, even with DIRECT and voice rules present.
+    assert(!ProxyBridge_SetSystemDnsProxy(0x7fffffff));
+    assert(ProxyBridge_EnableRule(2));
+    assert(ProxyBridge_SetSystemDnsProxy(cfg));
+    assert(st_system_dns_port(53) && !st_system_dns_port(443) && !st_system_dns_port(853));
+    for (int udp = 0; udp <= 1; ++udp) {
+        DWORD owner = 99999;
+        winner = 0;
+        assert(check_process_rule(0, 0, known, 53, udp, &owner, &winner) == RULE_ACTION_PROXY);
+        assert(winner == cfg && owner == 0);
+        UINT8 linklocal[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+        winner = 0; owner = 99999;
+        assert(check_process_rule_v6(ip6, 0, linklocal, 53, udp, &owner, &winner) == RULE_ACTION_PROXY);
+        assert(winner == cfg && owner == 0);
+    }
+    assert(ProxyBridge_SetSystemDnsProxy(0));
+    assert(!st_system_dns_port(53));
     check_webview_owner();
-    puts("PASS: native IPv4/IPv6 TCP/UDP regex, direct override, disabled rules, priority, transport bypass, unknown DNS, invalid regex.");
+    puts("PASS: native IPv4/IPv6 TCP/UDP routing, independent system DNS, unknown-owner DNS, priority isolation, reset and process rules.");
     return 0;
 }

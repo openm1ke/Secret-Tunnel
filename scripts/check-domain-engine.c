@@ -8,6 +8,39 @@ extern BOOL st_find_webview_owner(DWORD pid, const char *image, char *owner, DWO
 extern __declspec(thread) char st_webview_owner[MAX_PROCESS_NAME];
 extern BOOL ProxyBridge_SetSystemDnsProxy(UINT32 id);
 extern BOOL st_system_dns_port(UINT16 port);
+extern BOOL st_system_dns_blocks_send(const void *, UINT, const WINDIVERT_ADDRESS *);
+static void check_dns_send_guard(BOOL enabled) {
+    for (int ipv6 = 0; ipv6 <= 1; ++ipv6) for (int tcp = 0; tcp <= 1; ++tcp) {
+        UINT8 packet[80] = {0};
+        UINT offset = ipv6 ? 40 : 20, size = offset + (tcp ? 20 : 8);
+        if (ipv6) {
+            WINDIVERT_IPV6HDR *ip = (WINDIVERT_IPV6HDR *)packet;
+            ip->Version = 6; ip->Length = htons((UINT16)(size - offset));
+            ip->NextHdr = tcp ? IPPROTO_TCP : IPPROTO_UDP; ip->HopLimit = 64;
+        } else {
+            WINDIVERT_IPHDR *ip = (WINDIVERT_IPHDR *)packet;
+            ip->Version = 4; ip->HdrLength = 5; ip->Length = htons((UINT16)size);
+            ip->Protocol = tcp ? IPPROTO_TCP : IPPROTO_UDP; ip->TTL = 64;
+        }
+        UINT16 *ports = (UINT16 *)(packet + offset);
+        ports[0] = htons(23456); ports[1] = htons(53);
+        if (tcp) {
+            WINDIVERT_TCPHDR *header = (WINDIVERT_TCPHDR *)(packet + offset);
+            header->HdrLength = 5; header->Rst = 1;
+        } else ((WINDIVERT_UDPHDR *)(packet + offset))->Length = htons(8);
+        WINDIVERT_ADDRESS address = {0};
+        address.Layer = WINDIVERT_LAYER_NETWORK; address.IPv6 = ipv6; address.Outbound = 1;
+        assert(st_system_dns_blocks_send(packet, size, &address) == enabled);
+        address.Impostor = 1;
+        assert(st_system_dns_blocks_send(packet, size, &address) == enabled);
+        address.Loopback = 1;
+        assert(!st_system_dns_blocks_send(packet, size, &address));
+        address.Loopback = 0; address.Outbound = 0;
+        assert(!st_system_dns_blocks_send(packet, size, &address));
+        address.Outbound = 1; ports[1] = htons(34010);  // Redirected request.
+        assert(!st_system_dns_blocks_send(packet, size, &address));
+    }
+}
 static void check_dns_guard_filter(void) {
     // Evaluate the production filter with the real WinDivert parser, without
     // loading a driver. Both stacks/protocols must match only outbound DNS.
@@ -160,6 +193,7 @@ int main(void) {
     assert(!ProxyBridge_SetSystemDnsProxy(0x7fffffff));
     assert(ProxyBridge_EnableRule(2));
     assert(ProxyBridge_SetSystemDnsProxy(cfg));
+    check_dns_send_guard(TRUE);
     assert(st_system_dns_port(53) && !st_system_dns_port(443) && !st_system_dns_port(853));
     for (int udp = 0; udp <= 1; ++udp) {
         DWORD owner = 99999;
@@ -172,6 +206,7 @@ int main(void) {
         assert(winner == cfg && owner == 0);
     }
     assert(ProxyBridge_SetSystemDnsProxy(0));
+    check_dns_send_guard(FALSE);
     assert(!st_system_dns_port(53));
     check_webview_owner();
     puts("PASS: native IPv4/IPv6 TCP/UDP routing, independent system DNS, unknown-owner DNS, priority isolation, reset and process rules.");

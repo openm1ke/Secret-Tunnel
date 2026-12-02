@@ -169,6 +169,19 @@ IPv6 link-local остаётся **SKIP**, а не PASS.
 
 ## Тестовый пакет и оставшиеся проверки
 
+Дополнительное усиление native Send перенесено из исследования
+`codex/windows-guard-handoff`: повторный Stop/Start выявил прямую отправку
+незарегистрированного TCP FIN/ACK на порт 53 после очистки NAT-таблицы.
+Родительский DROP-фильтр DNS-ветки блокировал этот путь; теперь native engine
+также запрещает такой исходящий пакет в финальной точке отправки, если
+системный DNS включён. Перенаправленный relay, loopback и входящие пакеты
+не блокируются. C-проверки охватывают IPv4/IPv6, TCP RST/UDP и выключенный
+режим; живой повторный handoff проверен отдельно
+[на Windows](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46960437464).
+Служба, borrowed-handle API и экспериментальный handoff launcher в эту
+DNS-ветку не переносятся. Архив `e19c81a` ниже предшествует этому усилению;
+его внешний DNS DROP уже защищает от указанного FIN/ACK.
+
 [Новая сборка portable test app](https://github.com/openm1ke/Secret-Tunnel/actions/runs/46950089206)
 успешна после настоящего kernel proof. Версия остаётся 0.3.44; production
 релиз не создаётся. Архив `SecretTunnel-0.3.44-dns-test-windows-x64.zip`,

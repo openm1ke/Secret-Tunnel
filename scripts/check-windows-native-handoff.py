@@ -183,6 +183,23 @@ def question(name):
             b''.join(bytes([len(part)]) + part.encode() for part in name.rstrip('.').split('.')) + b'\0\0\1\0\1')
 
 
+def tcp_session(name):
+    payload = question(name)
+    client = socket.socket()
+    try:
+        client.settimeout(4)
+        client.connect((DESTINATION, 53))
+        client.sendall(struct.pack('!H', len(payload)) + payload)
+        size = struct.unpack('!H', proof.read_exact(client, 2))[0]
+        answer = proof.read_exact(client, size)
+        assert answer[:2] == payload[:2] and answer[12:len(payload)] == payload[12:]
+        assert answer[-4:] == socket.inet_aton(proof.ANSWER)
+        return client
+    except BaseException:
+        client.close()
+        raise
+
+
 def query(name, tcp=False):
     payload = question(name)
     kind = socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM
@@ -270,7 +287,7 @@ def run(component):
     api.dll.WinDivertGetParam.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)]
     api.dll.WinDivertGetParam.restype = wt.BOOL
     prefix = 'st-native-' + secrets.token_hex(4)
-    handle = worker = socks = load = None
+    handle = worker = socks = load = live_tcp = None
     dns = proof.Observer(api, -2000, DNS_FILTER)
     direct = proof.Observer(api, -2000, DIRECT_FILTER)
     checks, stop_ms, handle_counts = [], {}, []
@@ -347,8 +364,14 @@ def run(component):
             worker = Worker(component, setup, handle, library=True)
             for cycle in range(5):
                 worker.wait('ready')
+                if live_tcp:
+                    # The old NAT table was discarded. Teardown must not escape
+                    # directly merely because its original mapping is now gone.
+                    live_tcp.close()
+                    live_tcp = None
                 query(prefix + f'-same-process-{cycle}-udp.test.')
                 query(prefix + f'-same-process-{cycle}-tcp.test.', tcp=True)
+                live_tcp = tcp_session(prefix + f'-retained-session-{cycle}.test.')
                 worker.send('stop')
                 worker.wait('stopped')
                 assert_held(dns, direct, prefix, f'same-process-held-{cycle}', queue_ms.value)
@@ -361,7 +384,9 @@ def run(component):
             assert handle_counts[-1] <= handle_counts[0] + 2, 'Native handles accumulated over restarts: ' + str(handle_counts)
             worker.close()
             worker = None
-            checks.extend(['dll-invalid-handle-rejection', 'dll-same-process-restart'])
+            live_tcp.close()
+            live_tcp = None
+            checks.extend(['dll-invalid-handle-rejection', 'dll-same-process-restart', 'tcp-teardown-after-restart'])
 
         protected = dns.count
         assert protected == 0 and not dns.error
@@ -380,6 +405,8 @@ def run(component):
             load.close()
         if worker:
             worker.close()
+        if live_tcp:
+            live_tcp.close()
         if handle:
             api.dll.WinDivertClose(handle)
         if socks:

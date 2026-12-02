@@ -61,6 +61,23 @@ static RuleAction st_system_dns_action(DWORD *pid, UINT32 *proxy) {
     source = replace(source, '#include "pb_internal.h"',
         '#include "pb_internal.h"\nextern BOOL st_system_dns_port(UINT16 port);')
     source = replace(source,
+        'static BOOL pb_divert_send(HANDLE h, PVOID pkt, UINT len, const WINDIVERT_ADDRESS *addr)',
+        '''// Final packet decision, including fast paths and untracked TCP teardown.
+// A correctly redirected request already targets the local relay, not port 53.
+BOOL st_system_dns_blocks_send(const void *packet, UINT length, const WINDIVERT_ADDRESS *address)
+{
+    if (!address->Outbound || address->Loopback || !st_system_dns_port(53)) return FALSE;
+    PWINDIVERT_TCPHDR tcp = NULL;
+    PWINDIVERT_UDPHDR udp = NULL;
+    WinDivertHelperParsePacket(packet, length, NULL, NULL, NULL, NULL, NULL, &tcp, &udp, NULL, NULL, NULL, NULL);
+    return (tcp && ntohs(tcp->DstPort) == 53) || (udp && ntohs(udp->DstPort) == 53);
+}
+static BOOL pb_divert_send(HANDLE h, PVOID pkt, UINT len, const WINDIVERT_ADDRESS *addr)''')
+    source = replace(source, '    if (WinDivertSend(h, pkt, len, NULL, addr))',
+        '''    // Intentional drop is a completed decision, not a reinjection error.
+    if (st_system_dns_blocks_send(pkt, len, addr)) return TRUE;
+    if (WinDivertSend(h, pkt, len, NULL, addr))''')
+    source = replace(source,
         '            NULL, NULL, &tcp_header, &udp_header, NULL, NULL, NULL, NULL);',
         '''            NULL, NULL, &tcp_header, &udp_header, NULL, NULL, NULL, NULL);
         // Keep local resolvers local. Their external upstream is captured separately.

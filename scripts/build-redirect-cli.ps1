@@ -45,6 +45,8 @@ Set-Content -LiteralPath $patched -Value $source -Encoding utf8
 if ($LASTEXITCODE -ne 0) { throw 'System DNS CLI patch failed.' }
 & python "$PSScriptRoot/patch-windows-capture.py" --cli $patched
 if ($LASTEXITCODE -ne 0) { throw 'Shared capture CLI patch failed.' }
+& python "$PSScriptRoot/patch-windows-strict.py" --cli $patched
+if ($LASTEXITCODE -ne 0) { throw 'Strict guard CLI patch failed.' }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vsRoot = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vsRoot) { throw 'Install Microsoft C++ Build Tools first.' }

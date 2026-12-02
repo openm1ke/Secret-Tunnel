@@ -41,6 +41,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --manifest-path scripts/fixtures/windows-dns-runtime/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $names=@('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','source-revision.txt','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt')
+          $manifest=@{}
+          foreach($name in $names){$manifest[$name]=(Get-FileHash "src-tauri/resources/proxybridge/$name" -Algorithm SHA256).Hash.ToLower()}
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/guard-manifest.json"
+          $env:ST_GUARD_MANIFEST_PATH="$env:RUNNER_TEMP/guard-manifest.json"
+          cargo build --manifest-path windows-guard/Cargo.toml --features qa --example guard_fixture --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise Windows DNS with the real driver and independent packet observers
         shell: pwsh
         timeout-minutes: 5
@@ -52,6 +59,12 @@ jobs:
           python scripts/check-windows-guard-handoff.py --component src-tauri/resources/proxybridge --output artifacts/windows-system-dns/handoff.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check-windows-native-handoff.py --component src-tauri/resources/proxybridge --output artifacts/windows-system-dns/native-handoff.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise the isolated SCM guard and selected TCP/UDP applications
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          python scripts/check-windows-guard-service.py --component src-tauri/resources/proxybridge --fixture windows-guard/target/debug/examples/guard_fixture.exe --output artifacts/windows-system-dns/service.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()

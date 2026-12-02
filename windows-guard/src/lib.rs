@@ -1,0 +1,186 @@
+//! Windows guard protocol and policy validation. No SSH keys cross this IPC.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+pub const MAX_MESSAGE: usize = 262_144;
+pub const PROTOCOL: u32 = 1;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Status {
+    pub protocol: u32,
+    pub active: bool,
+    pub ready: bool,
+    pub pid: Option<u32>,
+    pub restarts: u64,
+    pub policy_sha256: String,
+    pub error: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Status {},
+    Start { profile: Value },
+    Stop {},
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Response {
+    pub status: Status,
+    pub error: Option<String>,
+}
+
+pub fn validate_policy(value: &Value) -> Result<(), String> {
+    let object = value.as_object().ok_or("Ожидался профиль перехвата")?;
+    if serde_json::to_vec(value).map_err(|e| e.to_string())?.len() > MAX_MESSAGE - 512 {
+        return Err("Профиль защиты слишком большой".into());
+    }
+    for key in object.keys() {
+        if ![
+            "Version",
+            "IsTrafficLoggingEnabled",
+            "LocalhostViaProxy",
+            "ProxyConfigs",
+            "ProxyRules",
+            "SecretTunnelDomains",
+            "SecretTunnelSystemDns",
+        ]
+        .contains(&key.as_str())
+        {
+            return Err(format!("Неизвестное поле профиля защиты: {key}"));
+        }
+    }
+    if value["SecretTunnelSystemDns"] != true || value["LocalhostViaProxy"] != false {
+        return Err(
+            "Защита приложений требует системный DNS через SSH и локальный loopback".into(),
+        );
+    }
+    let proxies = value["ProxyConfigs"]
+        .as_array()
+        .ok_or("Нет локального SOCKS")?;
+    if proxies.is_empty() || proxies.len() > 2 {
+        return Err("Допустимы один или два локальных SOCKS".into());
+    }
+    let mut ids = Vec::new();
+    for proxy in proxies {
+        let id = proxy["Id"].as_u64().ok_or("Нет ID SOCKS")?;
+        if !matches!(id, 1 | 2)
+            || ids.contains(&id)
+            || proxy["Type"] != "SOCKS5"
+            || proxy["Host"] != "127.0.0.1"
+        {
+            return Err("Служба защиты использует только SOCKS5 на 127.0.0.1".into());
+        }
+        let port = proxy["Port"]
+            .as_str()
+            .and_then(|p| p.parse::<u16>().ok())
+            .filter(|p| *p > 0);
+        if port.is_none()
+            || proxy["Username"].as_str().unwrap_or("") != ""
+            || proxy["Password"].as_str().unwrap_or("") != ""
+        {
+            return Err("Некорректный локальный SOCKS".into());
+        }
+        ids.push(id);
+    }
+    if !ids.contains(&1) {
+        return Err("Нет основного SOCKS".into());
+    }
+    let rules = value["ProxyRules"].as_array().ok_or("Нет правил защиты")?;
+    if rules.is_empty() || rules.len() > 256 {
+        return Err("Допустимы 1–256 правил защиты".into());
+    }
+    let mut selected = false;
+    for rule in rules {
+        for key in ["ProcessName", "TargetHosts", "TargetPorts", "TargetDomains"] {
+            let text = rule[key].as_str().ok_or("Неверное правило защиты")?;
+            if text.len()
+                > if key == "TargetPorts" {
+                    250
+                } else if key == "TargetHosts" {
+                    500
+                } else {
+                    8190
+                }
+                || text.contains('\0')
+                || text.contains(['\n', '\r'])
+            {
+                return Err(
+                    "Правило защиты слишком длинное или содержит управляющие символы".into(),
+                );
+            }
+        }
+        if !["PROXY", "DIRECT", "BLOCK"].contains(&rule["Action"].as_str().unwrap_or(""))
+            || !["TCP", "UDP", "BOTH"].contains(&rule["Protocol"].as_str().unwrap_or(""))
+            || rule["LocalhostViaProxy"] != false
+        {
+            return Err("Неподдерживаемое правило защиты".into());
+        }
+        if rule["Action"] == "PROXY" {
+            if !ids.contains(&rule["ProxyConfigId"].as_u64().unwrap_or(0)) {
+                return Err("Не найден SOCKS правила защиты".into());
+            }
+            selected |= rule["ProcessName"] != "*" && rule["IsEnabled"] == true;
+        }
+    }
+    if !selected {
+        return Err("Выберите хотя бы одно приложение для защиты".into());
+    }
+    Ok(())
+}
+
+pub fn policy_sha256(value: &Value) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(value).expect("JSON Value serializes"))
+    )
+}
+
+#[cfg(windows)]
+mod native;
+#[cfg(windows)]
+pub use native::{install, installed_directory, probe, request, run_service, uninstall};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn policy() -> Value {
+        serde_json::json!({"SecretTunnelSystemDns":true,"LocalhostViaProxy":false,
+        "ProxyConfigs":[{"Id":1,"Host":"127.0.0.1","Type":"SOCKS5","Port":"1080"}],
+        "ProxyRules":[{"ProcessName":"client.exe","TargetHosts":"*","TargetPorts":"*","TargetDomains":"*","Protocol":"BOTH","Action":"PROXY","ProxyConfigId":1,"IsEnabled":true,"LocalhostViaProxy":false}]})
+    }
+    #[test]
+    fn only_local_transport_is_accepted() {
+        let mut p = policy();
+        assert!(validate_policy(&p).is_ok());
+        p["ProxyConfigs"][0]["Host"] = "203.0.113.1".into();
+        assert!(validate_policy(&p).is_err());
+    }
+    #[test]
+    fn no_command_path_or_secret_protocol_is_exposed() {
+        assert!(serde_json::from_str::<Request>(r#"{"op":"exec","command":"anything"}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"op":"stop","pid":4}"#).is_err());
+        let mut p = policy();
+        p["Executable"] = "evil.exe".into();
+        assert!(validate_policy(&p).is_err());
+    }
+    #[test]
+    fn dns_and_application_selection_are_required() {
+        let mut p = policy();
+        p["SecretTunnelSystemDns"] = false.into();
+        assert!(validate_policy(&p).is_err());
+        p = policy();
+        p["ProxyRules"][0]["ProcessName"] = "*".into();
+        assert!(validate_policy(&p).is_err());
+    }
+    #[test]
+    fn limits_and_invalid_proxy_references_are_rejected() {
+        let mut p = policy();
+        p["ProxyRules"][0]["ProxyConfigId"] = 99.into();
+        assert!(validate_policy(&p).is_err());
+        p = policy();
+        p["ProxyRules"][0]["ProcessName"] = "a".repeat(8191).into();
+        assert!(validate_policy(&p).is_err());
+    }
+}

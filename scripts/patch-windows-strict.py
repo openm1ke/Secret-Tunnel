@@ -1,0 +1,100 @@
+"""Add opt-in final DIRECT enforcement for the isolated guard worker."""
+import argparse
+import shutil
+from pathlib import Path
+from importlib.util import spec_from_file_location, module_from_spec
+
+spec = spec_from_file_location('capture_patch', Path(__file__).with_name('patch-windows-capture.py'))
+capture = module_from_spec(spec)
+spec.loader.exec_module(capture)
+replace = capture.replace
+
+
+def core(root):
+    path = root / 'pb_internal.h'
+    with path.open('a', encoding='utf-8') as out:
+        out.write('\nextern volatile LONG st_guard_enabled;\nDWORD st_guard_owner(BOOL,const void*,UINT16,const void*,UINT16,BOOL);\n')
+    header = Path(__file__).with_name('native') / 'windows_strict_owner.h'
+    shutil.copyfile(header, root / 'st_strict_owner.h')
+    with (root / 'pb_process.c').open('a', encoding='utf-8') as out:
+        out.write('\n#include "st_strict_owner.h"\n')
+    path = root / 'pb_rules.c'
+    source = path.read_text(encoding='utf-8-sig')
+    source += '''
+volatile LONG st_guard_enabled = 0;
+PROXYBRIDGE_API BOOL ProxyBridge_SetStrictGuard(BOOL enabled) {
+    if (running) return FALSE;
+    InterlockedExchange(&st_guard_enabled, enabled ? 1 : 0);
+    return TRUE;
+}
+'''
+    # Uncertain ownership and unusable proxy settings are never direct exits.
+    source = source.replace('if (pid == 0)\n        return RULE_ACTION_DIRECT;',
+                            'if (pid == 0)\n        return st_guard_enabled ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
+    source = source.replace('if (pid == 0) return RULE_ACTION_DIRECT;',
+                            'if (pid == 0) return st_guard_enabled ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
+    source = source.replace('if (!get_process_name_from_pid(pid, process_name, sizeof(process_name)))\n        return RULE_ACTION_DIRECT;',
+                            'if (!get_process_name_from_pid(pid, process_name, sizeof(process_name)))\n        return st_guard_enabled ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
+    source = source.replace('return RULE_ACTION_DIRECT;  // No proxy configured',
+                            'return st_guard_enabled ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;  // No proxy configured')
+    path.write_text(source, encoding='utf-8')
+    path = root / 'ProxyBridge.c'
+    source = path.read_text(encoding='utf-8-sig')
+    source = replace(source, 'static BOOL pb_divert_send(HANDLE h, PVOID pkt, UINT len, const WINDIVERT_ADDRESS *addr)', '''
+static BOOL st_guard_blocks_direct(PVOID packet, UINT length, const WINDIVERT_ADDRESS *address)
+{
+    if (!st_guard_enabled || !address->Outbound || address->Loopback) return FALSE;
+    PWINDIVERT_IPHDR ip = NULL; PWINDIVERT_IPV6HDR ip6 = NULL;
+    PWINDIVERT_TCPHDR tcp = NULL; PWINDIVERT_UDPHDR udp = NULL;
+    WinDivertHelperParsePacket(packet,length,&ip,&ip6,NULL,NULL,NULL,&tcp,&udp,NULL,NULL,NULL,NULL);
+    if ((!ip && !ip6) || (!tcp && !udp)) return TRUE;
+    UINT16 local = ntohs(tcp ? tcp->SrcPort : udp->SrcPort);
+    UINT16 remote = ntohs(tcp ? tcp->DstPort : udp->DstPort);
+    const void *src = ip ? (const void *)&ip->SrcAddr : (const void *)ip6->SrcAddr;
+    const void *dst = ip ? (const void *)&ip->DstAddr : (const void *)ip6->DstAddr;
+    DWORD pid = st_guard_owner(ip6 != NULL, src, local, dst, remote, udp != NULL);
+    if (!pid) return TRUE;
+    if (pid == g_current_process_id) return FALSE;
+    char image[MAX_PROCESS_NAME];
+    if (!get_process_name_from_pid(pid, image, sizeof(image))) return TRUE;
+    UINT32 proxy = 0;
+    RuleAction action = ip ? match_rule(image, ip->DstAddr, remote, udp != NULL, &proxy)
+        : match_rule_v6(image,(const UINT8 *)ip6->DstAddr,remote,udp != NULL,&proxy);
+    if (action == RULE_ACTION_DIRECT) return FALSE;
+    // A stale DIRECT owner/cache may have bypassed the redirect path. Drop this
+    // packet and let the next retry derive a fresh owner, rather than leak it.
+    if (ip) remove_cached_pid(ip->SrcAddr, local, udp != NULL);
+    if (udp) udp_direct_reset(); else port_clear(local);
+    return TRUE;
+}
+static BOOL pb_divert_send(HANDLE h, PVOID pkt, UINT len, const WINDIVERT_ADDRESS *addr)''')
+    source = replace(source, '    if (st_system_dns_blocks_send(pkt, len, addr)) return TRUE;',
+                     '    if (st_system_dns_blocks_send(pkt, len, addr) || st_guard_blocks_direct(pkt, len, addr)) return TRUE;')
+    path.write_text(source, encoding='utf-8')
+
+
+def cli(path):
+    source = path.read_text(encoding='utf-8-sig')
+    source = replace(source, '    bool transferred_capture = false;',
+                     '    bool transferred_capture = false;\n    bool strict_guard = false;')
+    source = replace(source, '        else if (strcmp(argv[i], "--capture-stdin") == 0)', '''        else if (strcmp(argv[i], "--strict-guard") == 0)
+        {
+            strict_guard = true;
+        }
+        else if (strcmp(argv[i], "--capture-stdin") == 0)''')
+    source = replace(source, '    if (!st_cli_start(transferred_capture))', '''    if (strict_guard && !transferred_capture) return 1;
+    st_cli_strict = strict_guard;
+    if (!st_cli_start(transferred_capture))''')
+    source = replace(source, 'if ((pipe_ok && available > 0) || pipe_error == ERROR_BROKEN_PIPE)',
+                     'if ((pipe_ok && available > 0) || (pipe_error == ERROR_BROKEN_PIPE && !strict_guard))')
+    source = replace(source, '    SetConsoleCtrlHandler(ctrl_handler, TRUE);',
+                     '    if (strict_guard) { printf("ST_GUARD_RUNNING\\n"); fflush(stdout); }\n    SetConsoleCtrlHandler(ctrl_handler, TRUE);')
+    path.write_text(source, encoding='utf-8')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('path', type=Path)
+    parser.add_argument('--cli', action='store_true')
+    args = parser.parse_args()
+    cli(args.path) if args.cli else core(args.path)

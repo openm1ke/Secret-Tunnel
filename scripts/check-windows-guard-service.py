@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Real SCM proof: selected/helper TCP+UDP, controller/worker/service failures.
+
+Installs only the QA service on an isolated administrator Windows runner. The
+service owns a full capture while active. All profiles/payloads are synthetic.
+"""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+
+spec=importlib.util.spec_from_file_location('dns_proof',Path(__file__).with_name('check-windows-system-dns.py'))
+proof=importlib.util.module_from_spec(spec);spec.loader.exec_module(proof)
+
+
+class EchoSocks(proof.Socks):
+    def answer(self,body,protocol):
+        if len(body)>=17 and body[4:6]==b'\0\1':return super().answer(body,protocol)
+        return body
+
+    def connection(self,client):
+        try:
+            client.settimeout(4)
+            version,methods=proof.read_exact(client,2);assert version==5
+            proof.read_exact(client,methods);client.sendall(b'\x05\0')
+            _,command,_,atyp=proof.read_exact(client,4)
+            proof.socks_address(client,atyp);port=struct.unpack('!H',proof.read_exact(client,2))[0]
+            if command==3:
+                client.sendall(b'\x05\0\0\x01\x7f\0\0\x01'+struct.pack('!H',self.udp_port))
+                client.settimeout(.2)
+                while not self.closed.is_set():
+                    try:
+                        if not client.recv(1):break
+                    except socket.timeout:continue
+            elif command==1 and port in (53,53454):
+                client.sendall(b'\x05\0\0\x01\x7f\0\0\x01\0\0')
+                while not self.closed.is_set():
+                    if port==53:
+                        size=struct.unpack('!H',proof.read_exact(client,2))[0]
+                        answer=super().answer(proof.read_exact(client,size),'tcp')
+                        client.sendall(struct.pack('!H',len(answer))+answer)
+                    else:
+                        body=client.recv(65535)
+                        if not body:break
+                        client.sendall(body)
+        except (OSError,ValueError,AssertionError,struct.error):pass
+        finally:
+            with self.lock:self.clients.discard(client)
+            client.close();self.workers.release()
+
+
+def command(executable,*args,ok=True,timeout=25):
+    result=subprocess.run([str(executable),*map(str,args)],capture_output=True,text=True,timeout=timeout)
+    if ok and result.returncode:raise AssertionError('Guard fixture failed: '+result.stderr[-1800:])
+    return result
+
+
+def status(executable):
+    result=command(executable,'--status',ok=False)
+    return None if result.returncode else json.loads(result.stdout)
+
+
+def ready(executable,old_pid=None):
+    deadline=time.monotonic()+25;last=None
+    while time.monotonic()<deadline:
+        last=status(executable)
+        if last and last['active'] and last['ready'] and (old_pid is None or last['pid']!=old_pid):return last
+        time.sleep(.15)
+    raise AssertionError('Service did not recover: '+str(last))
+
+
+def run(component,fixture):
+    api=proof.WinDivert(component)
+    protected=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454)',sample_headers=True)
+    direct=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and udp.DstPort == 53455')
+    socks=EchoSocks('st-service');checks=[]
+    try:
+        with tempfile.TemporaryDirectory(prefix='st-guard-scm-') as name:
+            root=Path(name)
+            selected=root/'GuardProtectedProbe.exe';helper=root/'GuardHelperProbe.exe';other=root/'GuardDirectProbe.exe'
+            for path in (selected,helper,other):shutil.copyfile(fixture,path)
+            command(other,'--probe','udp',53455,'baseline','send')
+            deadline=time.monotonic()+3
+            while not direct.count and time.monotonic()<deadline:time.sleep(.02)
+            assert direct.count>0 and not direct.error,'Physical positive control is unavailable'
+            command(fixture,'--install',component)
+            profile={'Version':'1.0','SecretTunnelSystemDns':True,'LocalhostViaProxy':False,'IsTrafficLoggingEnabled':False,
+                'ProxyConfigs':[{'Id':1,'Name':'Test','Type':'SOCKS5','Host':'127.0.0.1','Port':str(socks.port),'Username':'','Password':'','SendDomainToProxy':False}],
+                'ProxyRules':[{'Name':'Protected applications','ProcessName':selected.name+';'+helper.name,'TargetHosts':'*','TargetPorts':'*','TargetDomains':'*','Protocol':'BOTH','Action':'PROXY','ProxyConfigId':1,'IsEnabled':True,'LocalhostViaProxy':False},
+                              {'Name':'Others direct','ProcessName':'*','TargetHosts':'*','TargetPorts':'*','TargetDomains':'*','Protocol':'BOTH','Action':'DIRECT','ProxyConfigId':1,'IsEnabled':True,'LocalhostViaProxy':False}]}
+            path=root/'profile.json';path.write_text(json.dumps(profile))
+            command(fixture,'--request',path);live=ready(fixture)
+            checks.append('controller-exit-keeps-policy')
+
+            def traffic(label):
+                for exe in (selected,helper):
+                    for protocol in ('tcp','udp'):command(exe,'--probe',protocol,53454,'st-'+label+'-'+protocol)
+                before=direct.count;command(other,'--probe','udp',53455,'direct-'+label,'send')
+                deadline=time.monotonic()+3
+                while direct.count==before and time.monotonic()<deadline:time.sleep(.02)
+                assert direct.count>before and not direct.error,'Unselected UDP was blocked'
+                assert protected.count==0 and not protected.error,'Protected traffic went direct: '+str(protected.samples)
+
+            traffic('healthy');checks.append('selected-helper-tcp-udp-unselected-direct')
+            for cycle in range(3):
+                pid=live['pid'];command('taskkill.exe','/PID',pid,'/F')
+                command(selected,'--probe','udp',53454,'st-fault-'+str(cycle),'send')
+                live=ready(fixture,pid);traffic('recovered-'+str(cycle));checks.append('worker-crash-'+str(cycle+1))
+
+            output=command('sc.exe','queryex','SecretTunnelGuardQa').stdout
+            match=re.search(r'PID\s*:\s*(\d+)',output);assert match,'SCM PID unavailable'
+            command('taskkill.exe','/PID',int(match[1]),'/F')
+            command(selected,'--probe','udp',53454,'st-owner-crash','send')
+            live=ready(fixture,live['pid']);traffic('owner-recovered');checks.append('service-crash-and-scm-recovery')
+
+            socks.stop()
+            assert command(selected,'--probe','udp',53454,'st-no-socks',ok=False).returncode!=0
+            assert protected.count==0 and not protected.error,'SOCKS failure leaked direct packets'
+            checks.append('socks-down-blocks')
+            before=direct.count;command(other,'--probe','udp',53455,'direct-no-socks','send')
+            assert direct.count>before,'Unselected traffic depended on SOCKS'
+
+            command(fixture,'--stop');assert not status(fixture)['active']
+            before=protected.count;command(selected,'--probe','udp',53454,'released','send')
+            deadline=time.monotonic()+3
+            while protected.count==before and time.monotonic()<deadline:time.sleep(.02)
+            assert protected.count>before,'Explicit release did not restore direct traffic'
+            checks.append('explicit-stop-restores-direct');command(fixture,'--uninstall');checks.append('service-uninstall')
+            return {'status':'PASS','scenarios':checks,'protected_direct_before_explicit_stop':0,'unselected_positive_packets':direct.count,
+                    'scope':'real SCM, production guard crate, native CLI/DLL and TCP/UDP helper processes; local fake SOCKS, no SSH server or physical Windows 10'}
+    finally:
+        command(fixture,'--uninstall',ok=False)
+        socks.stop();protected.stop();direct.stop()
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--component',type=Path,required=True);parser.add_argument('--fixture',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
+    args=parser.parse_args()
+    if os.name!='nt':raise SystemExit('Windows required')
+    result={'status':'FAIL'}
+    try:result=run(args.component.resolve(),args.fixture.resolve())
+    except BaseException as error:result['reason']=str(error);raise
+    finally:
+        args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result),flush=True)

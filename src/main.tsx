@@ -977,7 +977,7 @@ function App() {
                   <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.windows_app_guard ?? false} disabled={busy !== null || redirectActive}
                     onChange={event => { const checked=event.target.checked; settingsEditor.update(current=>({...current,windows_app_guard:checked,...(checked?{windows_system_dns:true,ssh_engine:"embedded"}:{})})); }} />
                     {t("Блокировать выбранные приложения при сбое туннеля")}</label>
-                  <p className="fieldNote">{t("Устанавливается системная служба с правами администратора. Защита сохраняется после выхода из программы; выключайте её кнопкой остановки перехвата. Системный DNS компьютера тоже идёт через SSH. При восстановлении перехватчика возможна краткая пауза TCP/UDP у остальных приложений.")}</p>
+                  <p className="fieldNote">{t("Служба сохраняет защиту после выхода из программы. Остановить её можно здесь. DNS всего компьютера идёт через SSH и блокируется при его обрыве. При сбое перехватчика весь TCP/UDP блокируется до восстановления или явной остановки защиты. Требуются права администратора.")}</p>
                   {redirect.application_guard?.active && <p className="fieldNote" role="status">{redirect.application_guard.ready ? t("Служба защиты активна") : t("Служба удерживает трафик и восстанавливает перехватчик")}</p>}
                   {redirect.application_guard && <button className="danger" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>}
                 </div>}

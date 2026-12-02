@@ -1625,5 +1625,5 @@
   "Остановить защиту приложений": "Stop application protection",
   "Служба защиты активна": "Protection service is active",
   "Служба удерживает трафик и восстанавливает перехватчик": "The service is holding traffic while interception recovers",
-  "Устанавливается системная служба с правами администратора. Защита сохраняется после выхода из программы; выключайте её кнопкой остановки перехвата. Системный DNS компьютера тоже идёт через SSH. При восстановлении перехватчика возможна краткая пауза TCP/UDP у остальных приложений.": "Installs a system service with administrator privileges. Protection remains after the app exits; use Stop interception to disable it. System DNS also uses SSH. Other apps may briefly pause TCP/UDP traffic while interception recovers."
+  "Служба сохраняет защиту после выхода из программы. Остановить её можно здесь. DNS всего компьютера идёт через SSH и блокируется при его обрыве. При сбое перехватчика весь TCP/UDP блокируется до восстановления или явной остановки защиты. Требуются права администратора.": "The service keeps protection after the app exits. Stop it here. System DNS uses SSH and is blocked if SSH fails. If interception fails, all TCP/UDP is blocked until recovery or an explicit stop. Administrator privileges are required."
 }

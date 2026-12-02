@@ -54,7 +54,7 @@ static BOOL st_guard_blocks_direct(PVOID packet, UINT length, const WINDIVERT_AD
     const void *src = ip ? (const void *)&ip->SrcAddr : (const void *)ip6->SrcAddr;
     const void *dst = ip ? (const void *)&ip->DstAddr : (const void *)ip6->DstAddr;
     DWORD pid = st_guard_owner(ip6 != NULL, src, local, dst, remote, udp != NULL);
-    if (!pid) return TRUE;
+    if (pid <= 4) return TRUE; // Missing/kernel owner is not an application identity.
     if (pid == g_current_process_id) return FALSE;
     char image[MAX_PROCESS_NAME];
     if (!get_process_name_from_pid(pid, image, sizeof(image))) return TRUE;
@@ -74,6 +74,20 @@ static BOOL st_guard_blocks_direct(PVOID packet, UINT length, const WINDIVERT_AD
 static BOOL pb_divert_send(HANDLE h, PVOID pkt, UINT len, const WINDIVERT_ADDRESS *addr)''')
     source = replace(source, '    if (st_system_dns_blocks_send(pkt, len, addr)) return TRUE;',
                      '    if (st_system_dns_blocks_send(pkt, len, addr) || st_guard_blocks_direct(pkt, len, addr)) return TRUE;')
+    source = replace(source, 'DWORD WINAPI packet_processor(LPVOID arg)',
+                     'static LARGE_INTEGER st_guard_epoch = {0};\nDWORD WINAPI packet_processor(LPVOID arg)')
+    source = replace(source, '        recv_fail_streak = 0;',
+                     '''        recv_fail_streak = 0;
+        // A retained capture queue can outlive both its NAT table and the
+        // original UDP socket owner. Never reclassify that backlog as DIRECT
+        // using a port that a different application has since reused.
+        if (st_guard_enabled && addr.Timestamp < st_guard_epoch.QuadPart) continue;''')
+    source = replace(source, '''    for (int i = 0; i < NUM_PACKET_THREADS; i++)
+    {
+        packet_thread[i] = CreateThread''', '''    if (st_guard_enabled) QueryPerformanceCounter(&st_guard_epoch);
+    for (int i = 0; i < NUM_PACKET_THREADS; i++)
+    {
+        packet_thread[i] = CreateThread''')
     path.write_text(source, encoding='utf-8')
 
 

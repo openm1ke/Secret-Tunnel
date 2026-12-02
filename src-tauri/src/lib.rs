@@ -1512,20 +1512,21 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
         }
     }
     let enabled = settings.windows_system_dns;
-    let app_guard = settings.windows_app_guard;
+    let mut release_guard = false;
     // Persist intent first. A failed runtime transition keeps the old guard and
     // reports an error instead of silently announcing that protection is off.
     let config = mutate_config(|config| {
         if settings.backup_server_id.as_ref().is_some_and(|id|!config.servers.iter().any(|s|&s.id==id)){return Err("Резервный сервер не найден".into());}
+        release_guard = config.settings.windows_app_guard && !settings.windows_app_guard;
         config.settings = settings;
         Ok(())
     })?;
     #[cfg(windows)]
-    if !app_guard {state.redirect.lock().map_err(|e|e.to_string())?.disable_guard()?;}
+    if release_guard {state.redirect.lock().map_err(|e|e.to_string())?.disable_guard()?;}
     #[cfg(windows)]
     state.redirect.lock().map_err(|e| e.to_string())?.apply_system_dns_setting(enabled)?;
     #[cfg(not(windows))]
-    let _ = (state, enabled, app_guard);
+    let _ = (state, enabled, release_guard);
     Ok(config)
 }
 

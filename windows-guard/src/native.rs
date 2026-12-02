@@ -45,7 +45,7 @@ const PAYLOAD: &[&str] = &[
 ];
 // Matches the pinned native engine, including reverse relay traffic. The
 // service, never an IPC client, owns this policy and these fixed relay ports.
-const CAPTURE: &str = "not impostor and ((tcp and (outbound or loopback or tcp.DstPort == 34010 or tcp.SrcPort == 34010)) or (udp and (outbound or loopback or udp.DstPort == 34011 or udp.SrcPort == 34011) and udp.SrcPort != 67 and udp.DstPort != 67 and udp.SrcPort != 68 and udp.DstPort != 68) or (udp and not outbound and udp.SrcPort == 53) or (ipv6 and tcp and (outbound or loopback or tcp.DstPort == 34010 or tcp.SrcPort == 34010)) or (ipv6 and udp and (outbound or loopback or udp.DstPort == 34011 or udp.SrcPort == 34011) and udp.SrcPort != 546 and udp.DstPort != 546 and udp.SrcPort != 547 and udp.DstPort != 547))";
+const CAPTURE: &str = "not impostor and ((tcp and (outbound or loopback or tcp.DstPort == 34010 or tcp.SrcPort == 34010)) or (udp and (outbound or loopback or udp.DstPort == 34011 or udp.SrcPort == 34011 or udp.SrcPort == 53)))";
 const DNS: &str = include_str!("../../src-tauri/src/windows_dns_filter.txt");
 static OPTIONS: OnceLock<String> = OnceLock::new();
 static STOP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());

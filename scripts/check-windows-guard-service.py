@@ -5,6 +5,8 @@ Installs only the QA service on an isolated administrator Windows runner. The
 service owns a full capture while active. All profiles/payloads are synthetic.
 """
 import argparse
+import ctypes
+from ctypes import wintypes
 import importlib.util
 import json
 import os
@@ -77,9 +79,56 @@ def ready(executable,old_pid=None):
     raise AssertionError('Service did not recover: '+str(last))
 
 
+def unprivileged_access_denied():
+    # A deny-only Administrators SID models an ordinary local caller without
+    # creating an account or exposing credentials on the test runner.
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    security=ctypes.WinDLL('advapi32',use_last_error=True)
+    class SidAttributes(ctypes.Structure):
+        _fields_=[('sid',ctypes.c_void_p),('attributes',wintypes.DWORD)]
+    kernel.GetCurrentProcess.restype=wintypes.HANDLE
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    kernel.LocalFree.argtypes=[ctypes.c_void_p]
+    kernel.CreateFileW.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,ctypes.c_void_p,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
+    kernel.CreateFileW.restype=wintypes.HANDLE
+    security.OpenProcessToken.argtypes=[wintypes.HANDLE,wintypes.DWORD,ctypes.POINTER(wintypes.HANDLE)]
+    security.ConvertStringSidToSidW.argtypes=[wintypes.LPCWSTR,ctypes.POINTER(ctypes.c_void_p)]
+    security.CreateRestrictedToken.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.DWORD,ctypes.POINTER(SidAttributes),wintypes.DWORD,ctypes.c_void_p,wintypes.DWORD,ctypes.c_void_p,ctypes.POINTER(wintypes.HANDLE)]
+    security.ImpersonateLoggedOnUser.argtypes=[wintypes.HANDLE]
+    token=wintypes.HANDLE();restricted=wintypes.HANDLE();admin=ctypes.c_void_p()
+    root=Path(os.environ['ProgramFiles'])/'Secret Tunnel Guard QA'
+    invalid=ctypes.c_void_p(-1).value
+    try:
+        assert security.OpenProcessToken(kernel.GetCurrentProcess(),0x000e,ctypes.byref(token)),ctypes.get_last_error()
+        assert security.ConvertStringSidToSidW('S-1-5-32-544',ctypes.byref(admin)),ctypes.get_last_error()
+        disabled=SidAttributes(admin,0)
+        assert security.CreateRestrictedToken(token,1,1,ctypes.byref(disabled),0,None,0,None,ctypes.byref(restricted)),ctypes.get_last_error()
+        assert security.ImpersonateLoggedOnUser(restricted),ctypes.get_last_error()
+        try:
+            # First ensure the restricted token still has ordinary user access.
+            handle=kernel.CreateFileW(str(Path(os.environ['WINDIR'])/'win.ini'),0x80000000,7,None,3,0,None)
+            assert handle!=invalid,'Restricted-token positive control failed'
+            kernel.CloseHandle(handle)
+            targets=[(r'\\.\pipe\SecretTunnelGuardQa.v1',0xc0000000,3),
+                     (str(root/'policy.json'),0x80000000,3),
+                     (str(root/'ProxyBridge_CLI.exe'),0x40000000,3),
+                     (str(root/'unauthorized-write.tmp'),0x40000000,1)]
+            for path,access,creation in targets:
+                handle=kernel.CreateFileW(path,access,7,None,creation,0,None)
+                error=ctypes.get_last_error()
+                if handle!=invalid:kernel.CloseHandle(handle)
+                assert handle==invalid and error==5,'Unprivileged access was not denied: '+path+' error='+str(error)
+        finally:
+            assert security.RevertToSelf(),ctypes.get_last_error()
+    finally:
+        if restricted:kernel.CloseHandle(restricted)
+        if token:kernel.CloseHandle(token)
+        if admin:kernel.LocalFree(admin)
+
+
 def run(component,fixture):
     api=proof.WinDivert(component)
-    protected=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454)',sample_headers=True)
+    protected=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454 or udp.DstPort == 67 or udp.DstPort == 546)',sample_headers=True)
     direct=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and udp.DstPort == 53455')
     socks=EchoSocks('st-service');checks=[]
     try:
@@ -99,6 +148,7 @@ def run(component,fixture):
             path=root/'profile.json';path.write_text(json.dumps(profile))
             command(fixture,'--request',path);live=ready(fixture)
             checks.append('controller-exit-keeps-policy')
+            unprivileged_access_denied();checks.append('unprivileged-pipe-policy-and-binary-access-denied')
 
             def traffic(label):
                 for exe in (selected,helper):
@@ -110,10 +160,26 @@ def run(component,fixture):
                 assert protected.count==0 and not protected.error,'Protected traffic went direct: '+str(protected.samples)
 
             traffic('healthy');checks.append('selected-helper-tcp-udp-unselected-direct')
+            command(selected,'--probe','udp',67,'reserved-port-67')
+            command(selected,'--probe','udp',546,'reserved-port-546')
+            assert protected.count==0,'A generic DHCP port exclusion leaked selected traffic'
+            checks.append('reserved-udp-ports-do-not-bypass')
             for cycle in range(3):
                 pid=live['pid'];command('taskkill.exe','/PID',pid,'/F')
-                command(selected,'--probe','udp',53454,'st-fault-'+str(cycle),'send')
-                live=ready(fixture,pid);traffic('recovered-'+str(cycle));checks.append('worker-crash-'+str(cycle+1))
+                with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as reserve:
+                    reserve.bind(('0.0.0.0',0));local_port=reserve.getsockname()[1]
+                command(selected,'--probe','udp',53454,'st-fault-'+str(cycle),'send',local_port)
+                # The closed selected socket's source port is now owned by a
+                # direct process while old captured packets may still be queued.
+                reuse=subprocess.Popen([str(other),'--probe','udp','53455','reused','send',str(local_port),'1500'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                try:
+                    live=ready(fixture,pid);traffic('recovered-'+str(cycle))
+                    assert reuse.wait(5)==0,'UDP source port could not be reused'
+                finally:
+                    if reuse.poll() is None:reuse.kill();reuse.wait(5)
+                    reuse.stdout.close();reuse.stderr.close()
+                checks.append('worker-crash-'+str(cycle+1))
+            checks.append('queued-udp-port-reuse-after-crash')
 
             output=command('sc.exe','queryex','SecretTunnelGuardQa').stdout
             match=re.search(r'PID\s*:\s*(\d+)',output);assert match,'SCM PID unavailable'
@@ -126,6 +192,8 @@ def run(component,fixture):
             assert protected.count==0 and not protected.error,'SOCKS failure leaked direct packets'
             checks.append('socks-down-blocks')
             before=direct.count;command(other,'--probe','udp',53455,'direct-no-socks','send')
+            deadline=time.monotonic()+3
+            while direct.count==before and time.monotonic()<deadline:time.sleep(.02)
             assert direct.count>before,'Unselected traffic depended on SOCKS'
 
             command(fixture,'--stop');assert not status(fixture)['active']
@@ -137,8 +205,8 @@ def run(component,fixture):
             return {'status':'PASS','scenarios':checks,'protected_direct_before_explicit_stop':0,'unselected_positive_packets':direct.count,
                     'scope':'real SCM, production guard crate, native CLI/DLL and TCP/UDP helper processes; local fake SOCKS, no SSH server or physical Windows 10'}
     finally:
-        command(fixture,'--uninstall',ok=False)
-        socks.stop();protected.stop();direct.stop()
+        try:command(fixture,'--uninstall',ok=False,timeout=60)
+        finally:socks.stop();protected.stop();direct.stop()
 
 
 if __name__=='__main__':

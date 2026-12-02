@@ -29,13 +29,9 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                 manifest,
             ),
             Some("--uninstall") => guard::uninstall(),
-            Some("--status") | Some("--stop") => {
-                let request = if args[0] == "--status" {
-                    guard::Request::Status {}
-                } else {
-                    guard::Request::Stop {}
-                };
-                let status = guard::request(&request)?;
+            Some("--stop") => guard::release(),
+            Some("--status") => {
+                let status = guard::request(&guard::Request::Status {})?;
                 println!("{}", serde_json::to_string(&status).unwrap());
                 Ok(())
             }
@@ -73,13 +69,20 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                         }
                     }
                 } else {
-                    let stream = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+                    let local = args.get(5).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+                    let stream =
+                        UdpSocket::bind(format!("0.0.0.0:{local}")).map_err(|e| e.to_string())?;
                     stream
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .map_err(|e| e.to_string())?;
                     stream.send_to(token, address).map_err(|e| e.to_string())?;
                     if send_only {
-                        std::thread::sleep(Duration::from_millis(250));
+                        let hold = args
+                            .get(6)
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or(250)
+                            .min(5000);
+                        std::thread::sleep(Duration::from_millis(hold));
                     }
                     if !send_only {
                         let mut answer = vec![0; 65535];

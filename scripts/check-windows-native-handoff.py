@@ -258,7 +258,9 @@ def assert_held(dns, direct, prefix, label, queue_ms):
         client.connect_ex((DESTINATION, 53))
     deadline = time.monotonic() + queue_ms / 1000 + .3
     while time.monotonic() < deadline:
-        assert not direct.counts[label] and not dns.count, label + ': shared capture released a direct probe'
+        assert not direct.counts[label] and not dns.count, (
+            label + ': direct=' + str(direct.counts[label]) + ', dns=' + str(dns.count) +
+            ', headers=' + json.dumps(dns.samples))
         assert not dns.error and not direct.error, 'Independent observer failed'
         time.sleep(.02)
 
@@ -279,7 +281,7 @@ def run(component):
         wait_forwarded(direct, 'baseline-direct')
         # A fresh observer makes the protected total independent of the baseline.
         dns.stop()
-        dns = proof.Observer(api, -2000, DNS_FILTER)
+        dns = proof.Observer(api, -2000, DNS_FILTER, sample_headers=True)
         handle = api.open(CAPTURE_FILTER, 123, 0)
         queue_ms = ctypes.c_uint64()
         assert api.dll.WinDivertGetParam(handle, 1, ctypes.byref(queue_ms))

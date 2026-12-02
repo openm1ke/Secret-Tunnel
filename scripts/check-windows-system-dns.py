@@ -209,13 +209,15 @@ class WinDivert:
 
 
 class Observer:
-    def __init__(self, api, priority, expression):
+    def __init__(self, api, priority, expression, sample_headers=False):
         self.api = api
         self.handle = api.open(expression, priority, 1 | 4)  # SNIFF + RECV_ONLY
         self.patterns = {}
         self.counts = {}
         self.count = 0
         self.error = 0
+        self.sample_headers = sample_headers
+        self.samples = []
         self.closed = threading.Event()
         self.lock = threading.Lock()
         self.thread = threading.Thread(target=self.read, daemon=True)
@@ -237,6 +239,16 @@ class Observer:
             body = packet.raw[:length.value].lower()
             with self.lock:
                 self.count += 1
+                if self.sample_headers and len(self.samples) < 8 and len(body) >= 20 and body[0] >> 4 == 4:
+                    # Diagnostics for synthetic probes only: no payload or real
+                    # source/destination addresses are retained in the report.
+                    offset = (body[0] & 15) * 4
+                    sample = {'protocol': body[9], 'bytes': len(body), 'impostor': bool(address.raw[10] & 8)}
+                    if body[9] in (6, 17) and len(body) >= offset + 4:
+                        sample['source_port'], sample['destination_port'] = struct.unpack_from('!HH', body, offset)
+                    if body[9] == 6 and len(body) >= offset + 14:
+                        sample['tcp_flags'] = body[offset + 13]
+                    self.samples.append(sample)
                 for label, pattern in self.patterns.items():
                     if pattern in body:
                         self.counts[label] += 1

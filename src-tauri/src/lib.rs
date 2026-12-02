@@ -208,7 +208,7 @@ impl Default for AppSettings {
             udp_receive_window: None,
             agent_udp_receive_window: None,
             app_added_at: Default::default(),
-            check_updates: true,
+            check_updates: !windows_dns_test_build(),
         }
     }
 }
@@ -591,8 +591,28 @@ fn log_line(logs: &Arc<Mutex<Vec<String>>>, message: impl Into<String>) {
     }
 }
 
+fn windows_dns_test_build() -> bool {
+    cfg!(debug_assertions) && option_env!("SECRET_TUNNEL_TEST_VARIANT") == Some("windows-dns")
+}
+
+fn config_app_name(app_name: &str) -> &str {
+    if windows_dns_test_build() && app_name == "secret-tunnel" {
+        "secret-tunnel-windows-dns-test"
+    } else {
+        app_name
+    }
+}
+
+fn ensure_app_update_allowed() -> Result<(), String> {
+    if windows_dns_test_build() {
+        return Err("Тестовая сборка DNS обновляется вручную".into());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
+    let app_name = config_app_name(app_name);
     #[cfg(debug_assertions)]
     if app_name == "secret-tunnel" {
         if let Some(path) = std::env::var_os("SECRET_TUNNEL_TEST_CONFIG_DIR") {
@@ -613,6 +633,7 @@ fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
 
 #[cfg(not(target_os = "windows"))]
 fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
+    let app_name = config_app_name(app_name);
     #[cfg(debug_assertions)]
     if app_name == "secret-tunnel" {
         if let Some(path) = std::env::var_os("SECRET_TUNNEL_TEST_CONFIG_DIR") {
@@ -2310,6 +2331,7 @@ fn tunnel_proxy(state: &State<'_, AppState>) -> Option<(String, u16)> {
 
 #[tauri::command(async)]
 fn check_update(state: State<'_, AppState>) -> Result<updater::Release, String> {
+    ensure_app_update_allowed()?;
     let proxy = tunnel_proxy(&state);
     let release = updater::latest(proxy.as_ref().map(|(h, p)| (h.as_str(), *p)))?;
     if release.newer {
@@ -2320,6 +2342,7 @@ fn check_update(state: State<'_, AppState>) -> Result<updater::Release, String> 
 
 #[tauri::command(async)]
 fn start_update_download(version: String, state: State<'_, AppState>) -> Result<(), String> {
+    ensure_app_update_allowed()?;
     let proxy = tunnel_proxy(&state);
     let release = updater::release_for(&version, proxy.as_ref().map(|(h, p)| (h.as_str(), *p)))?;
     if !release.newer {
@@ -2341,6 +2364,7 @@ fn update_status() -> updater::Download {
 /// replaces it and starts the new version.
 #[tauri::command(async)]
 fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    ensure_app_update_allowed()?;
     updater::install()?;
     log_line(&state.logs, "Устанавливаем обновление и перезапускаем приложение");
     std::thread::spawn(move || {
@@ -2860,6 +2884,20 @@ fn shutdown(state: &AppState) {
 
 #[cfg(test)]
 mod recovery_storage_tests {
+    #[test]
+    fn windows_dns_test_config_isolation() {
+        assert_eq!(super::config_app_name("another-app"), "another-app");
+        if super::windows_dns_test_build() {
+            assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel-windows-dns-test");
+            assert!(!super::AppSettings::default().check_updates);
+            assert!(super::ensure_app_update_allowed().is_err());
+            assert!(super::config_path().unwrap().ends_with("secret-tunnel-windows-dns-test/config.json"));
+        } else {
+            assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel");
+            assert!(super::AppSettings::default().check_updates);
+            assert!(super::ensure_app_update_allowed().is_ok());
+        }
+    }
     use super::*;
 
     #[test]

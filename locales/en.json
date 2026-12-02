@@ -1617,5 +1617,6 @@
   "Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.": "DNS protection is on: direct queries are blocked while waiting for SSH and interception.",
   "Защита DNS включена: обычный DNS направляется через SSH.": "DNS protection is on: ordinary DNS is routed through SSH.",
   "Защита системного DNS Windows выключена.": "Windows system DNS protection is off.",
-  "Выключить защиту DNS": "Turn off DNS protection"
+  "Выключить защиту DNS": "Turn off DNS protection",
+  "Тестовая сборка DNS обновляется вручную": "The DNS test build is updated manually"
 }

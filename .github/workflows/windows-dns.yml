@@ -3,6 +3,11 @@ permissions:
   contents: read
 on:
   workflow_dispatch:
+    inputs:
+      build_test_app:
+        description: 'Build an isolated Windows DNS test app without publishing a release'
+        type: boolean
+        default: false
   push:
     branches: ['codex/windows-dns-protection']
     paths:
@@ -42,3 +47,68 @@ jobs:
         with:
           name: windows-system-dns-proof
           path: artifacts/windows-system-dns/
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.build_test_app }}
+        with:
+          name: windows-dns-native-component
+          path: src-tauri/resources/proxybridge/
+          if-no-files-found: error
+  desktop-test:
+    if: ${{ inputs.build_test_app }}
+    needs: kernel-proof
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      SECRET_TUNNEL_TEST_VARIANT: windows-dns
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: -C target-feature=+crt-static
+      SOURCE_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-dns-native-component
+          path: src-tauri/resources/proxybridge
+      - run: choco install nasm -y --no-progress
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Verify isolation and build the portable test application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:PATH="C:\Program Files\NASM;$env:PATH"
+          npm ci
+          if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
+          cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked windows_dns_test_config_isolation
+          if($LASTEXITCODE -ne 0){throw 'Test build isolation failed'}
+          npm run tauri -- build --debug --no-bundle --features embedded-ssh --config src-tauri/tauri.dns-test.conf.json --ci
+          if($LASTEXITCODE -ne 0){throw 'Test application build failed'}
+          $stage='artifacts/windows-dns-test'
+          New-Item -ItemType Directory -Force -Path "$stage/tools/proxybridge" | Out-Null
+          Copy-Item src-tauri/target/debug/secret-tunnel.exe "$stage/SecretTunnelDnsTest.exe"
+          Copy-Item src-tauri/resources/proxybridge/* "$stage/tools/proxybridge" -Recurse
+          Copy-Item docs/WINDOWS-DNS-TEST.md "$stage/README.md"
+          Copy-Item LICENSE "$stage/LICENSE.txt"
+          [IO.File]::WriteAllText((Join-Path $PWD "$stage/REVISION.txt"), $env:SOURCE_REVISION + "`n")
+          $manifest=Get-ChildItem $stage -File -Recurse | Sort-Object FullName | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $([IO.Path]::GetRelativePath((Join-Path $PWD $stage),$_.FullName).Replace('\','/'))"
+          }
+          $manifest | Set-Content -Encoding utf8 "$stage/SHA256SUMS.txt"
+          $version=(Get-Content package.json -Raw | ConvertFrom-Json).version
+          Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/SecretTunnel-$version-dns-test-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dns-test-app
+          path: artifacts/*-dns-test-windows-x64.zip
+          if-no-files-found: error

@@ -50,7 +50,7 @@ for suite in ['profile-editors', 'dns-ui', 'route-failover-ui', 'transport-healt
     path = pathlib.Path(f'output/playwright/{suite}-checks.log')
     result = json.loads(path.read_text().split('### Result\n', 1)[1].splitlines()[0])
     if suite == 'profile-editors':
-        assert result['passed'] >= 23, result
+        assert result['passed'] >= 24, result
     else:
         assert result.startswith('PASS:'), result
     results[suite] = result

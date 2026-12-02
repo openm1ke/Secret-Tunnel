@@ -167,6 +167,13 @@ async page => {
     await page.locator('.checkResult.error').waitFor();assert(await page.getByRole('button',{name:'Проверить SSH и агент',exact:true}).isEnabled(),'check stayed blocked after timeout');await release('test_server');await page.waitForTimeout(50);
     assert(await page.locator('.checkResult.ok').count()===0,'late native success replaced timeout');await page.clock.resume();
   });
+  await caseOf('pinned profiles use the embedded diagnostic even with system SSH selected',async()=>{
+    await reset();await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('combobox',{name:/^Движок SSH/}).selectOption('system');
+    await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сохранить настройки')?.disabled);
+    await nav('Серверы').click();await option('Beta SSH').click();await hold('test_server');const check=page.getByRole('button',{name:'Проверить SSH и агент',exact:true});await check.click();await pending('test_server');
+    await page.clock.fastForward(12000);assert(await page.locator('.checkResult.running').count()===1,'embedded diagnostic used the shorter OpenSSH timeout');
+    await release('test_server');await page.locator('.checkResult.ok').waitFor();await page.clock.resume();
+  });
   assert(errors.length===0,errors.join('\n'));
   return {passed:passed.length,scenarios:passed,native:'mocked; no user configuration or networking touched'};
 }

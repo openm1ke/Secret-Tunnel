@@ -114,7 +114,8 @@ export function useProfileEditors(state: DesktopState) {
     }
   }
 
-  const usesEmbeddedCheck = (value: ServerProfile) => Boolean(value.jump_server_id) || config.settings.ssh_engine === "embedded";
+  // Match requires_embedded_ssh in the backend: OpenSSH cannot enforce a profile's pin.
+  const usesEmbeddedCheck = (value: ServerProfile) => Boolean(value.jump_server_id || value.host_key_sha256) || config.settings.ssh_engine === "embedded";
   const checksAgent = (value: ServerProfile) => usesEmbeddedCheck(value) && !config.servers.some(item => item.jump_server_id === value.id);
 
   async function checkServer() {

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import socket
 import struct
 import subprocess
@@ -53,6 +54,7 @@ class Socks:
         self.queries = 0
         self.udp_queries = 0
         self.tcp_queries = 0
+        self.response_delay = 0
         self.workers = threading.BoundedSemaphore(16)
         self.tcp = socket.socket()
         self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -156,7 +158,10 @@ class Socks:
                 offset = 10 if atyp == 1 else 22 if atyp == 4 else 7 + data[4] if atyp == 3 else 0
                 if not offset or len(data) <= offset:
                     continue
-                self.udp.sendto(data[:offset] + self.answer(data[offset:], "udp"), peer)
+                response = data[:offset] + self.answer(data[offset:], "udp")
+                if self.response_delay:
+                    self.closed.wait(self.response_delay)
+                self.udp.sendto(response, peer)
             except socket.timeout:
                 continue
             except (OSError, ValueError, struct.error):
@@ -290,6 +295,47 @@ def query(name, tcp=False, timeout=8, system_api=False):
         return False
 
 
+def concurrent_dns(prefix, high, low, count=16):
+    # All clients deliberately use the same transaction ID and DNS destination.
+    # Returning an answer to the most recently active socket is not sufficient.
+    clients, questions, pending, received = [], {}, set(), set()
+    wrong = 0
+    try:
+        for index in range(count):
+            name = prefix + f"-parallel-{index}.test."
+            high.watch(f"parallel-{index}", name)
+            question = b"".join(bytes([len(part)]) + part.encode("ascii") for part in name.rstrip(".").split(".")) + b"\0" + struct.pack("!HH", 1, 1)
+            payload = struct.pack("!6H", 0x6159, 0x0100, 1, 0, 0, 0) + question
+            client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            clients.append(client)
+            client.bind(("0.0.0.0", 0))
+            client.setblocking(False)
+            questions[client] = question
+            pending.add(client)
+            client.sendto(payload, ("203.0.113.53", 53))
+        deadline = time.monotonic() + 5
+        while pending and time.monotonic() < deadline:
+            ready, _, _ = select.select(clients, [], [], min(.2, max(0, deadline - time.monotonic())))
+            for client in ready:
+                response, peer = client.recvfrom(65535)
+                question = questions[client]
+                valid = (peer == ("203.0.113.53", 53) and response[:2] == b"\x61\x59"
+                         and response[12:12+len(question)] == question
+                         and response[-4:] == socket.inet_aton(ANSWER))
+                if valid:
+                    received.add(client)
+                    pending.discard(client)
+                else:
+                    wrong += 1
+        result = {"clients":count,"answered":len(received),"wrong_receiver":wrong}
+        assert len(received) == count and not wrong, "Concurrent DNS delivery failed: " + json.dumps(result)
+        assert low.count == 0 and not low.error and not high.error, "Concurrent DNS escaped the guard"
+        return result
+    finally:
+        for client in clients:
+            client.close()
+
+
 def run(component, guard_exe):
     api = WinDivert(component)
     baseline = Observer(api, -2000, "outbound and udp.DstPort == 53 and ip.DstAddr == 203.0.113.53")
@@ -337,6 +383,10 @@ def run(component, guard_exe):
             assert main.udp_queries > 0 and main.tcp_queries > 0, "Both DNS transports were not exercised"
             protocols = {"udp": main.udp_queries, "tcp": main.tcp_queries}
             assert main.queries > 0 and secondary.queries == 0, "DNS did not use the main SOCKS"
+            main.response_delay = .1
+            concurrency = concurrent_dns(prefix, high, low)
+            main.response_delay = 0
+            checks.append("concurrent-udp")
             main_port, udp_port = main.port, main.udp_port
             main.stop()
             probe("socks-down", False)
@@ -374,6 +424,7 @@ def run(component, guard_exe):
             return {"status":"PASS", "scenarios":checks, "physical_dns_after_guard":protected_dns_packets,
                     "synthetic_packets_after_explicit_stop":low.counts["guard-stopped"],
                     "initial_dns_transports":protocols,
+                    "concurrent_dns":concurrency,
                     "main_proxy_queries":main.queries, "secondary_proxy_queries":secondary.queries,
                     "scope":"actual Windows DNS, production Rust guard and native CLI; local fake SOCKS exit, no SSH server"}
     finally:

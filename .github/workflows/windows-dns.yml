@@ -49,6 +49,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check-windows-dns-setting.py --component src-tauri/resources/proxybridge --runtime scripts/fixtures/windows-dns-runtime/target/debug/secret-tunnel-dns-runtime-fixture.exe --output artifacts/windows-system-dns/settings.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-windows-guard-handoff.py --component src-tauri/resources/proxybridge --output artifacts/windows-system-dns/handoff.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

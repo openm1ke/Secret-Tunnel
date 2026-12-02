@@ -7,6 +7,10 @@
 !endif
 
 Var ST_DriverIdentical
+Var ST_DriverCompareTimedOut
+!ifndef ST_DRIVER_COMPARE_BUDGET_MS
+  !define ST_DRIVER_COMPARE_BUDGET_MS 5000
+!endif
 
 ; WinDivert stays loaded after its last client exits. An identical signed driver
 ; needs no write, service stop, elevation or reboot. Compare contents, not dates
@@ -17,7 +21,16 @@ Function ST_CompareDriver
   Push $2
   Push $3
   Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  Push $R0
   StrCpy $ST_DriverIdentical 0
+  StrCpy $ST_DriverCompareTimedOut 0
+  StrCpy $5 0
+  StrCpy $6 0
   ClearErrors
   FileOpen $0 "$PLUGINSDIR\secret-tunnel-WinDivert64.sys" r
   IfErrors st_compare_done
@@ -30,22 +43,51 @@ Function ST_CompareDriver
   FileSeek $0 0 SET
   FileSeek $1 0 SET
   StrCpy $4 $2
-  st_compare_byte:
+  System::Alloc 65536
+  Pop $5
+  StrCmp $5 0 st_compare_close_both
+  System::Alloc 65536
+  Pop $6
+  StrCmp $6 0 st_compare_close_both
+  System::Call 'kernel32::GetTickCount() i.r9'
+  st_compare_chunk:
     IntCmp $4 0 st_compare_equal
-    FileReadByte $0 $2
-    IfErrors st_compare_close_both
-    FileReadByte $1 $3
-    IfErrors st_compare_close_both
+    System::Call 'kernel32::GetTickCount() i.R0'
+    IntOp $R0 $R0 - $9
+    ${If} $R0 >= ${ST_DRIVER_COMPARE_BUDGET_MS}
+      StrCpy $ST_DriverCompareTimedOut 1
+      Goto st_compare_close_both
+    ${EndIf}
+    ; A few block reads replace hundreds of thousands of per-byte syscalls.
+    System::Call 'kernel32::ReadFile(p r0, p r5, i 65536, *i .r2, p 0) i.r8'
+    IntCmp $8 0 st_compare_close_both
+    IntCmp $2 0 st_compare_close_both
+    System::Call 'kernel32::ReadFile(p r1, p r6, i r2, *i .r3, p 0) i.r8'
+    IntCmp $8 0 st_compare_close_both
     StrCmp $2 $3 0 st_compare_close_both
-    IntOp $4 $4 - 1
-    Goto st_compare_byte
+    System::Call 'msvcrt::memcmp(p r5, p r6, p r2) i.r8 ?c'
+    StrCmp $8 0 0 st_compare_close_both
+    IntOp $4 $4 - $2
+    Goto st_compare_chunk
   st_compare_equal:
     StrCpy $ST_DriverIdentical 1
   st_compare_close_both:
+    ${If} $6 <> 0
+      System::Free $6
+    ${EndIf}
+    ${If} $5 <> 0
+      System::Free $5
+    ${EndIf}
     FileClose $1
   st_compare_close_source:
     FileClose $0
   st_compare_done:
+    Pop $R0
+    Pop $9
+    Pop $8
+    Pop $7
+    Pop $6
+    Pop $5
     Pop $4
     Pop $3
     Pop $2
@@ -56,18 +98,46 @@ FunctionEnd
 Function ST_EnsureDriver
   Push $0
   Push $1
+  st_driver_check:
+    ${If} $LANGUAGE == 1049
+      DetailPrint "Проверка сетевого драйвера WinDivert…"
+    ${Else}
+      DetailPrint "Checking the WinDivert network driver…"
+    ${EndIf}
   Call ST_CompareDriver
+  ${If} $ST_DriverCompareTimedOut == 1
+  st_driver_compare_timeout:
+    StrCpy $0 "Checking WinDivert64.sys took too long. No application files were replaced. Retry after disk activity settles."
+    ${If} $LANGUAGE == 1049
+      StrCpy $0 "Проверка WinDivert64.sys заняла слишком много времени. Файлы приложения не заменены. Повторите после снижения нагрузки на диск."
+    ${EndIf}
+    IfSilent st_driver_failed
+    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "$0" IDRETRY st_driver_check
+    Goto st_driver_failed
+  ${EndIf}
   ${If} $ST_DriverIdentical == 1
-    DetailPrint "WinDivert64.sys: identical driver retained (no write required)."
+    ${If} $LANGUAGE == 1049
+      DetailPrint "Сетевой драйвер уже актуален. Замена не требуется."
+    ${Else}
+      DetailPrint "WinDivert64.sys: identical driver retained (no write required)."
+    ${EndIf}
     Goto st_driver_done
   ${EndIf}
 
   st_driver_copy:
+    ${If} $LANGUAGE == 1049
+      DetailPrint "Копирование и проверка сетевого драйвера WinDivert…"
+    ${Else}
+      DetailPrint "Copying and verifying the WinDivert network driver…"
+    ${EndIf}
     ; Unlike File / SetOverwrite try, failure is never treated as success.
     System::Call 'kernel32::CopyFileW(w "$PLUGINSDIR\secret-tunnel-WinDivert64.sys", w "$INSTDIR\tools\proxybridge\WinDivert64.sys", i 0) i.r0 ?e'
     Pop $1
     ${If} $0 <> 0
       Call ST_CompareDriver
+      ${If} $ST_DriverCompareTimedOut == 1
+        Goto st_driver_compare_timeout
+      ${EndIf}
       ${If} $ST_DriverIdentical == 1
         DetailPrint "WinDivert64.sys: driver installed and verified."
         Goto st_driver_done

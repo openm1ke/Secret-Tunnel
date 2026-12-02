@@ -1,0 +1,49 @@
+name: Windows installer checks
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/windows-installer-speed']
+    paths:
+      - 'src-tauri/windows/installer-hooks.nsh'
+      - 'scripts/tests/test_windows_installer.py'
+      - 'scripts/fixtures/windows-installer-fixture.nsi'
+      - '.github/workflows/windows-installer.yml'
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch the pinned bytewise baseline and verified NSIS tools
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/prepare-windows-bundler.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import base64, os, pathlib, subprocess
+          value=subprocess.check_output(['gh','api','repos/openm1ke/Secret-Tunnel/contents/src-tauri/windows/installer-hooks.nsh?ref=d7f8d8d','--jq','.content'],text=True)
+          path=pathlib.Path(os.environ['RUNNER_TEMP'])/'bytewise-installer-hooks.nsh'
+          path.write_bytes(base64.b64decode(value))
+          with open(os.environ['GITHUB_ENV'],'a') as output:
+              output.write('ST_NSIS_BASELINE_HOOK='+str(path)+'\n')
+          '@ | python
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise install, locked files, uninstall and comparison timing
+        shell: pwsh
+        env:
+          ST_INSTALLER_BENCHMARK_PATH: artifacts/windows-installer/timings.json
+        run: |
+          python -m unittest discover -s scripts/tests -p test_windows_installer.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installer-timings
+          path: artifacts/windows-installer/

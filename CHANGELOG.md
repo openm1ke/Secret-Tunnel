@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.43 — 2026-12-02
+
+- Desktop and Android/TV: choose the DNS server for captured TCP/UDP port 53 traffic, including a custom numeric IPv4 address. Apply one immutable DNS policy to the main SSH, priority UDP SSH and backup route; saved changes take effect on the next manual connection.
+- Add an explicit SOCKS domain-name mode: preserve the exit system resolver by default, or use the selected DNS through the updated agent. Selected mode never falls back to system DNS on errors and requires the agent's negotiated domain_dns capability.
+- Server agent: share an asynchronous resolver across TCP/UDP domain flows within each SSH session, coalesce concurrent name lookups and cache responses according to TTL. Bound cached answers, live lookups and legacy UDP name mappings; retain capacity limits when blocking system lookups outlive their callers.
+- Match raw UDP DNS replies to their original request and resolver without rewriting DNS IDs or payloads. Bound pending request memory, reject ambiguous collisions and retire failed admissions so one query cannot overwrite another query's return address.
+- Show active DNS settings in diagnostics and explain exit-side local DNS, Android Private DNS, application DoH/DoT and the remaining Windows system-DNS capture boundary. Update the setup guide and screenshots.
+- Validate physical Android 14 DNS failure/recovery, protected Wi-Fi reconnect, backup routing, the second UDP SSH and mixed traffic. Check the existing SSH chain without modifying production agents; document ColorOS and direct-DNS control limitations.
+
 ## 0.3.42 — 2026-12-01
 
 - Desktop and Android/TV: add an optional backup SSH server or chain. Switch after two retryable route failures, retain reconnect backoff and allow at least 30 seconds between route changes. Keep the configured primary unchanged and stay on a working backup until manual reconnect; authentication and host-key failures stop recovery.

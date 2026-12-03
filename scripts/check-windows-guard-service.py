@@ -99,16 +99,19 @@ def inactive(executable):
 
 def first_dns_after_restart(cycle,tcp):
     # Fresh names/IDs avoid a cached answer hiding the first UDP association.
+    # A separate synthetic address excludes late TCP teardown from the DNS
+    # proofs run earlier on this same runner, before this policy was installed.
+    destination=('203.0.113.54',53)
     name=f'st-service-restart-{cycle}-{int(tcp)}.test'
     body=struct.pack('!6H',0x5a00+cycle,0x100,1,0,0,0)+b''.join(bytes([len(label)])+label.encode() for label in name.split('.'))+b'\0\0\x01\0\x01'
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as client:
         client.settimeout(4)
         if tcp:
-            client.connect(('203.0.113.53',53));client.sendall(struct.pack('!H',len(body))+body)
+            client.connect(destination);client.sendall(struct.pack('!H',len(body))+body)
             answer=proof.read_exact(client,struct.unpack('!H',proof.read_exact(client,2))[0])
         else:
-            client.sendto(body,('203.0.113.53',53));answer,peer=client.recvfrom(1024)
-            assert peer==('203.0.113.53',53),'Unexpected DNS source'
+            client.sendto(body,destination);answer,peer=client.recvfrom(1024)
+            assert peer==destination,'Unexpected DNS source'
         assert answer[:2]==body[:2] and socket.inet_aton(proof.ANSWER) in answer,'First DNS answer after SOCKS restart was missing'
 
 
@@ -224,7 +227,7 @@ def unprivileged_access_denied():
 
 def run(component,fixture):
     api=proof.WinDivert(component)
-    protected=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454 or udp.DstPort == 53 or tcp.DstPort == 53 or udp.DstPort == 67 or udp.DstPort == 546)',sample_headers=True)
+    protected=proof.Observer(api,-2000,'outbound and not loopback and ((ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454 or udp.DstPort == 67 or udp.DstPort == 546)) or (ip.DstAddr == 203.0.113.54 and (udp.DstPort == 53 or tcp.DstPort == 53)))',sample_headers=True)
     direct=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and udp.DstPort == 53455')
     socks=EchoSocks('st-service');checks=[];measurements={}
     try:

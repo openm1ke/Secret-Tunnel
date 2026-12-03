@@ -17,6 +17,7 @@ typedef struct ST_UDP_PACKET { char *bytes; int length; } ST_UDP_PACKET;
 typedef struct ST_UDP_FLOW {
     ST_UDP_KEY key;
     SOCKET control, data;
+    DWORD socket_owner;
     int phase, offset, queued, pending_bytes;
     ULONGLONG touched, deadline;
     unsigned char handshake[10];
@@ -51,7 +52,7 @@ static BOOL st_udp_current(const ST_UDP_KEY *key, int bytes)
     BOOL found = FALSE;
     AcquireSRWLockShared(&lock);
     for (CONNECTION_INFO *c = connection_hash_table[key->local_port % CONNECTION_HASH_SIZE]; c; c = c->next) {
-        if (c->src_port == key->local_port && c->is_udp && c->st_generation == key->generation &&
+        if (c->src_port == key->local_port && c->is_udp && c->is_tracked && c->st_generation == key->generation &&
             c->proxy_config_id == key->proxy && c->pid == key->pid &&
             !!c->is_ipv6 == (key->family == 6)) {
             InterlockedExchange64((volatile LONG64 *)&c->last_activity, (LONG64)GetTickCount64());
@@ -71,12 +72,49 @@ static void st_udp_close(ST_UDP_FLOW *flow)
     memset(flow, 0, sizeof(*flow));
 }
 static BOOL st_udp_would_block(void) { int e = WSAGetLastError(); return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
+static void st_udp_prune_closed(ST_UDP_FLOW *flows, BOOL ipv6)
+{
+    DWORD length=0;
+    if(GetExtendedUdpTable(NULL,&length,FALSE,ipv6?AF_INET6:AF_INET,UDP_TABLE_OWNER_PID,0)!=ERROR_INSUFFICIENT_BUFFER)return;
+    void *table=NULL;
+    for(int retry=0;retry<4;++retry) {
+        length+=length/4+4096;free(table);table=malloc(length);if(!table)return;
+        DWORD result=GetExtendedUdpTable(table,&length,FALSE,ipv6?AF_INET6:AF_INET,UDP_TABLE_OWNER_PID,0);
+        if(result==ERROR_INSUFFICIENT_BUFFER)continue;
+        if(result!=NO_ERROR){free(table);return;}
+        for(int i=0;i<ST_UDP_FLOWS;++i) {
+            ST_UDP_FLOW *f=&flows[i];if(!f->phase || (f->key.family==6)!=!!ipv6)continue;
+            BOOL found=FALSE;
+            for(DWORD j=0;j<*(DWORD *)table;++j) {
+                static const UINT8 zero[16]={0};
+                if(ipv6) {
+                    MIB_UDP6ROW_OWNER_PID *r=&((MIB_UDP6TABLE_OWNER_PID *)table)->table[j];
+                    if(r->dwOwningPid==f->socket_owner && ntohs((UINT16)r->dwLocalPort)==f->key.local_port &&
+                        (!memcmp(r->ucLocalAddr,zero,16)||!memcmp(r->ucLocalAddr,f->key.local,16)))found=TRUE;
+                } else {
+                    MIB_UDPROW_OWNER_PID *r=&((MIB_UDPTABLE_OWNER_PID *)table)->table[j];
+                    UINT32 local;memcpy(&local,f->key.local,4);
+                    if(r->dwOwningPid==f->socket_owner && ntohs((UINT16)r->dwLocalPort)==f->key.local_port &&
+                        (!r->dwLocalAddr || r->dwLocalAddr==local))found=TRUE;
+                }
+                if(found)break;
+            }
+            if(!found)st_udp_close(f);
+        }
+        break;
+    }
+    free(table);
+}
 static BOOL st_udp_begin(ST_UDP_FLOW *flow, const ST_UDP_KEY *key)
 {
     PROXY_CONFIG *cfg = find_proxy_config(key->proxy);
     if (!cfg || cfg->type != PROXY_TYPE_SOCKS5 || strcmp(cfg->host,"127.0.0.1") || cfg->username[0] || cfg->password[0]) return FALSE;
     memset(flow, 0, sizeof(*flow)); flow->key = *key; flow->phase = 1;
     flow->control = flow->data = INVALID_SOCKET;
+    UINT32 local4,remote4;memcpy(&local4,key->local,4);memcpy(&remote4,key->remote,4);
+    flow->socket_owner=st_guard_owner(key->family==6,key->family==6?(const void *)key->local:&local4,key->local_port,
+        key->family==6?(const void *)key->remote:&remote4,key->remote_port,TRUE);
+    if(flow->socket_owner<=4){st_udp_close(flow);return FALSE;}
     flow->touched = GetTickCount64(); flow->deadline = flow->touched + 3000;
     flow->control = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (flow->control == INVALID_SOCKET) { st_udp_close(flow); return FALSE; }
@@ -190,9 +228,13 @@ static DWORD WINAPI st_udp_server(LPVOID arg)
     ST_UDP_FLOW *flows=(ST_UDP_FLOW *)calloc(ST_UDP_FLOWS,sizeof(ST_UDP_FLOW));
     udp_relay_socket=st_udp_listener(FALSE);udp_relay_socket6=st_udp_listener(TRUE);
     if (!flows || udp_relay_socket==INVALID_SOCKET) goto done;
-    unsigned char packet[MAXBUF];
+    unsigned char packet[MAXBUF];ULONGLONG next_prune=GetTickCount64()+1000;
     while (running) {
         InterlockedExchange64(&st_udp_pulse,(LONG64)GetTickCount64());
+        if(GetTickCount64()>=next_prune) {
+            st_udp_prune_closed(flows,FALSE);st_udp_prune_closed(flows,TRUE);
+            next_prune=GetTickCount64()+1000;
+        }
         fd_set reads,writes,errors;FD_ZERO(&reads);FD_ZERO(&writes);FD_ZERO(&errors);
         FD_SET(udp_relay_socket,&reads);if(udp_relay_socket6!=INVALID_SOCKET)FD_SET(udp_relay_socket6,&reads);
         ULONGLONG now=GetTickCount64();

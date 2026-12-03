@@ -26,6 +26,7 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
             "--request",
             "--probe",
             "--multi-probe",
+            "--traffic-probe",
             "--windows-guard-service",
         ]
         .contains(&s.as_str())
@@ -54,6 +55,75 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                 .map_err(|e| e.to_string())?;
                 let status = guard::request(&guard::Request::Start { profile })?;
                 println!("{}", serde_json::to_string(&status).unwrap());
+                Ok(())
+            }
+            Some("--traffic-probe") => {
+                let address: SocketAddr = args
+                    .get(1)
+                    .map(String::as_str)
+                    .unwrap_or("203.0.113.53:53454")
+                    .parse()
+                    .map_err(|_| "numeric endpoint required")?;
+                let duration = args
+                    .get(2)
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(12000)
+                    .clamp(100, 20000);
+                let socket = UdpSocket::bind(if address.is_ipv6() {
+                    "[::]:0"
+                } else {
+                    "0.0.0.0:0"
+                })
+                .map_err(|e| e.to_string())?;
+                socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+                let began = std::time::Instant::now();
+                let mut next = Duration::ZERO;
+                let mut last = Duration::ZERO;
+                let mut gap = Duration::ZERO;
+                let mut sent = 0;
+                let mut received = 0;
+                let mut wrong = 0;
+                let mut duplicates = 0;
+                let mut tokens = std::collections::HashSet::new();
+                let mut answered = std::collections::HashSet::new();
+                while began.elapsed() < Duration::from_millis(duration) {
+                    let now = began.elapsed();
+                    if now >= next {
+                        let token = format!("guard-probe;pid={};seq={sent}", std::process::id());
+                        socket
+                            .send_to(token.as_bytes(), address)
+                            .map_err(|e| e.to_string())?;
+                        tokens.insert(token.into_bytes());
+                        sent += 1;
+                        next = now + Duration::from_millis(50);
+                        if sent == 1 {
+                            println!("TRAFFIC_STARTED");
+                            std::io::stdout().flush().map_err(|e| e.to_string())?;
+                        }
+                    }
+                    let mut bytes = [0u8; 256];
+                    while let Ok((n, peer)) = socket.recv_from(&mut bytes) {
+                        if peer != address || !tokens.contains(&bytes[..n]) {
+                            wrong += 1;
+                        } else if answered.insert(bytes[..n].to_vec()) {
+                            received += 1;
+                            let now = began.elapsed();
+                            gap = gap.max(now - last);
+                            last = now;
+                        } else {
+                            duplicates += 1;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                gap = gap.max(began.elapsed() - last);
+                println!(
+                    "{}",
+                    serde_json::json!({"sent":sent,"received":received,"duplicates":duplicates,"wrong_receiver":wrong,"max_reply_gap_ms":gap.as_millis()})
+                );
+                if received == 0 || wrong != 0 {
+                    return Err("Continuous UDP did not recover its own replies".into());
+                }
                 Ok(())
             }
             Some("--multi-probe") => {

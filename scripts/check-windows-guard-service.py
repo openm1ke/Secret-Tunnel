@@ -6,10 +6,12 @@ service owns a full capture while active. All profiles/payloads are synthetic.
 """
 import argparse
 import ctypes
+from contextlib import contextmanager
 from ctypes import wintypes
 import importlib.util
 import json
 import os
+import queue
 from pathlib import Path
 import re
 import shutil
@@ -26,9 +28,12 @@ proof=importlib.util.module_from_spec(spec);spec.loader.exec_module(proof)
 
 class EchoSocks(proof.Socks):
     def __init__(self,*args,**kwargs):
+        self.echo_udp=0
         super().__init__(*args,**kwargs)
         self.workers=threading.BoundedSemaphore(256)
     def answer(self,body,protocol):
+        if protocol=='udp':
+            with self.lock:self.echo_udp+=1
         if len(body)>=17 and body[4:6]==b'\0\1':return super().answer(body,protocol)
         return body
 
@@ -90,6 +95,23 @@ def inactive(executable):
         if last and not last['active'] and not last['ready']:return last
         time.sleep(.15)
     raise AssertionError('Service did not become inactive')
+
+
+@contextmanager
+def ongoing_traffic(executable,measurements,label):
+    process=subprocess.Popen([str(executable),'--traffic-probe'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8',errors='replace')
+    started=queue.Queue(maxsize=1)
+    threading.Thread(target=lambda:started.put(process.stdout.readline()),daemon=True).start()
+    try:
+        assert started.get(timeout=5).strip()=='TRAFFIC_STARTED','Continuous traffic did not start'
+        yield
+        output,error=process.communicate(timeout=20)
+        assert process.returncode==0,'Continuous traffic failed: '+output+error
+        result=json.loads(output);assert result['received']>0 and result['wrong_receiver']==0
+        measurements[label]=result
+    finally:
+        if process.poll() is None:process.kill();process.wait(5)
+        process.stdout.close();process.stderr.close()
 
 
 def suspend_guard_process(pid,image):
@@ -228,6 +250,33 @@ def run(component,fixture):
             measurements['udp_concurrency']=concurrent
             assert concurrent['received']==64 and concurrent['wrong_receiver']==0
             checks.append('concurrent-udp-preserves-16-client-identities')
+            for batch in range(3):
+                for cycle in range(8):
+                    result=json.loads(command(selected,'--multi-probe').stdout)
+                    assert result['received']==64 and result['wrong_receiver']==0
+                time.sleep(1.2)
+            measurements['udp_churn']={'clients':384,'replies':1536,'wrong_receiver':0}
+            checks.append('closed-udp-sockets-reclaim-associations')
+
+            secondary=EchoSocks('st-secondary')
+            try:
+                voice=json.loads(json.dumps(profile))
+                extra=dict(voice['ProxyConfigs'][0]);extra.update(Id=2,Port=str(secondary.port));voice['ProxyConfigs'].append(extra)
+                rule=dict(voice['ProxyRules'][0]);rule.update(ProcessName=helper.name,Protocol='UDP',ProxyConfigId=2)
+                voice['ProxyRules'].insert(0,rule)
+                voice_path=root/'voice.json';voice_path.write_text(json.dumps(voice))
+                command(fixture,'--request',voice_path);live=ready(fixture)
+                main_before=socks.echo_udp;second_before=secondary.echo_udp
+                command(helper,'--multi-probe')
+                assert secondary.echo_udp-second_before==64 and socks.echo_udp==main_before,'Marked UDP used the wrong channel'
+                command(selected,'--multi-probe');assert socks.echo_udp-main_before==64
+                secondary.stop()
+                with ongoing_traffic(selected,measurements,'primary_while_secondary_down'):
+                    assert command(helper,'--multi-probe',ok=False).returncode!=0
+                assert protected.count==0,'Secondary failure caused direct fallback'
+            finally:secondary.stop()
+            command(fixture,'--request',path);live=ready(fixture)
+            checks.append('secondary-udp-route-and-failure-isolation')
             command(selected,'--probe','udp',67,'reserved-port-67')
             command(selected,'--probe','udp',546,'reserved-port-546')
             assert protected.count==0,'A generic DHCP port exclusion leaked selected traffic'
@@ -249,17 +298,22 @@ def run(component,fixture):
                 checks.append('worker-crash-'+str(cycle+1))
             checks.append('queued-udp-port-reuse-after-crash')
 
-            pid=live['pid'];resume=suspend_guard_process(pid,'ProxyBridge_CLI.exe');began=time.monotonic()
-            try:live=ready(fixture,pid)
-            finally:resume()
-            measurements['hung_worker_ready_observed_ms']=round((time.monotonic()-began)*1000)
-            traffic('hung-worker-recovered');checks.append('hung-worker-restarts-with-capture-retained')
+            with ongoing_traffic(selected,measurements,'hung_worker_udp'):
+                pid=live['pid'];resume=suspend_guard_process(pid,'ProxyBridge_CLI.exe');began=time.monotonic()
+                try:
+                    live=ready(fixture,pid)
+                    measurements['hung_worker_ready_observed_ms']=round((time.monotonic()-began)*1000)
+                finally:resume()
+                traffic('hung-worker-recovered')
+            checks.append('hung-worker-restarts-with-capture-retained')
 
             output=command('sc.exe','queryex','SecretTunnelGuardQa').stdout
             match=re.search(r'PID\s*:\s*(\d+)',output);assert match,'SCM PID unavailable'
-            command('taskkill.exe','/PID',int(match[1]),'/F')
-            command(selected,'--probe','udp',53454,'st-owner-crash','send')
-            live=ready(fixture,live['pid']);traffic('owner-recovered');checks.append('service-crash-and-scm-recovery')
+            with ongoing_traffic(selected,measurements,'service_crash_udp'):
+                command('taskkill.exe','/PID',int(match[1]),'/F')
+                command(selected,'--probe','udp',53454,'st-owner-crash','send')
+                live=ready(fixture,live['pid']);traffic('owner-recovered')
+            checks.append('service-crash-and-scm-recovery')
             command('sc.exe','control','SecretTunnelGuardQa','128')
             live=ready(fixture,live['pid']);traffic('error-recovered');checks.append('service-error-and-scm-recovery')
 
@@ -278,6 +332,20 @@ def run(component,fixture):
             while protected.count==before and time.monotonic()<deadline:time.sleep(.02)
             assert protected.count>before,'Explicit release did not restore direct traffic'
             checks.append('explicit-stop-restores-direct')
+
+            # A different executable cannot replace an active service. Idle
+            # replacement uses a valid PE overlay to change only the image hash.
+            replacement=root/'replacement.exe';shutil.copyfile(fixture,replacement)
+            with replacement.open('ab') as out:out.write(b'ST_QA_UPDATE')
+            command(fixture,'--request',path);live=ready(fixture)
+            assert command(replacement,'--install',component,ok=False).returncode!=0
+            assert ready(fixture)['pid']==live['pid']
+            command(fixture,'--windows-guard-stop');inactive(fixture)
+            command(replacement,'--install',component);inactive(fixture)
+            command(replacement,'--request',path);live=ready(replacement)
+            command(replacement,'--windows-guard-stop');inactive(replacement)
+            command(fixture,'--install',component);inactive(fixture)
+            checks.append('active-update-rejected-idle-update-and-rollback')
 
             # A partial startup must not claim ready when the UDP relay failed.
             with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as reserved:
@@ -306,6 +374,7 @@ def run(component,fixture):
             try:command(fixture,'--windows-guard-stop',timeout=50)
             finally:resume()
             measurements['hung_service_explicit_release_ms']=round((time.monotonic()-began)*1000)
+            command(fixture,'--install',component)
             inactive(fixture)
             assert not (Path(os.environ['ProgramFiles'])/'Secret Tunnel Guard QA'/'policy.json').exists()
             before=protected.count;command(selected,'--probe','udp',53454,'emergency-released','send')

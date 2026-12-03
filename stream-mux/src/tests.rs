@@ -384,6 +384,18 @@ async fn a_tcp_flow_earns_a_larger_peer_window_from_the_baseline() {
         sender.send(vec![1; TCP_CHUNK]).await.unwrap();
     }
     let _receiver = consumer.await.unwrap();
+    // Consuming data only queues the peer's Credit frames. Its task finishing
+    // does not mean the client's dispatch task has applied those frames yet.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let returned = {
+            let counts = flow.state.window.counts.lock().unwrap();
+            counts.bytes == flow.state.window.max.0 && counts.slots == flow.state.window.max.1
+        };
+        if returned { break; }
+        assert!(Instant::now() < deadline, "peer credit was not fully returned");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     assert_eq!(limit(&flow), Some(TCP_RECEIVE_WINDOW));
     assert_eq!(client.snapshot().protocol_errors, 0);
     assert_eq!(server.snapshot().protocol_errors, 0);

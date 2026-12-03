@@ -705,6 +705,7 @@ struct Session {
     events: Option<mpsc::Receiver<String>>,
     heartbeat: crate::Heartbeat,
     worker_since: Instant,
+    ping_id: u8,
     status: Arc<Mutex<Status>>,
 }
 impl Session {
@@ -785,10 +786,9 @@ impl Session {
         let stdout = child.stdout.take().ok_or("Нет канала рабочего процесса")?;
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if matches!(
-                    line.as_str(),
-                    "ST_GUARD_LEASED" | "ST_GUARD_RUNNING" | "ST_GUARD_PONG"
-                ) {
+                if matches!(line.as_str(), "ST_GUARD_LEASED" | "ST_GUARD_RUNNING")
+                    || line.starts_with("ST_GUARD_PONG:")
+                {
                     let _ = send.send(line);
                 }
             }
@@ -844,18 +844,19 @@ impl Session {
             {
                 return Err("Неверное подтверждение запуска".into());
             }
-            child
-                .stdin
-                .as_mut()
-                .unwrap()
-                .write_all(b"p")
-                .map_err(|e| e.to_string())?;
-            if events
-                .recv_timeout(Duration::from_secs(3))
-                .map_err(|_| "Обработчики перехвата не подтвердили готовность")?
-                != "ST_GUARD_PONG"
-            {
-                return Err("Неверное подтверждение работоспособности перехватчика".into());
+            let healthy_by = Instant::now() + Duration::from_secs(3);
+            loop {
+                child
+                    .stdin
+                    .as_mut()
+                    .unwrap()
+                    .write_all(&[b'p', 0])
+                    .map_err(|e| e.to_string())?;
+                match events.recv_timeout(Duration::from_millis(200)) {
+                    Ok(line) if line == "ST_GUARD_PONG:0" => break,
+                    _ if Instant::now() < healthy_by => {}
+                    _ => return Err("Обработчики перехвата не подтвердили готовность".into()),
+                }
             }
             atomic_json(&self.root.join("workers.json"), &vec![record.clone()])?;
             Ok::<(), String>(())
@@ -876,6 +877,7 @@ impl Session {
         self.events = Some(events);
         self.heartbeat = crate::Heartbeat::default();
         self.worker_since = Instant::now();
+        self.ping_id = 0;
         Ok(())
     }
     fn check_worker(&mut self) -> Result<(), String> {
@@ -883,20 +885,22 @@ impl Session {
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
             return Err("Перехватчик завершился; трафик удерживается".into());
         }
-        let reply = self
-            .events
-            .as_ref()
-            .is_some_and(|events| events.try_iter().any(|line| line == "ST_GUARD_PONG"));
+        let reply = self.events.as_ref().is_some_and(|events| {
+            events
+                .try_iter()
+                .any(|line| line == format!("ST_GUARD_PONG:{}", self.ping_id))
+        });
         let ping = self
             .heartbeat
             .poll(self.worker_since.elapsed(), reply)
             .map_err(|_| "Перехватчик не отвечает; трафик удерживается".to_string())?;
         if ping {
+            self.ping_id = self.ping_id.wrapping_add(1);
             child
                 .stdin
                 .as_mut()
                 .ok_or("Нет канала перехватчика")?
-                .write_all(b"p")
+                .write_all(&[b'p', self.ping_id])
                 .map_err(|_| "Канал перехватчика закрыт; трафик удерживается".to_string())?;
         }
         Ok(())
@@ -1275,6 +1279,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
             events: None,
             heartbeat: crate::Heartbeat::default(),
             worker_since: Instant::now(),
+            ping_id: 0,
             status: status.clone(),
         };
         let mut desired: Option<Value> = if root.join("release.json").exists() {

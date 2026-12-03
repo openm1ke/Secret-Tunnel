@@ -119,7 +119,11 @@ def cli(path):
             if (ReadFile(input, &command, 1, &read, NULL) && read == 1 && command == 'p') {
                 typedef BOOL (*GuardHealthy)(void);
                 GuardHealthy healthy = (GuardHealthy)GetProcAddress(g_hDll, "ProxyBridge_GuardHealthy");
-                if (healthy && healthy()) { printf("ST_GUARD_PONG\\n"); fflush(stdout); }
+                unsigned char sequence=0;
+                if (PeekNamedPipe(input,NULL,0,NULL,&available,NULL) && available &&
+                    ReadFile(input,&sequence,1,&read,NULL) && read==1 && healthy && healthy()) {
+                    printf("ST_GUARD_PONG:%u\\n",(unsigned)sequence); fflush(stdout);
+                }
                 continue;
             }
         }

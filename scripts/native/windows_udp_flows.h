@@ -217,6 +217,10 @@ static SOCKET st_udp_listener(BOOL ipv6)
 {
     SOCKET socket_handle=socket(ipv6?AF_INET6:AF_INET,SOCK_DGRAM,IPPROTO_UDP);
     if (socket_handle==INVALID_SOCKET) return INVALID_SOCKET;
+    BOOL exclusive=TRUE;
+    if(setsockopt(socket_handle,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(char *)&exclusive,sizeof(exclusive))) {
+        closesocket(socket_handle);return INVALID_SOCKET;
+    }
     u_long nonblocking=1;
     if (ioctlsocket(socket_handle,FIONBIO,&nonblocking)) {closesocket(socket_handle);return INVALID_SOCKET;}
     configure_udp_socket(socket_handle,262144,0);

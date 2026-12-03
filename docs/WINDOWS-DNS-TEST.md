@@ -55,12 +55,12 @@
 распакованной сборки:
 
 ```powershell
-$p = Start-Process -FilePath "$PWD\SecretTunnelDnsTest.exe" -ArgumentList '--stop' -Wait -PassThru
+$p = Start-Process -FilePath "$PWD\SecretTunnelDnsTest.exe" -ArgumentList '--windows-guard-stop' -Wait -PassThru
 $p.ExitCode
 ```
 
 Код 0 означает завершение явной остановки. Она использует SCM, если IPC не
-отвечает. Для удаления тестовой службы вместо `--stop` укажите `--uninstall`.
+отвечает. Для удаления тестовой службы вместо `--windows-guard-stop` укажите `--uninstall`.
 Настройки серверов при этом сохраняются. QA-служба называется
 `SecretTunnelGuardQa`, файлы — `%ProgramFiles%\Secret Tunnel Guard QA`.
 Она отделена от будущей production-службы `SecretTunnelGuard`.
@@ -77,3 +77,46 @@ $p.ExitCode
 Полные границы и результаты: [отчёт службы](https://github.com/openm1ke/Secret-Tunnel/blob/codex/windows-guard-handoff/docs/WINDOWS-GUARD-2026-12-03.md).
 CI использует настоящий драйвер и SCM с локальным fake SOCKS; это не заменяет
 проверку на Windows 10 с реальным SSH и физической сменой сети.
+
+
+## Обычный UDP: отдельные программы-пробы
+
+В архив добавлены консольные `GuardSelectedProbe.exe` и `GuardDirectProbe.exe`.
+Выберите первый EXE в приложении и примените выбор, второй оставьте вне списка.
+Если запускать пробу самим GUI EXE, сработает его transport bypass — результат
+не проверит защиту выбранного процесса. Пробы не читают серверные ключи.
+
+`guard-qa-udp-echo.py` запускается временно на вашем тестовом сервере: Python 3,
+назначенный ему числовой IP, доступный UDP-порт выше 1023, случайный одноразовый
+ASCII-токен 16–96 символов. Например, на VPS (подставьте его IP вместо примера):
+
+```bash
+guard_qa_token="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+printf '%s\n' "$guard_qa_token"
+python3 guard-qa-udp-echo.py --bind 203.0.113.53 --port 53454 --seconds 600 --token "$guard_qa_token"
+```
+
+Скрипт не устанавливает службу и не меняет firewall; отвечает только на
+датаграммы с этим токеном, без увеличения размера, до 1200 байт и 500 ответов/с.
+Через 10 минут завершается. Если доступного endpoint нет, общий UDP отмечается
+NOT TESTED; таймаут без положительного контроля не доказывает блокировку.
+
+В повышенном PowerShell на Windows укажите тот же IP/порт и токен:
+
+```powershell
+$guardQaEndpoint = '203.0.113.53:53454'
+$guardQaToken = Read-Host 'Одноразовый ASCII-токен тестового сервера'
+& .\GuardSelectedProbe.exe --multi-probe $guardQaEndpoint $guardQaToken
+& .\GuardSelectedProbe.exe --traffic-probe $guardQaEndpoint 12000 $guardQaToken
+```
+
+Первая команда ожидает 64 своих ответа для 16 сокетов и 0 чужих получателей.
+Вторая генерирует UDP 12 секунд и показывает число ответов, дубли и максимальный
+промежуток между ответами. Во время неё агент QA может воспроизводить сбои
+проверенного QA-worker/службы. Отдельный независимый захват обязателен: ответы
+и их отсутствие не определяют маршрут сами по себе. Защиту нужно включить
+до запуска проб; восстановление проверяется при живом SSH.
+
+Статус без GUI: `GuardDirectProbe.exe --windows-guard-status`.
+Аварийный Stop без GUI: `GuardDirectProbe.exe --windows-guard-stop`.
+Полная область изменений: [отчёт доработки](https://github.com/openm1ke/Secret-Tunnel/blob/codex/windows-guard-handoff/docs/WINDOWS-GUARD-HARDENING-2026-12-03.md).

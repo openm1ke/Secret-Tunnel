@@ -129,3 +129,5 @@ CI, но не закрывают общий UDP, физический маршр
 `pin-project-lite 0.2.18`. Lockfiles клиентов, mux, агента и каталога обновлены
 только до 0.2.19; [реестр crates.io](https://crates.io/crates/pin-project-lite/versions).
 Новый crate guard также включён в обязательный dependency audit.
+
+Дальнейшая доработка: [изоляция UDP, heartbeat, устойчивый Stop и новая матрица](WINDOWS-GUARD-HARDENING-2026-12-03.md). Это отдельный кандидат после 778a8ce; результаты прежнего ручного прогона не переносятся автоматически.

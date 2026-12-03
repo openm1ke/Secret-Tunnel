@@ -65,7 +65,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise the isolated SCM guard and selected TCP/UDP applications
         shell: pwsh
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           python scripts/check-windows-guard-service.py --component src-tauri/resources/proxybridge --fixture windows-guard/target/debug/examples/guard_fixture.exe --output artifacts/windows-system-dns/service.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -126,6 +126,16 @@ jobs:
           Copy-Item src-tauri/target/debug/secret-tunnel.exe "$stage/SecretTunnelDnsTest.exe"
           Copy-Item src-tauri/resources/proxybridge/* "$stage/tools/proxybridge" -Recurse
           Copy-Item docs/WINDOWS-DNS-TEST.md "$stage/README.md"
+          Copy-Item scripts/guard-qa-udp-echo.py "$stage/guard-qa-udp-echo.py"
+          $names=@('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','source-revision.txt','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt')
+          $qaManifest=@{}
+          foreach($name in $names){$qaManifest[$name]=(Get-FileHash "$stage/tools/proxybridge/$name" -Algorithm SHA256).Hash.ToLower()}
+          $qaManifest | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/guard-qa-manifest.json"
+          $env:ST_GUARD_MANIFEST_PATH="$env:RUNNER_TEMP/guard-qa-manifest.json"
+          cargo build --manifest-path windows-guard/Cargo.toml --features qa --example guard_fixture --locked
+          if($LASTEXITCODE -ne 0){throw 'QA probe build failed'}
+          Copy-Item windows-guard/target/debug/examples/guard_fixture.exe "$stage/GuardSelectedProbe.exe"
+          Copy-Item windows-guard/target/debug/examples/guard_fixture.exe "$stage/GuardDirectProbe.exe"
           python scripts/check-windows-guard-service.py --component "$stage/tools/proxybridge" --fixture "$stage/SecretTunnelDnsTest.exe" --output artifacts/windows-guard-gui-service.json
           if($LASTEXITCODE -ne 0){throw 'Packaged GUI service proof failed'}
           Copy-Item LICENSE "$stage/LICENSE.txt"

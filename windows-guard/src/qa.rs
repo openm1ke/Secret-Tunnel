@@ -69,6 +69,10 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                     .and_then(|s| s.parse::<u64>().ok())
                     .unwrap_or(12000)
                     .clamp(100, 20000);
+                let prefix = args
+                    .get(3)
+                    .map(|token| format!("{token}|"))
+                    .unwrap_or_default();
                 let socket = UdpSocket::bind(if address.is_ipv6() {
                     "[::]:0"
                 } else {
@@ -89,7 +93,8 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                 while began.elapsed() < Duration::from_millis(duration) {
                     let now = began.elapsed();
                     if now >= next {
-                        let token = format!("guard-probe;pid={};seq={sent}", std::process::id());
+                        let token =
+                            format!("{prefix}guard-probe;pid={};seq={sent}", std::process::id());
                         socket
                             .send_to(token.as_bytes(), address)
                             .map_err(|e| e.to_string())?;
@@ -133,6 +138,10 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                     .unwrap_or("203.0.113.53:53454")
                     .parse()
                     .map_err(|_| "numeric endpoint required")?;
+                let prefix = args
+                    .get(2)
+                    .map(|token| format!("{token}|"))
+                    .unwrap_or_default();
                 let sockets = (0..16)
                     .map(|_| {
                         let socket = UdpSocket::bind(if address.is_ipv6() {
@@ -148,7 +157,10 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                 for round in 0..4 {
                     for (client, socket) in sockets.iter().enumerate() {
                         socket
-                            .send_to(format!("client={client};round={round}").as_bytes(), address)
+                            .send_to(
+                                format!("{prefix}client={client};round={round}").as_bytes(),
+                                address,
+                            )
                             .map_err(|e| e.to_string())?;
                     }
                 }
@@ -161,7 +173,7 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                         while let Ok((n, peer)) = socket.recv_from(&mut bytes) {
                             let token = String::from_utf8_lossy(&bytes[..n]);
                             if peer != address
-                                || !token.starts_with(&format!("client={client};round="))
+                                || !token.starts_with(&format!("{prefix}client={client};round="))
                             {
                                 wrong += 1;
                             } else {

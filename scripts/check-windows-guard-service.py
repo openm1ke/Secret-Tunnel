@@ -32,9 +32,9 @@ class EchoSocks(proof.Socks):
         super().__init__(*args,**kwargs)
         self.workers=threading.BoundedSemaphore(256)
     def answer(self,body,protocol):
+        if len(body)>=17 and body[4:6]==b'\0\1':return super().answer(body,protocol)
         if protocol=='udp':
             with self.lock:self.echo_udp+=1
-        if len(body)>=17 and body[4:6]==b'\0\1':return super().answer(body,protocol)
         return body
 
     def connection(self,client):

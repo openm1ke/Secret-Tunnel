@@ -16,15 +16,15 @@ pub(crate) struct Heartbeat {
 impl Heartbeat {
     pub(crate) fn poll(&mut self, now: std::time::Duration, reply: bool) -> Result<bool, ()> {
         use std::time::Duration;
-        if reply && self.pending.is_some() {
-            self.pending = None;
-            self.next = now + Duration::from_secs(2);
-        }
         if self
             .pending
             .is_some_and(|sent| now.saturating_sub(sent) >= Duration::from_secs(8))
         {
             return Err(());
+        }
+        if reply && self.pending.is_some() {
+            self.pending = None;
+            self.next = now + Duration::from_secs(2);
         }
         if self.pending.is_none() && now >= self.next {
             self.pending = Some(now);
@@ -200,6 +200,7 @@ mod tests {
         assert_eq!(heartbeat.poll(D::ZERO, false), Ok(true));
         assert_eq!(heartbeat.poll(D::from_millis(7999), false), Ok(false));
         assert_eq!(heartbeat.poll(D::from_secs(8), false), Err(()));
+        assert_eq!(heartbeat.poll(D::from_secs(9), true), Err(()));
     }
     #[test]
     fn heartbeat_reply_arms_next_probe_without_accumulating_pipe_writes() {

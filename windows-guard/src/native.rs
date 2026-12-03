@@ -657,6 +657,9 @@ struct Session {
     capture: Option<Lease>,
     dns: Option<Lease>,
     child: Option<Child>,
+    events: Option<mpsc::Receiver<String>>,
+    heartbeat: crate::Heartbeat,
+    worker_since: Instant,
     status: Arc<Mutex<Status>>,
 }
 impl Session {
@@ -728,7 +731,10 @@ impl Session {
         let stdout = child.stdout.take().ok_or("Нет канала рабочего процесса")?;
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if matches!(line.as_str(), "ST_GUARD_LEASED" | "ST_GUARD_RUNNING") {
+                if matches!(
+                    line.as_str(),
+                    "ST_GUARD_LEASED" | "ST_GUARD_RUNNING" | "ST_GUARD_PONG"
+                ) {
                     let _ = send.send(line);
                 }
             }
@@ -784,6 +790,19 @@ impl Session {
             {
                 return Err("Неверное подтверждение запуска".into());
             }
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(b"p")
+                .map_err(|e| e.to_string())?;
+            if events
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| "Обработчики перехвата не подтвердили готовность")?
+                != "ST_GUARD_PONG"
+            {
+                return Err("Неверное подтверждение работоспособности перехватчика".into());
+            }
             atomic_json(&self.root.join("workers.json"), &vec![record.clone()])?;
             Ok::<(), String>(())
         })();
@@ -800,6 +819,32 @@ impl Session {
         s.error.clear();
         drop(s);
         self.child = Some(child);
+        self.events = Some(events);
+        self.heartbeat = crate::Heartbeat::default();
+        self.worker_since = Instant::now();
+        Ok(())
+    }
+    fn check_worker(&mut self) -> Result<(), String> {
+        let child = self.child.as_mut().ok_or("Нет процесса перехватчика")?;
+        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            return Err("Перехватчик завершился; трафик удерживается".into());
+        }
+        let reply = self
+            .events
+            .as_ref()
+            .is_some_and(|events| events.try_iter().any(|line| line == "ST_GUARD_PONG"));
+        let ping = self
+            .heartbeat
+            .poll(self.worker_since.elapsed(), reply)
+            .map_err(|_| "Перехватчик не отвечает; трафик удерживается".to_string())?;
+        if ping {
+            child
+                .stdin
+                .as_mut()
+                .ok_or("Нет канала перехватчика")?
+                .write_all(b"p")
+                .map_err(|_| "Канал перехватчика закрыт; трафик удерживается".to_string())?;
+        }
         Ok(())
     }
     fn stop(&mut self, forget: bool) -> Result<(), String> {
@@ -810,6 +855,7 @@ impl Session {
         }
         self.capture.take();
         self.dns.take();
+        self.events.take();
         if forget {
             match fs::remove_file(self.root.join("policy.json")) {
                 Ok(()) => {}
@@ -1159,6 +1205,9 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
             capture: None,
             dns: None,
             child: None,
+            events: None,
+            heartbeat: crate::Heartbeat::default(),
+            worker_since: Instant::now(),
             status: status.clone(),
         };
         let mut desired: Option<Value> = match fs::read(root.join("policy.json")) {
@@ -1200,14 +1249,13 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
                 }
                 _ => {}
             }
-            if let Some(child) = session.child.as_mut() {
-                if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-                    session.child.take();
+            if status.lock().unwrap().ready {
+                if let Err(error) = session.check_worker() {
                     let mut s = status.lock().unwrap();
                     s.ready = false;
                     s.pid = None;
                     s.restarts += 1;
-                    s.error = "Перехватчик завершился; трафик удерживается".into();
+                    s.error = error;
                     retry = Instant::now();
                 }
             }

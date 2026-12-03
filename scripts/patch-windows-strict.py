@@ -114,6 +114,16 @@ def cli(path):
     if (!st_cli_start(transferred_capture))''')
     source = replace(source, 'if ((pipe_ok && available > 0) || pipe_error == ERROR_BROKEN_PIPE)',
                      'if ((pipe_ok && available > 0) || (pipe_error == ERROR_BROKEN_PIPE && !strict_guard))')
+    source = replace(source, '        // A byte from the parent requests stop; EOF also stops on parent exit.', '''        if (strict_guard && pipe_ok && available > 0) {
+            char command = 0; DWORD read = 0;
+            if (ReadFile(input, &command, 1, &read, NULL) && read == 1 && command == 'p') {
+                typedef BOOL (*GuardHealthy)(void);
+                GuardHealthy healthy = (GuardHealthy)GetProcAddress(g_hDll, "ProxyBridge_GuardHealthy");
+                if (healthy && healthy()) { printf("ST_GUARD_PONG\\n"); fflush(stdout); }
+                continue;
+            }
+        }
+        // A byte from the parent requests stop; EOF also stops on parent exit.''')
     source = replace(source, '    SetConsoleCtrlHandler(ctrl_handler, TRUE);',
                      '    if (strict_guard) { printf("ST_GUARD_RUNNING\\n"); fflush(stdout); }\n    SetConsoleCtrlHandler(ctrl_handler, TRUE);')
     path.write_text(source, encoding='utf-8')

@@ -6,6 +6,34 @@ use sha2::{Digest, Sha256};
 pub const MAX_MESSAGE: usize = 262_144;
 pub const PROTOCOL: u32 = 1;
 
+#[derive(Default)]
+#[cfg(any(windows, test))]
+pub(crate) struct Heartbeat {
+    pending: Option<std::time::Duration>,
+    next: std::time::Duration,
+}
+#[cfg(any(windows, test))]
+impl Heartbeat {
+    pub(crate) fn poll(&mut self, now: std::time::Duration, reply: bool) -> Result<bool, ()> {
+        use std::time::Duration;
+        if reply && self.pending.is_some() {
+            self.pending = None;
+            self.next = now + Duration::from_secs(2);
+        }
+        if self
+            .pending
+            .is_some_and(|sent| now.saturating_sub(sent) >= Duration::from_secs(8))
+        {
+            return Err(());
+        }
+        if self.pending.is_none() && now >= self.next {
+            self.pending = Some(now);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Status {
     pub protocol: u32,
@@ -149,6 +177,23 @@ pub use native::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn heartbeat_deadline_catches_a_live_but_unresponsive_worker() {
+        use std::time::Duration as D;
+        let mut heartbeat = Heartbeat::default();
+        assert_eq!(heartbeat.poll(D::ZERO, false), Ok(true));
+        assert_eq!(heartbeat.poll(D::from_millis(7999), false), Ok(false));
+        assert_eq!(heartbeat.poll(D::from_secs(8), false), Err(()));
+    }
+    #[test]
+    fn heartbeat_reply_arms_next_probe_without_accumulating_pipe_writes() {
+        use std::time::Duration as D;
+        let mut heartbeat = Heartbeat::default();
+        assert_eq!(heartbeat.poll(D::ZERO, true), Ok(true));
+        assert_eq!(heartbeat.poll(D::from_secs(1), true), Ok(false));
+        assert_eq!(heartbeat.poll(D::from_secs(2), false), Ok(false));
+        assert_eq!(heartbeat.poll(D::from_secs(3), false), Ok(true));
+    }
     fn policy() -> Value {
         serde_json::json!({"SecretTunnelSystemDns":true,"LocalhostViaProxy":false,
         "ProxyConfigs":[{"Id":1,"Host":"127.0.0.1","Type":"SOCKS5","Port":"1080"}],

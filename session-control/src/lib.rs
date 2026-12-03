@@ -174,6 +174,7 @@ pub fn retryable(error: &str) -> bool {
         "cannot load ssh key",
         "ssh key file not found",
         "encrypted private key",
+        "ssh_key_",
         "invalid",
         "already occupied",
         "cannot bind",
@@ -296,6 +297,8 @@ mod tests {
             .is_none());
         assert!(control.request(()));
         assert!(!retryable("Embedded SSH public key authentication failed"));
+        assert!(!retryable("SSH_KEY_LOCKED: unlock the key"));
+        assert!(!retryable("SSH_KEY_UNAVAILABLE: file not found"));
         assert!(!retryable("STMUX003 server agent required: old agent"));
         assert!(!retryable("Host key verification failed."));
         assert!(retryable("Connection reset by peer"));

@@ -91,6 +91,7 @@ mod traffic_relay;
 
 mod udp_protocol;
 mod setup_wizard;
+mod key_unlock;
 mod profile_transfer;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -2871,6 +2872,9 @@ pub fn run() {
             profile_transfer::transfer_write_file,
             setup_wizard::wizard_access,
             setup_wizard::wizard_finish,
+            key_unlock::ssh_key_state,
+            key_unlock::ssh_key_unlock,
+            key_unlock::ssh_key_forget,
             get_config,
             hosting_request,
             redirect_status,

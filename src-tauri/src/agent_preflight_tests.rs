@@ -544,6 +544,47 @@ async fn a_wrong_jump_fingerprint_prevents_the_forwarding_request() {
 }
 
 #[tokio::test]
+async fn encrypted_keys_authenticate_each_ssh_hop_and_carry_tcp_udp() {
+    let _test = identity::TEST_UNLOCK.lock().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut exit = fixture(Mode::Current).await;
+        let relay = fixture(Mode::Relay(exit.server.port)).await;
+        let mut fingerprint = String::new();
+        for (index, fixture) in [&relay, &exit].iter().enumerate() {
+            let key = identity::load(&fixture.path).unwrap();
+            fingerprint = key.public_key().fingerprint(ssh_key::HashAlg::Sha256).to_string();
+            let encrypted = key.encrypt_with(ssh_key::Cipher::Aes256Ctr,
+                ssh_key::Kdf::Bcrypt { rounds: 1, salt: vec![index as u8;16] }, index as u32,
+                "network fixture phrase").unwrap();
+            std::fs::write(&fixture.path, encrypted.to_openssh(ssh_key::LineEnding::LF).unwrap().as_bytes()).unwrap();
+            assert!(identity::load(&fixture.path).is_err());
+            identity::unlock(&fixture.path, "network fixture phrase").unwrap();
+        }
+        struct Forget(String);
+        impl Drop for Forget { fn drop(&mut self) { let _ = identity::forget(&self.0); } }
+        let _forget = Forget(fingerprint);
+        exit.server.host = "encrypted-exit.invalid".into();
+        exit.options.jumps.push(EmbeddedJump {
+            server: relay.server.clone(), host_key_sha256: relay.options.host_key_sha256.clone(),
+        });
+        let route = connect_route(&exit.server, exit.options.clone()).await.unwrap();
+        let (transport, _) = start_agent_transport(&route.destination, 64, None, None, false).await.unwrap();
+        for kind in [FlowKind::Tcp, FlowKind::Udp] {
+            let mut flow = transport.open(kind, vec![]).await.unwrap();
+            flow.sender().send(b"encrypted identity over SSH".to_vec()).await.unwrap();
+            assert_eq!(&*flow.recv().await.unwrap().unwrap(), b"encrypted identity over SSH");
+        }
+        identity::forget(&_forget.0).unwrap();
+        assert!(identity::load(&exit.path).is_err());
+        // Forgetting cached credentials does not tear down an authenticated SSH.
+        let mut flow = transport.open(FlowKind::Udp, vec![]).await.unwrap();
+        flow.sender().send(b"still connected".to_vec()).await.unwrap();
+        assert_eq!(&*flow.recv().await.unwrap().unwrap(), b"still connected");
+        transport.shutdown(); route.disconnect().await;
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn forced_cipher_and_small_queue_apply_to_every_ssh_hop() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut exit = fixture_with_cipher(Mode::Current, Some(russh::cipher::AES_128_GCM)).await;

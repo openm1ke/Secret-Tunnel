@@ -808,3 +808,12 @@ input.switch:checked::after { transform: translateX(14px); }
 .catalogPage { container-type: inline-size; }
 @container (max-width: 660px) { .catalogCards { grid-template-columns: 1fr; } }
 @media (max-width: 1000px) { .catalogCards { grid-template-columns: 1fr; } }
+
+.keyUnlockField {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.keyUnlockField input { flex: 1 1 220px; min-width: 0; }
+.keyUnlockField button { flex: 0 0 auto; }

@@ -1,0 +1,277 @@
+//! Process-local unlocks. Neither passphrases nor decrypted key files are saved.
+use russh::keys::{
+    decode_secret_key,
+    ssh_key::{self, PrivateKey},
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::Read,
+    path::Path,
+    sync::{Mutex, OnceLock},
+};
+use zeroize::Zeroizing;
+
+const MAX_FILE: u64 = 1024 * 1024;
+const MAX_UNLOCKED: usize = 32;
+const MAX_PASSPHRASE: usize = 16 * 1024;
+const MAX_BCRYPT_ROUNDS: u32 = 256;
+const INVALID: &str = "Не удалось прочитать приватный ключ SSH.";
+const LOCKED: &str = "SSH_KEY_LOCKED: Разблокируйте приватный ключ SSH в настройках сервера.";
+const WRONG: &str = "Не удалось расшифровать ключ. Проверьте парольную фразу и файл ключа.";
+
+#[derive(Serialize)]
+pub struct KeyState {
+    pub encrypted: bool,
+    pub unlocked: bool,
+    pub fingerprint: String,
+}
+
+#[derive(Default)]
+struct Vault {
+    keys: HashMap<[u8; 32], PrivateKey>,
+}
+impl Vault {
+    fn admit(&mut self, digest: [u8; 32], key: PrivateKey) -> Result<(), String> {
+        if !self.keys.contains_key(&digest) && self.keys.len() >= MAX_UNLOCKED {
+            return Err(
+                "Достигнут лимит разблокированных ключей. Забудьте ненужные разблокировки.".into(),
+            );
+        }
+        self.keys.insert(digest, key);
+        Ok(())
+    }
+    fn forget(&mut self, fingerprint: &str) {
+        self.keys.retain(|_, key| {
+            key.public_key()
+                .fingerprint(ssh_key::HashAlg::Sha256)
+                .to_string()
+                != fingerprint
+        });
+    }
+}
+static VAULT: OnceLock<Mutex<Vault>> = OnceLock::new();
+// KDF work is outside the cache lock, so it cannot stall active reconnects.
+static UNLOCK: Mutex<()> = Mutex::new(());
+// Test runtimes share the process-wide, deliberately single-admission KDF gate.
+#[cfg(test)]
+pub(super) static TEST_UNLOCK: Mutex<()> = Mutex::new(());
+fn vault() -> &'static Mutex<Vault> {
+    VAULT.get_or_init(Default::default)
+}
+fn busy() -> String {
+    "Другая разблокировка ключа ещё выполняется.".into()
+}
+
+struct Source {
+    text: Zeroizing<String>,
+    digest: [u8; 32],
+}
+fn read(path: &Path) -> Result<Source, String> {
+    let file = File::open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "Файл приватного ключа SSH не найден.".to_owned()
+        } else {
+            "Нет доступа к файлу приватного ключа SSH.".to_owned()
+        }
+    })?;
+    let mut text = Zeroizing::new(String::new());
+    file.take(MAX_FILE + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| INVALID.to_owned())?;
+    if text.len() as u64 > MAX_FILE {
+        return Err("Файл приватного ключа SSH слишком большой.".into());
+    }
+    let digest = Sha256::digest(text.as_bytes()).into();
+    Ok(Source { text, digest })
+}
+fn parse(source: &Source) -> Result<PrivateKey, String> {
+    if source
+        .text
+        .trim_start()
+        .starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")
+    {
+        PrivateKey::from_openssh(source.text.trim()).map_err(|_| INVALID.into())
+    } else {
+        // Existing unencrypted PEM/PPK keys retain the engine's decoder.
+        decode_secret_key(&source.text, None).map_err(|_| INVALID.into())
+    }
+}
+fn state(key: &PrivateKey, unlocked: bool) -> KeyState {
+    KeyState {
+        encrypted: key.is_encrypted(),
+        unlocked,
+        fingerprint: key
+            .public_key()
+            .fingerprint(ssh_key::HashAlg::Sha256)
+            .to_string(),
+    }
+}
+
+pub fn inspect(path: &Path) -> Result<KeyState, String> {
+    let source = read(path)?;
+    let key = parse(&source)?;
+    let unlocked = !key.is_encrypted()
+        || vault()
+            .lock()
+            .map_err(|_| busy())?
+            .keys
+            .contains_key(&source.digest);
+    Ok(state(&key, unlocked))
+}
+
+pub fn unlock(path: &Path, passphrase: &str) -> Result<KeyState, String> {
+    if passphrase.is_empty() || passphrase.len() > MAX_PASSPHRASE {
+        return Err("Введите парольную фразу длиной до 16384 байт.".into());
+    }
+    let _operation = UNLOCK.try_lock().map_err(|_| busy())?;
+    let source = read(path)?;
+    let key = parse(&source)?;
+    if !key.is_encrypted() {
+        return Ok(state(&key, true));
+    }
+    check_kdf(key.kdf())?;
+    let decoded = key.decrypt(passphrase).map_err(|_| WRONG.to_owned())?;
+    // Hash the exact bytes that were decrypted. Replacing/re-encrypting the
+    // file cannot silently reuse the cached identity under the same path.
+    vault()
+        .lock()
+        .map_err(|_| busy())?
+        .admit(source.digest, decoded)?;
+    Ok(state(&key, true))
+}
+fn check_kdf(kdf: &ssh_key::Kdf) -> Result<(), String> {
+    match kdf {
+        ssh_key::Kdf::Bcrypt { rounds, salt }
+            if (1..=MAX_BCRYPT_ROUNDS).contains(rounds) && (1..=64).contains(&salt.len()) =>
+        {
+            Ok(())
+        }
+        _ => Err("Параметры шифрования ключа превышают поддерживаемые ограничения.".into()),
+    }
+}
+
+pub fn forget(fingerprint: &str) -> Result<(), String> {
+    vault().lock().map_err(|_| busy())?.forget(fingerprint);
+    Ok(())
+}
+pub fn load(path: &Path) -> Result<PrivateKey, String> {
+    let unavailable = |error: String| format!("SSH_KEY_UNAVAILABLE: {error}");
+    let source = read(path).map_err(unavailable)?;
+    let key = parse(&source).map_err(unavailable)?;
+    if !key.is_encrypted() {
+        return Ok(key);
+    }
+    vault()
+        .lock()
+        .map_err(|_| busy())?
+        .keys
+        .get(&source.digest)
+        .cloned()
+        .ok_or_else(|| LOCKED.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encrypted_file_requires_exact_phrase_and_changed_bytes_invalidate_unlock() {
+        let _test = TEST_UNLOCK.lock().unwrap();
+        // Public fixture seed; never a user's key or password.
+        let key: PrivateKey = ssh_key::private::Ed25519Keypair::from_seed(&[82; 32]).into();
+        let path = std::env::temp_dir().join(format!(
+            "st-identity-{}-{}.key",
+            std::process::id(),
+            rand::random::<u128>()
+        ));
+        struct Cleanup(std::path::PathBuf, String);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                let _ = forget(&self.1);
+            }
+        }
+        let _cleanup = Cleanup(
+            path.clone(),
+            key.public_key()
+                .fingerprint(ssh_key::HashAlg::Sha256)
+                .to_string(),
+        );
+        let encrypted = |phrase: &str, salt| {
+            key.encrypt_with(
+                ssh_key::Cipher::Aes256Ctr,
+                ssh_key::Kdf::Bcrypt {
+                    rounds: 1,
+                    salt: vec![salt; 16],
+                },
+                123,
+                phrase,
+            )
+            .unwrap()
+            .to_openssh(ssh_key::LineEnding::LF)
+            .unwrap()
+        };
+        let phrase = "  фраза 🔑  ";
+        let original = encrypted(phrase, 10);
+        std::fs::write(&path, original.as_bytes()).unwrap();
+        assert!(inspect(&path).unwrap().encrypted);
+        assert!(!inspect(&path).unwrap().unlocked);
+        assert!(load(&path).unwrap_err().starts_with("SSH_KEY_LOCKED"));
+        let error = unlock(&path, "secret-wrong-phrase").err().unwrap();
+        assert_eq!(error, WRONG);
+        assert!(!error.contains("secret-wrong-phrase"));
+        assert!(!inspect(&path).unwrap().unlocked);
+        let unlocked = unlock(&path, phrase).unwrap();
+        assert!(unlocked.unlocked);
+        assert_eq!(load(&path).unwrap().public_key(), key.public_key());
+        assert_eq!(std::fs::read(&path).unwrap(), original.as_bytes());
+        let json = serde_json::to_string(&unlocked).unwrap();
+        assert!(!json.contains(phrase));
+        assert!(!json.contains("PRIVATE KEY"));
+
+        std::fs::write(&path, encrypted("another fixture phrase", 11).as_bytes()).unwrap();
+        assert!(!inspect(&path).unwrap().unlocked);
+        assert!(load(&path).is_err());
+        assert!(unlock(&path, phrase).is_err());
+        unlock(&path, "another fixture phrase").unwrap();
+        forget(&unlocked.fingerprint).unwrap();
+        assert!(load(&path).is_err());
+        std::fs::write(
+            &path,
+            key.to_openssh(ssh_key::LineEnding::LF).unwrap().as_bytes(),
+        )
+        .unwrap();
+        assert!(!inspect(&path).unwrap().encrypted);
+        assert_eq!(load(&path).unwrap().public_key(), key.public_key());
+    }
+
+    #[test]
+    fn kdf_work_and_cache_admission_are_bounded() {
+        assert!(check_kdf(&ssh_key::Kdf::Bcrypt {
+            rounds: MAX_BCRYPT_ROUNDS + 1,
+            salt: vec![1; 16]
+        })
+        .is_err());
+        assert!(check_kdf(&ssh_key::Kdf::Bcrypt {
+            rounds: 1,
+            salt: vec![1; 65]
+        })
+        .is_err());
+        let key: PrivateKey = ssh_key::private::Ed25519Keypair::from_seed(&[81; 32]).into();
+        let mut vault = Vault::default();
+        for id in 0..MAX_UNLOCKED {
+            vault.admit([id as u8; 32], key.clone()).unwrap();
+        }
+        assert!(vault.admit([255; 32], key.clone()).is_err());
+        vault.admit([0; 32], key.clone()).unwrap();
+        vault.forget(
+            &key.public_key()
+                .fingerprint(ssh_key::HashAlg::Sha256)
+                .to_string(),
+        );
+        assert!(vault.keys.is_empty());
+    }
+}

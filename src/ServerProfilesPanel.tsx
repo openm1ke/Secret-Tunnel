@@ -4,6 +4,7 @@ import { AppConfig, BusyAction, emptyServer, maskValue, serverChain } from "./ap
 import { maskAddresses } from "./components";
 import { SettingLabel } from "./SettingsFields";
 import type { ProfileEditors } from "./hooks/useProfileEditors";
+import SSHKeyUnlock from "./SSHKeyUnlock";
 
 type Props = { config: AppConfig; editor: ProfileEditors; busy: BusyAction; sessionActive: boolean;
   showSensitive: boolean; copiedField: string | null; onCopy: (value: string) => Promise<void>;
@@ -83,6 +84,8 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
               <button type="button" className="iconButton" title={t("Выбрать файл ключа")} aria-label={t("Выбрать файл ключа")} onClick={choosePrivateKey}><FolderOpen size={16} /></button>
             </div>
           </label>
+          {(config.settings.ssh_engine === "embedded" || serverDraft.host_key_sha256) && <SSHKeyUnlock
+            key={JSON.stringify([serverDraft.id, serverDraft.key_path])} path={serverDraft.key_path} />}
         </div>
         <details className="advanced">
           <summary>{t("Для опытных: проверка ключа хоста, таймауты")}</summary>

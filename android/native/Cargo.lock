@@ -2011,8 +2011,10 @@ dependencies = [
  "secret-tunnel-release-trust",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

@@ -1625,5 +1625,21 @@
   "Остановить защиту приложений": "Stop application protection",
   "Служба защиты активна": "Protection service is active",
   "Служба удерживает трафик и восстанавливает перехватчик": "The service is holding traffic while interception recovers",
-  "Служба сохраняет защиту после выхода из программы. Остановить её можно здесь. DNS всего компьютера идёт через SSH и блокируется при его обрыве. При сбое перехватчика весь TCP/UDP блокируется до восстановления или явной остановки защиты. Требуются права администратора.": "The service keeps protection after the app exits. Stop it here. System DNS uses SSH and is blocked if SSH fails. If interception fails, all TCP/UDP is blocked until recovery or an explicit stop. Administrator privileges are required."
+  "Служба сохраняет защиту после выхода из программы. Остановить её можно здесь. DNS всего компьютера идёт через SSH и блокируется при его обрыве. При сбое перехватчика весь TCP/UDP блокируется до восстановления или явной остановки защиты. Требуются права администратора.": "The service keeps protection after the app exits. Stop it here. System DNS uses SSH and is blocked if SSH fails. If interception fails, all TCP/UDP is blocked until recovery or an explicit stop. Administrator privileges are required.",
+  "Ключ разблокирован до закрытия приложения": "Key unlocked until the app closes",
+  "Забыть разблокировку": "Forget key unlock",
+  "Парольная фраза ключа": "Key passphrase",
+  "Разблокируем…": "Unlocking…",
+  "Разблокировать ключ": "Unlock key",
+  "Парольная фраза не сохраняется в настройках. После закрытия приложения ключ нужно разблокировать снова. Уже открытое SSH-соединение при забывании разблокировки продолжает работать.": "The passphrase is not saved in settings. Unlock the key again after restarting the app. Forgetting the unlock leaves existing SSH connections running.",
+  "Не удалось расшифровать ключ. Проверьте парольную фразу и файл ключа.": "Could not decrypt the key. Check the passphrase and key file.",
+  "Введите парольную фразу длиной до 16384 байт.": "Enter a passphrase of up to 16384 bytes.",
+  "Другая разблокировка ключа ещё выполняется.": "Another key unlock is still in progress.",
+  "Параметры шифрования ключа превышают поддерживаемые ограничения.": "The key encryption settings exceed supported limits.",
+  "Достигнут лимит разблокированных ключей. Забудьте ненужные разблокировки.": "The unlocked key limit has been reached. Forget unused key unlocks.",
+  "SSH_KEY_LOCKED: Разблокируйте приватный ключ SSH в настройках сервера.": "SSH_KEY_LOCKED: Unlock the SSH private key in the server settings.",
+  "Не удалось прочитать приватный ключ SSH.": "Could not read the SSH private key.",
+  "Файл приватного ключа SSH не найден.": "SSH private key file not found.",
+  "Нет доступа к файлу приватного ключа SSH.": "Cannot access the SSH private key file.",
+  "Файл приватного ключа SSH слишком большой.": "The SSH private key file is too large."
 }

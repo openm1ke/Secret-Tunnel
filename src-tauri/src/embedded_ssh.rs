@@ -2,7 +2,7 @@ use crate::udp_protocol;
 use crate::dns_policy::{DnsPolicy, DnsDatagrams, DnsReply};
 use russh::client;
 use russh::keys::known_hosts::{check_known_hosts_path, known_host_keys_path, learn_known_hosts};
-use russh::keys::{load_secret_key, ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::{ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use secret_tunnel_mux::agent::{self, Capabilities as AgentCapabilities};
 pub use secret_tunnel_mux::{FlowWindow, Snapshot as TransportSnapshot};
 use secret_tunnel_mux::{Config as MuxConfig, DatagramBuffers, Endpoint, FlowKind, Role};
@@ -23,6 +23,8 @@ mod agent_preflight_tests;
 mod tls_target;
 #[path = "ssh_transport.rs"]
 mod ssh_transport;
+#[path = "ssh_identity.rs"]
+pub mod identity;
 #[path = "ssh_setup.rs"]
 pub mod setup;
 #[path = "ipv6.rs"]
@@ -735,20 +737,6 @@ mod platform_tests {
         handler.options.host_key_sha256 = Some(String::new());
         assert!(!client::Handler::check_server_key(&mut handler, &identity).await.unwrap());
     }
-}
-
-fn friendly_key_error(key_path: &str, error: impl std::fmt::Display) -> String {
-    let raw = error.to_string();
-    let lower = raw.to_lowercase();
-    if lower.contains("encrypted") || lower.contains("passphrase") {
-        return format!(
-            "Embedded SSH cannot open encrypted private key '{key_path}' yet. Use System OpenSSH or a dedicated key without passphrase for embedded mode."
-        );
-    }
-    if lower.contains("no such file") || lower.contains("not found") {
-        return format!("SSH key file not found: {key_path}");
-    }
-    format!("Cannot load SSH key for embedded engine '{key_path}': {raw}")
 }
 
 fn friendly_connect_error(server: &EmbeddedServer, error: impl std::fmt::Display) -> String {
@@ -1888,8 +1876,7 @@ async fn connect_ssh<A: ToSocketAddrs>(
 }
 
 fn load_identity(server: &EmbeddedServer) -> Result<ssh_key::PrivateKey, String> {
-    load_secret_key(&server.key_path, None)
-        .map_err(|error| friendly_key_error(&server.key_path, error))
+    identity::load(std::path::Path::new(&server.key_path))
 }
 
 async fn authenticate_ssh(

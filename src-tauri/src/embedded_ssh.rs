@@ -6,6 +6,7 @@ use russh::keys::{load_secret_key, ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCe
 use secret_tunnel_mux::agent::{self, Capabilities as AgentCapabilities};
 pub use secret_tunnel_mux::{FlowWindow, Snapshot as TransportSnapshot};
 use secret_tunnel_mux::{Config as MuxConfig, DatagramBuffers, Endpoint, FlowKind, Role};
+#[cfg(test)]
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -830,16 +831,39 @@ pub fn start_with_options_cancellable(
     {
         return Err("Embedded SOCKS currently requires a loopback bind address".into());
     }
-    let listener = TcpListener::bind((proxy.host.as_str(), proxy.port)).map_err(|error| {
+    let address = std::net::SocketAddr::new(
+        proxy.host.parse().map_err(|e: std::net::AddrParseError| e.to_string())?,
+        proxy.port,
+    );
+    let listener = reserve_socks(address).map_err(|error| {
         format!(
             "Cannot bind embedded SOCKS listener on {}:{}: {error}",
             proxy.host, proxy.port
         )
     })?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|error| error.to_string())?;
     start_embedded_worker(Some(listener), server, logs, options, cancelled)
+}
+
+fn reserve_socks(address: std::net::SocketAddr) -> std::io::Result<tokio::net::TcpSocket> {
+    let socket = if address.is_ipv4() {
+        tokio::net::TcpSocket::new_v4()?
+    } else {
+        tokio::net::TcpSocket::new_v6()?
+    };
+    // Keep std's Unix restart/TIME_WAIT behaviour, then make the long startup
+    // reservation exclusive against another SO_REUSEADDR listener.
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    #[cfg(unix)]
+    socket.set_reuseaddr(false)?;
+    Ok(socket)
+}
+
+fn listen_socks(socket: tokio::net::TcpSocket) -> std::io::Result<tokio::net::TcpListener> {
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket.listen(1024)
 }
 
 #[cfg(any(target_os = "macos", target_os = "android", windows))]
@@ -864,7 +888,7 @@ pub fn start_priority_udp_transport(
 }
 
 fn start_embedded_worker(
-    listener: Option<TcpListener>,
+    listener: Option<tokio::net::TcpSocket>,
     server: EmbeddedServer,
     logs: Arc<std::sync::Mutex<Vec<String>>>,
     options: EmbeddedOptions,
@@ -955,8 +979,46 @@ async fn accept_socks(listener: Option<&tokio::net::TcpListener>) -> std::io::Re
     }
 }
 
+struct StartupTrace {
+    logs: Arc<std::sync::Mutex<Vec<String>>>,
+    started: std::time::Instant,
+    attempt: u64,
+    role: &'static str,
+    ready: bool,
+}
+impl StartupTrace {
+    fn new(logs: Arc<std::sync::Mutex<Vec<String>>>, main: bool) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let trace = Self {
+            logs,
+            started: std::time::Instant::now(),
+            attempt: NEXT.fetch_add(1, Ordering::Relaxed),
+            role: if main { "main" } else { "priority" },
+            ready: false,
+        };
+        trace.stage("reserved");
+        trace
+    }
+    fn stage(&self, stage: &str) {
+        super::log_line(
+            &self.logs,
+            format!(
+                "SSH startup {}",
+                serde_json::json!({"attempt":self.attempt,"role":self.role,"stage":stage,"elapsed_ms":self.started.elapsed().as_millis() as u64})
+            ),
+        );
+    }
+}
+impl Drop for StartupTrace {
+    fn drop(&mut self) {
+        if !self.ready {
+            self.stage("aborted");
+        }
+    }
+}
+
 async fn run_embedded_tunnel(
-    listener: Option<TcpListener>,
+    listener: Option<tokio::net::TcpSocket>,
     server: EmbeddedServer,
     mut stop: tokio::sync::watch::Receiver<bool>,
     counters: Arc<TrafficCounters>,
@@ -964,14 +1026,14 @@ async fn run_embedded_tunnel(
     logs: Arc<std::sync::Mutex<Vec<String>>>,
     options: EmbeddedOptions,
 ) -> Result<(), String> {
-    let listener = listener.map(tokio::net::TcpListener::from_std).transpose().map_err(|error| error.to_string())?;
+    let mut startup = StartupTrace::new(logs.clone(), listener.is_some());
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let priority_udp = options.priority_udp.clone();
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let priority_listener = if let Some(router) = &priority_udp {
         let addr = listener.as_ref().expect("Second SOCKS requires a main listener")
             .local_addr().map_err(|error| error.to_string())?;
-        match tokio::net::TcpListener::bind((addr.ip(), router.port)).await {
+        match reserve_socks((addr.ip(), router.port).into()) {
             Ok(listener) => Some(listener),
             Err(error) => {
                 super::log_line(&logs, format!("Локальный SOCKS для второго SSH недоступен: {error}"));
@@ -981,10 +1043,6 @@ async fn run_embedded_tunnel(
     } else {
         None
     };
-    #[cfg(any(target_os = "macos", target_os = "android", windows))]
-    let priority_udp_port = priority_listener.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
-    #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
-    let priority_udp_port = None;
     let observations = options.observations.clone();
     let dns = options.dns;
     let probe_ipv6 = options.probe_ipv6;
@@ -1008,6 +1066,7 @@ async fn run_embedded_tunnel(
         super::log_line(&logs, format!("SSH-маршрут: {route_description}"));
     }
     let route_note = options.route_note.clone();
+    startup.stage("route_connect");
     let route = tokio::time::timeout(route_connect_timeout(&options), connect_route(&server, options))
     .await
     .map_err(|_| format!("Embedded SSH connect/authentication timed out: {route_description}"))??;
@@ -1015,6 +1074,7 @@ async fn run_embedded_tunnel(
         super::log_line(&logs, note);
     }
     super::log_line(&logs, "SSH и ключ проверены; проверяем серверный агент");
+    startup.stage("agent_preflight");
     let tcp_interactive_bytes = ssh_tuning.tcp_interactive_bytes;
     let (transport, agent) = start_agent_transport_qos(
         &route.destination,
@@ -1036,6 +1096,7 @@ async fn run_embedded_tunnel(
         ),
     );
     let ipv6 = if probe_ipv6 {
+        startup.stage("ipv6_probe");
         let support = ipv6::probe(&transport).await;
         super::log_line(&logs, format!("IPv6 через SSH: TCP {} · UDP {}. Недоступный IPv6 не отправляется напрямую.",
             if support.tcp { "доступен" } else { "недоступен" },
@@ -1047,6 +1108,23 @@ async fn run_embedded_tunnel(
     let buffers = DatagramBuffers::default();
     let connection_limit = Arc::new(tokio::sync::Semaphore::new(transport.snapshot().limit + 32));
     let capacity = Arc::new(CapacityRejections::default());
+    // No accepted TCP sockets or queued SOCKS greetings before SSH/agent/IPv6
+    // readiness. A bound, non-listening socket still reserves the chosen port.
+    let listener = listener.map(listen_socks).transpose().map_err(|e| e.to_string())?;
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    let priority_listener = priority_listener.and_then(|socket| match listen_socks(socket) {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            super::log_line(&logs, format!("Локальный SOCKS для второго SSH недоступен: {error}"));
+            None
+        }
+    });
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    let priority_udp_port = priority_listener.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
+    #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+    let priority_udp_port = None;
+    startup.stage("socks_ready");
+    startup.ready = true;
     let _ = ready.send((ipv6, transport.clone(), agent, route.outer_tcp.clone(), ssh_tuning, priority_udp_port));
     let mut tcp_tick = tokio::time::interval(Duration::from_secs(5));
     tcp_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

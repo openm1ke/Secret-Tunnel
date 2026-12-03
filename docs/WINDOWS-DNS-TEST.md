@@ -120,3 +120,33 @@ $guardQaToken = Read-Host 'Одноразовый ASCII-токен тестов�
 Статус без GUI: `GuardDirectProbe.exe --windows-guard-status`.
 Аварийный Stop без GUI: `GuardDirectProbe.exe --windows-guard-stop`.
 Полная область изменений: [отчёт доработки](https://github.com/openm1ke/Secret-Tunnel/blob/codex/windows-guard-handoff/docs/WINDOWS-GUARD-HARDENING-2026-12-03.md).
+
+## Если GUI запустился, но трафик не восстановился
+
+В отдельном консольном окне запустите наблюдение **до** перезапуска GUI.
+Подставьте SOCKS-порт своего тестового профиля (здесь 11887):
+
+```powershell
+& .\GuardDirectProbe.exe --watch-socks 127.0.0.1:11887 30 | Tee-Object -FilePath socks-startup.jsonl
+$LASTEXITCODE
+```
+
+Команда проверяет SOCKS5-приветствие, не только TCP connect. JSONL сохраняет
+этап `connect`, `greeting_write`, `greeting_read`, `greeting_reply` или `ready`,
+код Windows и текст ошибки. Итоговый код 0 — получен ответ `05 00`, код 1 —
+готовность не наступила за время наблюдения. Это не проверка выхода в интернет.
+Сохраните прежний критерий восстановления за 16 секунд отдельно: готовность
+на 20-й секунде не превращает такой тест в PASS.
+
+Тестовый GUI автоматически сохраняет этапы запуска в
+`%APPDATA%\secret-tunnel-windows-dns-test\startup-trace-*.jsonl`.
+В них только время, PID, номер попытки, основной/дополнительный транспорт и
+этапы `reserved`, `route_connect`, `agent_preflight`, `ipv6_probe`, `socks_ready`
+или `aborted`. Адреса, имена пользователей и ключи туда не записываются.
+До 8 файлов по 64 KiB; запись асинхронная, при заполнении очереди/файла записи
+пропускаются. При принудительном завершении последние записи могут потеряться.
+Эти файлы дополняют обычный журнал приложения, не заменяют его.
+
+При повторе сохраните оба JSONL, PID GUI/worker, статус службы и первые
+результаты DNS UDP, DNS TCP и HTTPS после готовности. Наличие listener само
+по себе не доказывает готовность SOCKS или восстановление UDP-ассоциации.

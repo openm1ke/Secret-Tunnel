@@ -28,6 +28,8 @@ fn background_command(program: &str) -> Command {
 #[cfg(feature = "embedded-ssh")]
 mod embedded_ssh;
 mod connection_checks;
+#[cfg(any(windows, test))]
+mod startup_trace;
 mod dns_policy;
 mod windows_dns_guard;
 pub mod connection_observations;
@@ -605,7 +607,12 @@ async fn hosting_request(state: State<'_, AppState>, request: String) -> Result<
 }
 
 fn log_line(logs: &Arc<Mutex<Vec<String>>>, message: impl Into<String>) {
-    let line = format!("[{}] {}", now_epoch(), message.into());
+    let message = message.into();
+    #[cfg(windows)]
+    if windows_dns_test_build() {
+        startup_trace::enqueue(&message, || app_config_dir("secret-tunnel"));
+    }
+    let line = format!("[{}] {}", now_epoch(), message);
     if let Ok(mut items) = logs.lock() {
         items.push(line);
         if items.len() > 4000 {

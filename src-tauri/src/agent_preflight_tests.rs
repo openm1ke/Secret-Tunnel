@@ -800,6 +800,10 @@ async fn stop_interrupts_discovery_and_releases_the_reserved_socks_port() {
     })
     .await
     .unwrap();
+    let reserved = TcpListener::bind(("127.0.0.1", port)).is_err();
+    let connected_before_ready = std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127,0,0,1],port)),Duration::from_millis(100)
+    ).is_ok();
     cancelled.store(true, Ordering::SeqCst);
     let error = tokio::time::timeout(Duration::from_secs(2), worker)
         .await
@@ -807,6 +811,8 @@ async fn stop_interrupts_discovery_and_releases_the_reserved_socks_port() {
         .unwrap()
         .unwrap_err();
     assert!(error.contains("cancelled"), "{error}");
+    assert!(reserved,"Startup must reserve its port against other listeners");
+    assert!(!connected_before_ready,"SOCKS accepted TCP while agent discovery was still stuck");
     assert!(
         TcpListener::bind(("127.0.0.1", port)).is_ok(),
         "Cancelled startup retained the SOCKS port"
@@ -826,6 +832,88 @@ async fn changed_host_pin_never_runs_agent_commands() {
     .await
     .is_err());
     assert!(fixture.commands.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn ready_socks_greets_and_relays_first_udp_after_repeated_rebind() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    for _ in 0..3 {
+        let fixture = fixture(Mode::Current).await;
+        let server = fixture.server.clone();
+        let options = fixture.options.clone();
+        let logs = Arc::new(Mutex::new(Vec::new()));
+        let worker_logs = logs.clone();
+        let handle = tokio::task::spawn_blocking(move || {
+            start_with_options(
+                server,
+                EmbeddedProxy {
+                    host: "127.0.0.1".into(),
+                    port,
+                },
+                worker_logs,
+                options,
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let mut control = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        control.write_all(&[5, 1, 0]).await.unwrap();
+        let mut greeting = [0; 2];
+        tokio::time::timeout(Duration::from_secs(2), control.read_exact(&mut greeting))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(greeting, [5, 0]);
+        control
+            .write_all(&[5, 3, 0, 1, 0, 0, 0, 0, 0, 0])
+            .await
+            .unwrap();
+        let mut reply = [0; 10];
+        tokio::time::timeout(Duration::from_secs(2), control.read_exact(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&reply[..4], &[5, 0, 0, 1]);
+        let relay = std::net::SocketAddr::from((
+            [reply[4], reply[5], reply[6], reply[7]],
+            u16::from_be_bytes([reply[8], reply[9]]),
+        ));
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let packet = udp_protocol::encode_packet(
+            "203.0.113.53:53454".parse().unwrap(),
+            b"first reply after readiness",
+        )
+        .unwrap();
+        socket.send_to(&packet, relay).await.unwrap();
+        let mut received = [0u8; 256];
+        let (count, _) =
+            tokio::time::timeout(Duration::from_secs(2), socket.recv_from(&mut received))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(&received[..count], packet.as_slice());
+        assert!(logs
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("\"stage\":\"socks_ready\"")));
+        tokio::task::spawn_blocking(move || handle.stop())
+            .await
+            .unwrap();
+        let mut byte = [0];
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), control.read(&mut byte))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+    }
 }
 
 #[tokio::test]

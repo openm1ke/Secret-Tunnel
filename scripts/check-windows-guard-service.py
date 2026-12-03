@@ -97,6 +97,21 @@ def inactive(executable):
     raise AssertionError('Service did not become inactive')
 
 
+def first_dns_after_restart(cycle,tcp):
+    # Fresh names/IDs avoid a cached answer hiding the first UDP association.
+    name=f'st-service-restart-{cycle}-{int(tcp)}.test'
+    body=struct.pack('!6H',0x5a00+cycle,0x100,1,0,0,0)+b''.join(bytes([len(label)])+label.encode() for label in name.split('.'))+b'\0\0\x01\0\x01'
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as client:
+        client.settimeout(4)
+        if tcp:
+            client.connect(('203.0.113.53',53));client.sendall(struct.pack('!H',len(body))+body)
+            answer=proof.read_exact(client,struct.unpack('!H',proof.read_exact(client,2))[0])
+        else:
+            client.sendto(body,('203.0.113.53',53));answer,peer=client.recvfrom(1024)
+            assert peer==('203.0.113.53',53),'Unexpected DNS source'
+        assert answer[:2]==body[:2] and socket.inet_aton(proof.ANSWER) in answer,'First DNS answer after SOCKS restart was missing'
+
+
 @contextmanager
 def ongoing_traffic(executable,measurements,label):
     process=subprocess.Popen([str(executable),'--traffic-probe'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8',errors='replace')
@@ -104,7 +119,7 @@ def ongoing_traffic(executable,measurements,label):
     threading.Thread(target=lambda:started.put(process.stdout.readline()),daemon=True).start()
     try:
         assert started.get(timeout=5).strip()=='TRAFFIC_STARTED','Continuous traffic did not start'
-        yield
+        yield time.monotonic()
         output,error=process.communicate(timeout=20)
         assert process.returncode==0,'Continuous traffic failed: '+output+error
         result=json.loads(output);assert result['received']>0 and result['wrong_receiver']==0
@@ -209,7 +224,7 @@ def unprivileged_access_denied():
 
 def run(component,fixture):
     api=proof.WinDivert(component)
-    protected=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454 or udp.DstPort == 67 or udp.DstPort == 546)',sample_headers=True)
+    protected=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454 or udp.DstPort == 53 or tcp.DstPort == 53 or udp.DstPort == 67 or udp.DstPort == 546)',sample_headers=True)
     direct=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and udp.DstPort == 53455')
     socks=EchoSocks('st-service');checks=[];measurements={}
     try:
@@ -277,6 +292,35 @@ def run(component,fixture):
             finally:secondary.stop()
             command(fixture,'--request',path);live=ready(fixture)
             checks.append('secondary-udp-route-and-failure-isolation')
+
+            # Model GUI/SSH returning on the same TCP port with a new UDP relay,
+            # without replacing the still healthy native worker or its leases.
+            for cycle in range(3):
+                pid=live['pid'];port=socks.port;old_udp=socks.udp_port
+                with ongoing_traffic(selected,measurements,f'socks_restart_{cycle+1}') as stream_began:
+                    socks.stop()
+                    with socket.socket() as reservation, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as old_relay:
+                        reservation.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                        reservation.bind(('127.0.0.1',port))
+                        old_relay.bind(('127.0.0.1',old_udp))
+                        observed=command(other,'--watch-socks',f'127.0.0.1:{port}',1,ok=False)
+                        samples=[json.loads(line) for line in observed.stdout.splitlines()]
+                        assert observed.returncode!=0 and samples[-1]['ready'] is False
+                        assert any(row.get('sample',{}).get('stage')=='connect' for row in samples)
+                        time.sleep(1)
+                        reservation.close()
+                        socks=EchoSocks('st-service',port=port)
+                        assert socks.udp_port!=old_udp,'Restart did not exercise a new UDP relay'
+                    handshake=command(other,'--watch-socks',f'127.0.0.1:{port}',3)
+                    assert json.loads(handshake.stdout.splitlines()[-1])['ready']
+                    recovered_after_ms=round((time.monotonic()-stream_began)*1000)
+                    began=time.monotonic()
+                    first_dns_after_restart(cycle,False);first_dns_after_restart(cycle,True)
+                    measurements[f'socks_restart_first_dns_{cycle+1}_ms']=round((time.monotonic()-began)*1000)
+                    traffic('socks-restarted-'+str(cycle))
+                    assert ready(fixture)['pid']==pid,'SOCKS recovery unexpectedly replaced the native worker'
+                assert measurements[f'socks_restart_{cycle+1}']['last_reply_ms']>recovered_after_ms+100,'The surviving UDP stream did not recover after the restart'
+            checks.append('three-socks-restarts-first-dns-and-udp-recover-with-same-worker')
             command(selected,'--probe','udp',67,'reserved-port-67')
             command(selected,'--probe','udp',546,'reserved-port-546')
             assert protected.count==0,'A generic DHCP port exclusion leaked selected traffic'

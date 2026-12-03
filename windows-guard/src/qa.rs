@@ -27,6 +27,7 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
             "--probe",
             "--multi-probe",
             "--traffic-probe",
+            "--watch-socks",
             "--windows-guard-service",
         ]
         .contains(&s.as_str())
@@ -56,6 +57,51 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                 let status = guard::request(&guard::Request::Start { profile })?;
                 println!("{}", serde_json::to_string(&status).unwrap());
                 Ok(())
+            }
+            Some("--watch-socks") => {
+                let endpoint: SocketAddr = args
+                    .get(1)
+                    .ok_or("loopback SOCKS endpoint required")?
+                    .parse()
+                    .map_err(|_| "numeric endpoint required")?;
+                if !endpoint.ip().is_loopback() || endpoint.port() < 1024 {
+                    return Err("Use the configured loopback SOCKS endpoint".into());
+                }
+                let seconds = args
+                    .get(2)
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(30)
+                    .clamp(1, 45);
+                let began = std::time::Instant::now();
+                let limit = Duration::from_secs(seconds);
+                let mut attempts = 0;
+                while began.elapsed() < limit {
+                    let timeout = (limit - began.elapsed().min(limit))
+                        .min(Duration::from_millis(300))
+                        .max(Duration::from_millis(1));
+                    let sample = crate::socks_probe::probe(endpoint, timeout);
+                    attempts += 1;
+                    println!(
+                        "{}",
+                        serde_json::json!({"type":"socks_probe","elapsed_ms":began.elapsed().as_millis(),"sample":sample})
+                    );
+                    std::io::stdout().flush().map_err(|e| e.to_string())?;
+                    if sample.ready {
+                        println!(
+                            "{}",
+                            serde_json::json!({"type":"socks_summary","ready":true,"attempts":attempts,"elapsed_ms":began.elapsed().as_millis()})
+                        );
+                        return Ok(());
+                    }
+                    std::thread::sleep(
+                        (limit - began.elapsed().min(limit)).min(Duration::from_millis(100)),
+                    );
+                }
+                println!(
+                    "{}",
+                    serde_json::json!({"type":"socks_summary","ready":false,"attempts":attempts,"elapsed_ms":began.elapsed().as_millis()})
+                );
+                Err("SOCKS5 greeting was not ready before the observation deadline".into())
             }
             Some("--traffic-probe") => {
                 let address: SocketAddr = args
@@ -124,7 +170,7 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                 gap = gap.max(began.elapsed() - last);
                 println!(
                     "{}",
-                    serde_json::json!({"sent":sent,"received":received,"duplicates":duplicates,"wrong_receiver":wrong,"max_reply_gap_ms":gap.as_millis()})
+                    serde_json::json!({"sent":sent,"received":received,"duplicates":duplicates,"wrong_receiver":wrong,"max_reply_gap_ms":gap.as_millis(),"last_reply_ms":last.as_millis()})
                 );
                 if received == 0 || wrong != 0 {
                     return Err("Continuous UDP did not recover its own replies".into());

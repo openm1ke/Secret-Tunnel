@@ -5,6 +5,8 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_MESSAGE: usize = 262_144;
 pub const PROTOCOL: u32 = 1;
+#[cfg(any(test, all(windows, feature = "qa")))]
+mod socks_probe;
 
 #[derive(Default)]
 #[cfg(any(windows, test))]

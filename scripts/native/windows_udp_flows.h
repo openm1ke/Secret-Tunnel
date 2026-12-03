@@ -72,36 +72,47 @@ static void st_udp_close(ST_UDP_FLOW *flow)
     memset(flow, 0, sizeof(*flow));
 }
 static BOOL st_udp_would_block(void) { int e = WSAGetLastError(); return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
-static void st_udp_prune_closed(ST_UDP_FLOW *flows, BOOL ipv6)
+// The packet processor owns a different reusable IP Helper buffer. Never use
+// that shared scratch storage from the UDP thread: it can be reallocated there.
+static void *st_udp_owner_table(BOOL ipv6)
 {
     DWORD length=0;
-    if(GetExtendedUdpTable(NULL,&length,FALSE,ipv6?AF_INET6:AF_INET,UDP_TABLE_OWNER_PID,0)!=ERROR_INSUFFICIENT_BUFFER)return;
+    if(GetExtendedUdpTable(NULL,&length,FALSE,ipv6?AF_INET6:AF_INET,UDP_TABLE_OWNER_PID,0)!=ERROR_INSUFFICIENT_BUFFER)return NULL;
     void *table=NULL;
     for(int retry=0;retry<4;++retry) {
-        length+=length/4+4096;free(table);table=malloc(length);if(!table)return;
+        length+=length/4+4096;free(table);table=malloc(length);if(!table)return NULL;
         DWORD result=GetExtendedUdpTable(table,&length,FALSE,ipv6?AF_INET6:AF_INET,UDP_TABLE_OWNER_PID,0);
-        if(result==ERROR_INSUFFICIENT_BUFFER)continue;
-        if(result!=NO_ERROR){free(table);return;}
-        for(int i=0;i<ST_UDP_FLOWS;++i) {
-            ST_UDP_FLOW *f=&flows[i];if(!f->phase || (f->key.family==6)!=!!ipv6)continue;
-            BOOL found=FALSE;
-            for(DWORD j=0;j<*(DWORD *)table;++j) {
-                static const UINT8 zero[16]={0};
-                if(ipv6) {
-                    MIB_UDP6ROW_OWNER_PID *r=&((MIB_UDP6TABLE_OWNER_PID *)table)->table[j];
-                    if(r->dwOwningPid==f->socket_owner && ntohs((UINT16)r->dwLocalPort)==f->key.local_port &&
-                        (!memcmp(r->ucLocalAddr,zero,16)||!memcmp(r->ucLocalAddr,f->key.local,16)))found=TRUE;
-                } else {
-                    MIB_UDPROW_OWNER_PID *r=&((MIB_UDPTABLE_OWNER_PID *)table)->table[j];
-                    UINT32 local;memcpy(&local,f->key.local,4);
-                    if(r->dwOwningPid==f->socket_owner && ntohs((UINT16)r->dwLocalPort)==f->key.local_port &&
-                        (!r->dwLocalAddr || r->dwLocalAddr==local))found=TRUE;
-                }
-                if(found)break;
-            }
-            if(!found)st_udp_close(f);
+        if(result==NO_ERROR)return table;
+        if(result!=ERROR_INSUFFICIENT_BUFFER)break;
+    }
+    free(table);return NULL;
+}
+static DWORD st_udp_table_owner(void *table,const ST_UDP_KEY *key)
+{
+    DWORD owner=0;
+    if(!table)return 0;
+    for(DWORD j=0;j<*(DWORD *)table;++j) {
+        DWORD candidate=0;static const UINT8 zero[16]={0};
+        if(key->family==6) {
+            MIB_UDP6ROW_OWNER_PID *r=&((MIB_UDP6TABLE_OWNER_PID *)table)->table[j];
+            if(ntohs((UINT16)r->dwLocalPort)==key->local_port &&
+                (!memcmp(r->ucLocalAddr,zero,16)||!memcmp(r->ucLocalAddr,key->local,16)))candidate=r->dwOwningPid;
+        } else {
+            MIB_UDPROW_OWNER_PID *r=&((MIB_UDPTABLE_OWNER_PID *)table)->table[j];
+            UINT32 local;memcpy(&local,key->local,4);
+            if(ntohs((UINT16)r->dwLocalPort)==key->local_port &&
+                (!r->dwLocalAddr || r->dwLocalAddr==local))candidate=r->dwOwningPid;
         }
-        break;
+        if(candidate) {if(owner && owner!=candidate)return 0;owner=candidate;}
+    }
+    return owner;
+}
+static void st_udp_prune_closed(ST_UDP_FLOW *flows, BOOL ipv6)
+{
+    void *table=st_udp_owner_table(ipv6);if(!table)return;
+    for(int i=0;i<ST_UDP_FLOWS;++i) {
+        ST_UDP_FLOW *f=&flows[i];if(!f->phase || (f->key.family==6)!=!!ipv6)continue;
+        if(st_udp_table_owner(table,&f->key)!=f->socket_owner)st_udp_close(f);
     }
     free(table);
 }
@@ -111,9 +122,8 @@ static BOOL st_udp_begin(ST_UDP_FLOW *flow, const ST_UDP_KEY *key)
     if (!cfg || cfg->type != PROXY_TYPE_SOCKS5 || strcmp(cfg->host,"127.0.0.1") || cfg->username[0] || cfg->password[0]) return FALSE;
     memset(flow, 0, sizeof(*flow)); flow->key = *key; flow->phase = 1;
     flow->control = flow->data = INVALID_SOCKET;
-    UINT32 local4,remote4;memcpy(&local4,key->local,4);memcpy(&remote4,key->remote,4);
-    flow->socket_owner=st_guard_owner(key->family==6,key->family==6?(const void *)key->local:&local4,key->local_port,
-        key->family==6?(const void *)key->remote:&remote4,key->remote_port,TRUE);
+    void *owners=st_udp_owner_table(key->family==6);
+    flow->socket_owner=st_udp_table_owner(owners,key);free(owners);
     if(flow->socket_owner<=4){st_udp_close(flow);return FALSE;}
     flow->touched = GetTickCount64(); flow->deadline = flow->touched + 3000;
     flow->control = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

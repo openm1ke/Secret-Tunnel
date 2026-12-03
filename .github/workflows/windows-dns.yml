@@ -16,6 +16,7 @@ on:
       - 'src-tauri/src/app_redirect.rs'
       - 'src-tauri/src/lib.rs'
       - 'routing-engine/**'
+      - 'windows-guard/**'
       - '.github/workflows/windows-dns.yml'
 jobs:
   kernel-proof:
@@ -46,6 +47,8 @@ jobs:
           foreach($name in $names){$manifest[$name]=(Get-FileHash "src-tauri/resources/proxybridge/$name" -Algorithm SHA256).Hash.ToLower()}
           $manifest | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/guard-manifest.json"
           $env:ST_GUARD_MANIFEST_PATH="$env:RUNNER_TEMP/guard-manifest.json"
+          cargo test --manifest-path windows-guard/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --manifest-path windows-guard/Cargo.toml --features qa --example guard_fixture --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise Windows DNS with the real driver and independent packet observers
@@ -133,6 +136,12 @@ jobs:
           $manifest | Set-Content -Encoding utf8 "$stage/SHA256SUMS.txt"
           $version=(Get-Content package.json -Raw | ConvertFrom-Json).version
           Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/SecretTunnel-$version-dns-test-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-guard-gui-proof
+          path: artifacts/windows-guard-gui-service.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: windows-dns-test-app

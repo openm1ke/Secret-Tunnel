@@ -49,6 +49,8 @@ const CAPTURE: &str = "not impostor and ((tcp and (outbound or loopback or tcp.D
 const DNS: &str = include_str!("../../src-tauri/src/windows_dns_filter.txt");
 static OPTIONS: OnceLock<String> = OnceLock::new();
 static STOP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+#[cfg(feature = "qa")]
+static FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SCM: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -383,6 +385,21 @@ pub fn install(component: &Path, hashes: &str) -> Result<(), String> {
     } == 0
     {
         return Err(error("Не удалось настроить восстановление службы"));
+    }
+    let recover_errors = SERVICE_FAILURE_ACTIONS_FLAG {
+        fFailureActionsOnNonCrashFailures: 1,
+    };
+    if unsafe {
+        ChangeServiceConfig2W(
+            s.0,
+            SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
+            (&recover_errors as *const SERVICE_FAILURE_ACTIONS_FLAG).cast(),
+        )
+    } == 0
+    {
+        return Err(error(
+            "Не удалось настроить восстановление после ошибки службы",
+        ));
     }
     start_service()
 }
@@ -1093,7 +1110,11 @@ fn report(state: u32, code: u32) {
             0
         },
         dwWin32ExitCode: code,
-        dwServiceSpecificExitCode: 0,
+        dwServiceSpecificExitCode: if code == ERROR_SERVICE_SPECIFIC_ERROR {
+            1
+        } else {
+            0
+        },
         dwCheckPoint: 0,
         dwWaitHint: 10000,
     };
@@ -1102,6 +1123,10 @@ fn report(state: u32, code: u32) {
     }
 }
 unsafe extern "system" fn handler(code: u32, _: u32, _: *mut c_void, _: *mut c_void) -> u32 {
+    #[cfg(feature = "qa")]
+    if code == 128 {
+        FAIL.store(true, Ordering::SeqCst);
+    }
     if code == SERVICE_CONTROL_STOP || code == SERVICE_CONTROL_SHUTDOWN {
         report(SERVICE_STOP_PENDING, 0);
         SetEvent(STOP.load(Ordering::SeqCst));
@@ -1147,6 +1172,10 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
         report(SERVICE_RUNNING, 0);
         let mut retry = Instant::now();
         while WaitForSingleObject(stop.0, 100) != WAIT_OBJECT_0 {
+            #[cfg(feature = "qa")]
+            if FAIL.load(Ordering::SeqCst) {
+                return Err("QA: controlled service failure".into());
+            }
             match rx.try_recv() {
                 Ok(Control::Start(profile, reply)) => {
                     let result = session.start(profile.clone());

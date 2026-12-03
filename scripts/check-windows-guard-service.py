@@ -191,6 +191,8 @@ def run(component,fixture):
             command('taskkill.exe','/PID',int(match[1]),'/F')
             command(selected,'--probe','udp',53454,'st-owner-crash','send')
             live=ready(fixture,live['pid']);traffic('owner-recovered');checks.append('service-crash-and-scm-recovery')
+            command('sc.exe','control','SecretTunnelGuardQa','128')
+            live=ready(fixture,live['pid']);traffic('error-recovered');checks.append('service-error-and-scm-recovery')
 
             socks.stop()
             assert command(selected,'--probe','udp',53454,'st-no-socks',ok=False).returncode!=0

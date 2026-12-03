@@ -83,6 +83,61 @@ def ready(executable,old_pid=None):
     raise AssertionError('Service did not recover: '+str(last))
 
 
+def inactive(executable):
+    deadline=time.monotonic()+25
+    while time.monotonic()<deadline:
+        last=status(executable)
+        if last and not last['active'] and not last['ready']:return last
+        time.sleep(.15)
+    raise AssertionError('Service did not become inactive')
+
+
+def suspend_guard_process(pid,image):
+    """Suspend only threads belonging to an identified QA process; retain handles."""
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    class ThreadEntry(ctypes.Structure):
+        _fields_=[('size',wintypes.DWORD),('usage',wintypes.DWORD),('tid',wintypes.DWORD),('pid',wintypes.DWORD),('base',wintypes.LONG),('delta',wintypes.LONG),('flags',wintypes.DWORD)]
+    for name in ['OpenProcess','OpenThread','CreateToolhelp32Snapshot']:
+        getattr(kernel,name).restype=wintypes.HANDLE
+    kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+    kernel.OpenThread.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+    kernel.CreateToolhelp32Snapshot.argtypes=[wintypes.DWORD,wintypes.DWORD]
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    kernel.QueryFullProcessImageNameW.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)]
+    kernel.Thread32First.argtypes=kernel.Thread32Next.argtypes=[wintypes.HANDLE,ctypes.POINTER(ThreadEntry)]
+    kernel.GetProcessIdOfThread.argtypes=[wintypes.HANDLE]
+    kernel.SuspendThread.argtypes=kernel.ResumeThread.argtypes=[wintypes.HANDLE]
+    kernel.SuspendThread.restype=kernel.ResumeThread.restype=wintypes.DWORD
+    process=kernel.OpenProcess(0x1000,False,pid);assert process,'Cannot identify QA process'
+    snapshot=None;threads=[]
+    try:
+        path=ctypes.create_unicode_buffer(32768);length=wintypes.DWORD(32768)
+        assert kernel.QueryFullProcessImageNameW(process,0,path,ctypes.byref(length))
+        expected=Path(os.environ['ProgramFiles'])/'Secret Tunnel Guard QA'/image
+        assert os.path.normcase(path.value)==os.path.normcase(str(expected)),'Unexpected process image'
+        snapshot=kernel.CreateToolhelp32Snapshot(4,0);assert snapshot!=ctypes.c_void_p(-1).value
+        entry=ThreadEntry();entry.size=ctypes.sizeof(entry)
+        found=kernel.Thread32First(snapshot,ctypes.byref(entry))
+        while found:
+            if entry.pid==pid:
+                handle=kernel.OpenThread(2|0x0800,False,entry.tid)
+                if handle:
+                    if kernel.GetProcessIdOfThread(handle)==pid and kernel.SuspendThread(handle)!=0xffffffff:threads.append(handle)
+                    else:kernel.CloseHandle(handle)
+            found=kernel.Thread32Next(snapshot,ctypes.byref(entry))
+        assert threads,'No QA threads were suspended'
+        def resume():
+            for handle in threads:kernel.ResumeThread(handle);kernel.CloseHandle(handle)
+            threads.clear()
+        return resume
+    except BaseException:
+        for handle in threads:kernel.ResumeThread(handle);kernel.CloseHandle(handle)
+        raise
+    finally:
+        if snapshot:kernel.CloseHandle(snapshot)
+        kernel.CloseHandle(process)
+
+
 def unprivileged_access_denied():
     # A deny-only Administrators SID models an ordinary local caller without
     # creating an account or exposing credentials on the test runner.
@@ -134,7 +189,7 @@ def run(component,fixture):
     api=proof.WinDivert(component)
     protected=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454 or udp.DstPort == 67 or udp.DstPort == 546)',sample_headers=True)
     direct=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and udp.DstPort == 53455')
-    socks=EchoSocks('st-service');checks=[]
+    socks=EchoSocks('st-service');checks=[];measurements={}
     try:
         with tempfile.TemporaryDirectory(prefix='st-guard-scm-') as name:
             root=Path(name)
@@ -170,6 +225,7 @@ def run(component,fixture):
 
             traffic('healthy');checks.append('selected-helper-tcp-udp-unselected-direct')
             concurrent=json.loads(command(selected,'--multi-probe').stdout)
+            measurements['udp_concurrency']=concurrent
             assert concurrent['received']==64 and concurrent['wrong_receiver']==0
             checks.append('concurrent-udp-preserves-16-client-identities')
             command(selected,'--probe','udp',67,'reserved-port-67')
@@ -193,6 +249,12 @@ def run(component,fixture):
                 checks.append('worker-crash-'+str(cycle+1))
             checks.append('queued-udp-port-reuse-after-crash')
 
+            pid=live['pid'];resume=suspend_guard_process(pid,'ProxyBridge_CLI.exe');began=time.monotonic()
+            try:live=ready(fixture,pid)
+            finally:resume()
+            measurements['hung_worker_ready_observed_ms']=round((time.monotonic()-began)*1000)
+            traffic('hung-worker-recovered');checks.append('hung-worker-restarts-with-capture-retained')
+
             output=command('sc.exe','queryex','SecretTunnelGuardQa').stdout
             match=re.search(r'PID\s*:\s*(\d+)',output);assert match,'SCM PID unavailable'
             command('taskkill.exe','/PID',int(match[1]),'/F')
@@ -210,13 +272,50 @@ def run(component,fixture):
             while direct.count==before and time.monotonic()<deadline:time.sleep(.02)
             assert direct.count>before,'Unselected traffic depended on SOCKS'
 
-            command(fixture,'--stop');assert not status(fixture)['active']
+            command(fixture,'--windows-guard-stop');assert not status(fixture)['active']
             before=protected.count;command(selected,'--probe','udp',53454,'released','send')
             deadline=time.monotonic()+3
             while protected.count==before and time.monotonic()<deadline:time.sleep(.02)
             assert protected.count>before,'Explicit release did not restore direct traffic'
-            checks.append('explicit-stop-restores-direct');command(fixture,'--uninstall');checks.append('service-uninstall')
+            checks.append('explicit-stop-restores-direct')
+
+            # A partial startup must not claim ready when the UDP relay failed.
+            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as reserved:
+                reserved.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+                reserved.bind(('0.0.0.0',34011))
+                assert command(fixture,'--request',path,ok=False).returncode!=0,'Failed UDP startup was marked ready'
+                failed=status(fixture);assert failed['active'] and not failed['ready']
+            live=ready(fixture);checks.append('failed-udp-bind-retains-capture-and-recovers')
+            # SOCKS is intentionally still down: recovery is engine readiness,
+            # not evidence that the remote tunnel is connected.
+            assert command(selected,'--probe','udp',53454,'after-bind-no-socks',ok=False).returncode!=0
+            command(fixture,'--windows-guard-stop');inactive(fixture)
+
+            command('sc.exe','stop','SecretTunnelGuardQa')
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                if re.search(r'STATE\s*:\s*1\b',command('sc.exe','query','SecretTunnelGuardQa').stdout):break
+                time.sleep(.1)
+            command('sc.exe','start','SecretTunnelGuardQa');inactive(fixture)
+            checks.append('explicit-release-survives-service-restart')
+
+            command(fixture,'--request',path);live=ready(fixture)
+            output=command('sc.exe','queryex','SecretTunnelGuardQa').stdout
+            owner=int(re.search(r'PID\s*:\s*(\d+)',output)[1])
+            resume=suspend_guard_process(owner,'SecretTunnelGuard.exe');began=time.monotonic()
+            try:command(fixture,'--windows-guard-stop',timeout=50)
+            finally:resume()
+            measurements['hung_service_explicit_release_ms']=round((time.monotonic()-began)*1000)
+            inactive(fixture)
+            assert not (Path(os.environ['ProgramFiles'])/'Secret Tunnel Guard QA'/'policy.json').exists()
+            before=protected.count;command(selected,'--probe','udp',53454,'emergency-released','send')
+            deadline=time.monotonic()+3
+            while protected.count==before and time.monotonic()<deadline:time.sleep(.02)
+            assert protected.count>before,'Emergency release did not restore direct packets'
+            checks.append('hung-service-emergency-release-without-reactivation')
+            command(fixture,'--uninstall');checks.append('service-uninstall')
             return {'status':'PASS','scenarios':checks,'protected_direct_before_explicit_stop':0,'unselected_positive_packets':direct.count,
+                    'measurements':measurements,
                     'scope':'real SCM, production guard crate, native CLI/DLL and TCP/UDP helper processes; local fake SOCKS, no SSH server or physical Windows 10'}
     finally:
         try:command(fixture,'--uninstall',ok=False,timeout=60)

@@ -28,6 +28,8 @@ def core(root):
             existing->is_ipv6 = TRUE;''')
     path.write_text(source,encoding='utf-8')
     path=root/'ProxyBridge.c';source=path.read_text(encoding='utf-8-sig')
+    source=replace(source,'    if (st_guard_enabled) QueryPerformanceCounter(&st_guard_epoch);',
+        '    if (st_guard_enabled) { InterlockedExchange64(&st_udp_pulse,0); QueryPerformanceCounter(&st_guard_epoch); }')
     source+='''
 PROXYBRIDGE_API BOOL ProxyBridge_GuardHealthy(void) {
     if (!running || !st_guard_enabled || !udp_relay_thread || !proxy_thread) return FALSE;

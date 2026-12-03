@@ -2,6 +2,8 @@
 
 fn main() {
     #[cfg(windows)]
+    if secret_tunnel_lib::run_windows_guard_control() {return;}
+    #[cfg(windows)]
     if std::env::args().nth(1).as_deref()==Some("--windows-guard-service") {
         let _=secret_tunnel_lib::run_windows_guard_service();
         return;

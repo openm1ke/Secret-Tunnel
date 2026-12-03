@@ -7,6 +7,16 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
         path::Path,
         time::Duration,
     };
+    if let Some(result) = guard::control_cli(&args) {
+        match result {
+            Ok(status) => println!("{}", serde_json::to_string(&status).unwrap()),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return true;
+    }
     if !args.first().is_some_and(|s| {
         [
             "--install",
@@ -47,10 +57,20 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                 Ok(())
             }
             Some("--multi-probe") => {
-                let address: SocketAddr = "203.0.113.53:53454".parse().unwrap();
+                let address: SocketAddr = args
+                    .get(1)
+                    .map(String::as_str)
+                    .unwrap_or("203.0.113.53:53454")
+                    .parse()
+                    .map_err(|_| "numeric endpoint required")?;
                 let sockets = (0..16)
                     .map(|_| {
-                        let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+                        let socket = UdpSocket::bind(if address.is_ipv6() {
+                            "[::]:0"
+                        } else {
+                            "0.0.0.0:0"
+                        })
+                        .map_err(|e| e.to_string())?;
                         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
                         Ok(socket)
                     })

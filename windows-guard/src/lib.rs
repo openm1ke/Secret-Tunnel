@@ -174,6 +174,22 @@ pub use native::{
     configured, install, installed_directory, probe, release, request, run_service, uninstall,
 };
 
+/// Available without the GUI/WebView and without QA-only install/probe commands.
+#[cfg(windows)]
+pub fn control_cli(args: &[String]) -> Option<Result<Option<Status>, String>> {
+    let command = args.first()?.as_str();
+    if !matches!(command, "--windows-guard-stop" | "--windows-guard-status") {
+        return None;
+    }
+    Some(if args.len() != 1 {
+        Err("Команда защиты не принимает дополнительных аргументов".into())
+    } else if command == "--windows-guard-stop" {
+        release().map(|_| None)
+    } else {
+        probe()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -66,6 +66,16 @@ const WINDOWS_GUARD_MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/win
 pub fn run_windows_guard_service() -> Result<(), String> {
     secret_tunnel_windows_guard::run_service(WINDOWS_GUARD_MANIFEST)
 }
+#[cfg(windows)]
+pub fn run_windows_guard_control()->bool {
+    let args:Vec<_>=std::env::args().skip(1).collect();
+    let Some(result)=secret_tunnel_windows_guard::control_cli(&args) else{return false;};
+    match result {
+        Ok(status)=>println!("{}",serde_json::to_string(&status).unwrap_or_default()),
+        Err(error)=>{eprintln!("{error}");std::process::exit(1);}
+    }
+    true
+}
 #[cfg(all(windows,feature="windows-guard-test"))]
 pub fn run_windows_guard_qa()->bool {
     secret_tunnel_windows_guard::qa::run_cli(std::env::args().skip(1).collect(),WINDOWS_GUARD_MANIFEST)

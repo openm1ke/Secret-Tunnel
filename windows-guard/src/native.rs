@@ -404,6 +404,9 @@ pub fn install(component: &Path, hashes: &str) -> Result<(), String> {
     start_service()
 }
 fn stop_service() -> Result<(), String> {
+    stop_service_wait(Duration::from_secs(12))
+}
+fn stop_service_wait(budget: Duration) -> Result<(), String> {
     let Some(s) = open_service(SERVICE_STOP | SERVICE_QUERY_STATUS)? else {
         return Ok(());
     };
@@ -413,7 +416,7 @@ fn stop_service() -> Result<(), String> {
     {
         return Err(error("Не удалось остановить службу"));
     }
-    let deadline = Instant::now() + Duration::from_secs(12);
+    let deadline = Instant::now() + budget;
     while service_pid()?.is_some() {
         if Instant::now() >= deadline {
             return Err("Служба не подтвердила остановку".into());
@@ -428,11 +431,43 @@ pub fn configured() -> bool {
 /// Only an explicit user release may use this recovery path. Automatic errors
 /// retain filters; they never invoke this function.
 pub fn release() -> Result<(), String> {
+    let root = installed_directory()?;
+    if root.exists() {
+        secure_path(&root, true)?;
+        // Persist explicit release before touching any holder. SCM recovery or
+        // a crash midway through cleanup must not resurrect the saved policy.
+        if !root.join("release.json").exists() {
+            atomic_json(&root.join("release.json"), &true)?;
+        }
+    }
     if service_pid()?.is_some() && request(&Request::Stop {}).is_ok() {
         return Ok(());
     }
-    stop_service()?;
-    let root = installed_directory()?;
+    // ControlService itself can wait ~30 seconds for a frozen dispatcher.
+    // Failed bounded IPC plus explicit release authorizes terminating only the
+    // SCM-identified, protected executable. The durable marker prevents restart.
+    {
+        if let Some(pid) = service_pid()? {
+            let process = Handle(unsafe {
+                OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE,
+                    0,
+                    pid,
+                )
+            });
+            if process.0.is_null()
+                || !same_path(&process_image(process.0)?, &root.join(EXE))
+                || service_pid()? != Some(pid)
+            {
+                return Err("Не удалось подтвердить зависшую службу для остановки".into());
+            }
+            if unsafe { TerminateProcess(process.0, 0) } == 0
+                || unsafe { WaitForSingleObject(process.0, 5000) } != WAIT_OBJECT_0
+            {
+                return Err(error("Не удалось завершить зависшую службу"));
+            }
+        }
+    }
     kill_orphans(&root)?;
     match fs::remove_file(root.join("policy.json")) {
         Ok(()) => {}
@@ -453,6 +488,16 @@ pub fn uninstall() -> Result<(), String> {
     }
     // A loaded signed driver may remain locked. Never schedule deletion on reboot.
     for name in PAYLOAD.iter().copied().chain([EXE]) {
+        let _ = fs::remove_file(root.join(name));
+    }
+    for name in [
+        "release.json",
+        "release.pending",
+        "policy.pending",
+        "workers.pending",
+        "last-error.json",
+        "last-error.pending",
+    ] {
         let _ = fs::remove_file(root.join(name));
     }
     let _ = fs::remove_dir(root);
@@ -663,9 +708,18 @@ struct Session {
     status: Arc<Mutex<Status>>,
 }
 impl Session {
-    fn start(&mut self, profile: Value) -> Result<(), String> {
+    fn start(&mut self, profile: Value, explicit: bool) -> Result<(), String> {
         validate_policy(&profile)?;
         verify(&self.root, &self.hashes)?;
+        if explicit {
+            match fs::remove_file(self.root.join("release.json")) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        } else if self.root.join("release.json").exists() {
+            return Err("Запрошена явная остановка защиты".into());
+        }
         let current = self.status.lock().unwrap().clone();
         if current.ready && current.policy_sha256 == policy_sha256(&profile) {
             return Ok(());
@@ -849,6 +903,16 @@ impl Session {
     }
     fn stop(&mut self, forget: bool) -> Result<(), String> {
         // Explicit release is the only normal path that closes both leases.
+        if forget && !self.root.join("release.json").exists() {
+            atomic_json(&self.root.join("release.json"), &true)?;
+        }
+        if forget || self.root.join("release.json").exists() {
+            match fs::remove_file(self.root.join("policy.json")) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
         kill_orphans(&self.root)?;
         if let Some(mut child) = self.child.take() {
             let _ = child.wait();
@@ -856,13 +920,6 @@ impl Session {
         self.capture.take();
         self.dns.take();
         self.events.take();
-        if forget {
-            match fs::remove_file(self.root.join("policy.json")) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
         let _ = fs::remove_file(self.root.join("workers.json"));
         *self.status.lock().unwrap() = Status {
             protocol: PROTOCOL,
@@ -978,7 +1035,17 @@ pub fn probe() -> Result<Option<Status>, String> {
 }
 pub fn request(request: &Request) -> Result<Status, String> {
     let name = pipe_name();
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let timeout = match request {
+        Request::Status {} => 1,
+        Request::Stop {} => 6,
+        _ => 16,
+    };
+    let deadline = Instant::now()
+        + Duration::from_secs(if matches!(request, Request::Status {}) {
+            1
+        } else {
+            4
+        });
     let pid = loop {
         if let Some(pid) = service_pid()? {
             if unsafe { WaitNamedPipeW(name.as_ptr(), 200) } != 0 {
@@ -1018,7 +1085,7 @@ pub fn request(request: &Request) -> Result<Status, String> {
         return Err("Неверный файл службы защиты".into());
     }
     write_frame(h.0, request)?;
-    let result: Response = serde_json::from_slice(&read_frame(h.0, Duration::from_secs(16))?)
+    let result: Response = serde_json::from_slice(&read_frame(h.0, Duration::from_secs(timeout))?)
         .map_err(|e| e.to_string())?;
     let mut ack = [1u8];
     let _ = overlapped_io(
@@ -1210,13 +1277,18 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
             worker_since: Instant::now(),
             status: status.clone(),
         };
-        let mut desired: Option<Value> = match fs::read(root.join("policy.json")) {
-            Ok(bytes) if bytes.len() <= MAX_MESSAGE => {
-                Some(serde_json::from_slice(&bytes).map_err(|e| e.to_string())?)
+        let mut desired: Option<Value> = if root.join("release.json").exists() {
+            session.stop(true)?;
+            None
+        } else {
+            match fs::read(root.join("policy.json")) {
+                Ok(bytes) if bytes.len() <= MAX_MESSAGE => {
+                    Some(serde_json::from_slice(&bytes).map_err(|e| e.to_string())?)
+                }
+                Ok(_) => return Err("Профиль защиты слишком большой".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e.to_string()),
             }
-            Ok(_) => return Err("Профиль защиты слишком большой".into()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
         };
         report(SERVICE_RUNNING, 0);
         let mut retry = Instant::now();
@@ -1225,9 +1297,19 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
             if FAIL.load(Ordering::SeqCst) {
                 return Err("QA: controlled service failure".into());
             }
+            if root.join("release.json").exists()
+                && (desired.is_some() || session.capture.is_some() || session.child.is_some())
+                && Instant::now() >= retry
+            {
+                match session.stop(true) {
+                    Ok(()) => desired = None,
+                    Err(error) => status.lock().unwrap().error = error,
+                }
+                retry = Instant::now() + Duration::from_secs(2);
+            }
             match rx.try_recv() {
                 Ok(Control::Start(profile, reply)) => {
-                    let result = session.start(profile.clone());
+                    let result = session.start(profile.clone(), true);
                     if result.is_ok() || session.capture.is_some() {
                         desired = Some(profile)
                     }
@@ -1260,7 +1342,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
                 }
             }
             if desired.is_some() && !status.lock().unwrap().ready && Instant::now() >= retry {
-                let result = session.start(desired.clone().unwrap());
+                let result = session.start(desired.clone().unwrap(), false);
                 if let Err(e) = result {
                     status.lock().unwrap().error = e;
                 }

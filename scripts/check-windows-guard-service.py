@@ -18,6 +18,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -66,6 +67,35 @@ class EchoSocks(proof.Socks):
         finally:
             with self.lock:self.clients.discard(client)
             client.close();self.workers.release()
+
+
+class SocksProcess:
+    """Change the listener's owner PID, not just its sockets in one Python PID."""
+    def __init__(self,port=0):
+        self.process=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--socks-child',str(port)],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8',errors='replace')
+        output=queue.Queue(maxsize=1)
+        threading.Thread(target=lambda:output.put(self.process.stdout.readline()),daemon=True).start()
+        try:
+            self.info=json.loads(output.get(timeout=5))
+            assert self.info['pid']==self.process.pid and self.info['status']=='READY'
+        except BaseException:
+            self.stop(True);raise
+
+    def stop(self,force=False):
+        process,self.process=self.process,None
+        if process is None:return
+        try:
+            if process.poll() is None:
+                if force:process.kill()
+                else:process.stdin.write('stop\n');process.stdin.flush()
+            process.communicate(timeout=6)
+        finally:
+            if process.poll() is None:process.kill();process.wait(5)
+            for stream in (process.stdin,process.stdout,process.stderr):stream.close()
+            # Do not keep a terminated Windows process object queryable through
+            # this parent's open handle: real GUI relaunch need not retain one.
+            if os.name=='nt':process._handle.Close()
 
 
 def command(executable,*args,ok=True,timeout=25):
@@ -324,6 +354,31 @@ def run(component,fixture):
                     assert ready(fixture)['pid']==pid,'SOCKS recovery unexpectedly replaced the native worker'
                 assert measurements[f'socks_restart_{cycle+1}']['last_reply_ms']>recovered_after_ms+100,'The surviving UDP stream did not recover after the restart'
             checks.append('three-socks-restarts-first-dns-and-udp-recover-with-same-worker')
+
+            child=SocksProcess()
+            try:
+                owner_profile=json.loads(json.dumps(profile))
+                owner_profile['ProxyConfigs'][0]['Port']=str(child.info['port'])
+                owner_path=root/'owner-restart.json';owner_path.write_text(json.dumps(owner_profile))
+                command(fixture,'--request',owner_path);live=ready(fixture)
+                for cycle,force in enumerate((True,True,True,False)):
+                    port=child.info['port'];old_pid=child.info['pid'];worker=live['pid']
+                    command(other,'--watch-socks',f'127.0.0.1:{port}',3)
+                    child.stop(force)
+                    child=SocksProcess(port)
+                    assert child.info['pid']!=old_pid,'Listener owner did not change'
+                    began=time.perf_counter()
+                    handshake=command(other,'--watch-socks',f'127.0.0.1:{port}',16,ok=False,timeout=20)
+                    elapsed=time.perf_counter()-began
+                    measurements[f'socks_owner_restart_{cycle+1}']={'forced':force,'old_pid':old_pid,'new_pid':child.info['pid'],
+                        'seconds':elapsed,'watch_exit':handshake.returncode,'watch':handshake.stdout.splitlines()}
+                    assert handshake.returncode==0 and elapsed<16,'SOCKS owner handover exceeded the external 16-second deadline: '+handshake.stdout[-1600:]
+                    first_dns_after_restart(10+cycle,False);first_dns_after_restart(10+cycle,True)
+                    traffic('new-socks-owner-'+str(cycle))
+                    assert ready(fixture)['pid']==worker,'Listener handover replaced the guard worker'
+            finally:child.stop(True)
+            command(fixture,'--request',path);live=ready(fixture)
+            checks.append('socks-owner-pid-changes-recover-within-16-seconds')
             command(selected,'--probe','udp',67,'reserved-port-67')
             command(selected,'--probe','udp',546,'reserved-port-546')
             assert protected.count==0,'A generic DHCP port exclusion leaked selected traffic'
@@ -439,6 +494,13 @@ def run(component,fixture):
 
 
 if __name__=='__main__':
+    if len(sys.argv)==3 and sys.argv[1]=='--socks-child':
+        server=EchoSocks('st-service',port=int(sys.argv[2]))
+        try:
+            print(json.dumps({'status':'READY','pid':os.getpid(),'port':server.port,'udp_port':server.udp_port}),flush=True)
+            sys.stdin.readline()
+        finally:server.stop()
+        raise SystemExit(0)
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--component',type=Path,required=True);parser.add_argument('--fixture',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()

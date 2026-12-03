@@ -521,6 +521,7 @@ impl RedirectState {
         }
         let progress = self.progress.lock().unwrap_or_else(|p| p.into_inner());
         RedirectStatus {
+            application_guard:None,
             running: self.child.is_some() && progress.ready,
             starting: self.child.is_some() && !progress.ready,
             pid: self.child.as_ref().map(Child::id),
@@ -533,6 +534,8 @@ impl RedirectState {
             supports_domains: false,
             setup_message: progress.message.clone(),
             domain_stats: DomainStats::default(),
+            system_dns_protected: false,
+            system_dns_blocking: false,
         }
     }
 

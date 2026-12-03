@@ -1,0 +1,1 @@
+outbound and not loopback and ((udp and udp.DstPort == 53) or (tcp and tcp.DstPort == 53))

@@ -1,0 +1,164 @@
+name: Windows system DNS proof
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+    inputs:
+      build_test_app:
+        description: 'Build an isolated Windows DNS test app without publishing a release'
+        type: boolean
+        default: false
+  push:
+    branches: ['main', 'codex/windows-dns-protection']
+    paths:
+      - 'scripts/**'
+      - 'src-tauri/src/windows_dns*'
+      - 'src-tauri/src/app_redirect.rs'
+      - 'src-tauri/src/lib.rs'
+      - 'routing-engine/**'
+      - 'windows-guard/**'
+      - '.github/workflows/windows-dns.yml'
+jobs:
+  kernel-proof:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build and verify the pinned native component
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/prepare-windows-component.ps1 -WorkDirectory "$env:RUNNER_TEMP/secret-tunnel-dns-proof"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --edition=2021 scripts/fixtures/windows-dns-guard-fixture.rs -o "$env:RUNNER_TEMP/secret-tunnel-dns-proof/dns-guard-fixture.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --manifest-path scripts/fixtures/windows-dns-runtime/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $names=@('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','source-revision.txt','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt')
+          $manifest=@{}
+          foreach($name in $names){$manifest[$name]=(Get-FileHash "src-tauri/resources/proxybridge/$name" -Algorithm SHA256).Hash.ToLower()}
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/guard-manifest.json"
+          $env:ST_GUARD_MANIFEST_PATH="$env:RUNNER_TEMP/guard-manifest.json"
+          cargo test --manifest-path windows-guard/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --manifest-path windows-guard/Cargo.toml --features qa --example guard_fixture --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --manifest-path windows-guard/Cargo.toml --features qa --bin guard-installer-control --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise Windows DNS with the real driver and independent packet observers
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          python scripts/check-windows-system-dns.py --component src-tauri/resources/proxybridge --guard-exe "$env:RUNNER_TEMP/secret-tunnel-dns-proof/dns-guard-fixture.exe" --output artifacts/windows-system-dns/results.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-windows-dns-setting.py --component src-tauri/resources/proxybridge --runtime scripts/fixtures/windows-dns-runtime/target/debug/secret-tunnel-dns-runtime-fixture.exe --output artifacts/windows-system-dns/settings.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-windows-guard-handoff.py --component src-tauri/resources/proxybridge --output artifacts/windows-system-dns/handoff.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-windows-native-handoff.py --component src-tauri/resources/proxybridge --output artifacts/windows-system-dns/native-handoff.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise the isolated SCM guard and selected TCP/UDP applications
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          python scripts/check-windows-guard-service.py --component src-tauri/resources/proxybridge --fixture windows-guard/target/debug/examples/guard_fixture.exe --installer-control windows-guard/target/debug/guard-installer-control.exe --output artifacts/windows-system-dns/service.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-system-dns-proof
+          path: artifacts/windows-system-dns/
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.build_test_app }}
+        with:
+          name: windows-dns-native-component
+          path: src-tauri/resources/proxybridge/
+          if-no-files-found: error
+  desktop-test:
+    if: ${{ inputs.build_test_app }}
+    needs: kernel-proof
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      SECRET_TUNNEL_TEST_VARIANT: windows-dns
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: -C target-feature=+crt-static
+      SOURCE_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-dns-native-component
+          path: src-tauri/resources/proxybridge
+      - run: choco install nasm -y --no-progress
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Verify isolation and build the portable test application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:PATH="C:\Program Files\NASM;$env:PATH"
+          npm ci
+          if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
+          cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked windows_dns_test_config_isolation
+          if($LASTEXITCODE -ne 0){throw 'Test build isolation failed'}
+          npm run tauri -- build --debug --no-bundle --features embedded-ssh,windows-guard-test --config src-tauri/tauri.dns-test.conf.json --ci
+          if($LASTEXITCODE -ne 0){throw 'Test application build failed'}
+          $stage='artifacts/windows-dns-test'
+          New-Item -ItemType Directory -Force -Path "$stage/tools/proxybridge" | Out-Null
+          Copy-Item src-tauri/target/debug/secret-tunnel.exe "$stage/SecretTunnelDnsTest.exe"
+          # The production installer helper is embedded only in NSIS. Do not
+          # put a production-service control utility in the isolated QA app.
+          $names=@('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','source-revision.txt','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt')
+          foreach($name in $names){Copy-Item "src-tauri/resources/proxybridge/$name" "$stage/tools/proxybridge/$name"}
+          Copy-Item docs/WINDOWS-DNS-TEST.md "$stage/README.md"
+          Copy-Item scripts/guard-qa-udp-echo.py "$stage/guard-qa-udp-echo.py"
+          $names=@('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','source-revision.txt','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt')
+          $qaManifest=@{}
+          foreach($name in $names){$qaManifest[$name]=(Get-FileHash "$stage/tools/proxybridge/$name" -Algorithm SHA256).Hash.ToLower()}
+          $qaManifest | ConvertTo-Json | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/guard-qa-manifest.json"
+          $env:ST_GUARD_MANIFEST_PATH="$env:RUNNER_TEMP/guard-qa-manifest.json"
+          cargo build --manifest-path windows-guard/Cargo.toml --features qa --example guard_fixture --locked
+          if($LASTEXITCODE -ne 0){throw 'QA probe build failed'}
+          Copy-Item windows-guard/target/debug/examples/guard_fixture.exe "$stage/GuardSelectedProbe.exe"
+          Copy-Item windows-guard/target/debug/examples/guard_fixture.exe "$stage/GuardDirectProbe.exe"
+          python scripts/check-windows-guard-service.py --component "$stage/tools/proxybridge" --fixture "$stage/SecretTunnelDnsTest.exe" --output artifacts/windows-guard-gui-service.json
+          if($LASTEXITCODE -ne 0){throw 'Packaged GUI service proof failed'}
+          Copy-Item LICENSE "$stage/LICENSE.txt"
+          [IO.File]::WriteAllText((Join-Path $PWD "$stage/REVISION.txt"), $env:SOURCE_REVISION + "`n")
+          $manifest=Get-ChildItem $stage -File -Recurse | Sort-Object FullName | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $([IO.Path]::GetRelativePath((Join-Path $PWD $stage),$_.FullName).Replace('\','/'))"
+          }
+          $manifest | Set-Content -Encoding utf8 "$stage/SHA256SUMS.txt"
+          $version=(Get-Content package.json -Raw | ConvertFrom-Json).version
+          Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/SecretTunnel-$version-dns-test-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-guard-gui-proof
+          path: artifacts/windows-guard-gui-service.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dns-test-app
+          path: artifacts/*-dns-test-windows-x64.zip
+          if-no-files-found: error

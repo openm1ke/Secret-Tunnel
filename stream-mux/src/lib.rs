@@ -2,6 +2,7 @@
 //! Application consumption, rather than receipt from SSH, replenishes credit.
 pub mod agent;
 pub mod dns;
+pub mod dns_wire;
 mod capacity;
 mod datagrams;
 mod diagnostics;

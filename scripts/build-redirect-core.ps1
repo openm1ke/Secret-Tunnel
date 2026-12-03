@@ -16,6 +16,14 @@ New-Item -ItemType Directory -Force -Path $patchedRoot | Out-Null
 Copy-Item -Path (Join-Path $sourceRoot 'Windows/src/*') -Destination $patchedRoot -Recurse -Force
 & python "$PSScriptRoot/patch-domain-engine.py" $patchedRoot
 if($LASTEXITCODE -ne 0){throw 'Domain engine patch failed.'}
+& python "$PSScriptRoot/patch-windows-dns.py" $patchedRoot
+if($LASTEXITCODE -ne 0){throw 'System DNS engine patch failed.'}
+& python "$PSScriptRoot/patch-windows-capture.py" $patchedRoot
+if($LASTEXITCODE -ne 0){throw 'Shared capture engine patch failed.'}
+& python "$PSScriptRoot/patch-windows-strict.py" $patchedRoot
+if($LASTEXITCODE -ne 0){throw 'Strict guard engine patch failed.'}
+& python "$PSScriptRoot/patch-windows-udp.py" $patchedRoot
+if($LASTEXITCODE -ne 0){throw 'Strict UDP flow engine patch failed.'}
 $routingManifest=Join-Path $PSScriptRoot '../routing-engine/Cargo.toml'
 & cargo build --manifest-path $routingManifest --release --locked
 if($LASTEXITCODE -ne 0){throw 'Routing engine build failed.'}
@@ -39,3 +47,8 @@ Write-Output 'Component prepared. Driver has not been loaded by this build scrip
 
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'domain-regex-v1'
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'webview-owner-v1'
+Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-system-dns-v1'
+Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-shared-capture-v1'
+Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-strict-guard-v1'
+Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-udp-flow-v1'
+Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-proxy-loopback-v1'

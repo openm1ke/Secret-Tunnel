@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
@@ -12,12 +12,25 @@ use std::{
 
 #[derive(Default)]
 pub struct RedirectState {
+    service_mode: bool,
     child: Option<Child>,
+    dns_guard: Option<crate::windows_dns_guard::DnsGuard>,
+    launch: Option<RedirectLaunch>,
     error: String,
     stats: Arc<Mutex<DomainStats>>,
 }
+#[derive(Clone)]
+struct RedirectLaunch {
+    executable: PathBuf,
+    profile_path: PathBuf,
+    value: Value,
+    logs: Arc<Mutex<Vec<String>>>,
+    hide_sensitive: bool,
+    observations: Option<Arc<crate::connection_observations::Journal>>,
+}
 #[derive(Serialize)]
 pub struct RedirectStatus {
+    pub application_guard: Option<Value>,
     pub running: bool,
     pub starting: bool,
     pub platform: String,
@@ -30,6 +43,8 @@ pub struct RedirectStatus {
     pub last_error: String,
     pub component_available: bool,
     pub domain_stats: DomainStats,
+    pub system_dns_protected: bool,
+    pub system_dns_blocking: bool,
 }
 #[derive(Clone, Default, Serialize)]
 pub struct RuleStats {
@@ -221,6 +236,21 @@ pub fn profile(
         json!({"Version":"1.0","IsTrafficLoggingEnabled":true,"LocalhostViaProxy":false,"ProxyConfigs":[{"Id":1,"Name":"Secret Tunnel","Type":"SOCKS5","Host":host,"Port":port.to_string(),"Username":"","Password":"","SendDomainToProxy":true}],"ProxyRules":rules}),
     )
 }
+/// Selected applications take precedence over domain DIRECT exceptions in guard
+/// mode. Keep the transport exemption first and UDP's second channel before TCP.
+pub fn guard_profile(mut value:Value)->Result<Value,String> {
+    if value["SecretTunnelSystemDns"]!=true{return Err("Защита приложений требует системный DNS через SSH".into());}
+    let rules=value["ProxyRules"].as_array_mut().ok_or("Нет правил перехвата")?;
+    let mut selected=Vec::new();let mut other=Vec::new();
+    for rule in rules.drain(..) {
+        if rule["Action"]=="PROXY" && rule["ProcessName"]!="*" {selected.push(rule)} else {other.push(rule)}
+    }
+    if selected.is_empty(){return Err("Выберите приложения для защиты".into());}
+    let transport=other.first().cloned().ok_or("Нет исключения транспорта")?;
+    let mut ordered=vec![transport];ordered.extend(selected);ordered.extend(other.into_iter().skip(1));*rules=ordered;
+    Ok(value)
+}
+
 pub fn domain_profile(
     processes: &[String],
     domains: &[DomainRule],
@@ -302,6 +332,23 @@ pub fn discord_processes() -> Vec<String> {
 }
 impl RedirectState {
     pub fn status(&mut self) -> RedirectStatus {
+        #[cfg(windows)]
+        match secret_tunnel_windows_guard::probe() {
+            Ok(Some(guard)) if guard.active => {
+                self.service_mode=true;
+                return RedirectStatus{running:guard.ready,starting:!guard.ready,platform:"windows".into(),requires_administrator:true,
+                    supports_system_ssh:false,supports_domains:true,setup_message:"Защита работает в системной службе".into(),pid:guard.pid,
+                    administrator:administrator(),last_error:guard.error.clone(),component_available:true,
+                    domain_stats:DomainStats::default(),system_dns_protected:true,system_dns_blocking:!guard.ready,
+                    application_guard:serde_json::to_value(guard).ok()};
+            }
+            Err(error) if self.service_mode => return RedirectStatus{running:false,starting:false,platform:"windows".into(),requires_administrator:true,
+                supports_system_ssh:false,supports_domains:true,setup_message:"Состояние службы защиты не подтверждено".into(),pid:None,
+                administrator:administrator(),last_error:error.clone(),component_available:true,domain_stats:DomainStats::default(),
+                system_dns_protected:false,system_dns_blocking:false,application_guard:Some(json!({"active":false,"ready":false,"error":error}))},
+            Ok(_) => self.service_mode=false,
+            _=>{},
+        }
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
                 Ok(Some(exit)) => {
@@ -313,6 +360,7 @@ impl RedirectState {
             }
         }
         RedirectStatus {
+            application_guard:None,
             running: self.child.is_some(),
             starting: false,
             platform: std::env::consts::OS.into(),
@@ -325,6 +373,8 @@ impl RedirectState {
             last_error: self.error.clone(),
             component_available: false,
             domain_stats: self.stats.lock().map(|s| s.clone()).unwrap_or_default(),
+            system_dns_protected: self.dns_guard.is_some(),
+            system_dns_blocking: self.dns_guard.is_some() && self.child.is_none(),
         }
     }
     pub fn start(
@@ -336,59 +386,42 @@ impl RedirectState {
         hide_sensitive: bool,
         observations: Option<Arc<crate::connection_observations::Journal>>,
     ) -> Result<(), String> {
+        self.start_impl(executable, profile_path, value, logs, hide_sensitive, observations, false)
+    }
+
+    fn start_impl(
+        &mut self,
+        executable: &Path,
+        profile_path: &Path,
+        value: &Value,
+        logs: Arc<Mutex<Vec<String>>>,
+        hide_sensitive: bool,
+        observations: Option<Arc<crate::connection_observations::Journal>>,
+        explicit_dns_disable: bool,
+    ) -> Result<(), String> {
         if self.status().running {
             return Err("Перехват уже запущен; остановите его перед изменением правил".into());
         }
-        if !cfg!(windows) {
-            return Err("Перехват пока поддерживается только в Windows".into());
+        let system_dns = value["SecretTunnelSystemDns"].as_bool().unwrap_or(false);
+        if self.dns_guard.is_some() && !system_dns && !explicit_dns_disable {
+            return Err("Сначала остановите перехват, чтобы выключить защиту системного DNS".into());
         }
-        if !administrator() {
-            return Err("Запустите Secret Tunnel от имени администратора".into());
-        }
-        let executable = executable
-            .canonicalize()
-            .map_err(|_| "Не найден ProxyBridge_CLI.exe".to_string())?;
-        if executable.file_name().and_then(|n| n.to_str()) != Some("ProxyBridge_CLI.exe") {
-            return Err("Ожидался ProxyBridge_CLI.exe".into());
-        }
+        let executable = Self::validate_component(executable, value)?;
         let directory = executable.parent().ok_or("Нет каталога движка")?;
-        for file in [
-            "ProxyBridgeCore.dll",
-            "WinDivert.dll",
-            "WinDivert64.sys",
-            "source-revision.txt",
-        ] {
-            if !directory.join(file).is_file() {
-                return Err(format!("В комплекте отсутствует {file}"));
-            }
-        }
-        let revision = std::fs::read_to_string(directory.join("source-revision.txt"))
-            .map_err(|e| e.to_string())?;
-        if !revision.contains("cb897b017a88a142ec803c3af138b0ad75c2ae12")
-            || !revision.contains("Secret Tunnel patch: stdin stop + parent EOF cleanup.")
-        {
-            return Err(
-                "Требуется адаптированный CLI с остановкой при закрытии Secret Tunnel".into(),
-            );
-        }
-        if value["SecretTunnelDomains"]
-            .as_array()
-            .is_some_and(|r| !r.is_empty())
-            && !revision.contains("domain-regex-v1")
-        {
-            return Err("Для доменов нужен комплект domain-regex-v1. Выберите новый компонент в разделе Приложения → Дополнительно".into());
-        }
-        if value["ProxyConfigs"].as_array().is_some_and(|proxies| proxies.len() > 1)
-            && !revision.contains("webview-owner-v1")
-        {
-            return Err("Для второго SSH обновите компонент перехвата в разделе «Приложения» → «Дополнительно».".into());
-        }
         self.stats = Arc::new(Mutex::new(DomainStats::from_profile(value)));
         std::fs::write(
             profile_path,
             serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
+        self.launch = Some(RedirectLaunch {
+            executable: executable.clone(), profile_path: profile_path.to_owned(), value: value.clone(),
+            logs: logs.clone(), hide_sensitive, observations: observations.clone(),
+        });
+        if system_dns && self.dns_guard.is_none() {
+            self.dns_guard = Some(crate::windows_dns_guard::DnsGuard::open(directory)?);
+            super::log_line(&logs, "Защита системного DNS включена: прямой TCP/UDP порт 53 заблокирован");
+        }
         let mut child =
             super::background_command(executable.to_str().ok_or("Некорректный путь движка")?)
                 .args([
@@ -443,14 +476,158 @@ impl RedirectState {
         self.child = Some(child);
         self.error.clear();
         if result.recv_timeout(Duration::from_secs(12)).is_err() {
-            self.stop();
+            // A failed CLI must not remove the independently owned DNS filter.
+            self.stop_child();
             self.error =
                 "Движок не подтвердил запуск. Проверьте Runtime logs и комплект драйвера".into();
             return Err(self.error.clone());
         }
         Ok(())
     }
+
+    fn validate_component(executable: &Path, value: &Value) -> Result<PathBuf, String> {
+        if !cfg!(windows) {
+            return Err("Перехват пока поддерживается только в Windows".into());
+        }
+        if !administrator() {
+            return Err("Запустите Secret Tunnel от имени администратора".into());
+        }
+        let executable = executable
+            .canonicalize()
+            .map_err(|_| "Не найден ProxyBridge_CLI.exe".to_string())?;
+        if executable.file_name().and_then(|n| n.to_str()) != Some("ProxyBridge_CLI.exe") {
+            return Err("Ожидался ProxyBridge_CLI.exe".into());
+        }
+        let directory = executable.parent().ok_or("Нет каталога движка")?;
+        for file in [
+            "ProxyBridgeCore.dll",
+            "WinDivert.dll",
+            "WinDivert64.sys",
+            "source-revision.txt",
+        ] {
+            if !directory.join(file).is_file() {
+                return Err(format!("В комплекте отсутствует {file}"));
+            }
+        }
+        let revision = std::fs::read_to_string(directory.join("source-revision.txt"))
+            .map_err(|e| e.to_string())?;
+        if !revision.contains("cb897b017a88a142ec803c3af138b0ad75c2ae12")
+            || !revision.contains("Secret Tunnel patch: stdin stop + parent EOF cleanup.")
+        {
+            return Err(
+                "Требуется адаптированный CLI с остановкой при закрытии Secret Tunnel".into(),
+            );
+        }
+        if value["SecretTunnelDomains"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
+            && !revision.contains("domain-regex-v1")
+        {
+            return Err("Для доменов нужен комплект domain-regex-v1. Выберите новый компонент в разделе Приложения → Дополнительно".into());
+        }
+        if value["ProxyConfigs"].as_array().is_some_and(|proxies| proxies.len() > 1)
+            && !revision.contains("webview-owner-v1")
+        {
+            return Err("Для второго SSH обновите компонент перехвата в разделе «Приложения» → «Дополнительно».".into());
+        }
+        if value["SecretTunnelSystemDns"].as_bool().unwrap_or(false)
+            && !revision.lines().any(|line| line.trim() == crate::windows_dns_guard::COMPONENT_MARKER) {
+            return Err("Для защиты системного DNS обновите компонент перехвата Windows".into());
+        }
+        Ok(executable)
+    }
+
+    /// Apply only DNS to the running profile; unrelated saved drafts must not
+    /// silently change this session's application rules or SOCKS destination.
+    pub fn apply_system_dns_setting(&mut self, enabled: bool) -> Result<bool, String> {
+        if self.guard_active() {
+            return if enabled {Ok(false)} else {Err("Сначала явно отключите защиту приложений".into())};
+        }
+        let running = self.status().running;
+        if enabled == self.protects_system_dns() { return Ok(false); }
+        if !running {
+            // Enabling waits for interception; an explicit disable can always
+            // release protection left behind by a dead CLI or failed startup.
+            if !enabled {
+                self.dns_guard.take();
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        let mut launch = self.launch.clone().ok_or("Не найден профиль работающего перехвата")?;
+        launch.value["SecretTunnelSystemDns"] = json!(enabled);
+        let has_routes = launch.value["ProxyRules"].as_array().is_some_and(|rules| rules.iter().any(|rule| {
+            rule["IsEnabled"].as_bool().unwrap_or(true)
+                && matches!(rule["Action"].as_str(), Some("PROXY" | "BLOCK"))
+        })) || launch.value["SecretTunnelDomains"].as_array().is_some_and(|rules| !rules.is_empty());
+        if !enabled && !has_routes {
+            self.stop();
+            self.launch = Some(launch);
+            return Ok(true);
+        }
+        // Validate and prepare before touching the old worker. Its rules stay
+        // effective if the component or profile can no longer be loaded.
+        let executable = Self::validate_component(&launch.executable, &launch.value)?;
+        std::fs::write(&launch.profile_path, serde_json::to_vec_pretty(&launch.value).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        if enabled && self.dns_guard.is_none() {
+            self.dns_guard = Some(crate::windows_dns_guard::DnsGuard::open(executable.parent().ok_or("Нет каталога движка")?)?);
+        }
+        self.stop_child();
+        let result = self.start_impl(&executable, &launch.profile_path, &launch.value, launch.logs.clone(),
+            launch.hide_sensitive, launch.observations.clone(), !enabled);
+        if let Err(error) = result {
+            self.error = format!("Не удалось применить настройку DNS; действующая защита сохранена: {error}");
+            return Err(self.error.clone());
+        }
+        if !enabled { self.dns_guard.take(); }
+        super::log_line(&launch.logs, if enabled {"Защита системного DNS применена"} else {"Защита системного DNS выключена"});
+        Ok(true)
+    }
     pub fn stop(&mut self) {
+        if self.service_mode { return; } // GUI exit is not explicit policy release.
+        self.stop_child();
+        self.dns_guard.take();
+    }
+    pub fn protects_system_dns(&self) -> bool {
+        self.dns_guard.is_some() || self.service_mode
+    }
+    pub fn stop_for_reload(&mut self) {
+        if self.service_mode { return; }
+        self.stop_child();
+    }
+    pub fn guard_active(&self)->bool { self.service_mode }
+    pub fn expect_guard(&mut self,expected:bool) {self.service_mode|=expected;}
+    pub fn stop_checked(&mut self)->Result<(),String> {
+        self.disable_guard()?;
+        self.stop();Ok(())
+    }
+    pub fn disable_guard(&mut self)->Result<(),String> {
+        #[cfg(windows)]
+        if self.service_mode || secret_tunnel_windows_guard::configured() || secret_tunnel_windows_guard::probe().ok().flatten().is_some_and(|s|s.active) {
+            secret_tunnel_windows_guard::release()?;
+            self.service_mode=false;
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    pub fn start_guard(&mut self,executable:&Path,value:&Value,manifest:&str)->Result<(),String> {
+        if self.child.is_some(){return Err("Сначала остановите обычный перехват".into());}
+        secret_tunnel_windows_guard::validate_policy(value)?;
+        let exe=Self::validate_component(executable,value)?;
+        let root=exe.parent().ok_or("Нет каталога компонента")?;
+        if !std::fs::read_to_string(root.join("source-revision.txt")).map_err(|e|e.to_string())?.lines().any(|l|l=="windows-strict-guard-v1") {
+            return Err("Обновите встроенный компонент защиты Windows".into());
+        }
+        secret_tunnel_windows_guard::install(root,manifest)?;
+        self.service_mode=true;
+        secret_tunnel_windows_guard::request(&secret_tunnel_windows_guard::Request::Start{profile:value.clone()})?;
+        self.dns_guard.take();self.error.clear();Ok(())
+    }
+    pub fn stop_if_unprotected(&mut self) {
+        if self.dns_guard.is_none() { self.stop(); }
+    }
+    fn stop_child(&mut self) {
         if let Some(mut child) = self.child.take() {
             if let Some(mut input) = child.stdin.take() {
                 let _ = input.write_all(b"stop\n");
@@ -479,6 +656,99 @@ impl Drop for RedirectState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guard_keeps_selected_apps_ahead_of_direct_domains_and_preserves_voice_priority() {
+        let domains=[DomainRule{id:"direct".into(),pattern:"example.test".into(),enabled:true,action:DomainAction::Direct}];
+        let mut profile=domain_profile_with_priority_udp(&["Dorion.exe".into()],&domains,"127.0.0.1",1080,"client.exe",Some((1081,&["Dorion.exe".into()]))).unwrap();
+        assert!(guard_profile(profile.clone()).is_err());
+        profile["SecretTunnelSystemDns"]=true.into();
+        let guard=guard_profile(profile).unwrap();let rules=guard["ProxyRules"].as_array().unwrap();
+        assert_eq!(rules[0]["Action"],"DIRECT"); // Own SSH transport.
+        assert_eq!(rules[1]["Protocol"],"UDP");assert_eq!(rules[1]["ProxyConfigId"],2);
+        assert_eq!(rules[2]["ProcessName"],"dorion.exe");assert_eq!(rules[2]["Action"],"PROXY");
+        assert_eq!(rules[3]["Name"],"Domain direct");
+    }
+    fn idle_child() -> Child {
+        std::process::Command::new("rustc").args(["-", "--emit=metadata", "-o", "-"])
+            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+    }
+    fn launch_for_test(routes: bool) -> RedirectLaunch {
+        RedirectLaunch {executable:PathBuf::from("missing/ProxyBridge_CLI.exe"),profile_path:PathBuf::new(),
+            value:json!({"SecretTunnelSystemDns":true,"ProxyRules":[{"Action":if routes {"PROXY"} else {"DIRECT"},"IsEnabled":true}]}),
+            logs:Arc::new(Mutex::new(Vec::new())),hide_sensitive:true,observations:None}
+    }
+    #[test]
+    fn saving_dns_off_stops_dns_only_interception_and_releases_the_guard() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let closed=Arc::new(AtomicUsize::new(0));
+        let mut state=RedirectState::default();
+        state.child=Some(idle_child());
+        state.launch=Some(launch_for_test(false));
+        state.dns_guard=Some(crate::windows_dns_guard::DnsGuard::for_test(closed.clone()));
+        assert!(state.apply_system_dns_setting(false).unwrap());
+        let status=state.status();
+        assert!(!status.running && !status.system_dns_protected);
+        assert_eq!(closed.load(Ordering::SeqCst),1);
+    }
+    #[test]
+    fn failed_dns_change_keeps_old_application_worker_and_guard() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let closed=Arc::new(AtomicUsize::new(0));
+        let mut state=RedirectState::default();
+        state.child=Some(idle_child());
+        let pid=state.child.as_ref().unwrap().id();
+        state.launch=Some(launch_for_test(true));
+        state.dns_guard=Some(crate::windows_dns_guard::DnsGuard::for_test(closed.clone()));
+        assert!(state.apply_system_dns_setting(false).is_err());
+        let status=state.status();
+        assert!(status.running && status.system_dns_protected);
+        assert_eq!(status.pid,Some(pid));
+        assert_eq!(closed.load(Ordering::SeqCst),0);
+    }
+    #[test]
+    fn enabling_without_interception_is_deferred_and_dead_cli_can_be_unprotected() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut state=RedirectState::default();
+        assert!(!state.apply_system_dns_setting(true).unwrap());
+        assert!(!state.protects_system_dns());
+        let closed=Arc::new(AtomicUsize::new(0));
+        state.dns_guard=Some(crate::windows_dns_guard::DnsGuard::for_test(closed.clone()));
+        assert!(state.apply_system_dns_setting(false).unwrap());
+        assert_eq!(closed.load(Ordering::SeqCst),1);
+    }
+    #[test]
+    fn automatic_retirement_does_not_remove_a_newly_enabled_guard() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let closed=Arc::new(AtomicUsize::new(0));
+        let mut state=RedirectState::default();
+        state.child=Some(idle_child());
+        state.dns_guard=Some(crate::windows_dns_guard::DnsGuard::for_test(closed.clone()));
+        state.stop_if_unprotected();
+        assert!(state.status().running && state.protects_system_dns());
+        assert_eq!(closed.load(Ordering::SeqCst),0);
+    }
+    #[test]
+    fn parent_dns_guard_survives_cli_exit_and_is_released_only_by_explicit_stop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let closed = Arc::new(AtomicUsize::new(0));
+        let mut state = RedirectState::default();
+        state.dns_guard = Some(crate::windows_dns_guard::DnsGuard::for_test(closed.clone()));
+        let mut child = std::process::Command::new("rustc").arg("--version")
+            .stdout(Stdio::null()).spawn().unwrap();
+        child.wait().unwrap();
+        state.child = Some(child);
+        let status = state.status();
+        assert!(!status.running);
+        assert!(status.system_dns_protected && status.system_dns_blocking);
+        state.stop_for_reload();
+        assert_eq!(closed.load(Ordering::SeqCst), 0);
+        assert!(state.protects_system_dns());
+        state.stop();
+        assert!(!state.status().system_dns_protected);
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        drop(state);
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+    }
     #[test]
     fn scoped_processes_and_transport() {
         for name in [

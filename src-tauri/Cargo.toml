@@ -9,6 +9,7 @@ edition = "2021"
 default = []
 embedded-ssh = ["dep:russh", "dep:tokio"]
 macos-discord-udp-test = ["embedded-ssh"]
+windows-guard-test = ["secret-tunnel-windows-guard/qa"]
 
 [lib]
 name = "secret_tunnel_lib"
@@ -22,6 +23,8 @@ required-features = ["embedded-ssh"]
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
+sha2 = "0.10"
+serde_json = "1"
 
 [dependencies]
 secret-tunnel-release-trust = { path = "../release-trust" }
@@ -48,5 +51,6 @@ plist = "1"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+secret-tunnel-windows-guard = { path = "../windows-guard" }
 base64 = "0.22"
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_System_IO", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

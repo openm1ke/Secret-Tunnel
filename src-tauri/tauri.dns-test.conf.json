@@ -1,0 +1,13 @@
+{
+  "productName": "Secret Tunnel DNS Test",
+  "identifier": "dev.secrettunnel.desktop.dnstest",
+  "app": {
+    "windows": [{
+      "title": "Secret Tunnel DNS Test",
+      "width": 1120,
+      "height": 780,
+      "minWidth": 860,
+      "minHeight": 720
+    }]
+  }
+}

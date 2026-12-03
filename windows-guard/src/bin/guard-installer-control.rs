@@ -97,6 +97,12 @@ mod control {
     }
     pub fn main() {
         let args: Vec<_> = std::env::args().skip(1).collect();
+        // A destructive QA harness must reject the production helper before
+        // issuing any uninstall. The namespace is never chosen by an argument.
+        #[cfg(feature = "qa")]
+        if args.len() == 1 && args[0] == "check-qa-scope" {
+            std::process::exit(0);
+        }
         if args.is_empty()
             || !matches!(args[0].as_str(), "check-update" | "uninstall")
             || args.len() > 2

@@ -57,6 +57,9 @@ try {
     $env:RUSTFLAGS='-C target-feature=+crt-static'
     & cargo build --manifest-path (Join-Path $repo 'windows-guard/Cargo.toml') --release --bin guard-installer-control --locked
     if($LASTEXITCODE -ne 0){throw 'Guard installer helper build failed'}
+    & (Join-Path $repo 'windows-guard/target/release/guard-installer-control.exe') check-qa-scope
+    if($LASTEXITCODE -ne 2){throw 'Production guard helper did not reject the QA-only scope check'}
+    $global:LASTEXITCODE=0
     Copy-Item -LiteralPath (Join-Path $repo 'windows-guard/target/release/guard-installer-control.exe') -Destination $destination
 } finally {
     $env:RUSTFLAGS=$guardFlagsBefore

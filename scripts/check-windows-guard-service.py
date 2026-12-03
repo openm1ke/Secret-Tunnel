@@ -283,6 +283,8 @@ def unprivileged_access_denied():
 
 
 def run(component,fixture,installer_control=None):
+    if installer_control:
+        command(installer_control,'check-qa-scope')
     api=proof.WinDivert(component)
     protected=proof.Observer(api,-2000,'outbound and not loopback and ((ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454 or udp.DstPort == 67 or udp.DstPort == 546)) or (ip.DstAddr == 203.0.113.54 and (udp.DstPort == 53 or tcp.DstPort == 53)))',sample_headers=True)
     direct=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and udp.DstPort == 53455')

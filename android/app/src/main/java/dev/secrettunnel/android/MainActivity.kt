@@ -692,10 +692,13 @@ class MainActivity:LocalizedActivity() {
         }
         val originalSignature=formSignature();restoreDraft()
         val scoped=SettingsStore(this,editingId);val keyCard=card();keyCard.addView(label(tr("Доступ к серверу"),17,true))
-        keyCard.addView(label(if(scoped.hasKey())tr("SSH-ключ добавлен и зашифрован") else tr("Импортируйте разрешённый на сервере ключ без пароля"),13,false,palette.muted),spaced(10))
+        keyCard.addView(label(if(scoped.hasKey())tr("SSH-ключ добавлен и зашифрован") else tr("Импортируйте разрешённый на сервере SSH-ключ"),13,false,palette.muted),spaced(10))
         keyCard.addView(button(if(scoped.hasKey())tr("Заменить SSH-ключ") else tr("Импортировать SSH-ключ")){
             unlocked();saveServerForm();importId=editingId;startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),102)
         },spaced(14))
+        if(scoped.hasKey())keyCard.addView(button(tr("Парольная фраза ключа")){
+            KeyUnlockDialog.show(this,uiContext,scoped)
+        },spaced(8))
         keyCard.addView(button(if(isTv)tr("Создать ключ для телевизора") else tr("Создать отдельный ключ телефона")){
             unlocked();saveServerForm();require(scoped.hasKey()){tr("Сначала импортируйте уже разрешённый SSH-ключ")};verifyServer(editingId){enrollDevice(editingId)}
         },spaced(8));body.addView(keyCard,spaced(20))

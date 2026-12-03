@@ -1641,5 +1641,13 @@
   "Не удалось прочитать приватный ключ SSH.": "Could not read the SSH private key.",
   "Файл приватного ключа SSH не найден.": "SSH private key file not found.",
   "Нет доступа к файлу приватного ключа SSH.": "Cannot access the SSH private key file.",
-  "Файл приватного ключа SSH слишком большой.": "The SSH private key file is too large."
+  "Файл приватного ключа SSH слишком большой.": "The SSH private key file is too large.",
+  "Импортируйте разрешённый на сервере SSH-ключ": "Import an SSH key authorized on the server",
+  "Проверяем ключ…": "Checking key…",
+  "Не удалось получить состояние ключа.": "Could not read the key status.",
+  "Ключ не требует парольной фразы": "The key does not require a passphrase",
+  "Ключ разблокирован до перезапуска приложения": "Key unlocked until the app restarts",
+  "Введите парольную фразу ключа": "Enter the key passphrase",
+  "Ключ хранится зашифрованным в Android Keystore. Дополнительная парольная фраза для этого файла не требуется.": "The key is stored encrypted using Android Keystore. This file does not require an additional passphrase.",
+  "Забыть": "Forget"
 }

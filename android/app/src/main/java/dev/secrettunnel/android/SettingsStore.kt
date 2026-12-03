@@ -298,6 +298,16 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
         return cipher.doFinal(Base64.decode(prefs.getString(scoped("key_cipher"), ""), Base64.NO_WRAP))
     }
 
+    internal fun <T> withKeyFile(action: (File) -> T): T {
+        require(hasKey()) { tr("Сначала импортируйте SSH-ключ") }
+        val file=File.createTempFile("ssh-unlock-", ".runtime", context.cacheDir)
+        try {
+            val bytes=decryptKey()
+            try { file.writeBytes(bytes) } finally { bytes.fill(0) }
+            return action(file)
+        } finally { file.delete() }
+    }
+
     internal fun transferDocument(selectedIds: List<String>): JSONObject {
         require(selectedIds.isNotEmpty() && selectedIds.size<=32) { "Выберите от 1 до 32 серверов" }
         val selected = linkedMapOf<String,ServerProfile>()

@@ -1,5 +1,5 @@
 use jni::{
-    objects::{JObject, JString, JValue},
+    objects::{JCharArray, JObject, JString, JValue},
     sys::jstring,
     JNIEnv,
 };
@@ -188,6 +188,39 @@ fn output(env: &mut JNIEnv, value: String) -> jstring {
     env.new_string(value)
         .map(JString::into_raw)
         .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_keyState(mut env: JNIEnv, _: JObject, path: JString) -> jstring {
+    let result = (|| -> Result<String, String> {
+        let path: String = env.get_string(&path).map_err(|_| "Не удалось прочитать путь ключа")?.into();
+        serde_json::to_string(&embedded_ssh::identity::inspect(std::path::Path::new(&path))?).map_err(|_| "Не удалось получить состояние ключа".into())
+    })();
+    output(&mut env, result.unwrap_or_else(|error| json!({"error":error}).to_string()))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_keyUnlock(mut env: JNIEnv, _: JObject, path: JString, phrase: JCharArray) -> jstring {
+    let result = (|| -> Result<String, String> {
+        use zeroize::Zeroizing;
+        let length = env.get_array_length(&phrase).map_err(|_| "Не удалось прочитать парольную фразу")?;
+        if !(1..=16_384).contains(&length) { return Err("Введите парольную фразу длиной до 16384 байт.".into()); }
+        let mut chars = Zeroizing::new(vec![0u16; length as usize]);
+        env.get_char_array_region(&phrase, 0, &mut chars).map_err(|_| "Не удалось прочитать парольную фразу")?;
+        let phrase = Zeroizing::new(String::from_utf16(&chars).map_err(|_| "Некорректный текст парольной фразы")?);
+        let path: String = env.get_string(&path).map_err(|_| "Не удалось прочитать путь ключа")?.into();
+        serde_json::to_string(&embedded_ssh::identity::unlock(std::path::Path::new(&path), &phrase)?).map_err(|_| "Не удалось получить состояние ключа".into())
+    })();
+    output(&mut env, result.unwrap_or_else(|error| json!({"error":error}).to_string()))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_keyForget(mut env: JNIEnv, _: JObject, fingerprint: JString) -> jstring {
+    let result = (|| -> Result<(), String> {
+        let fingerprint: String = env.get_string(&fingerprint).map_err(|_| "Не удалось прочитать отпечаток ключа")?.into();
+        embedded_ssh::identity::forget(&fingerprint)
+    })();
+    output(&mut env, result.map(|_| "{}".to_owned()).unwrap_or_else(|error| json!({"error":error}).to_string()))
 }
 
 #[no_mangle]

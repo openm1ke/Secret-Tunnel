@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.45 — 2026-12-03 (pre-release)
+
+- Windows: add optional system DNS capture over SSH and an opt-in persistent application guard. A protected SCM service retains filters across GUI, worker and service failures; explicit Stop releases protection. Keep both options disabled by default.
+- Preserve strict UDP client identities, isolate the second UDP route, reclaim closed associations and replace unresponsive workers using bounded heartbeat checks. Fix SOCKS recovery after the listener owner's PID changes and delay listening until SSH is ready.
+- Coordinate the Windows installer and desktop updater with Guard. Require explicit Stop before updates; explicit uninstall releases capture and removes the service before deleting the client. Retain application files on unknown state or cleanup failure.
+- Validate Windows 10 with Clash: eight GUI restarts, first DNS UDP through interception and SOCKS, three SSH off/on cycles and repeated worker/service crashes. Windows CI covers 26 SCM scenarios, concurrent UDP, hangs and installer failures. Real VPS UDP/second SSH, physical sleep/network changes, global IPv6 and release installer/UAC acceptance remain open.
+- Ship the matching Windows, macOS universal, Android/TV and Linux agent as an intermediate pre-release with independently signed update checksums. Existing servers are not updated by publishing these files.
+
 ## 0.3.44 — 2026-12-02
 
 - Desktop: separate profile editors and native request coordination from the application shell. Keep connection selection independent of the edited server/proxy and preserve newer input across delayed saves, deletes, background polls and file dialogs.

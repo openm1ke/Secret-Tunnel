@@ -1,29 +1,32 @@
-Secret Tunnel 0.3.43 добавляет выбор DNS через туннель и общий серверный резолвер для доменных соединений TCP/UDP.
+Secret Tunnel 0.3.45 — промежуточный предварительный выпуск.
 
-- Desktop и Android/TV: в настройках выберите «DNS через туннель» — Cloudflare, Quad9, Google либо свой числовой IPv4. Захваченные DNS-запросы TCP/UDP на порт 53 отправляются к нему с выхода SSH. Адрес должен быть доступен с выходного сервера; 127.0.0.1 означает DNS именно на выходе.
-- Отдельная настройка «DNS для доменных адресов SOCKS»: прежний «Системный DNS выхода» либо «Выбранный DNS». Системный режим сохраняет hosts и внутренние имена сети выхода. Выбранный режим использует указанный DNS без скрытого перехода на системный при ошибке.
-- Агент объединяет одинаковые одновременные запросы и использует ограниченный TTL-кэш для доменных соединений TCP/UDP. Это уменьшает повторные DNS-ожидания и число запросов; скорость уже открытого потока не увеличивается. Сырые DNS-пакеты приложений этим кэшем не обслуживаются.
-- Активный DNS и режим видны в диагностике. Одна политика сохраняется на основном, втором UDP SSH и резервном маршруте. Изменения настроек применяются со следующего ручного подключения; текущий сеанс и его автоматическое восстановление сохраняют прежнюю политику.
-- Устранена неоднозначность возврата UDP DNS-ответов при разных исходных резолверах. Ожидающие запросы, кэш и параллельные lookup ограничены; DNS ID и содержимое пакета не переписываются.
+- Windows: добавлена необязательная настройка «Системный DNS Windows через SSH». Обычные DNS-запросы TCP/UDP 53 идут через туннель; настройка применяется при открытом приложении.
+- Добавлена экспериментальная защита выбранных приложений через отдельную системную службу. Она удерживает блокировку при закрытии или аварии GUI, падении перехватчика и восстановлении службы. Для установки и управления службой нужны права администратора. Закрытие окна не снимает защиту: используйте явную остановку.
+- Исправлено восстановление локального SOCKS после аварийного перезапуска приложения. Порт начинает принимать соединения после готовности SSH. В строгом режиме UDP-ответы сохраняют получателя, закрытые ассоциации очищаются, зависший worker заменяется автоматически.
+- Обновление Windows требует явно остановить защиту. При обычном удалении установщик освобождает фильтры и удаляет службу до удаления приложения. Если состояние защиты или удаление службы не подтверждено, файлы приложения сохраняются для восстановления.
 
-На физическом Realme с Android 14 проверены отказ DNS и восстановление без перезапуска, защита выбранного приложения при выключении Wi-Fi, возврат сети примерно за 12 секунд, резервный маршрут и второй SSH. Смешанный минутный прогон: 259 TCP-передач и 296 UDP-ответов без ошибок. Это результаты конкретного стенда, не гарантированное время восстановления или замер пропускной способности.
+Обе новые настройки Windows по умолчанию выключены. Этот выпуск помечен **Pre-release** и предназначен для дальнейших проверок; он доступен для ручной установки.
 
-Android Private DNS и DoH/DoT приложений сохраняют свои настройки. Windows DNS Client/broker может обслуживать запросы вне перехвата выбранного приложения; сам выбор DNS эту границу не устраняет. Особенности ColorOS и прямого DNS-контроля описаны в [отчёте Realme](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.43/docs/DNS-REALME-2026-12-02.md).
+Пока строгая служба восстанавливает неработающий перехватчик, удерживается TCP/UDP всего компьютера. После восстановления обычные правила вновь разделяют выбранные и остальные приложения. Системный DNS при этой защите также зависит от SSH; явная остановка возвращает прямой трафик.
 
-**Обновите приложение и агент на конечном SSH-сервере до 0.3.43.** Сборка релиза сама рабочие серверы не обновляет. Режим «Выбранный DNS» требует нового агента.
+На Windows 10 с Clash прошли 8/8 перезапусков GUI (внешний SOCKS за 5,80–5,84 с), первые DNS UDP через оба пути, 3/3 отключения/восстановления SSH и повторные падения worker/службы. В контрольных GUI-циклах 460 исходных тестовых пакетов наблюдались выше фильтра и 0 ниже. CI отдельно проверяет 26 сценариев службы, DNS, перехватчик и установщик. Это результаты описанных стендов, а не гарантия всех сетевых сценариев.
 
-В релиз входят macOS universal (Apple Silicon и Intel), Windows x64 (установщик и portable), Android, Android TV, агент Linux x86_64 и независимо подписанные `SHA256SUMS.txt` / `SHA256SUMS.txt.sig`. Экспериментальный iOS-клиент в публичный релиз не входит.
+**Открытая приёмка:** общий UDP через настоящий VPS и второй SSH на Windows, физическая смена сети и сон, глобальный IPv6, совпавший исходный порт на другом локальном адресе, настоящий установщик и системные запросы UAC. DNS-only не получает гарантий службы при аварии GUI; DoH/DoT приложений и mDNS/LLMNR не следует считать покрытыми одной настройкой системного DNS. Подробности: [матрица проверок](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.45/docs/WINDOWS-GUARD-FINAL-QA.md).
+
+**Обновляйте приложение и агент конечного SSH-сервера вместе до 0.3.45.** Публикация релиза не меняет рабочие серверы. В комплекте Windows x64 (установщик и portable), macOS universal, Android, Android TV, Linux x86_64 агент и независимо подписанные SHA256SUMS.txt / SHA256SUMS.txt.sig. iOS остаётся экспериментальным и в этот выпуск не входит.
 
 ---
 
-Secret Tunnel 0.3.43 adds configurable tunnel DNS and a shared exit-side resolver for TCP/UDP domain connections.
+Secret Tunnel 0.3.45 is an intermediate pre-release for manual installation and further acceptance testing.
 
-Choose Cloudflare, Quad9, Google or a custom numeric IPv4 address under Settings → DNS through the tunnel on desktop and Android/TV. Captured TCP/UDP port 53 requests reach that DNS from the SSH exit. Loopback and private addresses refer to the exit's network.
+Windows adds optional system DNS capture through SSH and an opt-in persistent application guard. Both remain disabled by default. The protected SCM service retains capture through GUI/worker/service failures; an explicit Stop releases protection. Installing and controlling the service requires administrator privileges. Closing the GUI does not stop protection.
 
-For SOCKS domain names, retain the exit system resolver (the compatible default) or explicitly choose the selected DNS. Selected mode requires the updated agent and never falls back to system DNS on failure. The agent coalesces concurrent name lookups and shares a bounded TTL cache across TCP/UDP domain flows in each SSH session. This reduces repeated lookup delays and requests; it does not increase established-stream bandwidth or cache every raw DNS packet.
+While the strict service is recovering an unavailable interceptor, TCP/UDP for the whole computer is held. Normal application selection resumes after recovery. System DNS also depends on SSH in this mode; an explicit Stop restores direct traffic.
 
-Diagnostics show the active resolver and domain mode. The main SSH, priority UDP SSH and backup route retain one session policy through automatic recovery. Saved changes apply on the next manual connection. Raw UDP DNS replies retain the correct original destination, with bounded pending memory and ambiguous collisions rejected without rewriting DNS IDs or payloads.
+SOCKS recovery handles changes of the listener process owner and waits for SSH readiness before listening. Strict UDP keeps client identities, reclaims closed associations and replaces hung workers. Updates require an explicit Stop. Ordinary uninstall releases capture and removes the service before deleting the client; errors retain application files for recovery.
 
-Physical Android 14 testing covered DNS outage/recovery, protected Wi-Fi reconnect, backup routing and the second UDP SSH. A one-minute mixed workload completed 259 TCP transfers and 296 UDP replies without errors. These are controlled results, not guaranteed performance. Android Private DNS and application DoH/DoT remain independent; Windows system DNS broker capture still needs physical validation. See the linked Realme report for ColorOS and direct-DNS control limitations.
+Windows 10 with Clash passed eight GUI restart cycles (external SOCKS ready in 5.80–5.84 seconds), first DNS UDP through interception and direct SOCKS, three SSH off/on cycles and repeated worker/service crashes. CI covers 26 SCM scenarios plus DNS, native capture and installer regressions. These are bounded observations, not universal leak or performance guarantees.
 
-**Update both the app and the final SSH server's agent to 0.3.43.** Release builds do not update existing SSH servers automatically. Downloads include macOS universal, Windows x64 installer/portable, Android, Android TV, Linux x86_64 agent and independently signed checksums. Experimental iOS remains outside public releases.
+Acceptance remains open for real VPS UDP/second SSH, physical network changes/sleep, global IPv6, a matching source port on another local address and the actual release installer/UAC. DNS-only capture does not retain the service's GUI-crash guarantees; application DoH/DoT and mDNS/LLMNR remain outside the system-DNS switch's scope. See the linked matrix above.
+
+Update both the app and final SSH server agent to 0.3.45. Publishing does not update existing servers. Downloads include Windows x64 installer/portable, universal macOS, Android/TV, Linux x86_64 agent and independently signed checksums. Experimental iOS is excluded.

@@ -17,6 +17,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 
 spec=importlib.util.spec_from_file_location('dns_proof',Path(__file__).with_name('check-windows-system-dns.py'))
@@ -24,6 +25,9 @@ proof=importlib.util.module_from_spec(spec);spec.loader.exec_module(proof)
 
 
 class EchoSocks(proof.Socks):
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.workers=threading.BoundedSemaphore(256)
     def answer(self,body,protocol):
         if len(body)>=17 and body[4:6]==b'\0\1':return super().answer(body,protocol)
         return body
@@ -61,7 +65,7 @@ class EchoSocks(proof.Socks):
 
 def command(executable,*args,ok=True,timeout=25):
     result=subprocess.run([str(executable),*map(str,args)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout)
-    if ok and result.returncode:raise AssertionError('Guard fixture failed: '+result.stderr[-1800:])
+    if ok and result.returncode:raise AssertionError('Guard fixture failed: '+result.stdout[-1000:]+result.stderr[-1800:])
     return result
 
 
@@ -165,6 +169,9 @@ def run(component,fixture):
                 assert protected.count==0 and not protected.error,'Protected traffic went direct: '+str(protected.samples)
 
             traffic('healthy');checks.append('selected-helper-tcp-udp-unselected-direct')
+            concurrent=json.loads(command(selected,'--multi-probe').stdout)
+            assert concurrent['received']==64 and concurrent['wrong_receiver']==0
+            checks.append('concurrent-udp-preserves-16-client-identities')
             command(selected,'--probe','udp',67,'reserved-port-67')
             command(selected,'--probe','udp',546,'reserved-port-546')
             assert protected.count==0,'A generic DHCP port exclusion leaked selected traffic'

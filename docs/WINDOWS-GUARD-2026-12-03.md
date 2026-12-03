@@ -119,6 +119,12 @@ macOS и Android этим изменением новых гарантий не 
 
 Инструкция для пользователя: [WINDOWS-DNS-TEST.md](WINDOWS-DNS-TEST.md).
 
+Получен [ручной отчёт Windows 10 с Clash](WINDOWS-GUARD-MANUAL-QA-2026-12-03.md)
+для финальной сборки `778a8ce`: реальный SSH, DNS/HTTPS, выход и kill GUI,
+по три падения worker и службы, явная остановка. Эти результаты расширяют
+CI, но не закрывают общий UDP, физический маршрут без Clash, сон/смену сети
+и IPv6. Восстановление worker/службы проверялось при уже отключённом SSH.
+
 Отдельная проверка зависимостей обнаружила отозванный upstream
 `pin-project-lite 0.2.18`. Lockfiles клиентов, mux, агента и каталога обновлены
 только до 0.2.19; [реестр crates.io](https://crates.io/crates/pin-project-lite/versions).

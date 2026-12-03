@@ -15,6 +15,7 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
             "--stop",
             "--request",
             "--probe",
+            "--multi-probe",
             "--windows-guard-service",
         ]
         .contains(&s.as_str())
@@ -43,6 +44,50 @@ pub fn run_cli(args: Vec<String>, manifest: &str) -> bool {
                 .map_err(|e| e.to_string())?;
                 let status = guard::request(&guard::Request::Start { profile })?;
                 println!("{}", serde_json::to_string(&status).unwrap());
+                Ok(())
+            }
+            Some("--multi-probe") => {
+                let address: SocketAddr = "203.0.113.53:53454".parse().unwrap();
+                let sockets = (0..16)
+                    .map(|_| {
+                        let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+                        socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+                        Ok(socket)
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                for round in 0..4 {
+                    for (client, socket) in sockets.iter().enumerate() {
+                        socket
+                            .send_to(format!("client={client};round={round}").as_bytes(), address)
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+                let deadline = std::time::Instant::now() + Duration::from_secs(8);
+                let mut received = std::collections::HashSet::new();
+                let mut wrong = 0;
+                while std::time::Instant::now() < deadline && received.len() < 64 {
+                    for (client, socket) in sockets.iter().enumerate() {
+                        let mut bytes = [0u8; 256];
+                        while let Ok((n, peer)) = socket.recv_from(&mut bytes) {
+                            let token = String::from_utf8_lossy(&bytes[..n]);
+                            if peer != address
+                                || !token.starts_with(&format!("client={client};round="))
+                            {
+                                wrong += 1;
+                            } else {
+                                received.insert((client, token.to_string()));
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                println!(
+                    "{}",
+                    serde_json::json!({"clients":16,"sent":64,"received":received.len(),"wrong_receiver":wrong})
+                );
+                if received.len() != 64 || wrong != 0 {
+                    return Err("Concurrent UDP lost flow identity".into());
+                }
                 Ok(())
             }
             Some("--probe") => {

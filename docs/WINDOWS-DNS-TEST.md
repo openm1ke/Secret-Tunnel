@@ -74,6 +74,6 @@ $p.ExitCode
 Системный DNS-фильтр охватывает обычный TCP/UDP 53; DoH/DoT, mDNS/LLMNR
 к нему не относятся. Внутренние имена сети могут не разрешаться через DNS VPS.
 Защита приложений охватывает явно выбранные EXE/helper, не все процессы ОС.
-Полные границы и результаты: [WINDOWS-GUARD-2026-12-03.md](WINDOWS-GUARD-2026-12-03.md).
+Полные границы и результаты: [отчёт службы](https://github.com/openm1ke/Secret-Tunnel/blob/codex/windows-guard-handoff/docs/WINDOWS-GUARD-2026-12-03.md).
 CI использует настоящий драйвер и SCM с локальным fake SOCKS; это не заменяет
 проверку на Windows 10 с реальным SSH и физической сменой сети.

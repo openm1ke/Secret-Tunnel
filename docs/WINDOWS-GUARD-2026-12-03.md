@@ -103,8 +103,10 @@ fake SOCKS, **не реальный SSH-сервер**. Закрытие упр�
 Дополнительный тест проверяет запрет доступа к pipe/профилю/подмене бинарников
 с restricted token, отказ в установке изменённого payload без снятия защиты,
 UDP к портам 67/546 и повторное использование исходного UDP-порта при перезапуске.
-Контролируемая ошибка службы отдельно проверяет non-crash recovery SCM. Их результаты фиксируются в `service.json` нового
-прогона. Локально проходят 121 desktop Rust тест (6 ignored), 4 теста guard,
+Контролируемая ошибка службы отдельно проверяет non-crash recovery SCM. Все 14 сценариев прошли на `c5227a1`:
+[результат Windows proof](https://github.com/openm1ke/Secret-Tunnel/actions/runs/47000349292).
+Прямых контрольных пакетов — 0; положительных пакетов невыбранного EXE — 8.
+Результаты сохранены в `service.json` артефакта `windows-system-dns-proof`. Локально проходят 121 desktop Rust тест (6 ignored), 4 теста guard,
 проверка Windows guard MSVC target, сборка UI и локализация. Ранее прошли
 24 editor сценария и 5 наборов desktop state/UI, включая настройку и остановку.
 
@@ -116,3 +118,8 @@ UDP к портам 67/546 и повторное использование ис
 macOS и Android этим изменением новых гарантий не получают.
 
 Инструкция для пользователя: [WINDOWS-DNS-TEST.md](WINDOWS-DNS-TEST.md).
+
+Отдельная проверка зависимостей обнаружила отозванный upstream
+`pin-project-lite 0.2.18`. Lockfiles клиентов, mux, агента и каталога обновлены
+только до 0.2.19; [реестр crates.io](https://crates.io/crates/pin-project-lite/versions).
+Новый crate guard также включён в обязательный dependency audit.

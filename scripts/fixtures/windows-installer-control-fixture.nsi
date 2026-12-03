@@ -7,8 +7,9 @@ SilentInstall silent
 Section
   ${GetParameters} $0
   ReadEnvStr $1 ST_FIXTURE_GUARD_LOG
-  StrCmp $1 "" +4
+  StrCmp $1 "" +5
     FileOpen $2 "$1" a
+    FileSeek $2 0 END
     FileWrite $2 "$0$\r$\n"
     FileClose $2
   ReadEnvStr $1 ST_FIXTURE_GUARD_RESULT

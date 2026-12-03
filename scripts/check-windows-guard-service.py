@@ -114,7 +114,7 @@ def unprivileged_access_denied():
                      (str(root/'ProxyBridge_CLI.exe'),0x40000000,3),
                      (str(root/'unauthorized-write.tmp'),0x40000000,1)]
             for path,access,creation in targets:
-                handle=kernel.CreateFileW(path,access,7,None,creation,0,None)
+                handle=kernel.CreateFileW(path,access,0 if path.startswith('\\\\.\\pipe\\') else 7,None,creation,0,None)
                 error=ctypes.get_last_error()
                 if handle!=invalid:kernel.CloseHandle(handle)
                 assert handle==invalid and error==5,'Unprivileged access was not denied: '+path+' error='+str(error)
@@ -149,6 +149,11 @@ def run(component,fixture):
             command(fixture,'--request',path);live=ready(fixture)
             checks.append('controller-exit-keeps-policy')
             unprivileged_access_denied();checks.append('unprivileged-pipe-policy-and-binary-access-denied')
+            altered=root/'altered-component';shutil.copytree(component,altered)
+            with (altered/'ProxyBridgeCore.dll').open('ab') as out:out.write(b'invalid-payload')
+            assert command(fixture,'--install',altered,ok=False).returncode!=0,'Modified payload was accepted'
+            assert ready(fixture)['pid']==live['pid'],'Rejected payload disrupted active protection'
+            checks.append('modified-payload-rejected-without-dropping-protection')
 
             def traffic(label):
                 for exe in (selected,helper):

@@ -41,6 +41,15 @@ PROXYBRIDGE_API BOOL ProxyBridge_SetStrictGuard(BOOL enabled) {
     path.write_text(source, encoding='utf-8')
     path = root / 'ProxyBridge.c'
     source = path.read_text(encoding='utf-8-sig')
+    # DHCP's port-only DIRECT overrides are compatible defaults, not an
+    # identity check. A selected application's ordinary UDP to those ports
+    # must keep its PROXY decision in strict mode.
+    source = replace(source,
+        'if (action6u == RULE_ACTION_PROXY && (dp == 546 || dp == 547))',
+        'if (!st_guard_enabled && action6u == RULE_ACTION_PROXY && (dp == 546 || dp == 547))')
+    source = replace(source,
+        'if (action == RULE_ACTION_PROXY && (dest_port == 67 || dest_port == 68))',
+        'if (!st_guard_enabled && action == RULE_ACTION_PROXY && (dest_port == 67 || dest_port == 68))')
     source = replace(source, 'static BOOL pb_divert_send(HANDLE h, PVOID pkt, UINT len, const WINDIVERT_ADDRESS *addr)', '''
 static BOOL st_guard_blocks_direct(PVOID packet, UINT length, const WINDIVERT_ADDRESS *address)
 {

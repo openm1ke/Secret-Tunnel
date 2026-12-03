@@ -13,7 +13,7 @@ HELPER=Path(__file__).resolve().parents[1]/'guard-qa-key-copy.ps1'
 class PrivateKeyCopy(unittest.TestCase):
     def acl(self,path):
         environment=dict(os.environ,ST_QA_FIXTURE_KEY=str(path))
-        return subprocess.run(['powershell.exe','-NoProfile','-Command','(Get-Acl -LiteralPath $env:ST_QA_FIXTURE_KEY).Sddl'],env=environment,capture_output=True,text=True,check=True,timeout=10).stdout
+        return subprocess.run(['powershell.exe','-NoProfile','-Command','[IO.File]::GetAccessControl($env:ST_QA_FIXTURE_KEY).GetSecurityDescriptorSddlForm("All")'],env=environment,capture_output=True,text=True,check=True,timeout=10).stdout
 
     def run_ps(self,*args,ok=True):
         result=subprocess.run(['powershell.exe','-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(HELPER),*map(str,args)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=20)

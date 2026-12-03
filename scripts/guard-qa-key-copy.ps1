@@ -9,6 +9,10 @@ $ErrorActionPreference='Stop'
 if($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSEdition -ne 'Desktop'){
     throw 'Run this helper with Windows PowerShell 5.1 (powershell.exe).'
 }
+# A caller launched by PowerShell 7 can pass its incompatible PSModulePath.
+# Load the Windows PowerShell modules from its own trusted installation.
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility') -ErrorAction Stop
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security') -ErrorAction Stop
 $userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $privateRoot=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'SecretTunnel-QA-PrivateKeys'
 

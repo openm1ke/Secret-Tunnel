@@ -144,10 +144,37 @@ static void check_webview_owner(void) {
     assert(found && _stricmp(owner, exe) == 0);
 }
 
+#include "st_proxy_loopback.h"
+static void check_proxy_loopback(void) {
+    WINDIVERT_ADDRESS address = {0}; address.Outbound = 1; address.Loopback = 1;
+    WINDIVERT_IPHDR ip = {0}; WINDIVERT_TCPHDR tcp = {0};
+    ip.SrcAddr = ip.DstAddr = inet_addr("127.0.0.1");
+    tcp.SrcPort = htons(1080); tcp.DstPort = htons(51000); tcp.Syn = tcp.Ack = 1;
+    assert(ProxyBridge_SetStrictGuard(TRUE));
+    cache_pid(ip.SrcAddr,1080,0xfffffffe,FALSE);
+    assert(check_process_rule(ip.SrcAddr,1080,ip.DstAddr,51000,FALSE,NULL,NULL)==RULE_ACTION_BLOCK);
+    assert(st_proxy_loopback_tcp(&address,&ip,&tcp)); // listener's SYN/ACK
+    remove_cached_pid(ip.SrcAddr,1080,FALSE);
+    tcp.SrcPort = htons(51000); tcp.DstPort = htons(1080); tcp.Ack = 0;
+    assert(st_proxy_loopback_tcp(&address,&ip,&tcp)); // client's SYN
+    assert(!st_proxy_loopback_tcp(&address,&ip,NULL));
+    address.Loopback = 0; assert(!st_proxy_loopback_tcp(&address,&ip,&tcp));
+    address.Loopback = 1; ip.SrcAddr = inet_addr("192.0.2.1");
+    assert(!st_proxy_loopback_tcp(&address,&ip,&tcp));
+    ip.SrcAddr = inet_addr("127.0.0.1"); ip.DstAddr = inet_addr("203.0.113.53");
+    tcp.SrcPort = htons(1080); tcp.DstPort = htons(443);
+    assert(!st_proxy_loopback_tcp(&address,&ip,&tcp)); // port alone is not a bypass
+    ip.DstAddr = inet_addr("127.0.0.1");
+    tcp.SrcPort = htons(51000); tcp.DstPort = htons(1081);
+    assert(!st_proxy_loopback_tcp(&address,&ip,&tcp)); // unconfigured local port
+    assert(ProxyBridge_SetStrictGuard(FALSE));
+}
+
 int main(void) {
     check_dns_guard_filter();
     dns_cache_init();
     UINT32 cfg=ProxyBridge_AddProxyConfig(PROXY_TYPE_SOCKS5,"127.0.0.1",1080,"","",TRUE);
+    check_proxy_loopback();
     assert(cfg);
     check_dns_relay_ffi(cfg);
     check_ipv6_reply_scope(cfg);

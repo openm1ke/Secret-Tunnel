@@ -6,6 +6,7 @@ service owns a full capture while active. All profiles/payloads are synthetic.
 """
 import argparse
 import ctypes
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from ctypes import wintypes
 import importlib.util
@@ -127,13 +128,25 @@ def inactive(executable):
     raise AssertionError('Service did not become inactive')
 
 
-def first_dns_after_restart(cycle,tcp):
+def first_dns_after_restart(cycle,tcp,direct_socks=None):
     # Fresh names/IDs avoid a cached answer hiding the first UDP association.
     # A separate synthetic address excludes late TCP teardown from the DNS
     # proofs run earlier on this same runner, before this policy was installed.
     destination=('203.0.113.54',53)
-    name=f'st-service-restart-{cycle}-{int(tcp)}.test'
+    name=f'st-service-restart-{cycle}-{int(tcp)}-{int(direct_socks is not None)}.test'
     body=struct.pack('!6H',0x5a00+cycle,0x100,1,0,0,0)+b''.join(bytes([len(label)])+label.encode() for label in name.split('.'))+b'\0\0\x01\0\x01'
+    if direct_socks is not None:
+        assert not tcp
+        with socket.create_connection(('127.0.0.1',direct_socks),timeout=4) as control, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as client:
+            control.sendall(b'\x05\x01\0');assert proof.read_exact(control,2)==b'\x05\0'
+            control.sendall(b'\x05\x03\0\x01'+b'\0'*6);reply=proof.read_exact(control,10)
+            assert reply[:4]==b'\x05\0\0\x01'
+            relay=(socket.inet_ntoa(reply[4:8]),struct.unpack('!H',reply[8:])[0])
+            header=b'\0\0\0\x01'+socket.inet_aton(destination[0])+struct.pack('!H',destination[1])
+            client.settimeout(4);client.sendto(header+body,relay);answer,peer=client.recvfrom(1024)
+            assert peer==relay and answer[:10]==header and answer[10:12]==body[:2]
+            assert socket.inet_aton(proof.ANSWER) in answer[10:]
+        return
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as client:
         client.settimeout(4)
         if tcp:
@@ -143,6 +156,20 @@ def first_dns_after_restart(cycle,tcp):
             client.sendto(body,destination);answer,peer=client.recvfrom(1024)
             assert peer==destination,'Unexpected DNS source'
         assert answer[:2]==body[:2] and socket.inet_aton(proof.ANSWER) in answer,'First DNS answer after SOCKS restart was missing'
+
+
+def compare_first_dns(cycle,port):
+    barrier=threading.Barrier(2)
+    def run(direct):
+        barrier.wait(timeout=5);began=time.perf_counter()
+        try:
+            first_dns_after_restart(cycle,False,port if direct else None)
+            return {'ok':True,'elapsed_ms':round((time.perf_counter()-began)*1000,3)}
+        except Exception as error:
+            return {'ok':False,'elapsed_ms':round((time.perf_counter()-began)*1000,3),'error':str(error),'kind':type(error).__name__}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        direct=pool.submit(run,True);native=pool.submit(run,False)
+        return {'direct_socks_udp':direct.result(),'native_dns_udp':native.result()}
 
 
 @contextmanager
@@ -373,7 +400,10 @@ def run(component,fixture):
                     measurements[f'socks_owner_restart_{cycle+1}']={'forced':force,'old_pid':old_pid,'new_pid':child.info['pid'],
                         'seconds':elapsed,'watch_exit':handshake.returncode,'watch':handshake.stdout.splitlines()}
                     assert handshake.returncode==0 and elapsed<16,'SOCKS owner handover exceeded the external 16-second deadline: '+handshake.stdout[-1600:]
-                    first_dns_after_restart(10+cycle,False);first_dns_after_restart(10+cycle,True)
+                    pair=compare_first_dns(10+cycle,port)
+                    measurements[f'socks_owner_first_dns_{cycle+1}']=pair
+                    assert all(result['ok'] for result in pair.values()),'First DNS UDP comparison failed: '+str(pair)
+                    first_dns_after_restart(10+cycle,True)
                     traffic('new-socks-owner-'+str(cycle))
                     assert ready(fixture)['pid']==worker,'Listener handover replaced the guard worker'
             finally:child.stop(True)
@@ -488,6 +518,10 @@ def run(component,fixture):
             return {'status':'PASS','scenarios':checks,'protected_direct_before_explicit_stop':0,'unselected_positive_packets':direct.count,
                     'measurements':measurements,
                     'scope':'real SCM, production guard crate, native CLI/DLL and TCP/UDP helper processes; local fake SOCKS, no SSH server or physical Windows 10'}
+    except BaseException as error:
+        error.qa_measurements=measurements
+        error.qa_scenarios=checks
+        raise
     finally:
         try:command(fixture,'--uninstall',ok=False,timeout=60)
         finally:socks.stop();protected.stop();direct.stop()
@@ -507,6 +541,8 @@ if __name__=='__main__':
     if os.name!='nt':raise SystemExit('Windows required')
     result={'status':'FAIL'}
     try:result=run(args.component.resolve(),args.fixture.resolve())
-    except BaseException as error:result['reason']=str(error);raise
+    except BaseException as error:
+        result.update(reason=str(error),measurements=getattr(error,'qa_measurements',{}),scenarios=getattr(error,'qa_scenarios',[]))
+        raise
     finally:
         args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result),flush=True)

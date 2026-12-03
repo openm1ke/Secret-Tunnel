@@ -905,6 +905,45 @@ async fn ready_socks_greets_and_relays_first_udp_after_repeated_rebind() {
         tokio::task::spawn_blocking(move || handle.stop())
             .await
             .unwrap();
+        let events = logs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|line| {
+                let (_, payload) = line.split_once("SSH startup ")?;
+                serde_json::from_str::<serde_json::Value>(payload).ok()
+            })
+            .filter(|event| event["port"].as_u64() == Some(port as u64))
+            .collect::<Vec<_>>();
+        let stages = [
+            "bind_start",
+            "bound",
+            "listening",
+            "accepted",
+            "greeting_sent",
+            "socket_released",
+        ];
+        let positions = stages.map(|stage| {
+            events
+                .iter()
+                .position(|event| event["stage"] == stage)
+                .unwrap()
+        });
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "{events:?}"
+        );
+        assert_eq!(
+            events[positions[3]]["peer_port"].as_u64(),
+            Some(control.local_addr().unwrap().port() as u64)
+        );
+        assert_eq!(
+            events[positions[3]]["connection"],
+            events[positions[4]]["connection"]
+        );
+        assert!(events
+            .iter()
+            .all(|event| event["attempt"] == events[0]["attempt"]));
         let mut byte = [0];
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(2), control.read(&mut byte))

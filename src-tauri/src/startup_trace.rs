@@ -21,6 +21,13 @@ enum Role {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Stage {
+    Starting,
+    BindStart,
+    Bound,
+    Listening,
+    Accepted,
+    GreetingSent,
+    SocketReleased,
     Reserved,
     RouteConnect,
     AgentPreflight,
@@ -35,6 +42,12 @@ struct Event {
     role: Role,
     stage: Stage,
     elapsed_ms: u64,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    peer_port: Option<u16>,
+    #[serde(default)]
+    connection: Option<u64>,
 }
 fn event(message: &str) -> Option<Event> {
     let payload = message.strip_prefix(PREFIX)?;

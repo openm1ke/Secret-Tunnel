@@ -41,6 +41,16 @@ PROXYBRIDGE_API BOOL ProxyBridge_SetStrictGuard(BOOL enabled) {
     path.write_text(source, encoding='utf-8')
     path = root / 'ProxyBridge.c'
     source = path.read_text(encoding='utf-8-sig')
+    shutil.copyfile(Path(__file__).with_name('native') / 'windows_proxy_loopback.h', root / 'st_proxy_loopback.h')
+    source = replace(source, 'DWORD WINAPI packet_processor(LPVOID arg)',
+                     '#include "st_proxy_loopback.h"\nDWORD WINAPI packet_processor(LPVOID arg)')
+    source = replace(source, '        // Keep local resolvers local. Their external upstream is captured separately.', '''        // A retained worker can outlive the GUI listener PID. Bypass both
+        // directions of this exact local transport before per-port PID/NAT state.
+        if (st_proxy_loopback_tcp(&addr, ip_header, tcp_header)) {
+            WinDivertSend(windivert_handle, packet, packet_len, NULL, &addr);
+            continue;
+        }
+        // Keep local resolvers local. Their external upstream is captured separately.''')
     # DHCP's port-only DIRECT overrides are compatible defaults, not an
     # identity check. A selected application's ordinary UDP to those ports
     # must keep its PROXY decision in strict mode.

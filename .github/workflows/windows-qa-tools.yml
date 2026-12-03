@@ -8,6 +8,10 @@ on:
     paths:
       - 'scripts/guard-qa-key-copy.ps1'
       - 'scripts/tests/test_guard_qa_key.py'
+      - 'scripts/guard-qa-udp-echo.py'
+      - 'scripts/tests/test_guard_qa_udp_echo.py'
+      - 'scripts/package-guard-qa-tools.py'
+      - 'docs/WINDOWS-GUARD-FINAL-QA.md'
       - '.github/workflows/windows-qa-tools.yml'
 jobs:
   private-key-copy:
@@ -20,3 +24,11 @@ jobs:
           python-version: '3.12'
       - name: Verify native OpenSSH, restricted copy and bounded cleanup
         run: python -m unittest discover -s scripts/tests -p test_guard_qa_key.py -v
+      - name: Verify token-gated echo and acknowledged cleanup
+        run: python -m unittest discover -s scripts/tests -p test_guard_qa_udp_echo.py -v
+      - name: Package public QA tools
+        run: python scripts/package-guard-qa-tools.py --output artifacts/SecretTunnel-Guard-QA-Tools.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-guard-qa-tools
+          path: artifacts/SecretTunnel-Guard-QA-Tools.zip

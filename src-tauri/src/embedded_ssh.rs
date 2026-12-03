@@ -1042,6 +1042,7 @@ impl SocksTrace {
                 serde_json::json!({
                     "attempt":self.attempt,"role":self.role,"stage":stage,
                     "elapsed_ms":self.started.elapsed().as_millis() as u64,
+                "emitted_at_ms":secret_tunnel_mux::unix_millis(),
                     "port":self.port,"peer_port":self.peer_port,"connection":self.connection
                 })
             ),

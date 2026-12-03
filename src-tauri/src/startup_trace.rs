@@ -48,6 +48,8 @@ struct Event {
     peer_port: Option<u16>,
     #[serde(default)]
     connection: Option<u64>,
+    #[serde(default)]
+    emitted_at_ms: Option<u64>,
 }
 fn event(message: &str) -> Option<Event> {
     let payload = message.strip_prefix(PREFIX)?;
@@ -107,7 +109,7 @@ impl Writer {
     fn append(&mut self, event: Event) -> io::Result<()> {
         let line = format!(
             "{}\n",
-            serde_json::json!({"at_ms":millis(),"pid":std::process::id(),"event":event})
+            serde_json::json!({"at_ms":event.emitted_at_ms.map(u128::from).unwrap_or_else(millis),"written_at_ms":millis(),"pid":std::process::id(),"event":event})
         );
         if self.bytes + line.len() > MAX_BYTES {
             return Ok(());
@@ -171,6 +173,28 @@ mod tests {
             fs::write(root.join(format!("startup-trace-1-1-{i}.jsonl")), b"old").unwrap();
         }
         let mut writer = Writer::new(&root).unwrap();
+        let mut timed = sample();
+        timed.emitted_at_ms = Some(1234);
+        writer.append(timed).unwrap();
+        let first = fs::read_to_string(
+            fs::read_dir(&root)
+                .unwrap()
+                .filter_map(Result::ok)
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("startup-trace-")
+                        && entry.metadata().unwrap().len() > 3
+                })
+                .unwrap()
+                .path(),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(first.trim()).unwrap()["at_ms"],
+            1234
+        );
         for _ in 0..1000 {
             writer.append(sample()).unwrap();
         }

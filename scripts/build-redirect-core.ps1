@@ -51,3 +51,4 @@ Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'w
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-shared-capture-v1'
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-strict-guard-v1'
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-udp-flow-v1'
+Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-proxy-loopback-v1'

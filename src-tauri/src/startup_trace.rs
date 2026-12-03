@@ -176,6 +176,11 @@ mod tests {
         let mut timed = sample();
         timed.emitted_at_ms = Some(1234);
         writer.append(timed).unwrap();
+        for _ in 0..1000 {
+            writer.append(sample()).unwrap();
+        }
+        assert!(writer.file.metadata().unwrap().len() <= MAX_BYTES as u64);
+        drop(writer);
         let first = fs::read_to_string(
             fs::read_dir(&root)
                 .unwrap()
@@ -192,14 +197,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(first.trim()).unwrap()["at_ms"],
+            serde_json::from_str::<serde_json::Value>(first.lines().next().unwrap()).unwrap()["at_ms"],
             1234
         );
-        for _ in 0..1000 {
-            writer.append(sample()).unwrap();
-        }
-        assert!(writer.file.metadata().unwrap().len() <= MAX_BYTES as u64);
-        drop(writer);
+        assert!(first.len() <= MAX_BYTES);
         assert_eq!(
             fs::read(root.join("config.json")).unwrap(),
             b"fixture config"

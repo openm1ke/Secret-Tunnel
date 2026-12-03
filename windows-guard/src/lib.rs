@@ -173,7 +173,8 @@ mod native;
 pub mod qa;
 #[cfg(windows)]
 pub use native::{
-    configured, install, installed_directory, probe, release, request, run_service, uninstall,
+    configured, install, installed_directory, installer_needs_admin, prepare_app_update, probe,
+    release, request, run_service, uninstall,
 };
 
 /// Available without the GUI/WebView and without QA-only install/probe commands.

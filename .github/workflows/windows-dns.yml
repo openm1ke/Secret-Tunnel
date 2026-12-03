@@ -51,6 +51,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --manifest-path windows-guard/Cargo.toml --features qa --example guard_fixture --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --manifest-path windows-guard/Cargo.toml --features qa --bin guard-installer-control --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise Windows DNS with the real driver and independent packet observers
         shell: pwsh
         timeout-minutes: 5
@@ -67,7 +69,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 8
         run: |
-          python scripts/check-windows-guard-service.py --component src-tauri/resources/proxybridge --fixture windows-guard/target/debug/examples/guard_fixture.exe --output artifacts/windows-system-dns/service.json
+          python scripts/check-windows-guard-service.py --component src-tauri/resources/proxybridge --fixture windows-guard/target/debug/examples/guard_fixture.exe --installer-control windows-guard/target/debug/guard-installer-control.exe --output artifacts/windows-system-dns/service.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -124,7 +126,10 @@ jobs:
           $stage='artifacts/windows-dns-test'
           New-Item -ItemType Directory -Force -Path "$stage/tools/proxybridge" | Out-Null
           Copy-Item src-tauri/target/debug/secret-tunnel.exe "$stage/SecretTunnelDnsTest.exe"
-          Copy-Item src-tauri/resources/proxybridge/* "$stage/tools/proxybridge" -Recurse
+          # The production installer helper is embedded only in NSIS. Do not
+          # put a production-service control utility in the isolated QA app.
+          $names=@('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','source-revision.txt','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt')
+          foreach($name in $names){Copy-Item "src-tauri/resources/proxybridge/$name" "$stage/tools/proxybridge/$name"}
           Copy-Item docs/WINDOWS-DNS-TEST.md "$stage/README.md"
           Copy-Item scripts/guard-qa-udp-echo.py "$stage/guard-qa-udp-echo.py"
           $names=@('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','source-revision.txt','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt')

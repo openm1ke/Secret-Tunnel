@@ -2431,6 +2431,8 @@ fn update_status() -> updater::Download {
 #[tauri::command(async)]
 fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     ensure_app_update_allowed()?;
+    #[cfg(windows)]
+    secret_tunnel_windows_guard::prepare_app_update()?;
     updater::install()?;
     log_line(&state.logs, "Устанавливаем обновление и перезапускаем приложение");
     std::thread::spawn(move || {

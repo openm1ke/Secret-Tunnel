@@ -282,7 +282,7 @@ def unprivileged_access_denied():
         if admin:kernel.LocalFree(admin)
 
 
-def run(component,fixture):
+def run(component,fixture,installer_control=None):
     api=proof.WinDivert(component)
     protected=proof.Observer(api,-2000,'outbound and not loopback and ((ip.DstAddr == 203.0.113.53 and (udp.DstPort == 53454 or tcp.DstPort == 53454 or udp.DstPort == 67 or udp.DstPort == 546)) or (ip.DstAddr == 203.0.113.54 and (udp.DstPort == 53 or tcp.DstPort == 53)))',sample_headers=True)
     direct=proof.Observer(api,-2000,'outbound and not loopback and ip.DstAddr == 203.0.113.53 and udp.DstPort == 53455')
@@ -296,6 +296,9 @@ def run(component,fixture):
             deadline=time.monotonic()+3
             while not direct.count and time.monotonic()<deadline:time.sleep(.02)
             assert direct.count>0 and not direct.error,'Physical positive control is unavailable'
+            if installer_control:
+                command(installer_control,'check-update')
+                command(installer_control,'uninstall')
             command(fixture,'--install',component)
             profile={'Version':'1.0','SecretTunnelSystemDns':True,'LocalhostViaProxy':False,'IsTrafficLoggingEnabled':False,
                 'ProxyConfigs':[{'Id':1,'Name':'Test','Type':'SOCKS5','Host':'127.0.0.1','Port':str(socks.port),'Username':'','Password':'','SendDomainToProxy':False}],
@@ -472,7 +475,13 @@ def run(component,fixture):
             command(fixture,'--request',path);live=ready(fixture)
             assert command(replacement,'--install',component,ok=False).returncode!=0
             assert ready(fixture)['pid']==live['pid']
+            if installer_control:
+                assert command(installer_control,'check-update',ok=False).returncode!=0
+                assert command(installer_control,'uninstall','unexpected-path',ok=False).returncode!=0
+                assert ready(fixture)['pid']==live['pid'],'Installer preflight changed active protection'
+                checks.append('installer-rejects-active-update-without-changing-protection')
             command(fixture,'--windows-guard-stop');inactive(fixture)
+            if installer_control:command(installer_control,'check-update')
             command(replacement,'--install',component);inactive(fixture)
             command(replacement,'--request',path);live=ready(replacement)
             command(replacement,'--windows-guard-stop');inactive(replacement)
@@ -514,7 +523,20 @@ def run(component,fixture):
             while protected.count==before and time.monotonic()<deadline:time.sleep(.02)
             assert protected.count>before,'Emergency release did not restore direct packets'
             checks.append('hung-service-emergency-release-without-reactivation')
-            command(fixture,'--uninstall');checks.append('service-uninstall')
+            if installer_control:
+                command(installer_control,'check-update')
+                command(fixture,'--request',path);ready(fixture)
+                command(installer_control,'uninstall',timeout=50)
+                assert command('sc.exe','query','SecretTunnelGuardQa',ok=False).returncode==1060,'Uninstall left the SCM service registered'
+                assert not (Path(os.environ['ProgramFiles'])/'Secret Tunnel Guard QA'/'policy.json').exists()
+                before=protected.count;command(selected,'--probe','udp',53454,'installer-released','send')
+                deadline=time.monotonic()+3
+                while protected.count==before and time.monotonic()<deadline:time.sleep(.02)
+                assert protected.count>before,'Uninstall did not restore direct packets'
+                command(installer_control,'check-update')
+                checks.append('installer-uninstall-releases-active-guard-and-removes-service')
+            else:command(fixture,'--uninstall')
+            checks.append('service-uninstall')
             return {'status':'PASS','scenarios':checks,'protected_direct_before_explicit_stop':0,'unselected_positive_packets':direct.count,
                     'measurements':measurements,
                     'scope':'real SCM, production guard crate, native CLI/DLL and TCP/UDP helper processes; local fake SOCKS, no SSH server or physical Windows 10'}
@@ -537,10 +559,11 @@ if __name__=='__main__':
         raise SystemExit(0)
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--component',type=Path,required=True);parser.add_argument('--fixture',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--installer-control',type=Path,help='QA-feature helper only; never use the production helper in this fixture')
     args=parser.parse_args()
     if os.name!='nt':raise SystemExit('Windows required')
     result={'status':'FAIL'}
-    try:result=run(args.component.resolve(),args.fixture.resolve())
+    try:result=run(args.component.resolve(),args.fixture.resolve(),args.installer_control.resolve() if args.installer_control else None)
     except BaseException as error:
         result.update(reason=str(error),measurements=getattr(error,'qa_measurements',{}),scenarios=getattr(error,'qa_scenarios',[]))
         raise

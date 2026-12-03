@@ -5,8 +5,44 @@
 !ifndef ST_DRIVER_SOURCE
   !define ST_DRIVER_SOURCE "${ST_INSTALLER_HOOK_DIR}\..\resources\proxybridge\WinDivert64.sys"
 !endif
+!ifndef ST_GUARD_CONTROL_SOURCE
+  !define ST_GUARD_CONTROL_SOURCE "${ST_INSTALLER_HOOK_DIR}\..\resources\proxybridge\guard-installer-control.exe"
+!endif
 
 Var ST_DriverIdentical
+
+; Embed the helper in both installer and uninstaller. Never elevate a helper
+; taken from the old, per-user-writable application directory.
+!macro ST_GuardControlFunction functionName command
+Function ${functionName}
+  Push $0
+  Push $1
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\secret-tunnel-guard-control.exe" "${ST_GUARD_CONTROL_SOURCE}"
+  DetailPrint "Checking Secret Tunnel Guard (${command})..."
+  nsExec::ExecToStack /TIMEOUT=50000 '"$PLUGINSDIR\secret-tunnel-guard-control.exe" ${command}'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "Secret Tunnel Guard: ${command} failed ($0). $1"
+    StrCpy $1 "Secret Tunnel Guard could not confirm the operation. Explicitly stop protection in Secret Tunnel before updating. For uninstall, confirm the administrator prompt. Application files have been retained; reopen Secret Tunnel to check protection and retry."
+    ${If} $LANGUAGE == 1049
+      StrCpy $1 "Не удалось подтвердить состояние службы защиты. Перед обновлением явно остановите защиту в Secret Tunnel. При удалении подтвердите запрос администратора. Файлы приложения сохранены: откройте Secret Tunnel, проверьте защиту и повторите."
+    ${EndIf}
+    IfSilent +2
+    MessageBox MB_OK|MB_ICONSTOP "$1"
+    SetErrorLevel 2
+    Abort "$1"
+  ${EndIf}
+  Pop $1
+  Pop $0
+  ClearErrors
+FunctionEnd
+!macroend
+
+!insertmacro ST_GuardControlFunction ST_CheckGuardUpdate check-update
+!insertmacro ST_GuardControlFunction un.ST_CheckGuardUpdate check-update
+!insertmacro ST_GuardControlFunction un.ST_RemoveGuard uninstall
 
 ; WinDivert stays loaded after its last client exits. An identical signed driver
 ; needs no write, service stop, elevation or reboot. Compare contents, not dates
@@ -92,13 +128,25 @@ Function ST_EnsureDriver
 FunctionEnd
 
 !macro NSIS_HOOK_PREINSTALL
-  ; Tauri normally checks this AFTER the hook. Close the old app first so its
-  ; adapted CLI sees parent EOF and releases the userspace DLLs as well.
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ; Tauri normally checks this AFTER the hook. Close the old app first so it
+  ; cannot arm a new policy after the preflight; guard capture remains active.
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  Call ST_CheckGuardUpdate
   InitPluginsDir
   File "/oname=$PLUGINSDIR\secret-tunnel-WinDivert64.sys" "${ST_DRIVER_SOURCE}"
   CreateDirectory "$INSTDIR\tools\proxybridge"
   Call ST_EnsureDriver
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ; Closing a guarded GUI deliberately leaves capture active. Only an explicit
+  ; uninstall may release it; an update must require the user's prior Stop.
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ${If} $UpdateMode == 1
+    Call un.ST_CheckGuardUpdate
+  ${Else}
+    Call un.ST_RemoveGuard
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

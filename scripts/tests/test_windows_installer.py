@@ -39,12 +39,20 @@ class WindowsInstallerTests(unittest.TestCase):
                 raise RuntimeError("Run scripts/prepare-windows-bundler.py before testing")
             raise unittest.SkipTest("NSIS compiler not installed")
         cls.installer = cls.workdir / "fixture.exe"
+        control = cls.workdir / "control.exe"
+        result = subprocess.run([
+            compiler, "-V2", f"-DST_CONTROL_OUTPUT={control}",
+            str(ROOT / "scripts/fixtures/windows-installer-control-fixture.nsi"),
+        ], capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
         driver = cls.workdir / "driver.sys"
         app = cls.workdir / "app.txt"
         driver.write_bytes(PAYLOAD)
         app.write_bytes(b"new app")
         result = subprocess.run([
             compiler, "-V2", f"-DST_DRIVER_SOURCE={driver}",
+            f"-DST_GUARD_CONTROL_SOURCE={control}",
             f"-DST_HOOK_SOURCE={ROOT / 'src-tauri/windows/installer-hooks.nsh'}",
             f"-DST_APP_SOURCE={app}", f"-DST_FIXTURE_OUTPUT={cls.installer}",
             str(ROOT / "scripts/fixtures/windows-installer-fixture.nsi"),
@@ -166,6 +174,40 @@ class WindowsInstallerTests(unittest.TestCase):
             with self.subTest("ordinary uninstall removes an unlocked driver"):
                 uninstall()
                 self.assertFalse(driver.exists())
+
+    @unittest.skipUnless(WINDOWS, "Windows executable fixture required")
+    def test_guard_failure_retains_application_and_update_never_uninstalls_guard(self):
+        with tempfile.TemporaryDirectory(prefix="st-guard-install-") as tmp:
+            directory = Path(tmp) / "App with spaces"
+            marker = directory / "app-marker.txt"
+            log = Path(tmp) / "guard.log"
+            environment = dict(os.environ, ST_FIXTURE_GUARD_LOG=str(log))
+
+            def invoke(uninstall=False, update=False, fail=False):
+                env = dict(environment, ST_FIXTURE_GUARD_RESULT="2" if fail else "0")
+                args = [str(directory / "uninstall.exe" if uninstall else self.installer), "/S"]
+                if update: args.append("/UPDATE")
+                command = subprocess.list2cmdline(args)
+                command += f" _?={directory}" if uninstall else f" /D={directory}"
+                result = subprocess.run(command, env=env, timeout=30)
+                self.assertEqual(result.returncode, 2 if fail else 0)
+                return log.read_text().splitlines()[-1]
+
+            directory.mkdir()
+            marker.write_bytes(b"old app")
+            self.assertEqual(invoke(fail=True), "check-update")
+            self.assertEqual(marker.read_bytes(), b"old app")
+            self.assertEqual(invoke(), "check-update")
+            self.assertEqual(marker.read_bytes(), b"new app")
+            self.assertEqual(invoke(uninstall=True, update=True, fail=True), "check-update")
+            self.assertTrue(marker.exists())
+            self.assertEqual(invoke(uninstall=True, fail=True), "uninstall")
+            self.assertTrue(marker.exists())
+            self.assertEqual(invoke(uninstall=True, update=True), "check-update")
+            self.assertFalse(marker.exists())
+            invoke()
+            self.assertEqual(invoke(uninstall=True), "uninstall")
+            self.assertFalse(marker.exists())
 
 
 class InstallerConfigurationTests(unittest.TestCase):

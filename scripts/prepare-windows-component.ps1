@@ -50,3 +50,14 @@ New-Item -ItemType Directory -Force -Path $destination | Out-Null
 foreach($file in @('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt','source-revision.txt')){
     Copy-Item -LiteralPath (Join-Path $output $file) -Destination (Join-Path $destination $file)
 }
+# The NSIS hooks embed this fresh control-only helper, including in their
+# uninstaller. It is not a service payload and accepts no paths or PIDs.
+$guardFlagsBefore=$env:RUSTFLAGS
+try {
+    $env:RUSTFLAGS='-C target-feature=+crt-static'
+    & cargo build --manifest-path (Join-Path $repo 'windows-guard/Cargo.toml') --release --bin guard-installer-control --locked
+    if($LASTEXITCODE -ne 0){throw 'Guard installer helper build failed'}
+    Copy-Item -LiteralPath (Join-Path $repo 'windows-guard/target/release/guard-installer-control.exe') -Destination $destination
+} finally {
+    $env:RUSTFLAGS=$guardFlagsBefore
+}

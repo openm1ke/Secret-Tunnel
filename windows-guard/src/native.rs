@@ -428,6 +428,42 @@ fn stop_service_wait(budget: Duration) -> Result<(), String> {
 pub fn configured() -> bool {
     installed_directory().is_ok_and(|root| root.join("policy.json").exists())
 }
+/// A stopped service may still have a saved policy or an orphan worker. Do not
+/// interpret an unavailable pipe or unreadable state as permission to update.
+pub fn prepare_app_update() -> Result<(), String> {
+    let root = installed_directory()?;
+    let policy = match fs::metadata(root.join("policy.json")) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            return Err(format!(
+                "Не удалось проверить защиту перед обновлением: {e}"
+            ))
+        }
+    };
+    if policy
+        || !records(&root)?.is_empty()
+        || probe()?.is_some_and(|s| s.active || s.pid.is_some())
+    {
+        return Err("Перед обновлением явно остановите защиту приложений в Secret Tunnel. Закрытие окна не снимает защиту.".into());
+    }
+    Ok(())
+}
+
+/// The installer helper alone may offer UAC. A fresh per-user installation
+/// with no guard needs neither elevation nor changes to system services.
+pub fn installer_needs_admin() -> Result<bool, String> {
+    // Access denied is an unknown installation, never a fresh install. Let the
+    // elevated helper check it rather than silently proceeding without guard.
+    if !matches!(open_service(SERVICE_QUERY_STATUS), Ok(None)) {
+        return Ok(true);
+    }
+    match fs::metadata(installed_directory()?) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Ok(true),
+    }
+}
 /// Only an explicit user release may use this recovery path. Automatic errors
 /// retain filters; they never invoke this function.
 pub fn release() -> Result<(), String> {

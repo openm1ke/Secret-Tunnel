@@ -36,6 +36,7 @@ Function un.onInit
 FunctionEnd
 
 Section Uninstall
+  !insertmacro NSIS_HOOK_PREUNINSTALL
   Delete "$INSTDIR\app-marker.txt"
   Delete "$INSTDIR\uninstall.exe"
   !insertmacro NSIS_HOOK_POSTUNINSTALL

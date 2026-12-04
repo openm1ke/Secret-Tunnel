@@ -205,6 +205,7 @@ fn start(raw: String) -> Result<(), String> {
         },
         logs(),
         EmbeddedOptions {
+            security_observer: None,
             dns: cfg.dns,
             host_key_sha256: Some(cfg.host_key_sha256),
             observed_host_key: Some(observed()),
@@ -358,6 +359,7 @@ pub extern "C" fn st_ios_check(config_json: *const c_char) -> *mut c_char {
                     host_key_sha256: Some(cfg.host_key_sha256),
                     jumps: ssh_jumps(cfg.ssh_jumps)?,
                     ssh_tuning: cfg.ssh_tuning,
+                    dns: cfg.dns,
                     ..Default::default()
                 },
                 cfg.check_agent.unwrap_or(true),
@@ -467,4 +469,27 @@ pub extern "C" fn st_ios_free(ptr: *mut c_char) {
         // SAFETY: ptr was produced by CString::into_raw in this library.
         drop(unsafe { CString::from_raw(ptr) });
     }
+}
+
+#[no_mangle]
+pub extern "C" fn st_ios_key_state(path:*const c_char)->*mut c_char {
+    guarded(|| match input(path).and_then(|path|embedded_ssh::identity::inspect(std::path::Path::new(&path))) {
+        Ok(state)=>serde_json::to_string(&state).unwrap(),Err(error)=>json!({"error":error}).to_string()
+    })
+}
+#[no_mangle]
+pub extern "C" fn st_ios_key_unlock(path:*const c_char,phrase:*const c_char)->*mut c_char {
+    guarded(|| {
+        let result=(|| {
+            let path=input(path)?;let phrase=zeroize::Zeroizing::new(input(phrase)?);
+            embedded_ssh::identity::unlock(std::path::Path::new(&path),&phrase)
+        })();
+        match result {Ok(state)=>serde_json::to_string(&state).unwrap(),Err(error)=>json!({"error":error}).to_string()}
+    })
+}
+#[no_mangle]
+pub extern "C" fn st_ios_key_forget(fingerprint:*const c_char)->*mut c_char {
+    guarded(|| match input(fingerprint).and_then(|fingerprint|embedded_ssh::identity::forget(&fingerprint)) {
+        Ok(())=>"{}".into(),Err(error)=>json!({"error":error}).to_string()
+    })
 }

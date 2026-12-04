@@ -46,6 +46,7 @@ class ProfileTransferTest {
         assertEquals(values.getString("link"),decoded.text)
         val preview=JSONObject(NativeBridge.transferUnlock(decoded.text,values.getString("code"),true))
         assertFalse(preview.has("error"));assertFalse(preview.toString().contains("private_key"))
+        assertEquals(values.optBoolean("encrypted"),preview.getJSONArray("servers").getJSONObject(1).optBoolean("key_encrypted"))
         bitmap.recycle()
     }
     @Test fun encryptedFileImportsAtomicallyAfterConfirmation(){
@@ -74,6 +75,7 @@ class ProfileTransferTest {
             assertEquals(before.keys,store.servers().map{it.id}.toSet())
             enterCode(values.getString("code"));val started=SystemClock.elapsedRealtime();click("Расшифровать и проверить")
             waitFor("No decrypted preview"){contains("Будут добавлены серверы")}
+            if(values.optBoolean("encrypted"))assertTrue(contains("SSH-ключ защищён парольной фразой"))
             println("Profile transfer preview_ms=${SystemClock.elapsedRealtime()-started}")
             ui{nodes->
                 val heading=nodes.filterIsInstance<TextView>().first{it.text.toString()=="Будут добавлены серверы"}
@@ -82,6 +84,7 @@ class ProfileTransferTest {
             }
             instrumentation.runOnMainSync{activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)}
             instrumentation.waitForIdleSync()
+            waitFor("Preview is covered by another window"){instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()==context.packageName}
             instrumentation.uiAutomation.takeScreenshot()?.let{image->
                 File(context.filesDir,"qa-profile-transfer-preview.png").outputStream().use{image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
                 image.recycle()
@@ -98,10 +101,31 @@ class ProfileTransferTest {
             val key=SettingsStore(context,destination.id).decryptKey()
             try{assertEquals(values.getString("private_key"),key.toString(Charsets.UTF_8))}finally{key.fill(0)}
             assertFalse(store.prefs.all.values.any{it is String&&it.contains("PRIVATE KEY-----")})
+            val scoped=SettingsStore(context,destination.id)
+            if(values.optBoolean("encrypted")) {
+                val state=SshKeyAccess.state(scoped);val fingerprint=state.getString("fingerprint")
+                SshKeyAccess.forget(fingerprint)
+                assertTrue(state.getBoolean("encrypted"));assertFalse(SshKeyAccess.state(scoped).getBoolean("unlocked"))
+                val wrong="wrong transfer fixture phrase".toCharArray()
+                assertTrue(runCatching { SshKeyAccess.unlock(scoped,wrong,true) }.isFailure)
+                assertTrue(wrong.all { it=='\u0000' })
+                val phrase=values.getString("passphrase").toCharArray()
+                assertTrue(SshKeyAccess.unlock(scoped,phrase,true).getBoolean("unlocked"))
+                assertTrue(phrase.all { it=='\u0000' })
+                SshKeyAccess.forget(fingerprint);DeviceKeyVault(context).forgetSession()
+                assertFalse(SshKeyAccess.state(scoped).getBoolean("unlocked"))
+                assertEquals(0,SshKeyAccess.restoreSaved(context))
+                assertTrue(SshKeyAccess.state(scoped).getBoolean("unlocked"))
+                assertFalse(store.prefs.all.values.any { it is String&&it.contains(values.getString("passphrase")) })
+            }
             val exported=JSONObject(NativeBridge.transferExport(store.transferDocument(listOf(destination.id)).toString()))
             assertFalse(exported.has("error"))
             val back=JSONObject(NativeBridge.transferUnlock(exported.getString("link"),exported.getString("code"),true))
             assertEquals(2,back.getJSONArray("servers").length())
+            assertEquals(values.optBoolean("encrypted"),back.getJSONArray("servers").getJSONObject(1).optBoolean("key_encrypted"))
+            val backDocument=JSONObject(NativeBridge.transferUnlock(exported.getString("link"),exported.getString("code"),false))
+            assertEquals(values.getString("private_key"),backDocument.getJSONArray("servers").getJSONObject(1).getString("private_key"))
+            if(values.optBoolean("encrypted"))assertTrue(contains("SSH-ключ защищён парольной фразой"))
             click("Готово")
         }finally{
             instrumentation.runOnMainSync{activity.finish()}

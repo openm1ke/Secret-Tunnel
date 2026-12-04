@@ -507,7 +507,8 @@ async fn ssh_chain_forwards_only_ssh_and_runs_tcp_udp_at_the_destination() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut exit = fixture(Mode::Current).await;
         let mut middle = fixture(Mode::Relay(exit.server.port)).await;
-        let first = fixture(Mode::Relay(middle.server.port)).await;
+        let mut first = fixture(Mode::Relay(middle.server.port)).await;
+        first.server.name = "Entry one".into();middle.server.name = "Entry two".into();exit.server.name = "Exit".into();
         exit.server.host = "exit.invalid".into();
         middle.server.host = "middle.invalid".into();
         exit.options.jumps = [&first, &middle].map(|fixture| EmbeddedJump {
@@ -515,6 +516,16 @@ async fn ssh_chain_forwards_only_ssh_and_runs_tcp_udp_at_the_destination() {
             host_key_sha256: fixture.options.host_key_sha256.clone(),
         }).into();
         let route = connect_route(&exit.server, exit.options.clone()).await.unwrap();
+        let metadata = serde_json::to_value(route.security.snapshot()).unwrap();
+        assert_eq!(metadata["hops"].as_array().unwrap().iter().map(|hop|hop["name"].as_str().unwrap()).collect::<Vec<_>>(),["Entry one","Entry two","Exit"]);
+        assert_eq!(metadata["bootstrap_dns"], false, "only the numeric first hop is resolved locally");
+        for hop in metadata["hops"].as_array().unwrap() {
+            assert_eq!(hop["trust"], "pinned");
+            assert!(!hop["algorithms"]["kex"].as_str().unwrap().is_empty());
+            assert_eq!(hop["algorithms"]["cipher"], "chacha20-poly1305@openssh.com");
+            assert_eq!(hop["algorithms"]["host_key"], "ssh-ed25519");
+        }
+        assert!(!metadata.to_string().contains("shared_secret"));
         let (transport, _) = start_agent_transport(&route.destination, 64, None, None, false).await.unwrap();
         for kind in [FlowKind::Tcp, FlowKind::Udp] {
             let mut flow = transport.open(kind, vec![]).await.unwrap();
@@ -544,6 +555,47 @@ async fn a_wrong_jump_fingerprint_prevents_the_forwarding_request() {
 }
 
 #[tokio::test]
+async fn encrypted_keys_authenticate_each_ssh_hop_and_carry_tcp_udp() {
+    let _test = identity::TEST_UNLOCK.lock().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut exit = fixture(Mode::Current).await;
+        let relay = fixture(Mode::Relay(exit.server.port)).await;
+        let mut fingerprint = String::new();
+        for (index, fixture) in [&relay, &exit].iter().enumerate() {
+            let key = identity::load(&fixture.path).unwrap();
+            fingerprint = key.public_key().fingerprint(ssh_key::HashAlg::Sha256).to_string();
+            let encrypted = key.encrypt_with(ssh_key::Cipher::Aes256Ctr,
+                ssh_key::Kdf::Bcrypt { rounds: 1, salt: vec![index as u8;16] }, index as u32,
+                "network fixture phrase").unwrap();
+            std::fs::write(&fixture.path, encrypted.to_openssh(ssh_key::LineEnding::LF).unwrap().as_bytes()).unwrap();
+            assert!(identity::load(&fixture.path).is_err());
+            identity::unlock(&fixture.path, "network fixture phrase").unwrap();
+        }
+        struct Forget(String);
+        impl Drop for Forget { fn drop(&mut self) { let _ = identity::forget(&self.0); } }
+        let _forget = Forget(fingerprint);
+        exit.server.host = "encrypted-exit.invalid".into();
+        exit.options.jumps.push(EmbeddedJump {
+            server: relay.server.clone(), host_key_sha256: relay.options.host_key_sha256.clone(),
+        });
+        let route = connect_route(&exit.server, exit.options.clone()).await.unwrap();
+        let (transport, _) = start_agent_transport(&route.destination, 64, None, None, false).await.unwrap();
+        for kind in [FlowKind::Tcp, FlowKind::Udp] {
+            let mut flow = transport.open(kind, vec![]).await.unwrap();
+            flow.sender().send(b"encrypted identity over SSH".to_vec()).await.unwrap();
+            assert_eq!(&*flow.recv().await.unwrap().unwrap(), b"encrypted identity over SSH");
+        }
+        identity::forget(&_forget.0).unwrap();
+        assert!(identity::load(&exit.path).is_err());
+        // Forgetting cached credentials does not tear down an authenticated SSH.
+        let mut flow = transport.open(FlowKind::Udp, vec![]).await.unwrap();
+        flow.sender().send(b"still connected".to_vec()).await.unwrap();
+        assert_eq!(&*flow.recv().await.unwrap().unwrap(), b"still connected");
+        transport.shutdown(); route.disconnect().await;
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn forced_cipher_and_small_queue_apply_to_every_ssh_hop() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut exit = fixture_with_cipher(Mode::Current, Some(russh::cipher::AES_128_GCM)).await;
@@ -563,6 +615,10 @@ async fn forced_cipher_and_small_queue_apply_to_every_ssh_hop() {
         let route = connect_route(&exit.server, exit.options.clone())
             .await
             .unwrap();
+        let observed = serde_json::to_value(route.security.snapshot()).unwrap();
+        for hop in observed["hops"].as_array().unwrap() {
+            assert_eq!(hop["algorithms"]["cipher"], "aes128-gcm@openssh.com");
+        }
         let stats = route.outer_tcp.snapshot();
         assert!(stats.connected);
         #[cfg(any(target_os="linux",target_os="android",windows))]
@@ -859,6 +915,9 @@ async fn ready_socks_greets_and_relays_first_udp_after_repeated_rebind() {
         .await
         .unwrap()
         .unwrap();
+        let observed = serde_json::to_value(handle.ssh_security()).unwrap();
+        assert_eq!(observed["hops"][0]["trust"], "pinned");
+        assert!(observed["hops"][0]["algorithms"]["cipher"].is_string());
         let mut control = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .unwrap();
@@ -1085,7 +1144,7 @@ async fn chosen_domain_dns_requires_capability_and_is_sent_before_qos() {
     for mode in [Mode::Current,Mode::DomainDns] {
         let fixture=fixture(mode).await;
         let session=connect_ssh(&fixture.server,(&*fixture.server.host,fixture.server.port),fixture.options.clone()).await.unwrap();
-        let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),domains:crate::dns_policy::DomainDns::Selected};
+        let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),domains:crate::dns_policy::DomainDns::Selected,..Default::default()};
         let result=start_agent_transport_qos(&session,64,None,None,false,Some(65536),secret_tunnel_mux::TCP_RECEIVE_WINDOW,dns).await;
         if matches!(mode,Mode::Current) {
             let error=result.err().expect("old agent silently accepted chosen DNS");
@@ -1098,4 +1157,15 @@ async fn chosen_domain_dns_requires_capability_and_is_sent_before_qos() {
         }
         session.disconnect(russh::Disconnect::ByApplication,"done","").await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn dot_rejects_an_agent_without_tls_before_opening_a_data_channel() {
+    let fixture=fixture(Mode::DomainDns).await;
+    let session=connect_ssh(&fixture.server,(&*fixture.server.host,fixture.server.port),fixture.options.clone()).await.unwrap();
+    let dns=DnsPolicy {domains:crate::dns_policy::DomainDns::Selected,tls:Some(secret_tunnel_mux::dns::DnsTls {server_name:"one.one.one.one".into(),port:853}),..Default::default()};
+    let result=start_agent_transport_qos(&session,64,None,None,false,Some(65536),secret_tunnel_mux::TCP_RECEIVE_WINDOW,dns).await;
+    assert!(result.err().unwrap().starts_with("AGENT_INCOMPATIBLE:"));
+    assert_eq!(fixture.commands.lock().unwrap().len(),1);
+    session.disconnect(russh::Disconnect::ByApplication,"done","").await.unwrap();
 }

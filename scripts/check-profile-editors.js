@@ -12,12 +12,12 @@ async page => {
     const server = (id,name,host) => ({id,name,host,port:22,user:'demo',key_path:'/demo/'+id+'.key',host_key_sha256:'SHA256:'+'A'.repeat(43),jump_server_id:null,compression:false,strict_host_key_checking:'yes',connect_timeout:1,server_alive_interval:15,server_alive_count_max:3});
     const f = window.__editorFixture = {
       config: {selected_server_id:'alpha',selected_proxy_id:'one',servers:[server('alpha','Alpha SSH','203.0.113.10'),server('beta','Beta SSH','198.51.100.20')],proxies:[{id:'one',name:'Proxy One',host:'127.0.0.1',port:1080},{id:'two',name:'Proxy Two',host:'127.0.0.1',port:1081}],settings:{redirect_cli_path:'',redirect_processes:[],domain_rules:[],ipinfo_token:'',ssh_engine:'embedded',hide_sensitive:true,verify_proxy_on_start:false,auto_reconnect:false,reconnect_delay_seconds:3,start_tunnel_on_launch:false,clear_logs_on_start:false,check_updates:false}},
-      calls: [], holds: {}, pending: {}, failures: {},
+      calls: [], holds: {}, pending: {}, failures: {}, keyStates: {},
       hold(command) { this.holds[command] = (this.holds[command] || 0) + 1; },
       release(command, override) { const item = this.pending[command]?.shift(); if (!item) throw Error('No pending '+command); item.resolve(override === undefined ? item.output : override); },
     };
     window.__TAURI_INTERNALS__ = {transformCallback:()=>0,unregisterCallback:()=>{},metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},invoke: async (command,args) => {
-      f.calls.push({command,args:clone(args || {})});
+      f.calls.push({command,args:command==='ssh_key_unlock'?{keyPath:args.keyPath,hasPassphrase:Boolean(args.passphrase),remember:args.remember===true}:clone(args || {})});
       if(f.failures[command]) {delete f.failures[command];throw Error('fixture write failed');}
       let output=null;
       if(command==='get_config') output=clone(f.config);
@@ -30,6 +30,10 @@ async page => {
       if(command==='save_settings') {f.config.settings=clone(args.settings);output=clone(f.config);}
       if(command==='default_settings') output={...clone(f.config.settings),reconnect_delay_seconds:3,ipinfo_token:'',auto_reconnect:false};
       if(command==='test_server') output='fixture SSH passed';
+      if(command==='ssh_key_state') output=clone(f.keyStates[args.keyPath] || {encrypted:false,unlocked:true,fingerprint:'fixture'});
+      if(command==='ssh_key_unlock') {f.unlockExactPhrase=args.passphrase==='  fixture 🔑 phrase  ';f.keyStates[args.keyPath].unlocked=true;f.keyStates[args.keyPath].remembered=args.remember===true;output=clone(f.keyStates[args.keyPath]);}
+      if(command==='ssh_key_remove_saved') {f.keyStates[args.keyPath].remembered=false;f.keyStates[args.keyPath].unlocked=false;}
+      if(command==='ssh_key_forget') {Object.values(f.keyStates).filter(key=>key.fingerprint===args.fingerprint).forEach(key=>key.unlocked=false);}
       if(command==='plugin:dialog|open') output='/demo/chosen.key';
       if(command==='tunnel_status') output={state:'stopped',app_version:'0.3.43',ssh_engine:'embedded',ssh_route:[],ip:'',country_code:'',country_name:'',rx_total:0,tx_total:0,last_error:'',checks:{running:false,report:null}};
       if(['get_logs','traffic_history','scan_installed_applications','session_history','speedtest_history'].includes(command))output=[];
@@ -122,6 +126,19 @@ async page => {
     await dns.selectOption('8.8.8.8');await release('save_settings');await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сохранить настройки')?.disabled);await page.waitForTimeout(2700);
     assert(await dns.inputValue()==='8.8.8.8','late settings save lost newer DNS choice');
   });
+  await caseOf('DoT enforces selected DNS and validates certificate names before saving',async()=>{
+    await reset();await page.getByRole('button',{name:'Настройки',exact:true}).click();
+    const mode=page.getByRole('combobox',{name:'DNS от VPS до резолвера',exact:true});await mode.selectOption('tls');
+    const domains=page.getByRole('combobox',{name:'DNS для доменных адресов SOCKS',exact:true});
+    assert(await domains.isDisabled() && await domains.inputValue()==='selected','DoT permitted system DNS');
+    const tlsName=page.getByRole('textbox',{name:'TLS-имя DNS-сервера',exact:true});
+    await tlsName.fill('https://invalid.example');assert(await page.getByRole('button',{name:'Сохранить настройки',exact:true}).isDisabled(),'invalid TLS name allowed save');
+    await page.getByRole('combobox',{name:'DNS через туннель',exact:true}).selectOption('9.9.9.9');
+    assert(await tlsName.inputValue()==='dns.quad9.net','preset TLS name was not updated');
+    await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();await idle();
+    assert(await page.evaluate(()=>window.__editorFixture.config.settings.dns.tls.server_name)==='dns.quad9.net','TLS policy was lost at IPC');
+    await mode.selectOption('plain');assert(!await domains.isDisabled(),'plain mode kept domain resolver locked');
+  });
   await caseOf('backup selection is an unsaved edit and survives polling',async()=>{
     await reset();await page.getByRole('button',{name:'Настройки',exact:true}).click();const backup=page.getByRole('combobox',{name:'Резервный маршрут',exact:true});await backup.selectOption('beta');await page.waitForTimeout(2700);
     assert(await backup.inputValue()==='beta','poll discarded backup change');
@@ -173,6 +190,50 @@ async page => {
     await nav('Серверы').click();await option('Beta SSH').click();await hold('test_server');const check=page.getByRole('button',{name:'Проверить SSH и агент',exact:true});await check.click();await pending('test_server');
     await page.clock.fastForward(12000);assert(await page.locator('.checkResult.running').count()===1,'embedded diagnostic used the shorter OpenSSH timeout');
     await release('test_server');await page.locator('.checkResult.ok').waitFor();await page.clock.resume();
+  });
+  const encryptedBeta = async (remember=false) => {
+    await reset();
+    await page.evaluate(remember=>{window.__editorFixture.keyStates['/demo/beta.key']={encrypted:true,unlocked:false,fingerprint:'SHA256:fixture-beta',can_remember:remember};},remember);
+    await option('Beta SSH').click();await page.getByLabel('Парольная фраза ключа',{exact:true}).waitFor();
+  };
+  await caseOf('key passphrase is cleared immediately and never saved in a profile',async()=>{
+    await encryptedBeta();
+    assert(await page.getByRole('button',{name:'Разблокировать ключ',exact:true}).evaluate(button=>button.scrollWidth<=button.clientWidth),'unlock label is clipped');
+    await page.screenshot({path:'output/playwright/key-unlock-ru.png'});
+    await page.getByLabel('Парольная фраза ключа',{exact:true}).fill('  fixture 🔑 phrase  ');
+    await hold('ssh_key_unlock');await page.getByRole('button',{name:'Разблокировать ключ',exact:true}).click();await pending('ssh_key_unlock');
+    assert(await page.getByLabel('Парольная фраза ключа',{exact:true}).inputValue()==='','phrase remained in the input');
+    assert(await page.evaluate(()=>window.__editorFixture.unlockExactPhrase),'phrase whitespace or Unicode changed');
+    await release('ssh_key_unlock');await page.getByText('Ключ разблокирован до закрытия приложения',{exact:true}).waitFor();
+    await save().click();await idle();
+    assert(!await page.evaluate(()=>JSON.stringify(window.__editorFixture.config).includes('fixture 🔑 phrase')),'phrase leaked into saved config');
+    await page.getByRole('button',{name:'Забыть разблокировку',exact:true}).click();await page.getByLabel('Парольная фраза ключа',{exact:true}).waitFor();
+    assert(await page.getByLabel('Парольная фраза ключа',{exact:true}).inputValue()==='','forget restored a secret input');
+  });
+  await caseOf('remembering is opt-in and deleting a saved phrase resets that choice',async()=>{
+    await encryptedBeta(true);const remember=page.getByRole('checkbox',{name:'Запомнить фразу в системном хранилище',exact:true});
+    assert(!await remember.isChecked(),'remembering defaults to on');await remember.check();
+    await page.getByLabel('Парольная фраза ключа',{exact:true}).fill('  fixture 🔑 phrase  ');
+    await page.getByRole('button',{name:'Разблокировать ключ',exact:true}).click();
+    await page.getByText('Фраза сохранена в системном хранилище',{exact:true}).waitFor();
+    assert(await page.evaluate(()=>window.__editorFixture.calls.filter(call=>call.command==='ssh_key_unlock').at(-1).args.remember),'remember option did not reach IPC');
+    await page.getByRole('button',{name:'Удалить сохранённую фразу',exact:true}).click();await remember.waitFor();
+    assert(!await remember.isChecked(),'forgetting would silently save again on next unlock');
+    assert(!await page.evaluate(()=>JSON.stringify(window.__editorFixture.config).includes('fixture 🔑 phrase')),'saved phrase leaked into config');
+  });
+  await caseOf('late unlock cannot mark a different server key unlocked',async()=>{
+    await encryptedBeta();await page.getByLabel('Парольная фраза ключа',{exact:true}).fill('public fixture');
+    await hold('ssh_key_unlock');await page.getByRole('button',{name:'Разблокировать ключ',exact:true}).click();await pending('ssh_key_unlock');
+    await option('Alpha SSH').click();await release('ssh_key_unlock');await page.waitForTimeout(300);
+    assert(await name().inputValue()==='Alpha SSH','unlock changed the selected editor');
+    assert(await page.getByText('Ключ разблокирован до закрытия приложения',{exact:true}).count()===0,'late unlock validated another key');
+  });
+  await caseOf('failed unlock clears the field and allows a new attempt',async()=>{
+    await encryptedBeta();await page.evaluate(()=>{window.__editorFixture.failures.ssh_key_unlock=true;});
+    await page.getByLabel('Парольная фраза ключа',{exact:true}).fill('wrong fixture');await page.getByRole('button',{name:'Разблокировать ключ',exact:true}).click();
+    await page.getByRole('alert').waitFor();assert(await page.getByLabel('Парольная фраза ключа',{exact:true}).inputValue()==='','failed phrase remained');
+    await page.getByLabel('Парольная фраза ключа',{exact:true}).fill('  fixture 🔑 phrase  ');await page.getByRole('button',{name:'Разблокировать ключ',exact:true}).click();
+    await page.getByText('Ключ разблокирован до закрытия приложения',{exact:true}).waitFor();
   });
   assert(errors.length===0,errors.join('\n'));
   return {passed:passed.length,scenarios:passed,native:'mocked; no user configuration or networking touched'};

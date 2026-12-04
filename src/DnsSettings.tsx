@@ -1,7 +1,12 @@
 import { t } from "./i18n";
 
-export type DnsPolicy = { resolver: string; domains?: "system" | "selected" };
+export type DnsPolicy = { resolver: string; domains?: "system" | "selected"; tls?: { server_name: string; port: number } | null };
 export const defaultDns = "1.1.1.1";
+export const dnsTlsNames: Record<string,string> = { "1.1.1.1": "one.one.one.one", "9.9.9.9": "dns.quad9.net", "8.8.8.8": "dns.google" };
+export function validDnsPolicy(value?: DnsPolicy) {
+  const tls=value?.tls;
+  return validDnsResolver(value?.resolver ?? defaultDns) && (!tls || value?.domains === "selected" && Number.isInteger(tls.port) && tls.port > 0 && tls.port <= 65535 && tls.server_name.length <= 253 && tls.server_name.split(".").every(label=>/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label)));
+}
 const presets = ["1.1.1.1", "9.9.9.9", "8.8.8.8"];
 export function validDnsResolver(value: string) {
   const parts = value.split(".");
@@ -15,7 +20,7 @@ export default function DnsSettings({ value, onChange, disabled }: { value?: Dns
   const preset = presets.includes(resolver) ? resolver : "custom";
   return <>
     <label><span>{t("DNS через туннель")}</span>
-      <select value={preset} disabled={disabled} onChange={event => onChange({ ...value, resolver: event.target.value === "custom" ? "" : event.target.value })}>
+      <select value={preset} disabled={disabled} onChange={event => onChange({ ...value, resolver: event.target.value === "custom" ? "" : event.target.value, tls: value?.tls ? { ...value.tls, server_name: dnsTlsNames[event.target.value] ?? "" } : undefined })}>
         <option value="1.1.1.1">Cloudflare · 1.1.1.1</option>
         <option value="9.9.9.9">Quad9 · 9.9.9.9</option>
         <option value="8.8.8.8">Google · 8.8.8.8</option>
@@ -29,11 +34,26 @@ export default function DnsSettings({ value, onChange, disabled }: { value?: Dns
       {!validDnsResolver(resolver) && <span className="fieldNote" role="alert">{t("Укажите IPv4-адрес DNS-сервера, доступного с выхода SSH")}</span>}
     </label>}
     <label><span>{t("DNS для доменных адресов SOCKS")}</span>
-      <select value={value?.domains ?? "system"} disabled={disabled} onChange={event => onChange({ resolver, domains: event.target.value as "system" | "selected" })}>
+      <select value={value?.domains ?? "system"} disabled={disabled || !!value?.tls} onChange={event => onChange({ ...value, resolver, domains: event.target.value as "system" | "selected" })}>
         <option value="system">{t("Системный DNS выхода")}</option>
         <option value="selected">{t("Выбранный DNS")}</option>
       </select>
     </label>
+    <label><span>{t("DNS от VPS до резолвера")}</span>
+      <select value={value?.tls ? "tls" : "plain"} disabled={disabled} onChange={event=>onChange({ ...value, resolver,
+        domains: event.target.value === "tls" ? "selected" : value?.domains,
+        tls: event.target.value === "tls" ? {server_name: dnsTlsNames[resolver] ?? "", port:853} : undefined })}>
+        <option value="plain">{t("Обычный DNS")}</option><option value="tls">DNS over TLS (DoT)</option>
+      </select>
+    </label>
+    {value?.tls && <>
+      <label><span>{t("TLS-имя DNS-сервера")}</span><input value={value.tls.server_name} disabled={disabled} autoComplete="off" spellCheck={false}
+        onChange={event=>onChange({...value, tls:{...value.tls!, server_name:event.target.value.trim()}})} /></label>
+      <label><span>{t("Порт DoT")}</span><input value={value.tls.port || ""} disabled={disabled} type="number" min="1" max="65535"
+        onChange={event=>onChange({...value, tls:{...value.tls!, port:Number(event.target.value)}})} /></label>
+      <p className="fieldNote">{t("Сертификат проверяется по TLS-имени. Соединение открывается по указанному IP без DNS-запроса на VPS. При ошибке DoT обычный DNS не включается. Нужен обновлённый агент.")}</p>
+      {!validDnsPolicy(value) && <p className="fieldNote" role="alert">{t("Укажите TLS-имя DNS-сервера и порт DoT")}</p>}
+    </>}
     <p className="fieldNote">{t("Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети.")}</p>
     <p className="fieldNote">{disabled ? t("Настройка DNS работает со встроенным SSH.")
       : t("Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении.")}</p>

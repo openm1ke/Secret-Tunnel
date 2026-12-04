@@ -74,7 +74,7 @@ async fn append_key<H: client::Handler>(session: &client::Handle<H>, command: St
 pub fn friendly_error(raw: &str) -> String {
     let lower = raw.to_lowercase();
     if lower.contains("encrypted") || lower.contains("passphrase") {
-        "Ключ защищён парольной фразой. Выберите ключ без парольной фразы или создайте отдельный ключ через вход по паролю сервера.".into()
+        "Ключ защищён парольной фразой. Разблокируйте его в настройках сервера или в мастере подключения.".into()
     } else if lower.contains("authentication failed") {
         "Сервер не принял ключ. Проверьте пользователя и выберите ключ, уже разрешённый на сервере.".into()
     } else if lower.contains("host key") || lower.contains("fingerprint") {

@@ -42,6 +42,7 @@ internal class ProfileTransferSession(private val context: Context) {
     var exported:JSONObject?=null
     var qr:Bitmap?=null
     var done=false
+    var needsPassphrase=false
     var error=""
     var notice=""
     @Volatile var busy=false
@@ -71,6 +72,7 @@ internal class ProfileTransferSession(private val context: Context) {
         require(!TunnelVpnService.active){tr("Сначала остановите туннель")}
         val document=response(NativeBridge.transferUnlock(payload,code,false))
         SettingsStore(context).importTransferred(document)
+        needsPassphrase=preview?.optJSONArray("servers")?.let { servers -> (0 until servers.length()).any { servers.getJSONObject(it).optBoolean("key_encrypted") } }==true
         payload="";code="";preview=null;done=true
     }
     fun clear(){payload="";code="";exported=null;preview=null;qr=null}
@@ -118,6 +120,7 @@ class ProfileTransferActivity:LocalizedActivity(){
         if(session.done){
             setResult(RESULT_OK)
             text(tr("Серверы добавлены"),20,true);text(tr("Существующие подключения сохранены. Выберите сервер и проверьте соединение."))
+            if(session.needsPassphrase)text(tr("SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа»."))
             button(tr("Готово"),true){setResult(RESULT_OK);finish()};return
         }
         val preview=session.preview
@@ -128,6 +131,7 @@ class ProfileTransferActivity:LocalizedActivity(){
                 val server=servers.getJSONObject(index)
                 text(server.getString("name"),18,true)
                 text("${server.getString("user")}@${server.getString("host")}:${server.getInt("port")}")
+                if(server.optBoolean("key_encrypted"))text(tr("SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа»."))
                 if(!server.isNull("jump_id")){
                     val parent=(0 until servers.length()).map{servers.getJSONObject(it)}.first{it.getString("id")==server.getString("jump_id")}
                     text(tr("Через {0}", parent.getString("name")))
@@ -154,6 +158,13 @@ class ProfileTransferActivity:LocalizedActivity(){
         button(tr("Расшифровать и проверить"),true){session.unlock()}
     }
     private fun exportUi(){
+        if(DeviceKeyVault(this).locked){
+            text(tr("Сначала подтвердите доступ к SSH-ключам отпечатком или кодом устройства."))
+            button(tr("Подтвердить доступ к сохранённым фразам"),true){
+                startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","keys"),205)
+            }
+            return
+        }
         val exported=session.exported
         if(exported==null){
             text(tr("Подключение включает ключ доступа. Получатель сможет войти на ваш сервер."))
@@ -161,6 +172,7 @@ class ProfileTransferActivity:LocalizedActivity(){
             button(tr("Подготовить перенос"),true){session.prepareExport(requireNotNull(session.exportIds))};return
         }
         text(tr("Серверов в переносе: {0}", exported.getInt("server_count")))
+        if(exported.optInt("encrypted_keys")>0)text(tr("SSH-ключи сохраняют своё шифрование. После импорта введите их парольные фразы в редакторе сервера. Фразы не входят в пакет переноса."))
         session.qr?.let{bitmap->
             body.addView(ImageView(this).apply{setImageBitmap(bitmap);contentDescription=tr("Зашифрованные настройки серверов");setBackgroundColor(android.graphics.Color.WHITE)},LinearLayout.LayoutParams(dp(300),dp(300)).apply{gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(16)})
         }?:text(tr("Настройки слишком велики для QR-кода. Передайте ссылку или файл."))
@@ -213,6 +225,7 @@ class ProfileTransferActivity:LocalizedActivity(){
     }
     @Deprecated("Platform activity result") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==205){render();return}
         val scanned=IntentIntegrator.parseActivityResult(requestCode,resultCode,data)
         if(scanned!=null){if(scanned.contents!=null){session.payload=scanned.contents.take(MAX_TRANSFER_BYTES+1);session.preview=null;render()};return}
         if(resultCode!=RESULT_OK)return

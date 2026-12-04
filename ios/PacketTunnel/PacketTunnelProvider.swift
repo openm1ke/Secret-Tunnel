@@ -14,10 +14,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let config: String
-            do { config = try settings.rustConfig(keyPath: Shared.keyURL.path, newSession: true) }
-            catch { return completionHandler(fail(error.localizedDescription)) }
+            do {
+                config = try settings.rustConfig(keyPath: Shared.keyURL.path, newSession: true)
+                try SSHKeyAccess.unlockProvider(config:config,options:options)
+            }
+            catch { SSHKeyAccess.endSession(); return completionHandler(fail(error.localizedDescription)) }
             let error = RustCore.start(config)
             if !error.isEmpty {
+                SSHKeyAccess.endSession()
                 os_log("SSH start failed: %{public}@", log: log, type: .error, error)
                 return completionHandler(fail(error))
             }
@@ -26,11 +30,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             setTunnelNetworkSettings(TunnelNetworkPolicy.networkSettings(server: entry)) { [self] error in
                 if let error {
                     RustCore.stop()
+                    SSHKeyAccess.endSession()
                     return completionHandler(error)
                 }
                 let fd = st_find_utun_fd()
                 guard fd >= 0 else {
                     RustCore.stop()
+                    SSHKeyAccess.endSession()
                     return completionHandler(fail("Не найден дескриптор utun"))
                 }
                 startHev(fd: fd, socksPort: settings.socksPort)
@@ -47,6 +53,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         diagnosticsTimer = nil
         hev_socks5_tunnel_quit()
         RustCore.stop()
+        SSHKeyAccess.endSession()
         completionHandler()
     }
 

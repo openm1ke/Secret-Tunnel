@@ -128,6 +128,8 @@ class MainActivity:LocalizedActivity() {
     }
     private val main=Handler(Looper.getMainLooper())
     private val meter=TrafficMeter()
+    private var privacyView:PrivacyStatusView?=null
+    private var lastStatusSampleAt:Long?=null
     private var lastStatus=JSONObject()
     private var previousConnectionFailure: PreviousConnectionFailure? = null
     private var startupFailed = false
@@ -152,7 +154,7 @@ class MainActivity:LocalizedActivity() {
         override fun run(){
             try{
                 if (TunnelVpnService.nativeStatusAvailable) {
-                    lastStatus=JSONObject(NativeBridge.status())
+                    lastStatus=JSONObject(NativeBridge.status());lastStatusSampleAt=SystemClock.elapsedRealtime()
                 }
                 val rx=lastStatus.optLong("rx");val tx=lastStatus.optLong("tx")
                 val rate=meter.sample(SystemClock.elapsedRealtime(),rx,tx)
@@ -167,6 +169,7 @@ class MainActivity:LocalizedActivity() {
                 update(downTotal,tr("Всего: ")+TrafficMeter.bytes(rx.toDouble()));update(upTotal,tr("Всего: ")+TrafficMeter.bytes(tx.toDouble()))
                 update(exitView,exitLine())
                 refreshConnectionHealth()
+                if(page=="privacy")refreshPrivacy(rate)
                 if(page=="home")refreshTraffic()
                 if(page=="logs")update(logView,diagnostics())
                 if(page=="connections")refreshObservations()
@@ -182,6 +185,7 @@ class MainActivity:LocalizedActivity() {
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        if(DeviceKeyVault(this).enabled)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         try {
             initialize(savedInstanceState)
         } catch (error: Exception) {
@@ -236,7 +240,7 @@ class MainActivity:LocalizedActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (startupFailed) return
+        if (startupFailed || !::store.isInitialized) return
         registerReceiver(packageChanges, IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -255,9 +259,10 @@ class MainActivity:LocalizedActivity() {
         super.onStop()
     }
 
-    override fun onResume(){super.onResume();if(startupFailed)return;main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
+    override fun onResume(){super.onResume();if(startupFailed||!::store.isInitialized||isFinishing)return;main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
     override fun onPause(){main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
     override fun onSaveInstanceState(out:Bundle){
+        if(!::store.isInitialized){super.onSaveInstanceState(out);return}
         out.putString("page",page);out.putString("editingId",editingId);out.putString("importId",importId);out.putString("pendingProxy",pendingProxy);out.putString("search",searchQuery)
         out.putString("chartRange",chartRange.name)
         out.putString("helpSection",helpSection);out.putString("helpQuery",helpQuery)
@@ -298,7 +303,7 @@ class MainActivity:LocalizedActivity() {
     }
 
     @Deprecated("Platform back callback")
-    override fun onBackPressed(){handleBack()}
+    override fun onBackPressed(){if(::store.isInitialized)handleBack() else finish()}
     private fun handleBack(){when{
         startupFailed->finish()
         page.endsWith("Editor")->go(if(page=="serverEditor")"servers" else "proxies")
@@ -307,13 +312,13 @@ class MainActivity:LocalizedActivity() {
         page!="home"->go("home")
         else->finish()
     }}
-    private val moreSections=setOf("servers","proxies","settings","logs","about","help","stats","connections")
+    private val moreSections=setOf("servers","proxies","settings","logs","about","help","stats","connections","privacy")
     private val phoneDestinations=listOf(
         "home" to tr("Главная"), "apps" to tr("Приложения"), "catalog" to tr("Каталог"),
         "speed" to tr("Скорость"), "more" to tr("Ещё"),
     )
     private val tvDestinations=listOf(
-        "home" to tr("Главная"), "apps" to tr("Приложения"), "servers" to tr("Серверы"), "proxies" to tr("Прокси"),
+        "home" to tr("Главная"), "privacy" to tr("Приватность"), "apps" to tr("Приложения"), "servers" to tr("Серверы"), "proxies" to tr("Прокси"),
         "catalog" to tr("Каталог серверов"),
         "speed" to tr("Скорость"), "stats" to tr("Статистика"), "logs" to tr("Журнал"), "connections" to tr("Наблюдаемые соединения"),
         "settings" to tr("Настройки"), "about" to tr("О программе"), "help" to tr("Справка"),
@@ -364,6 +369,7 @@ class MainActivity:LocalizedActivity() {
         pageScroll = null
         heroTitle=null;heroDetail=null;connectButton=null;downSpeed=null;upSpeed=null;downTotal=null;upTotal=null;chart=null;logView=null
         observationSerial++;observationBusy=false;observationText=null;observationCapture=null;observationState=null
+        privacyView=null
         connectionLayers=null;connectionProbes=null;connectionRecovery=null;checkConnectionButton=null
         connectionTransport=null;transportDetailsButton=null
         chartPeaks=null;appTrafficList=null;appTrafficEmpty=null;appTrafficTitle=null;appTrafficRows.clear()
@@ -441,7 +447,7 @@ class MainActivity:LocalizedActivity() {
                 content.addView(scroll)
             }
             when(page){"servers"->serversPage();"proxies"->proxiesPage();"logs"->logsPage();"connections"->observationsPage();"serverEditor"->serverEditor();"proxyEditor"->proxyEditor()
-                "speed"->speedPage();"stats"->statsPage();"more"->morePage();"settings"->settingsPage()
+                "privacy"->privacyPage();"speed"->speedPage();"stats"->statsPage();"more"->morePage();"settings"->settingsPage()
                 "about"->aboutPage();"help"->helpPage();else->{page="home";homePage()}}
         }
         if(isTv){
@@ -484,9 +490,10 @@ class MainActivity:LocalizedActivity() {
         checkConnectionButton=button(tr("Проверить соединение")){
             val error=NativeBridge.checkConnection()
             if(error.isNotBlank())toast(error)
-            else { lastStatus=JSONObject(NativeBridge.status());refreshConnectionHealth() }
+            else { lastStatus=JSONObject(NativeBridge.status());lastStatusSampleAt=SystemClock.elapsedRealtime();refreshConnectionHealth() }
         }.also{health.addView(it,spaced(8))}
-        health.addView(label(tr("TCP проверяется по независимым адресам, UDP и DNS — через выбранный резолвер. Проверки через SOCKS не проверяют захват приложений или системный DNS."),12,false,palette.muted),spaced(6))
+        health.addView(button(tr("Приватность")){go("privacy")},spaced(8))
+        health.addView(label(tr("Проверки TCP, UDP и DNS идут через SOCKS. Они не подтверждают захват приложений или отсутствие системных DNS-утечек. В режиме DoT UDP проверяется отдельным пакетом NTP."),12,false,palette.muted),spaced(6))
         body.addView(health,spaced(12))
         refreshConnectionHealth()
         val proxy=store.activeProxy;val server=proxy?.let{store.server(it.serverId)};val profile=card()
@@ -535,6 +542,19 @@ class MainActivity:LocalizedActivity() {
         body.addView(button(if(store.packages.isEmpty())tr("Выбрать приложения") else tr("Выбрать приложения · {0}", store.packages.size)){go("apps")},spaced(12))
     }
 
+    private fun privacyPage() {
+        privacyView=PrivacyStatusView(uiContext,palette,{
+            attempt { val error=NativeBridge.checkConnection();if(error.isNotBlank())toast(error) }
+        },{go("connections")},{go("settings")}).also{body.addView(it)}
+        refreshPrivacy(TrafficMeter.Rate(0.0,0.0))
+    }
+    private fun refreshPrivacy(rate:TrafficMeter.Rate) {
+        // A service that has never started is an observed idle state, not failed IPC.
+        val age=if(lastStatus.length()==0&&!TunnelVpnService.active)0L else lastStatusSampleAt?.let{SystemClock.elapsedRealtime()-it}?:Long.MAX_VALUE
+        privacyView?.show(PrivacyStatus.snapshot(lastStatus,age,TunnelVpnService.phase,TunnelVpnService.interceptionActive,
+            TunnelVpnService.protectedCount,System.currentTimeMillis(),rate),age)
+    }
+
     private fun refreshConnectionHealth() {
         val phase=TunnelVpnService.phase
         val connected=lastStatus.optBoolean("running")
@@ -571,6 +591,7 @@ class MainActivity:LocalizedActivity() {
             val value=if(running)tr("Проверяем…") else when(result?.optString("status")) {
                 "passed" -> tr("{0} мс", result.optLong("ms"))
                 "failed" -> result.optString("detail").ifBlank{tr("Нет ответа")}
+                "unverified" -> tr("Не подтверждено")
                 else -> tr("Нет проверки")
             }
             "$label · $value"
@@ -692,10 +713,13 @@ class MainActivity:LocalizedActivity() {
         }
         val originalSignature=formSignature();restoreDraft()
         val scoped=SettingsStore(this,editingId);val keyCard=card();keyCard.addView(label(tr("Доступ к серверу"),17,true))
-        keyCard.addView(label(if(scoped.hasKey())tr("SSH-ключ добавлен и зашифрован") else tr("Импортируйте разрешённый на сервере ключ без пароля"),13,false,palette.muted),spaced(10))
+        keyCard.addView(label(if(scoped.hasKey())tr("SSH-ключ добавлен и зашифрован") else tr("Импортируйте разрешённый на сервере SSH-ключ"),13,false,palette.muted),spaced(10))
         keyCard.addView(button(if(scoped.hasKey())tr("Заменить SSH-ключ") else tr("Импортировать SSH-ключ")){
             unlocked();saveServerForm();importId=editingId;startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),102)
         },spaced(14))
+        if(scoped.hasKey())keyCard.addView(button(tr("Парольная фраза ключа")){
+            KeyUnlockDialog.show(this,uiContext,scoped)
+        },spaced(8))
         keyCard.addView(button(if(isTv)tr("Создать ключ для телевизора") else tr("Создать отдельный ключ телефона")){
             unlocked();saveServerForm();require(scoped.hasKey()){tr("Сначала импортируйте уже разрешённый SSH-ключ")};verifyServer(editingId){enrollDevice(editingId)}
         },spaced(8));body.addView(keyCard,spaced(20))
@@ -885,6 +909,7 @@ class MainActivity:LocalizedActivity() {
             val card=card();card.addView(label("$title  ›",17,true,palette.accent));card.addView(label(detail,13,false,palette.muted),spaced(6))
             card.setOnClickListener{go(id)};tvCardFocus(card);card.contentDescription=title;body.addView(card,spaced(12))
         }
+        item("privacy",tr("Приватность"),tr("Состояние компонентов"))
         item("servers",tr("Серверы"),tr("SSH-серверы, ключи доступа, цепочки и проверка агента · {0}", store.servers().size))
         item("stats",tr("Статистика"),tr("Трафик текущего сеанса"))
         item("proxies",tr("Прокси"),tr("Профили подключения и локальный порт SOCKS5 · {0}", store.proxies().size))
@@ -912,7 +937,7 @@ class MainActivity:LocalizedActivity() {
         AlertDialog.Builder(uiContext).setTitle(tr("DNS через туннель"))
             .setSingleChoiceItems(labels.toTypedArray(),selected){dialog,index->
                 dialog.dismiss()
-                if(index<values.size){store.dnsResolver=values[index];render(keepTvPosition=true)}
+                if(index<values.size){store.dnsResolver=values[index];if(store.dnsTlsName.isNotBlank())store.setDnsTls(dnsTlsPreset(values[index])!!);render(keepTvPosition=true)}
                 else {
                     val input=EditText(uiContext).apply {
                         setSingleLine(true);setText(store.dnsResolver);hint=tr("Адрес DNS")
@@ -941,6 +966,21 @@ class MainActivity:LocalizedActivity() {
                     custom.show()
                 }
             }.setNegativeButton(tr("Отмена"),null).show()
+    }
+
+    private fun showDnsTlsSettings() {
+        val name=EditText(uiContext).apply {setSingleLine(true);setText(store.dnsTlsName.ifBlank{dnsTlsPreset(store.dnsResolver).orEmpty()});hint=tr("TLS-имя DNS-сервера");contentDescription=hint}
+        val port=EditText(uiContext).apply {setSingleLine(true);setText(store.dnsTlsPort.toString());hint=tr("Порт DoT");contentDescription=hint;inputType=InputType.TYPE_CLASS_NUMBER}
+        val error=label("",12,false,palette.error)
+        val content=LinearLayout(uiContext).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),0,dp(20),0);addView(label(tr("TLS-имя DNS-сервера"),12,true));addView(name);addView(label(tr("Порт DoT"),12,true));addView(port);addView(error)}
+        val dialog=AlertDialog.Builder(uiContext).setTitle("DNS over TLS (DoT)").setView(content)
+            .setNegativeButton(tr("Отмена"),null).setNeutralButton(tr("Обычный DNS")){_,_->store.setDnsTls("");render(keepTvPosition=true)}
+            .setPositiveButton(tr("Сохранить"),null).create()
+        dialog.setOnShowListener {dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            runCatching {val n=name.text.toString().trim();val p=port.text.toString().toIntOrNull()?:0;validateDnsTls(n,p);store.setDnsTls(n,p)}
+                .onSuccess{dialog.dismiss();render(keepTvPosition=true)}.onFailure{error.text=tr("Укажите TLS-имя DNS-сервера и порт DoT")}
+        }}
+        dialog.show()
     }
 
     private fun settingsPage(){
@@ -992,13 +1032,37 @@ class MainActivity:LocalizedActivity() {
                 .setSingleChoiceItems(arrayOf(tr("Системный DNS выхода"),tr("Выбранный DNS")),if(store.dnsDomainsSelected)1 else 0){dialog,index->
                     store.dnsDomainsSelected=index==1;dialog.dismiss();render(keepTvPosition=true)
                 }.setNegativeButton(tr("Отмена"),null).show()
-        }.apply{tag="dns-domains"},spaced(14))
+        }.apply{tag="dns-domains";isEnabled=store.dnsTlsName.isBlank()},spaced(14))
+        connection.addView(button(tr("DNS от VPS до резолвера")+" · "+if(store.dnsTlsName.isBlank())tr("Обычный DNS") else "DoT"){showDnsTlsSettings()}.apply{tag="dns-tls"},spaced(14))
+        connection.addView(label(tr("Сертификат проверяется по TLS-имени. Соединение открывается по указанному IP без DNS-запроса на VPS. При ошибке DoT обычный DNS не включается. Нужен обновлённый агент."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Строгий Private DNS Android использует своего провайдера и может не разрешать внутренние имена выхода. Эта настройка управляет портом 53, а не DoT/DoH. Проверьте системную настройку Private DNS."),12,false,palette.muted),spaced(8))
         body.addView(connection,spaced(16))
         val privacy=card();privacy.addView(label(tr("Конфиденциальность"),16,true))
+        val deviceVault=DeviceKeyVault(this)
+        privacy.addView(button(tr("Подтверждать запуск туннеля")+" · "+if(deviceVault.enabled)tr("Включён") else tr("Выключен")) {
+            AlertDialog.Builder(uiContext).setTitle(tr("Подтверждать запуск туннеля"))
+                .setMessage(tr("Каждый новый запуск туннеля требует отпечаток или код устройства. Сохранённые SSH-фразы шифруются в Keystore. После остановки ключи блокируются, а автоматическое переподключение работающего VPN не требует подтверждения. Выключение опции сохраняет фразы и разрешает их автоматическое использование. Для переустановки сохраните исходные SSH-ключи и их фразы отдельно."))
+                .setPositiveButton(if(deviceVault.enabled)tr("Выключить") else tr("Включить")) { _,_ ->
+                    if(!deviceVault.enabled&&!deviceVault.available())toast(tr("Для защиты нужен Android 11 или новее и PIN, пароль или графический ключ устройства."))
+                    else startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode",if(deviceVault.enabled)"disable" else "enable"),108)
+                }.setNegativeButton(tr("Отмена"),null).show()
+        }.apply { tag="tunnel-unlock-setting" },spaced(12))
+        privacy.addView(label(tr("Выключено: сохранённые фразы используются автоматически. Включено: новый запуск требует подтверждения. Работающий VPN переподключается без запросов."),12,false,palette.muted),spaced(8))
+        if(deviceVault.configured)privacy.addView(button(tr("Восстановить доступ к хранилищу")) {
+            AlertDialog.Builder(uiContext).setTitle(tr("Восстановить доступ к хранилищу?"))
+                .setMessage(tr("Удалятся только сохранённые SSH-фразы. Серверы и импортированные SSH-ключи останутся. Фразы нужно будет ввести заново. Настройка подтверждения запуска не изменится. При включённой защите потребуется код устройства или отпечаток."))
+                .setPositiveButton(tr("Продолжить")) { _,_ ->
+                    if(deviceVault.enabled)startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","reset"),108)
+                    else Thread {
+                        val result=runCatching { deviceVault.resetAutomatic() }
+                        runOnUiThread { if(!isFinishing&&!isDestroyed)result.onSuccess { render(keepTvPosition=true) }.onFailure { message(tr("Не удалось сохранить защищённое хранилище")) } }
+                    }.start()
+                }
+                .setNegativeButton(tr("Отмена"),null).show()
+        },spaced(12))
         settingsToggle(privacy,tr("Скрывать IP-адреса"),tr("Адреса закрыты точками, пока не нажать на них. Удобно для скриншотов."),store.hideSensitive){store.hideSensitive=it;revealIp=false}
         body.addView(privacy,spaced(12))
         val updates = card()
@@ -1701,7 +1765,11 @@ class MainActivity:LocalizedActivity() {
             }
         }
     }
-    override fun onDestroy(){observationSerial++;if(observationWorker.isInitialized())observationWorker.value.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){
+        observationSerial++;if(observationWorker.isInitialized())observationWorker.value.shutdownNow()
+        if(isFinishing&&!TunnelVpnService.active){TunnelStartAuthorization.revoke();DeviceKeyVault(this).forgetSession()}
+        super.onDestroy()
+    }
 
     private fun logsPage(){
         heading(tr("Журнал"),tr("Диагностика подключения и ошибок"))
@@ -1824,6 +1892,10 @@ class MainActivity:LocalizedActivity() {
             editingId=server.id;navigate("serverEditor");toast(tr("Заполните сервер и добавьте SSH-ключ"));return
         }
         if(store.packages.isEmpty()){navigate("apps");toast(tr("Выберите приложения для туннеля"));return}
+        if(DeviceKeyVault(this).enabled&&TunnelStartAuthorization.peek()==null) {
+            startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","connect"),109)
+            return
+        }
         val session = store.snapshot()
         pendingProxy = store.activeProxyId
         fun prepareVpn() {
@@ -1847,9 +1919,13 @@ class MainActivity:LocalizedActivity() {
     }
     private fun startTunnel() {
         require(pendingProxy == store.activeProxyId) { tr("Профиль изменился. Подключитесь заново.") }
+        if(DeviceKeyVault(this).enabled&&TunnelStartAuthorization.peek()==null) {
+            startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","connect"),109)
+            return
+        }
         ConnectionAttempt.mark(this, tr("Запуск службы VPN"))
         try {
-            startForegroundService(Intent(this, TunnelVpnService::class.java))
+            startForegroundService(Intent(this, TunnelVpnService::class.java).putExtra("start_permit",TunnelStartAuthorization.peek()))
         } catch (error: Exception) {
             ConnectionAttempt.clear(this)
             throw error
@@ -2009,6 +2085,20 @@ class MainActivity:LocalizedActivity() {
     @Deprecated("Platform activity result")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(!::store.isInitialized)return
+        if(requestCode==110){
+            if(resultCode==RESULT_OK&&store.server(editingId)!=null)KeyUnlockDialog.show(this,uiContext,SettingsStore(this,editingId))
+            return
+        }
+        if(requestCode==109){
+            if(resultCode==RESULT_OK&&!TunnelVpnService.active)attempt { connectOrStop() } else ConnectionAttempt.clear(this)
+            return
+        }
+        if(requestCode==108){
+            if(DeviceKeyVault(this).enabled)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            render(keepTvPosition=true);return
+        }
         if(requestCode==105){if(resultCode==RESULT_OK)navigate("home");return}
         if(requestCode==107){if(resultCode==RESULT_OK)navigate("servers");return}
         if (requestCode == UPDATE_INSTALL_REQUEST) {

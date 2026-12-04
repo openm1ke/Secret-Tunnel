@@ -30,6 +30,7 @@ enum Outcome {
     Passed { ms: u64 },
     Failed { detail: String },
     Unsupported,
+    Unverified { detail:String },
 }
 
 impl Outcome {
@@ -100,7 +101,7 @@ impl Checks {
                 let tcp = scope.spawn(|| check_tcp_any(proxy, &[TCP4, TCP4_BACKUP]));
                 let ipv6 = scope.spawn(|| check_tcp(proxy, TCP6));
                 let datagrams = if supports_udp {
-                    check_dns(proxy, dns.endpoint())
+                    check_policy_dns(proxy, &dns)
                 } else {
                     (Outcome::Unsupported, Outcome::Unsupported)
                 };
@@ -135,7 +136,7 @@ pub fn verify_route_with_dns(proxy: SocketAddr, supports_udp: bool, dns: DnsPoli
     dns.validate()?;
     let (tcp, udp) = std::thread::scope(|scope| {
         let tcp = scope.spawn(|| check_tcp_any(proxy, &[TCP4, TCP4_BACKUP]));
-        let udp = if supports_udp { Some(check_dns(proxy, dns.endpoint())) } else { None };
+        let udp = if supports_udp { Some(check_policy_dns(proxy, &dns)) } else { None };
         (tcp.join().unwrap(), udp)
     });
     let mut checks = vec![("TCP", tcp)];
@@ -271,6 +272,35 @@ fn check_tcp(proxy: SocketAddr, target: SocketAddr) -> Outcome {
     )
 }
 
+// A DNS reply in DoT mode tests TLS/TCP at the exit, never UDP egress.
+fn check_policy_dns(proxy: SocketAddr, policy: &DnsPolicy) -> (Outcome, Outcome) {
+    if policy.tls.is_none() { return check_dns(proxy, policy.endpoint()); }
+    std::thread::scope(|scope| {
+        let dns = scope.spawn(|| check_dns(proxy, policy.endpoint()).1);
+        let started = Instant::now();
+        let target = "162.159.200.1:123".parse().unwrap();
+        let query = ntp_probe_query(rand::random());
+        let udp = match udp_reply(proxy, target, &query, started + TIMEOUT, |reply| ntp_probe_succeeded(reply, &query)) {
+            Ok(_)=>Outcome::from_result(started,Ok(())),
+            // UDP/123 can be filtered independently of voice/QUIC. A missed NTP
+            // reply is not enough to fail an otherwise working TLS/TCP route.
+            Err(_)=>Outcome::Unverified { detail:"Проверочный UDP/NTP не ответил. Это не доказывает недоступность UDP других приложений.".into() }
+        };
+        (udp, dns.join().unwrap())
+    })
+}
+
+/// Connectivity only; timestamps are random cookies, never used to set a clock.
+pub(crate) fn ntp_probe_query(nonce: [u8; 8]) -> Vec<u8> {
+    let mut packet = vec![0; 48]; packet[0] = 0x23;
+    packet[40..48].copy_from_slice(&nonce); packet
+}
+pub(crate) fn ntp_probe_succeeded(reply: &[u8], query: &[u8]) -> bool {
+    reply.len() >= 48 && query.len() == 48 && reply[0] & 7 == 4
+        && matches!((reply[0] >> 3) & 7, 3 | 4) && reply[0] >> 6 != 3
+        && (1..=15).contains(&reply[1]) && reply[24..32] == query[40..48]
+}
+
 fn check_dns(proxy: SocketAddr, resolver: SocketAddr) -> (Outcome, Outcome) {
     let started = Instant::now();
     match dns_reply(proxy, resolver, started + TIMEOUT) {
@@ -293,38 +323,31 @@ fn check_dns(proxy: SocketAddr, resolver: SocketAddr) -> (Outcome, Outcome) {
 }
 
 fn dns_reply(proxy: SocketAddr, resolver: SocketAddr, deadline: Instant) -> io::Result<bool> {
-    let unspecified = SocketAddr::new(
-        if proxy.is_ipv4() {
-            "0.0.0.0".parse().unwrap()
-        } else {
-            "::".parse().unwrap()
-        },
-        0,
-    );
+    let id = (epoch().subsec_nanos() as u16).to_be_bytes();
+    let query = dns_probe_query(id);
+    let reply = udp_reply(proxy, resolver, &query, deadline, |reply| dns_probe_matches(reply, &query))?;
+    Ok(dns_probe_succeeded(&reply, &query))
+}
+
+fn udp_reply(proxy: SocketAddr, target: SocketAddr, query: &[u8], deadline: Instant,
+    matches: impl Fn(&[u8]) -> bool) -> io::Result<Vec<u8>> {
+    let unspecified = SocketAddr::new(if proxy.is_ipv4() { "0.0.0.0".parse().unwrap() } else { "::".parse().unwrap() }, 0);
     let (_control, relay) = socks_request(proxy, 3, unspecified, deadline)?;
     if !relay.ip().is_loopback() || relay.port() == 0 {
         return Err(invalid("Прокси вернул некорректный адрес UDP"));
     }
     let socket = UdpSocket::bind(SocketAddr::new(relay.ip(), 0))?;
     socket.connect(relay)?;
-    let id = (epoch().subsec_nanos() as u16).to_be_bytes();
-    let query = dns_probe_query(id);
     socket.set_write_timeout(Some(remaining(deadline)?))?;
-    socket.send(&udp_protocol::encode_packet(resolver, &query)?)?;
+    socket.send(&udp_protocol::encode_packet(target, query)?)?;
     let mut buffer = [0; 4096];
     loop {
         socket.set_read_timeout(Some(remaining(deadline)?))?;
         let size = socket.recv(&mut buffer)?;
-        let Ok(packet) = udp_protocol::parse_packet(&buffer[..size]) else {
-            continue;
-        };
-        let reply = packet.payload;
-        if packet.address != PacketAddress::Socket(resolver)
-            || !dns_probe_matches(reply, &query)
-        {
-            continue;
+        let Ok(packet) = udp_protocol::parse_packet(&buffer[..size]) else { continue; };
+        if packet.address == PacketAddress::Socket(target) && matches(packet.payload) {
+            return Ok(packet.payload.to_vec());
         }
-        return Ok(reply[2] & 2 == 0 && reply[3] & 15 == 0 && has_ipv4_answer(reply));
     }
 }
 
@@ -477,5 +500,18 @@ mod tests {
         assert!(!has_ipv4_answer(&reply));
         reply.push(4);
         assert!(has_ipv4_answer(&reply));
+    }
+}
+
+#[cfg(test)]
+mod ntp_tests {
+    use super::*;
+    #[test] fn ntp_requires_matching_cookie_and_server_response() {
+        let query=ntp_probe_query([42;8]); let mut reply=vec![0;48]; reply[0]=0x24; reply[1]=2;
+        reply[24..32].copy_from_slice(&query[40..48]); assert!(ntp_probe_succeeded(&reply,&query));
+        reply[24]^=1; assert!(!ntp_probe_succeeded(&reply,&query)); reply[24]^=1;
+        reply[1]=0; assert!(!ntp_probe_succeeded(&reply,&query)); reply[1]=2;
+        reply[0]=0xe4; assert!(!ntp_probe_succeeded(&reply,&query));
+        assert!(!ntp_probe_succeeded(&query,&query));
     }
 }

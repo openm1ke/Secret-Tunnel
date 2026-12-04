@@ -10,6 +10,7 @@ type ConfigCommand = "save_server" | "delete_server" | "select_server" | "save_p
 /** Native data and command ordering live outside the app's presentation. */
 export function useDesktopState() {
   const [config, setConfig] = useState(emptyConfig);
+  const [sampledAt, setSampledAt] = useState<number | null>(null);
   const [status, setStatus] = useState<TunnelStatus>(emptyStatus);
   const [traffic, setTraffic] = useState<TrafficPoint[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
@@ -91,7 +92,7 @@ export function useDesktopState() {
             invoke<TrafficPoint[]>("traffic_history"), invoke<string[]>("get_logs"), invoke<RedirectStatus>("redirect_status"),
           ]);
           if (!alive.current || owner !== lifetime.current) return;
-          setStatus(nextStatus); setTraffic(nextTraffic); setLogs(nextLogs); setRedirect(nextRedirect); setNow(Date.now());
+          setSampledAt(performance.now()); setStatus(nextStatus); setTraffic(nextTraffic); setLogs(nextLogs); setRedirect(nextRedirect); setNow(Date.now());
           if (epoch === configEpoch.current && !writesPending.current) commitConfig(nextConfig);
         } catch (error) {
           if (owner === lifetime.current) notify(String(error), true);
@@ -152,7 +153,7 @@ export function useDesktopState() {
     return () => window.clearTimeout(timer);
   }, [message]);
 
-  return { config, status, traffic, logs, redirect, now, busy, message, setMessage, notify,
+  return { config, status, sampledAt, traffic, logs, redirect, now, busy, message, setMessage, notify,
     settings, settingsDraft: settings.value, updateSettings, persistSettings,
     applyConfig, getConfig, mutateConfig, reloadConfig, refreshAll, runAction };
 }

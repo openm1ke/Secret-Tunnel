@@ -23,6 +23,9 @@ object NativeBridge {
     external fun verifyRelease(sums: String, signature: String, version: String): String
     external fun verifyReleaseFile(path: String, version: String, name: String): String
     external fun generateKey(): String
+    external fun keyState(path: String): String
+    external fun keyUnlock(path: String, phrase: CharArray): String
+    external fun keyForget(fingerprint: String): String
     external fun registerKey(config: String, publicKey: String): String
     external fun enrollPassword(config: String, password: String): String
     external fun transferExport(document: String): String

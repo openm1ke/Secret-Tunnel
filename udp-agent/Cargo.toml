@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 serde_json = "1"
 futures-util = "0.3"
-hickory-resolver = { version = "=0.26.4", default-features = false, features = ["tokio"] }
+hickory-resolver = { version = "=0.26.4", default-features = false, features = ["tokio", "tls-ring", "webpki-roots"] }
 secret-tunnel-mux = { path = "../stream-mux" }
 tokio = { version = "1", features = ["io-util", "io-std", "net", "rt", "macros", "sync", "time"] }
 
@@ -14,4 +14,7 @@ tokio = { version = "1", features = ["io-util", "io-std", "net", "rt", "macros",
 libc = "0.2"
 
 [dev-dependencies]
+rcgen = "=0.14.10"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio = { version = "1", features = ["process", "rt-multi-thread"] }

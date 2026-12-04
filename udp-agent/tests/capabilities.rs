@@ -27,6 +27,7 @@ async fn capabilities_exit_without_stdin_eof_and_match_the_shared_contract() {
     assert!(caps.flow_control);
     assert!(caps.udp_config);
     assert!(caps.domain_dns);
+    assert!(caps.dns_tls);
     assert_eq!(caps.agent_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(caps.arch, std::env::consts::ARCH);
     assert!(caps.max_flows >= 32);

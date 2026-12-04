@@ -4,8 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Check, Copy, Download, LoaderCircle, X } from "lucide-react";
 
-type Exported = { link: string; code: string; qr_svg: string | null; server_count: number; skipped: string[] };
-type Preview = { roots: string[]; servers: { id: string; name: string; host: string; port: number; user: string; host_key_sha256: string; jump_id: string | null }[] };
+type Exported = { link: string; code: string; qr_svg: string | null; server_count: number; encrypted_keys?: number; skipped: string[] };
+type Preview = { roots: string[]; servers: { id: string; name: string; host: string; port: number; user: string; host_key_sha256: string; jump_id: string | null; key_encrypted?: boolean }[] };
 type Props = { serverId: string | null; servers: { id: string; name: string }[]; onClose: () => void; onImported: (ids: string[]) => void };
 
 export default function ProfileTransfer({ serverId, servers, onClose, onImported }: Props) {
@@ -55,6 +55,7 @@ export default function ProfileTransfer({ serverId, servers, onClose, onImported
         })}>{t("Подготовить перенос")}</button>
       </> : <>
         <p>{t("Серверов в переносе: ")}{exported.server_count}{t(". На принимающем устройстве откройте «Серверы» → «Импортировать».")}</p>
+        {!!exported.encrypted_keys && <p className="setupNote">{t("SSH-ключи сохраняют своё шифрование. После импорта введите их парольные фразы в редакторе сервера. Фразы не входят в пакет переноса.")}</p>}
         {!!exported.skipped?.length && <p className="setupNote">{t("Не добавлены незаполненные профили или профили без файла ключа: ")}{exported.skipped.join(", ")}.</p>}
         <div className="transferTabs" role="tablist" aria-label={t("Способ переноса")}>
           {([["qr", t("QR-код")], ["link", t("Ссылка")], ["file", t("Файл")]] as const).map(([value, title]) => <button role="tab" aria-selected={tab === value} key={value} onClick={() => setTab(value)}>{title}</button>)}
@@ -83,7 +84,7 @@ export default function ProfileTransfer({ serverId, servers, onClose, onImported
         <button className="primary" disabled={busy || !payload.trim() || !code.trim()} onClick={() => void action(async () => setPreview(await invoke<Preview>("transfer_preview", { payload, code })))}>{t("Расшифровать и проверить")}</button>
       </> : <>
         <h3>{t("Будут добавлены серверы")}</h3>
-        <div className="transferPreview">{preview.servers.map(server => <div key={server.id}><strong>{server.name}</strong><p>{server.user}@{server.host}:{server.port}{server.jump_id && t(" · через {0}", preview.servers.find(hop => hop.id === server.jump_id)?.name)}</p><details><summary>{t("Отпечаток сервера")}</summary><code>{server.host_key_sha256}</code></details></div>)}</div>
+        <div className="transferPreview">{preview.servers.map(server => <div key={server.id}><strong>{server.name}</strong><p>{server.user}@{server.host}:{server.port}{server.jump_id && t(" · через {0}", preview.servers.find(hop => hop.id === server.jump_id)?.name)}</p>{server.key_encrypted && <p className="setupNote">{t("SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа».")}</p>}<details><summary>{t("Отпечаток сервера")}</summary><code>{server.host_key_sha256}</code></details></div>)}</div>
         <p>{t("Добавляйте только настройки от доверенного отправителя. Существующие серверы не будут заменены.")}</p>
         <button className="primary" disabled={busy} onClick={() => void action(async () => {
           const ids = await invoke<string[]>("transfer_import", { payload, code });

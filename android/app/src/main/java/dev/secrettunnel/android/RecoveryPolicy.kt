@@ -49,7 +49,7 @@ class RecoveryPolicy(private val maxFailures: Int? = null) {
             "authentication failed", "public key authentication", "permission denied",
             "unknown server key", "rejected the server host key", "host key verification failed",
             "server host key rejected", "ключ сервера не подтверждён",
-            "stmux003 server agent required", "cannot load ssh key", "encrypted private key",
+            "stmux003 server agent required", "cannot load ssh key", "encrypted private key", "ssh_key_",
             "not permitted", "не разрешил vpn",
             "agent_missing:", "agent_not_executable:", "agent_incompatible:",
             "cannot bind", "already occupied", "invalid", "ssh key file not found",

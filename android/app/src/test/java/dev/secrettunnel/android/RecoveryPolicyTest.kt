@@ -2,6 +2,13 @@ package dev.secrettunnel.android
 import org.junit.Assert.*
 import org.junit.Test
 class RecoveryPolicyTest {
+    @Test fun encryptedIdentityNeedsUserRatherThanNetworkRetry(){
+        for(error in listOf("SSH_KEY_LOCKED: unlock the key", "SSH_KEY_UNAVAILABLE: file not found")){
+            val policy=RecoveryPolicy()
+            policy.failed(error,0)
+            assertTrue(policy.needsUser)
+        }
+    }
     @Test fun engineFailureDoesNotReconnectAHealthySsh(){
         val policy=RecoveryPolicy()
         assertEquals(RecoveryPolicy.Action.RESTART_ENGINE,policy.action(0,true,false))

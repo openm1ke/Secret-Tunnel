@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowLeft, Check, FileKey, KeyRound, LoaderCircle, Server, X } from "lucide-react";
+import SSHKeyUnlock from "./SSHKeyUnlock";
 import HostingCatalog from "./HostingCatalog";
 
 type Step = "server" | "access" | "details" | "trust" | "finish";
@@ -129,6 +130,7 @@ export default function SetupWizard({ onClose, onSaved, serverPurchased = false 
           <div className="actions"><button className="primary" onClick={() => void finish(true)}>{t("Установить агент и проверить")}</button><button onClick={() => void finish(false)}>{t("Повторить проверку")}</button></div>
         </> : null}
       </>}
+      {hasKey && keyPath && (step === "details" || step === "trust" || step === "finish") && <SSHKeyUnlock key={keyPath} path={keyPath}/>}
       {error && <div className="checkResult error" role="alert">{translateMessage(error)}</div>}
       {!!logs.length && <div className="setupLog" role="log" aria-label={t("Ход настройки")} aria-live="polite">{logs.map((line, i) => <div key={i}>{translateMessage(line)}</div>)}</div>}
       {step !== "server" && !done && !saved && <button className="ghost" disabled={busy} onClick={back}><ArrowLeft size={15}/>{t("Назад")}</button>}

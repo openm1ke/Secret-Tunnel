@@ -13,6 +13,7 @@ final class SSHSetupModel: ObservableObject {
     @Published var port = "22"
     @Published var user = "root"
     @Published var password = ""
+    @Published var keyPhrase = ""
     @Published var keyLabel = ""
     @Published var fingerprint = ""
     @Published private(set) var busy = false
@@ -35,7 +36,7 @@ final class SSHSetupModel: ObservableObject {
         guard !value.isEmpty else { throw SetupFailure(tr("Проверка не вернула результат. Повторите попытку.")) }
         return value
     }
-    func clear() { password = ""; key = nil }
+    func clear() { password = ""; keyPhrase = ""; key = nil }
     func chooseKey(_ enabled: Bool) {
         clear(); keyLabel = ""; useKey = enabled; stage = .details; error = ""
     }
@@ -92,6 +93,14 @@ final class SSHSetupModel: ObservableObject {
                 defer { try? FileManager.default.removeItem(at: temporary) }
                 try key.write(to: temporary, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+                if useKey {
+                    let path=temporary.path;let phrase=keyPhrase;keyPhrase=""
+                    let state=jsonObject(await Task.detached {RustCore.keyState(path)}.value)
+                    if let error=state["error"] as? String {throw SetupFailure(error)}
+                    if state["encrypted"] as? Bool == true {
+                        _ = try await Task.detached {try SSHKeyAccess.unlock(path:path,phrase:phrase)}.value
+                    }
+                }
                 var settings = Shared.loadSettings()
                 settings.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
                 settings.port = Int(port) ?? 0
@@ -216,6 +225,7 @@ struct SetupWizard: View {
             if model.useKey {
                 Text(model.keyLabel.isEmpty ? tr("Выберите приватный SSH-ключ, файл без .pub.") : model.keyLabel).font(.footnote)
                 button(tr("Выбрать файл")) { importing = true }
+                SecureField(tr("Парольная фраза ключа · если требуется"),text:$model.keyPhrase).textContentType(.password).disabled(model.busy)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(tr("Пароль сервера")).font(.subheadline.weight(.semibold))

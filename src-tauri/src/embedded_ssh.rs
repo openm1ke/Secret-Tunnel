@@ -2,7 +2,7 @@ use crate::udp_protocol;
 use crate::dns_policy::{DnsPolicy, DnsDatagrams, DnsReply};
 use russh::client;
 use russh::keys::known_hosts::{check_known_hosts_path, known_host_keys_path, learn_known_hosts};
-use russh::keys::{load_secret_key, ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::{ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use secret_tunnel_mux::agent::{self, Capabilities as AgentCapabilities};
 pub use secret_tunnel_mux::{FlowWindow, Snapshot as TransportSnapshot};
 use secret_tunnel_mux::{Config as MuxConfig, DatagramBuffers, Endpoint, FlowKind, Role};
@@ -23,6 +23,10 @@ mod agent_preflight_tests;
 mod tls_target;
 #[path = "ssh_transport.rs"]
 mod ssh_transport;
+#[path = "ssh_security.rs"]
+pub mod ssh_security;
+#[path = "ssh_identity.rs"]
+pub mod identity;
 #[path = "ssh_setup.rs"]
 pub mod setup;
 #[path = "ipv6.rs"]
@@ -61,6 +65,8 @@ pub struct EmbeddedJump {
 /// in the Android adapter; an empty pin observes the host key but rejects it.
 #[derive(Clone, Default)]
 pub struct EmbeddedOptions {
+    #[doc(hidden)]
+    pub security_observer: Option<Arc<ssh_security::HopObserver>>,
     pub dns: DnsPolicy,
     pub host_key_sha256: Option<String>,
     pub observed_host_key: Option<Arc<std::sync::Mutex<Option<String>>>>,
@@ -121,12 +127,14 @@ pub struct EmbeddedTunnelHandle {
     agent: AgentCapabilities,
     outer_tcp: Arc<TcpObserver>,
     ssh_tuning: SshTuning,
+    security: ssh_security::Session,
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     priority_udp_port: Option<u16>,
 }
 
 impl EmbeddedTunnelHandle {
-    pub fn dns_policy(&self) -> DnsPolicy { self.dns }
+    pub fn ssh_security(&self) -> ssh_security::Snapshot { self.security.snapshot() }
+    pub fn dns_policy(&self) -> DnsPolicy { self.dns.clone() }
     pub fn agent_summary(&self) -> String {
         self.agent.summary()
     }
@@ -499,6 +507,11 @@ fn check_desktop_host_key(
 impl client::Handler for SshClient {
     type Error = russh::Error;
 
+    async fn kex_done(&mut self, _shared_secret: Option<&[u8]>, names: &russh::Names, _session: &mut client::Session) -> Result<(), Self::Error> {
+        if let Some(observer) = &self.options.security_observer { observer.negotiated(names); }
+        Ok(())
+    }
+
     async fn check_server_key(
         &mut self,
         identity: &PublicKeyOrCertificate,
@@ -515,29 +528,30 @@ impl client::Handler for SshClient {
             }
         }
         if let Some(expected) = &self.options.host_key_sha256 {
-            return Ok(!expected.is_empty() && expected == &fingerprint);
+            let accepted = !expected.is_empty() && expected == &fingerprint;
+            if accepted { if let Some(observer) = &self.options.security_observer { observer.trust(ssh_security::Trust::Pinned); } }
+            return Ok(accepted);
         }
-        match self.strict_host_key_checking.as_str() {
-            "no" => Ok(true),
+        let (accepted, trust) = match self.strict_host_key_checking.as_str() {
+            "no" => (true, ssh_security::Trust::Unverified),
             "accept-new" => {
                 match check_desktop_host_key(&self.host, self.port, &server_public_key) {
-                    Ok(true) => Ok(true),
-                    Ok(false) => {
-                        Ok(learn_known_hosts(&self.host, self.port, &server_public_key).is_ok())
-                    }
-                    Err(_) => Ok(false),
+                    Ok(true) => (true, ssh_security::Trust::KnownHosts),
+                    Ok(false) => (learn_known_hosts(&self.host, self.port, &server_public_key).is_ok(), ssh_security::Trust::AcceptedNew),
+                    Err(_) => (false, ssh_security::Trust::Unverified),
                 }
             }
-            _ => Ok(
-                check_desktop_host_key(&self.host, self.port, &server_public_key).unwrap_or(false),
-            ),
-        }
+            _ => (check_desktop_host_key(&self.host, self.port, &server_public_key).unwrap_or(false), ssh_security::Trust::KnownHosts),
+        };
+        if accepted { if let Some(observer) = &self.options.security_observer { observer.trust(trust); } }
+        Ok(accepted)
     }
 }
 
 struct SshRoute {
     destination: client::Handle<SshClient>,
     jumps: Vec<client::Handle<SshClient>>,
+    security: ssh_security::Session,
     outer_tcp: Arc<TcpObserver>,
 }
 
@@ -737,20 +751,6 @@ mod platform_tests {
     }
 }
 
-fn friendly_key_error(key_path: &str, error: impl std::fmt::Display) -> String {
-    let raw = error.to_string();
-    let lower = raw.to_lowercase();
-    if lower.contains("encrypted") || lower.contains("passphrase") {
-        return format!(
-            "Embedded SSH cannot open encrypted private key '{key_path}' yet. Use System OpenSSH or a dedicated key without passphrase for embedded mode."
-        );
-    }
-    if lower.contains("no such file") || lower.contains("not found") {
-        return format!("SSH key file not found: {key_path}");
-    }
-    format!("Cannot load SSH key for embedded engine '{key_path}': {raw}")
-}
-
 fn friendly_connect_error(server: &EmbeddedServer, error: impl std::fmt::Display) -> String {
     let raw = error.to_string();
     let lower = raw.to_lowercase();
@@ -916,7 +916,7 @@ fn start_embedded_worker(
     startup: StartupTrace,
 ) -> Result<EmbeddedTunnelHandle, String> {
     options.dns.validate()?;
-    let dns = options.dns;
+    let dns = options.dns.clone();
     let counters = Arc::new(TrafficCounters::default());
     let tunnel_counters = Arc::clone(&counters);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -974,7 +974,7 @@ fn start_embedded_worker(
             .unwrap_or_else(|| "Embedded SSH startup failed".into()));
     }
 
-    let (ipv6, transport, agent, outer_tcp, ssh_tuning, _priority_udp_port) = readiness.unwrap();
+    let (ipv6, transport, agent, outer_tcp, ssh_tuning, _priority_udp_port, security) = readiness.unwrap();
     Ok(EmbeddedTunnelHandle {
         dns,
         stop_tx,
@@ -986,12 +986,13 @@ fn start_embedded_worker(
         agent,
         outer_tcp,
         ssh_tuning,
+        security,
         #[cfg(any(target_os = "macos", target_os = "android", windows))]
         priority_udp_port: _priority_udp_port,
     })
 }
 
-type WorkerReady = (Option<Ipv6Support>, Endpoint, AgentCapabilities, Arc<TcpObserver>, SshTuning, Option<u16>);
+type WorkerReady = (Option<Ipv6Support>, Endpoint, AgentCapabilities, Arc<TcpObserver>, SshTuning, Option<u16>, ssh_security::Session);
 
 // These owners record handle release after dropping it. Accepted streams can
 // still exist until the runtime stops; this event is specifically the listener.
@@ -1149,7 +1150,7 @@ async fn run_embedded_tunnel(
         None
     };
     let observations = options.observations.clone();
-    let dns = options.dns;
+    let dns = options.dns.clone();
     let probe_ipv6 = options.probe_ipv6;
     let log_tcp = options.protect_socket.is_none();
     let ssh_tuning = options.ssh_tuning.clone();
@@ -1189,7 +1190,7 @@ async fn run_embedded_tunnel(
         cap_default_udp_receive_slots,
         tcp_interactive_bytes,
         ssh_tuning.tcp_receive_window_bytes,
-        dns,
+        dns.clone(),
     )
     .await?;
     super::log_line(&logs, agent.summary());
@@ -1202,7 +1203,7 @@ async fn run_embedded_tunnel(
     );
     let ipv6 = if probe_ipv6 {
         startup.stage("ipv6_probe");
-        let support = ipv6::probe(&transport).await;
+        let support = ipv6::probe(&transport, dns.tls.is_some()).await;
         super::log_line(&logs, format!("IPv6 через SSH: TCP {} · UDP {}. Недоступный IPv6 не отправляется напрямую.",
             if support.tcp { "доступен" } else { "недоступен" },
             if support.udp { "доступен" } else { "недоступен" }));
@@ -1230,7 +1231,7 @@ async fn run_embedded_tunnel(
     let priority_udp_port = None;
     startup.stage("socks_ready");
     startup.ready = true;
-    let _ = ready.send((ipv6, transport.clone(), agent, route.outer_tcp.clone(), ssh_tuning, priority_udp_port));
+    let _ = ready.send((ipv6, transport.clone(), agent, route.outer_tcp.clone(), ssh_tuning, priority_udp_port, route.security.clone()));
     let mut tcp_tick = tokio::time::interval(Duration::from_secs(5));
     tcp_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -1281,6 +1282,7 @@ async fn run_embedded_tunnel(
                 let observation_scope = observations.as_ref().map(|scope| scope.with_channel(channel));
                 let logs = logs.clone(); let buffers = buffers.clone();
                 let capacity = capacity.clone();
+                let dns = dns.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
                     if let Err(error) = handle_socks_client(stream, originator_addr, transport, counters, &logs, buffers, udp_only, ipv6, observation_scope, dns, socket_trace).await {
@@ -1443,6 +1445,9 @@ async fn start_agent_transport_qos(
     dns: DnsPolicy,
 ) -> Result<(Endpoint, AgentCapabilities), String> {
     let discovery = discover_agent(session).await?;
+    if dns.tls.is_some() && !discovery.dns_tls {
+        return Err("AGENT_INCOMPATIBLE: Обновите агент: сервер не поддерживает DNS over TLS".into());
+    }
     if dns.domains==crate::dns_policy::DomainDns::Selected && !discovery.domain_dns {
         return Err("AGENT_INCOMPATIBLE: Для выбранного DNS доменных адресов SOCKS обновите серверный агент.".into());
     }
@@ -1553,31 +1558,23 @@ pub fn diagnose_server_with_options(
         .build()
         .map_err(|e| e.to_string())?;
     let timeout = route_connect_timeout(&options) + Duration::from_secs(15);
-    let dns=options.dns;
+    let dns=options.dns.clone();
     let tcp_interactive_bytes = options.ssh_tuning.tcp_interactive_bytes;
     let tcp_receive_window = options.ssh_tuning.tcp_receive_window_bytes;
     runtime.block_on(async {
         tokio::time::timeout(timeout, async {
             let route = connect_route(&server, options).await?;
             let result = if check_agent {
-                start_agent_transport_qos(
-                    &route.destination,
-                    64,
-                    None,
-                    None,
-                    false,
-                    tcp_interactive_bytes,
-                    tcp_receive_window,
-                    dns,
-                )
-                .await
-                .map(|(transport, discovery)| {
-                    transport.shutdown();
-                    format!(
-                        "SSH и ключ: OK. {}. Проверка STMUX003: OK.",
-                        discovery.summary()
-                    )
-                })
+                match start_agent_transport_qos(
+                    &route.destination,64,None,None,false,tcp_interactive_bytes,tcp_receive_window,dns.clone(),
+                ).await {
+                    Ok((transport,discovery))=> {
+                        let check=if dns.tls.is_some() {probe_agent_dns(&transport,&dns).await} else {Ok(())};
+                        transport.shutdown();
+                        check.map(|_|format!("SSH и ключ: OK. {}. Проверка STMUX003: OK.{}",discovery.summary(),if dns.tls.is_some(){" DNS over TLS: OK."}else{""}))
+                    },
+                    Err(error)=>Err(error)
+                }
             } else {
                 Ok("SSH и ключ: OK.".into())
             };
@@ -1587,6 +1584,21 @@ pub fn diagnose_server_with_options(
         .await
         .map_err(|_| format!("Проверка SSH/агента не завершилась за {} с", timeout.as_secs()))?
     })
+}
+
+/// A policy-aware data check: a capability alone cannot prove TLS reachability.
+async fn probe_agent_dns(transport:&Endpoint, dns:&DnsPolicy)->Result<(),String> {
+    tokio::time::timeout(Duration::from_secs(3),async {
+        let mut flow=transport.open(FlowKind::Udp,vec![]).await?;
+        let query=crate::connection_checks::dns_probe_query(rand::random());
+        flow.sender().send(udp_protocol::encode_packet(dns.endpoint(),&query).map_err(|e|e.to_string())?).await?;
+        while let Some(packet)=flow.recv().await? {
+            if let Ok(reply)=udp_protocol::parse_packet(&packet) {
+                if reply.address==udp_protocol::PacketAddress::Socket(dns.endpoint()) && crate::connection_checks::dns_probe_succeeded(reply.payload,&query) {return Ok::<_,String>(());}
+            }
+        }
+        Err("DNS over TLS: поток закрыт без ответа".into())
+    }).await.map_err(|_|"DNS over TLS: нет ответа за 3 с; обычный DNS не включён".to_owned())?
 }
 
 /// The primary physical interface macOS reports (`scutil --nwi`), with its
@@ -1888,8 +1900,7 @@ async fn connect_ssh<A: ToSocketAddrs>(
 }
 
 fn load_identity(server: &EmbeddedServer) -> Result<ssh_key::PrivateKey, String> {
-    load_secret_key(&server.key_path, None)
-        .map_err(|error| friendly_key_error(&server.key_path, error))
+    identity::load(std::path::Path::new(&server.key_path))
 }
 
 async fn authenticate_ssh(
@@ -1953,9 +1964,14 @@ async fn route_handshake(server: &EmbeddedServer, mut options: EmbeddedOptions) 
             return Err("SSH-маршрут повторяет адрес сервера".into());
         }
     }
+    let entry = jumps.first().map(|jump| &jump.server).unwrap_or(server);
+    let mut security = ssh_security::Session { hops: Vec::with_capacity(jumps.len() + 1), bootstrap_dns: entry.host.parse::<std::net::IpAddr>().is_err() };
     let mut sessions = Vec::with_capacity(jumps.len());
     for (index, jump) in jumps.into_iter().enumerate() {
+        let observer = ssh_security::HopObserver::new(&jump.server.name);
+        security.hops.push(observer.clone());
         let hop_options = EmbeddedOptions {
+            security_observer: Some(observer),
             ssh_tuning: options.ssh_tuning.clone(),
             host_key_sha256: jump.host_key_sha256,
             protect_socket: options.protect_socket.clone(),
@@ -1971,8 +1987,11 @@ async fn route_handshake(server: &EmbeddedServer, mut options: EmbeddedOptions) 
         }.await;
         sessions.push(result.map_err(|error| format!("SSH-звено {} ({}): {error}", index + 1, jump.server.name))?);
     }
+    let observer = ssh_security::HopObserver::new(&server.name);
+    security.hops.push(observer.clone());
+    options.security_observer = Some(observer);
     let destination = handshake_via(server, options, sessions.last(), outer_tcp.clone()).await?;
-    Ok(SshRoute { destination, jumps: sessions, outer_tcp })
+    Ok(SshRoute { destination, jumps: sessions, outer_tcp, security })
 }
 
 async fn connect_route(server: &EmbeddedServer, options: EmbeddedOptions) -> Result<SshRoute, String> {
@@ -2321,11 +2340,11 @@ async fn relay_udp_association(
     let mut usage: Option<Arc<app_usage::FlowUsage>> = None;
     // True while every datagram of this association went to port 53.
     let mut dns_only = true;
-    let mut dns_datagrams = DnsDatagrams::new(dns);
+    let mut dns_datagrams = DnsDatagrams::new(dns.clone());
     let mut sent = false;
     let mut answered = false;
     let mut last_activity = tokio::time::Instant::now();
-    let mut observed = UdpObservations::new(observations.clone(), dns);
+    let mut observed = UdpObservations::new(observations.clone(), dns.clone());
     let result: Result<(),String> = async { loop {
         let dns_deadline = last_activity + if answered { dns_idle.answered } else { dns_idle.unanswered };
         tokio::select! {
@@ -2585,7 +2604,7 @@ mod udp_association_tests {
     #[tokio::test]
     async fn custom_dns_uses_only_the_chosen_mux_destination_and_preserves_concurrent_sources() {
         let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),..Default::default()};
-        let association=association_using_dns(FAST,true,Some(Ipv6Support {tcp:false,udp:false,checked_at_ms:1}),dns).await;
+        let association=association_using_dns(FAST,true,Some(Ipv6Support {tcp:false,udp:false,checked_at_ms:1}),dns.clone()).await;
         let first=udp_protocol::encode_packet("192.168.1.1:53".parse().unwrap(),&crate::connection_checks::dns_probe_query([1,1])).unwrap();
         let second=udp_protocol::encode_packet("[fd00::53]:53".parse().unwrap(),&crate::connection_checks::dns_probe_query([2,2])).unwrap();
         for packet in [&first,&second] {association.app_udp.send_to(packet,association.relay).await.unwrap();}

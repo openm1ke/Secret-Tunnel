@@ -34,6 +34,7 @@ struct Inner {
     permits: Arc<Semaphore>,
     // Weak entries coalesce live queries, never extend a DNS TTL or retain errors.
     pending: Mutex<HashMap<String, WeakShared<Query>>>,
+    dot: Option<crate::dot::Client>,
 }
 #[derive(Clone)]
 pub(crate) struct Resolver(Arc<Inner>);
@@ -42,7 +43,7 @@ impl Resolver {
         policy.validate().map_err(io::Error::other)?;
         match policy.domains {
             DomainDns::System => Ok(Self::with_backend(Backend::System)),
-            DomainDns::Selected => Self::selected(policy.endpoint(), CACHE_ENTRIES),
+            DomainDns::Selected => Self::selected_policy(&policy, CACHE_ENTRIES),
         }
     }
     fn with_backend(backend: Backend) -> Self {
@@ -50,12 +51,27 @@ impl Resolver {
             backend,
             permits: Arc::new(Semaphore::new(MAX_LOOKUPS)),
             pending: Mutex::new(HashMap::new()),
+            dot: None,
         }))
     }
+    #[cfg(test)]
     fn selected(endpoint: SocketAddr, cache: u64) -> io::Result<Self> {
-        let mut server = NameServerConfig::udp_and_tcp(endpoint.ip());
+        Self::selected_at(&DnsPolicy::default(), endpoint, cache)
+    }
+    fn selected_policy(policy: &DnsPolicy, cache: u64) -> io::Result<Self> {
+        Self::selected_at(policy, policy.endpoint(), cache)
+    }
+    fn selected_at(policy: &DnsPolicy, endpoint: SocketAddr, cache: u64) -> io::Result<Self> {
+        let tls = if policy.tls.is_some() {Some(hickory_resolver::TlsConfig::new().map_err(io::Error::other)?)}else{None};
+        Self::selected_with_tls(policy, endpoint, cache, tls)
+    }
+    pub(crate) fn selected_with_tls(policy: &DnsPolicy, endpoint: SocketAddr, cache: u64, tls: Option<hickory_resolver::TlsConfig>) -> io::Result<Self> {
+        let mut server = match &policy.tls {
+            Some(tls) => NameServerConfig::tls(endpoint.ip(), Arc::from(tls.server_name.as_str())),
+            None => NameServerConfig::udp_and_tcp(endpoint.ip()),
+        };
         for connection in &mut server.connections {
-            connection.port = endpoint.port();
+            connection.port = policy.tls.as_ref().map(|tls|tls.port).unwrap_or(endpoint.port());
         }
         let mut builder = TokioResolver::builder_with_config(
             ResolverConfig::from_name_servers(vec![server]),
@@ -73,9 +89,16 @@ impl Resolver {
         opts.ip_strategy = LookupIpStrategy::Ipv4AndIpv6;
         opts.num_concurrent_reqs = 1;
         opts.max_active_requests = MAX_LOOKUPS * 2;
+        let dot = match tls {
+            Some(tls) => { builder=builder.with_tls_config(tls.config.clone());Some(crate::dot::Client::new(policy,tls)?) },
+            None => None,
+        };
         let resolver = builder.build().map_err(io::Error::other)?;
-        Ok(Self::with_backend(Backend::Selected(resolver)))
+        let mut result = Self::with_backend(Backend::Selected(resolver));
+        Arc::get_mut(&mut result.0).unwrap().dot = dot;
+        Ok(result)
     }
+    pub(crate) fn dot(&self) -> Option<crate::dot::Client> { self.0.dot.clone() }
     pub(crate) fn selected_mode(&self) -> bool {
         matches!(self.0.backend, Backend::Selected(_))
     }

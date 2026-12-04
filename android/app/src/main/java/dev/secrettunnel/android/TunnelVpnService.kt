@@ -388,6 +388,9 @@ class TunnelVpnService : VpnService() {
         else startForeground(NOTICE, notification)
         worker.execute {
             try {
+                if(DeviceKeyVault(this).enabled)check(TunnelStartAuthorization.consume(intent?.getStringExtra("start_permit"))) {
+                    tr("Подтвердите запуск туннеля отпечатком или кодом устройства.")
+                }
                 ConnectionAttempt.mark(this, "Загрузка библиотеки SSH")
                 NativeBridge.requireAvailable()
                 nativeStatusAvailable = true
@@ -399,6 +402,7 @@ class TunnelVpnService : VpnService() {
                 ConnectionAttempt.mark(this, "Чтение конфигурации VPN")
                 val settings = SettingsStore(this)
                 val snapshot = settings.snapshot()
+                SshKeyAccess.restoreSaved(this)
                 require(packageName !in snapshot.packages) { "Нельзя перехватывать собственный SSH-транспорт" }
                 val installed = snapshot.packages.filterTo(mutableSetOf()) {
                     try { packageManager.getApplicationInfo(it, 0); true }
@@ -546,7 +550,7 @@ class TunnelVpnService : VpnService() {
         SettingsStore(this).withSshConfig(route) { config ->
             if (!isCurrent(link)) return@withSshConfig
             config.put("socks_port", current.socksPort)
-                .put("dns",JSONObject().put("resolver",current.dnsResolver).put("domains",if(current.dnsDomainsSelected) "selected" else "system"))
+                .put("dns",dnsPolicyJson(current.dnsResolver,current.dnsDomainsSelected,current.dnsTlsName,current.dnsTlsPort))
                 .put("new_session", newSession)
                 .put("max_connections", connectionBudget())
                 .put("udp_receive_window", current.udpReceive?.toJson())
@@ -615,6 +619,7 @@ class TunnelVpnService : VpnService() {
         }
         tun?.close(); tun = null; routes = null; protectedCount = 0
         if (enginesReady) NativeBridge.stop()
+        SshKeyAccess.endSession(this)
         transportLink = null
         File(filesDir, "ssh-key.runtime").delete()
     }

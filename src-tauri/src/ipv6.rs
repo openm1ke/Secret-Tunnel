@@ -1,7 +1,7 @@
 //! Exit capabilities are measured inside SSH, independently of the device's
 //! own address family. A successful TCP connect says nothing about UDP egress.
 use super::udp_protocol::{self, PacketAddress};
-use crate::connection_checks::{dns_probe_query, dns_probe_succeeded};
+use crate::connection_checks::{dns_probe_query, dns_probe_succeeded, ntp_probe_query, ntp_probe_succeeded};
 use secret_tunnel_mux::{Endpoint, FlowKind};
 use serde::Serialize;
 use std::{net::SocketAddr, time::Duration};
@@ -27,29 +27,36 @@ impl Ipv6Support {
     }
 }
 
-pub(super) async fn probe(transport: &Endpoint) -> Ipv6Support {
+pub(super) async fn probe(transport: &Endpoint, dot: bool) -> Ipv6Support {
     let tcp = [
         "[2606:4700:4700::1111]:443".parse().unwrap(),
         "[2001:4860:4860::8888]:443".parse().unwrap(),
     ];
-    let udp = [
-        "[2606:4700:4700::1111]:53".parse().unwrap(),
-        "[2001:4860:4860::8888]:53".parse().unwrap(),
-    ];
-    probe_targets(transport, tcp, udp, Duration::from_secs(3)).await
+    let udp = if dot {
+        ["[2606:4700:f1::1]:123".parse().unwrap(), "[2606:4700:f1::123]:123".parse().unwrap()]
+    } else {
+        ["[2606:4700:4700::1111]:53".parse().unwrap(), "[2001:4860:4860::8888]:53".parse().unwrap()]
+    };
+    probe_targets_mode(transport, tcp, udp, Duration::from_secs(3), dot).await
 }
 
-async fn probe_targets(
+#[cfg(test)]
+async fn probe_targets(transport: &Endpoint, tcp: [SocketAddr;2], udp: [SocketAddr;2], limit: Duration) -> Ipv6Support {
+    probe_targets_mode(transport,tcp,udp,limit,false).await
+}
+
+async fn probe_targets_mode(
     transport: &Endpoint,
     tcp: [SocketAddr; 2],
     udp: [SocketAddr; 2],
     limit: Duration,
+    ntp: bool,
 ) -> Ipv6Support {
     let (tcp_a, tcp_b, udp_a, udp_b) = tokio::join!(
         probe_tcp(transport, tcp[0], limit),
         probe_tcp(transport, tcp[1], limit),
-        probe_udp(transport, udp[0], limit),
-        probe_udp(transport, udp[1], limit),
+        probe_udp(transport, udp[0], limit, ntp),
+        probe_udp(transport, udp[1], limit, ntp),
     );
     Ipv6Support {
         tcp: tcp_a || tcp_b,
@@ -66,10 +73,10 @@ async fn probe_tcp(transport: &Endpoint, target: SocketAddr, limit: Duration) ->
     )
 }
 
-async fn probe_udp(transport: &Endpoint, target: SocketAddr, limit: Duration) -> bool {
+async fn probe_udp(transport: &Endpoint, target: SocketAddr, limit: Duration, ntp: bool) -> bool {
     tokio::time::timeout(limit, async {
         let mut flow = transport.open(FlowKind::Udp, vec![]).await.ok()?;
-        let query = dns_probe_query(rand::random::<u16>().to_be_bytes());
+        let query = if ntp { ntp_probe_query(rand::random()) } else { dns_probe_query(rand::random::<u16>().to_be_bytes()) };
         flow.sender()
             .send(udp_protocol::encode_packet(target, &query).ok()?)
             .await
@@ -77,7 +84,7 @@ async fn probe_udp(transport: &Endpoint, target: SocketAddr, limit: Duration) ->
         while let Ok(Some(packet)) = flow.recv().await {
             if let Ok(reply) = udp_protocol::parse_packet(&packet) {
                 if reply.address == PacketAddress::Socket(target)
-                    && dns_probe_succeeded(reply.payload, &query)
+                    && if ntp { ntp_probe_succeeded(reply.payload, &query) } else { dns_probe_succeeded(reply.payload, &query) }
                 {
                     return Some(());
                 }

@@ -243,6 +243,9 @@ async fn connect(mut addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
     Err(last)
 }
 pub(crate) async fn tcp_with(mut flow: Flow, target: Vec<u8>, resolver: crate::dns::Resolver) -> secret_tunnel_mux::Result<()> {
+    if udp_protocol::parse_packet(&target).map_err(|e|e.to_string())?.address.port() == 53 {
+        if let Some(dot) = resolver.dot() { return tcp_dns(flow, dot).await; }
+    }
     let sender = flow.sender();
     let deadline = tokio::time::Instant::now() + secret_tunnel_mux::TCP_DESTINATION_TIMEOUT;
     let dns_started = Instant::now();
@@ -294,6 +297,34 @@ pub(crate) async fn tcp_with(mut flow: Flow, target: Vec<u8>, resolver: crate::d
         flow.record_tcp(TcpStage::Relay, relay_started.elapsed(), Err(error));
     }
     result
+}
+
+async fn tcp_dns(mut flow: Flow, dot: crate::dot::Client) -> secret_tunnel_mux::Result<()> {
+    flow.accept()?;
+    let sender = flow.sender();
+    let mut buffer = Vec::new();
+    loop {
+        while buffer.len() >= 2 {
+            let length = u16::from_be_bytes([buffer[0], buffer[1]]) as usize;
+            if length < 12 { return Err("Invalid DNS TCP frame".into()); }
+            if buffer.len() < length + 2 { break; }
+            let query = buffer[2..length+2].to_vec();
+            buffer.drain(..length+2);
+            let response = tokio::select! {
+                response=dot.exchange(&query)=>response.map_err(|e|e.to_string())?,
+                _=sender.closed()=>return Ok(()),
+            };
+            let mut framed = (response.len() as u16).to_be_bytes().to_vec();
+            framed.extend_from_slice(&response);
+            sender.send(framed).await?;
+        }
+        let packet = tokio::time::timeout(Duration::from_secs(120),flow.recv()).await.map_err(|_|"DNS TCP idle timeout")??;
+        let Some(packet) = packet else { return if buffer.is_empty(){Ok(())}else{Err("Incomplete DNS TCP frame".into())}; };
+        // One partial maximum-size DNS message plus one mux frame. Credit is
+        // returned before waiting for a resolver response.
+        if buffer.len()+packet.len()>2*(u16::MAX as usize+2) { return Err("DNS TCP buffer limit".into()); }
+        buffer.extend_from_slice(&packet);
+    }
 }
 
 type Allowed = Arc<Mutex<HashMap<SocketAddr, Instant>>>;
@@ -384,8 +415,9 @@ impl Relay {
 
 pub(crate) async fn udp(flow: Flow, buffers: DatagramBuffers, resolver: crate::dns::Resolver) -> secret_tunnel_mux::Result<()> {
     let cache= !resolver.selected_mode();
+    let dot=resolver.dot();
     let lookup: Resolver=Arc::new(move |host,port| {let resolver=resolver.clone();Box::pin(async move {resolver.lookup(&host,port).await})});
-    udp_with_cache(flow,buffers,lookup,cache).await
+    udp_with_cache(flow,buffers,lookup,cache,dot).await
 }
 
 /// Relay one association. Datagrams to an IP address go out at once; those to
@@ -398,9 +430,9 @@ pub(crate) async fn udp_with(
     buffers: DatagramBuffers,
     resolver: Resolver,
 ) -> secret_tunnel_mux::Result<()> {
-    udp_with_cache(flow,buffers,resolver,true).await
+    udp_with_cache(flow,buffers,resolver,true,None).await
 }
-async fn udp_with_cache(flow:Flow,buffers:DatagramBuffers,resolver:Resolver,cache_names:bool)->secret_tunnel_mux::Result<()> {
+async fn udp_with_cache(flow:Flow,buffers:DatagramBuffers,resolver:Resolver,cache_names:bool,dot:Option<crate::dot::Client>)->secret_tunnel_mux::Result<()> {
     flow.accept()?;
     let sender = flow.sender();
     let activity = Arc::new(Mutex::new(Instant::now()));
@@ -413,7 +445,7 @@ async fn udp_with_cache(flow:Flow,buffers:DatagramBuffers,resolver:Resolver,cach
         v6: None,
         readers: JoinSet::new(),
     };
-    udp_association(flow, relay, resolver, cache_names).await
+    udp_association(flow, relay, resolver, cache_names, dot).await
 }
 
 async fn udp_association(
@@ -421,6 +453,7 @@ async fn udp_association(
     mut relay: Relay,
     resolver: Resolver,
     cache_names: bool,
+    dot: Option<crate::dot::Client>,
 ) -> secret_tunnel_mux::Result<()> {
     let sender = flow.sender();
     let activity = relay.activity.clone();
@@ -429,8 +462,18 @@ async fn udp_association(
     let mut pending: HashMap<(String, u16), VecDeque<secret_tunnel_mux::Received>> = HashMap::new();
     let (mut pending_packets, mut pending_bytes) = (0usize, 0usize);
     let mut lookups: JoinSet<((String, u16), io::Result<Vec<SocketAddr>>)> = JoinSet::new();
+    let mut dns_queries = JoinSet::new();
     loop {
         tokio::select! {
+            Some(result) = dns_queries.join_next(), if !dns_queries.is_empty() => {
+                match result {
+                    Ok(Ok(response)) if !sender.is_closed() => {
+                        if let Err(error)=sender.try_send_datagram(response) {sender.note_udp_failure(UdpFailure::Dns,&error.to_string());}
+                    }
+                    Ok(Err(error)) => sender.note_udp_failure(UdpFailure::Dns,&format!("DNS over TLS: {error}")),
+                    _ => {}
+                }
+            }
             Some(result) = relay.readers.join_next(), if !relay.readers.is_empty() => {
                 if !sender.is_closed() {
                     let reason = match result {
@@ -449,6 +492,18 @@ async fn udp_association(
                 let Ok(Some(packet)) = packet else { break };
                 *activity.lock().unwrap() = Instant::now();
                 let parsed = udp_protocol::parse_packet(&packet).map_err(|e| e.to_string())?;
+                if parsed.address.port()==53 {
+                    if let Some(dot)=&dot {
+                        if dns_queries.len()>=8 {sender.note_udp_failure(UdpFailure::Dns,"DNS over TLS queue full");continue;}
+                        let dot=dot.clone();let query=parsed.payload.to_vec();
+                        let mut response=packet[..packet.len()-parsed.payload.len()].to_vec();
+                        dns_queries.spawn(async move {
+                            response.extend_from_slice(&dot.exchange_udp(&query).await?);
+                            Ok::<_,io::Error>(response)
+                        });
+                        continue;
+                    }
+                }
                 let key = match parsed.address {
                     PacketAddress::Socket(address) => {
                         relay.send(&[address], parsed.payload).await;
@@ -518,6 +573,7 @@ async fn udp_association(
             }
         }
     }
+    dns_queries.abort_all();
     lookups.abort_all();
     relay.readers.abort_all();
     Ok(())
@@ -568,7 +624,7 @@ mod dns_tests {
                     v6: None,
                     readers,
                 };
-                let worker = tokio::spawn(udp_association(accepted, relay, system_resolver(),true));
+                let worker = tokio::spawn(udp_association(accepted, relay, system_resolver(),true,None));
                 // A dead receive task must not leave a write-only association
                 // alive until its idle timer, which outgoing QUIC keeps resetting.
                 assert!(

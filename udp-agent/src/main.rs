@@ -1,5 +1,6 @@
 mod diagnostic_log;
 mod dns;
+mod dot;
 mod multiplex;
 #[path = "../../src-tauri/src/udp_protocol.rs"]
 mod udp_protocol;
@@ -39,6 +40,7 @@ fn main() -> std::io::Result<()> {
             caps.qos = true;
             caps.elastic_tcp = true;
             caps.domain_dns = true;
+            caps.dns_tls = true;
             println!("{}", serde_json::to_string(&caps)?);
             Ok(())
         }

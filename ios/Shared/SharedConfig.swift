@@ -1,5 +1,27 @@
 import Foundation
 
+struct DnsPolicy: Codable, Equatable {
+    struct TLS: Codable, Equatable { var server_name: String; var port: Int = 853 }
+    var resolver: String = "1.1.1.1"
+    var domains: String = "system"
+    var tls: TLS?
+    func json() throws -> [String:Any] {
+        let parts=resolver.split(separator:".",omittingEmptySubsequences:false)
+        guard parts.count==4, parts.allSatisfy({part in
+            guard let number=Int(part) else {return false}; return (0...255).contains(number) && String(number)==part
+        }), let first=Int(parts[0]), (1...223).contains(first) else {
+            throw NSError(domain:"SecretTunnel.DNS",code:1,userInfo:[NSLocalizedDescriptionKey:"Укажите IPv4-адрес DNS-сервера, доступного с выхода SSH"])
+        }
+        if let tls {
+            let valid=tls.server_name.utf8.count<=253 && !tls.server_name.isEmpty && tls.server_name.split(separator:".",omittingEmptySubsequences:false).allSatisfy {
+                $0.range(of:"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$",options:.regularExpression) != nil
+            }
+            guard valid, (1...65535).contains(tls.port), domains=="selected" else {throw NSError(domain:"SecretTunnel.DNS",code:2,userInfo:[NSLocalizedDescriptionKey:"Укажите TLS-имя DNS-сервера и порт DoT"])}
+        }
+        return try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as! [String:Any]
+    }
+}
+
 /// Settings shared by the app and the Packet Tunnel extension through the App Group.
 struct TunnelSettings: Codable, Equatable {
     var host = ""
@@ -9,11 +31,13 @@ struct TunnelSettings: Codable, Equatable {
     var hostKeySHA256 = ""
     var socksPort = 10808
     var jumpProfileID: String?
+    var dns: DnsPolicy?
 
     /// JSON for the Rust core (`ios/native`).
     func rustConfig(keyPath: String, newSession: Bool = false) throws -> String {
         let value: [String: Any] = [
             "name": "iOS",
+            "dns": try (dns ?? DnsPolicy()).json(),
             "host": host.trimmingCharacters(in: .whitespaces),
             "port": port,
             "user": user.trimmingCharacters(in: .whitespaces),
@@ -107,6 +131,9 @@ enum RustCore {
     static func transferUnlock(_ payload: String, code: String, preview: Bool) -> String {
         take(payload.withCString { payload in code.withCString { st_ios_transfer_unlock(payload, $0, preview ? 1 : 0) } })
     }
+    static func keyState(_ path:String)->String {take(path.withCString {st_ios_key_state($0)})}
+    static func keyUnlock(_ path:String, phrase:String)->String {take(path.withCString {path in phrase.withCString {st_ios_key_unlock(path,$0)}})}
+    static func keyForget(_ fingerprint:String)->String {take(fingerprint.withCString {st_ios_key_forget($0)})}
     static func generateKey() -> String { take(st_ios_generate_key()) }
     static func enroll(_ json: String, password: String) -> String {
         take(json.withCString { config in password.withCString { st_ios_enroll_password(config, $0) } })

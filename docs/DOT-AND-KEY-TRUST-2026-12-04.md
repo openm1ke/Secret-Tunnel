@@ -136,3 +136,9 @@ scripts/test-android-dot.py --serial SERIAL --fixture DIR. Для Linux испо
 Оптимизированный GNU/Linux x86_64 агент также собран и проверен тем же прогоном
 Realme. Локальный кандидат требует glibc 2.34+ (проверен на Ubuntu 24), отличается
 от статического musl-артефакта официального CI и предназначен для ручного QA.
+
+В релизной интеграции удалена обёртка keyring/v1: она включала Linux D-Bus
+зависимости с предупреждением unmaintained, хотя Linux desktop не поставляется.
+Используются keyring-core 1.1.0, apple-native-keyring-store 1.0.3 и
+windows-native-keyring-store 1.1.0 только на соответствующей ОС. Формат service/ID
+сохранён, переимпорт записей не требуется; нет глобального выбора или file fallback.

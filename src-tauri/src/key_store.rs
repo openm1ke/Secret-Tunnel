@@ -40,15 +40,35 @@ fn write_index(ids: &BTreeSet<String>) -> Result<(), String> {
     .map_err(|_| "Не удалось сохранить список фраз.".into())
 }
 #[cfg(any(target_os = "macos", windows))]
-fn entry(id: &str) -> Result<keyring::Entry, String> {
+fn native_entry(service: &str, id: &str) -> Result<keyring_core::Entry, String> {
+    use std::sync::{Arc, OnceLock};
+    // Select only the shipped OS backend, with no Linux/file fallback or global
+    // default-store mutation. The generic wrapper also enabled unused D-Bus deps.
+    static STORE: OnceLock<Result<Arc<keyring_core::CredentialStore>, String>> = OnceLock::new();
+    let store = STORE
+        .get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            let store = apple_native_keyring_store::keychain::Store::new();
+            #[cfg(windows)]
+            let store = windows_native_keyring_store::Store::new();
+            store
+                .map(|store| store as Arc<keyring_core::CredentialStore>)
+                .map_err(|_| "Системное хранилище паролей недоступно.".to_owned())
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    keyring_core::Entry::new_in_store(store, service, id)
+        .map_err(|_| "Системное хранилище паролей недоступно.".to_owned())
+}
+#[cfg(any(target_os = "macos", windows))]
+fn entry(id: &str) -> Result<keyring_core::Entry, String> {
     if !id_valid(id) {
         return Err("Некорректный идентификатор ключа.".into());
     }
     // Test builds cannot read or overwrite credentials of the installed app.
     let namespace = crate::config_app_name("secret-tunnel");
     let service = format!("dev.secrettunnel.{namespace}.ssh-passphrase.v1");
-    keyring::Entry::new(&service, id)
-        .map_err(|_| "Системное хранилище паролей недоступно.".to_owned())
+    native_entry(&service, id).map_err(|_| "Системное хранилище паролей недоступно.".to_owned())
 }
 pub fn supported() -> bool {
     cfg!(any(target_os = "macos", windows))
@@ -96,7 +116,7 @@ pub fn remove(id: &str) -> Result<(), String> {
     #[cfg(any(target_os = "macos", windows))]
     {
         match entry(id)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Ok(()) | Err(keyring_core::Error::NoEntry) => {}
             Err(_) => return Err("Не удалось удалить сохранённую фразу.".into()),
         }
     }
@@ -136,8 +156,7 @@ mod tests {
         #[cfg(any(target_os = "macos", windows))]
         {
             let id = crate::embedded_ssh::identity::source_id(rand::random());
-            let entry =
-                keyring::Entry::new("dev.secrettunnel.qa.temporary-credential", &id).unwrap();
+            let entry = native_entry("dev.secrettunnel.qa.temporary-credential", &id).unwrap();
             let phrase = Zeroizing::new(format!("test-{}", rand::random::<u64>()));
             entry.set_password(&phrase).unwrap();
             let result = entry.get_password().map(Zeroizing::new);
@@ -146,7 +165,10 @@ mod tests {
                 .as_ref()
                 .is_ok_and(|value| value.as_str() == phrase.as_str()));
             assert!(removed.is_ok());
-            assert!(matches!(entry.get_password(), Err(keyring::Error::NoEntry)));
+            assert!(matches!(
+                entry.get_password(),
+                Err(keyring_core::Error::NoEntry)
+            ));
         }
     }
 

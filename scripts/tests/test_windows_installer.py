@@ -63,6 +63,72 @@ class WindowsInstallerTests(unittest.TestCase):
     def test_fixture_compiles(self):
         self.assertTrue(self.installer.is_file())
 
+    @unittest.skipUnless(WINDOWS, "Windows native installer performance required")
+    def test_block_comparison_performance_and_timeout(self):
+        compiler = ROOT / "src-tauri/target/.tauri/NSIS/makensis.exe"
+        if not compiler.is_file():
+            self.skipTest("Pinned NSIS compiler is required for the performance fixtures")
+        results = {}
+        with tempfile.TemporaryDirectory(prefix="st-install-bench-") as temporary:
+            work = Path(temporary)
+            app = work / "app.txt"
+            app.write_bytes(b"new app")
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            import ctypes.wintypes as wt
+            kernel.CreateFileW.argtypes = [wt.LPCWSTR,wt.DWORD,wt.DWORD,wt.LPVOID,wt.DWORD,wt.DWORD,wt.HANDLE]
+            kernel.CreateFileW.restype = wt.HANDLE
+            kernel.CloseHandle.argtypes = [wt.HANDLE]
+
+            def measure(label, hook, size, budget=None, expected=0):
+                payload = bytes(range(256)) * (size // 256)
+                source = work / (label + ".sys")
+                source.write_bytes(payload)
+                installer = work / (label + ".exe")
+                options = [str(compiler),"-V2",f"-DST_DRIVER_SOURCE={source}",
+                           f"-DST_HOOK_SOURCE={hook}",f"-DST_APP_SOURCE={app}",f"-DST_FIXTURE_OUTPUT={installer}"]
+                if budget is not None:
+                    options.append(f"-DST_DRIVER_COMPARE_BUDGET_MS={budget}")
+                compiled = subprocess.run(options+[str(ROOT / "scripts/fixtures/windows-installer-fixture.nsi")],
+                                          capture_output=True,text=True,timeout=60)
+                self.assertEqual(compiled.returncode,0,compiled.stdout+compiled.stderr)
+                target = work / label
+                driver = target / "tools/proxybridge/WinDivert64.sys"
+                driver.parent.mkdir(parents=True)
+                driver.write_bytes(payload)
+                before = driver.stat().st_mtime_ns
+                marker = target / "app-marker.txt"
+                marker.write_bytes(b"old app")
+                handle = kernel.CreateFileW(str(driver),0x80000000,1,None,3,0x80,None)
+                self.assertNotEqual(handle,wt.HANDLE(-1).value)
+                try:
+                    started = time.monotonic()
+                    command = subprocess.list2cmdline([str(installer),"/S"])+f" /D={target}"
+                    outcome = subprocess.run(command,timeout=30)
+                    elapsed = time.monotonic()-started
+                    self.assertEqual(outcome.returncode,expected,label)
+                    self.assertEqual(driver.stat().st_mtime_ns,before)
+                    self.assertEqual(driver.read_bytes(),payload)
+                    self.assertEqual(marker.read_bytes(),b"new app" if expected==0 else b"old app")
+                    results[label] = {"bytes":size,"seconds":round(elapsed,3),"exit_code":outcome.returncode}
+                    return elapsed
+                finally:
+                    kernel.CloseHandle(handle)
+
+            hook = ROOT / "src-tauri/windows/installer-hooks.nsh"
+            baseline = os.environ.get("ST_NSIS_BASELINE_HOOK")
+            if baseline:
+                measure("bytewise-128k",Path(baseline),128*1024)
+            measure("blocks-128k",hook,128*1024)
+            elapsed = measure("blocks-8m",hook,8*1024*1024)
+            self.assertLess(elapsed,8,"Block comparison should not stall on an 8 MiB locked driver")
+            measure("comparison-deadline",hook,128*1024,budget=0,expected=2)
+        output = os.environ.get("ST_INSTALLER_BENCHMARK_PATH")
+        if output:
+            path = Path(output)
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text(json.dumps(results,indent=2)+"\n")
+        print("Installer comparison timings: "+json.dumps(results),flush=True)
+
     @unittest.skipUnless(WINDOWS, "Windows file sharing semantics required")
     def test_driver_install_and_reinstall(self):
         with tempfile.TemporaryDirectory(prefix="st-install-") as tmp:

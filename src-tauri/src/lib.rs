@@ -92,6 +92,8 @@ mod traffic_relay;
 mod udp_protocol;
 mod setup_wizard;
 mod key_unlock;
+#[cfg(feature="embedded-ssh")]
+mod key_store;
 mod profile_transfer;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -955,7 +957,7 @@ fn embedded_route(config: &AppConfig, destination: &ServerProfile) -> Result<emb
         .transpose()?.unwrap_or_default();
     ssh_tuning.validate()?;
     Ok(embedded_ssh::EmbeddedOptions {
-        dns: config.settings.dns,
+        dns: config.settings.dns.clone(),
         host_key_sha256: destination.host_key_sha256.clone(),
         probe_ipv6: true,
         jumps,
@@ -2838,6 +2840,8 @@ fn stop_redirect(state: State<'_, AppState>) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(feature="embedded-ssh")]
+    embedded_ssh::identity::set_saved_phrase_loader(key_store::load);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
@@ -2897,6 +2901,7 @@ pub fn run() {
             key_unlock::ssh_key_state,
             key_unlock::ssh_key_unlock,
             key_unlock::ssh_key_forget,
+            key_unlock::ssh_key_remove_saved,
             get_config,
             hosting_request,
             redirect_status,

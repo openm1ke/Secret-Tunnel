@@ -584,7 +584,8 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_checkServer(
                 host_key_sha256: Some(cfg.host_key_sha256),
                 jumps: ssh_jumps(cfg.ssh_jumps)?,
                 ssh_tuning: cfg.ssh_tuning,
-                ..Default::default()
+                dns: cfg.dns,
+                    ..Default::default()
             },
             cfg.check_agent.unwrap_or(true),
         )

@@ -6,7 +6,8 @@ import ConnectionObservations from "./ConnectionObservations";
 type Outcome =
   | { status: "passed"; ms: number }
   | { status: "failed"; detail: string }
-  | { status: "unsupported" };
+  | { status: "unsupported" }
+  | { status: "unverified"; detail:string };
 
 export type ConnectionChecks = {
   running: boolean;
@@ -63,7 +64,7 @@ export default function ConnectionHealth({
               <dd className={outcome?.status}>
                 {running ? t("Проверяем…") : outcome?.status === "passed" ? t("{0} мс", outcome.ms)
                   : outcome?.status === "failed" ? translateMessage(outcome.detail)
-                  : outcome?.status === "unsupported" ? t("Недоступно в OpenSSH") : t("Нет проверки")}
+                  : outcome?.status === "unverified" ? t("Не подтверждено") : outcome?.status === "unsupported" ? t("Недоступно в OpenSSH") : t("Нет проверки")}
               </dd>
             </div>
           ))}
@@ -73,7 +74,7 @@ export default function ConnectionHealth({
         </button>
       </div>
       <p className="fieldNote">
-        {t("TCP проверяется по независимым адресам, UDP и DNS — через выбранный резолвер. Проверки через SOCKS не проверяют захват приложений или системный DNS.")}{report && t(" Проверено в {0}.", new Date(report.checked_at * 1000).toLocaleTimeString(formatLocale()))}
+        {t("Проверки TCP, UDP и DNS идут через SOCKS. Они не подтверждают захват приложений или отсутствие системных DNS-утечек. В режиме DoT UDP проверяется отдельным пакетом NTP.")}{report && t(" Проверено в {0}.", new Date(report.checked_at * 1000).toLocaleTimeString(formatLocale()))}
       </p>
     </section>
   );

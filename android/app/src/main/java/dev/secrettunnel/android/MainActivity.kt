@@ -493,7 +493,7 @@ class MainActivity:LocalizedActivity() {
             else { lastStatus=JSONObject(NativeBridge.status());lastStatusSampleAt=SystemClock.elapsedRealtime();refreshConnectionHealth() }
         }.also{health.addView(it,spaced(8))}
         health.addView(button(tr("Приватность")){go("privacy")},spaced(8))
-        health.addView(label(tr("TCP проверяется по независимым адресам, UDP и DNS — через выбранный резолвер. Проверки через SOCKS не проверяют захват приложений или системный DNS."),12,false,palette.muted),spaced(6))
+        health.addView(label(tr("Проверки TCP, UDP и DNS идут через SOCKS. Они не подтверждают захват приложений или отсутствие системных DNS-утечек. В режиме DoT UDP проверяется отдельным пакетом NTP."),12,false,palette.muted),spaced(6))
         body.addView(health,spaced(12))
         refreshConnectionHealth()
         val proxy=store.activeProxy;val server=proxy?.let{store.server(it.serverId)};val profile=card()
@@ -591,6 +591,7 @@ class MainActivity:LocalizedActivity() {
             val value=if(running)tr("Проверяем…") else when(result?.optString("status")) {
                 "passed" -> tr("{0} мс", result.optLong("ms"))
                 "failed" -> result.optString("detail").ifBlank{tr("Нет ответа")}
+                "unverified" -> tr("Не подтверждено")
                 else -> tr("Нет проверки")
             }
             "$label · $value"
@@ -936,7 +937,7 @@ class MainActivity:LocalizedActivity() {
         AlertDialog.Builder(uiContext).setTitle(tr("DNS через туннель"))
             .setSingleChoiceItems(labels.toTypedArray(),selected){dialog,index->
                 dialog.dismiss()
-                if(index<values.size){store.dnsResolver=values[index];render(keepTvPosition=true)}
+                if(index<values.size){store.dnsResolver=values[index];if(store.dnsTlsName.isNotBlank())store.setDnsTls(dnsTlsPreset(values[index])!!);render(keepTvPosition=true)}
                 else {
                     val input=EditText(uiContext).apply {
                         setSingleLine(true);setText(store.dnsResolver);hint=tr("Адрес DNS")
@@ -965,6 +966,21 @@ class MainActivity:LocalizedActivity() {
                     custom.show()
                 }
             }.setNegativeButton(tr("Отмена"),null).show()
+    }
+
+    private fun showDnsTlsSettings() {
+        val name=EditText(uiContext).apply {setSingleLine(true);setText(store.dnsTlsName.ifBlank{dnsTlsPreset(store.dnsResolver).orEmpty()});hint=tr("TLS-имя DNS-сервера");contentDescription=hint}
+        val port=EditText(uiContext).apply {setSingleLine(true);setText(store.dnsTlsPort.toString());hint=tr("Порт DoT");contentDescription=hint;inputType=InputType.TYPE_CLASS_NUMBER}
+        val error=label("",12,false,palette.error)
+        val content=LinearLayout(uiContext).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(20),0,dp(20),0);addView(label(tr("TLS-имя DNS-сервера"),12,true));addView(name);addView(label(tr("Порт DoT"),12,true));addView(port);addView(error)}
+        val dialog=AlertDialog.Builder(uiContext).setTitle("DNS over TLS (DoT)").setView(content)
+            .setNegativeButton(tr("Отмена"),null).setNeutralButton(tr("Обычный DNS")){_,_->store.setDnsTls("");render(keepTvPosition=true)}
+            .setPositiveButton(tr("Сохранить"),null).create()
+        dialog.setOnShowListener {dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            runCatching {val n=name.text.toString().trim();val p=port.text.toString().toIntOrNull()?:0;validateDnsTls(n,p);store.setDnsTls(n,p)}
+                .onSuccess{dialog.dismiss();render(keepTvPosition=true)}.onFailure{error.text=tr("Укажите TLS-имя DNS-сервера и порт DoT")}
+        }}
+        dialog.show()
     }
 
     private fun settingsPage(){
@@ -1016,7 +1032,9 @@ class MainActivity:LocalizedActivity() {
                 .setSingleChoiceItems(arrayOf(tr("Системный DNS выхода"),tr("Выбранный DNS")),if(store.dnsDomainsSelected)1 else 0){dialog,index->
                     store.dnsDomainsSelected=index==1;dialog.dismiss();render(keepTvPosition=true)
                 }.setNegativeButton(tr("Отмена"),null).show()
-        }.apply{tag="dns-domains"},spaced(14))
+        }.apply{tag="dns-domains";isEnabled=store.dnsTlsName.isBlank()},spaced(14))
+        connection.addView(button(tr("DNS от VPS до резолвера")+" · "+if(store.dnsTlsName.isBlank())tr("Обычный DNS") else "DoT"){showDnsTlsSettings()}.apply{tag="dns-tls"},spaced(14))
+        connection.addView(label(tr("Сертификат проверяется по TLS-имени. Соединение открывается по указанному IP без DNS-запроса на VPS. При ошибке DoT обычный DNS не включается. Нужен обновлённый агент."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении."),12,false,palette.muted),spaced(8))
         connection.addView(label(tr("Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки."),12,false,palette.muted),spaced(8))

@@ -27,10 +27,12 @@ pub struct KeyState {
     pub encrypted: bool,
     pub unlocked: bool,
     pub fingerprint: String,
+    pub key_id: String,
 }
 
 #[derive(Default)]
 struct Vault {
+    generation: u64,
     keys: HashMap<[u8; 32], PrivateKey>,
 }
 impl Vault {
@@ -44,6 +46,7 @@ impl Vault {
         Ok(())
     }
     fn forget(&mut self, fingerprint: &str) {
+        self.generation = self.generation.wrapping_add(1);
         self.keys.retain(|_, key| {
             key.public_key()
                 .fingerprint(ssh_key::HashAlg::Sha256)
@@ -132,8 +135,19 @@ pub fn prepare_transfer(text: &str) -> Result<TransferKey, String> {
 pub fn prepare_transfer_file(path: &Path) -> Result<TransferKey, String> {
     prepare_transfer(&read(path)?.text)
 }
-fn state(key: &PrivateKey, unlocked: bool) -> KeyState {
+pub fn source_id(digest: [u8; 32]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+type SavedLoader = fn([u8; 32]) -> Result<Option<Zeroizing<String>>, String>;
+static SAVED_LOADER: OnceLock<SavedLoader> = OnceLock::new();
+pub fn set_saved_phrase_loader(loader: SavedLoader) {
+    let _ = SAVED_LOADER.set(loader);
+}
+
+fn state(key: &PrivateKey, unlocked: bool, digest: [u8; 32]) -> KeyState {
     KeyState {
+        key_id: source_id(digest),
         encrypted: key.is_encrypted(),
         unlocked,
         fingerprint: key
@@ -152,29 +166,41 @@ pub fn inspect(path: &Path) -> Result<KeyState, String> {
             .map_err(|_| busy())?
             .keys
             .contains_key(&source.digest);
-    Ok(state(&key, unlocked))
+    Ok(state(&key, unlocked, source.digest))
 }
 
 pub fn unlock(path: &Path, passphrase: &str) -> Result<KeyState, String> {
     if passphrase.is_empty() || passphrase.len() > MAX_PASSPHRASE {
         return Err("Введите парольную фразу длиной до 16384 байт.".into());
     }
-    let _operation = UNLOCK.try_lock().map_err(|_| busy())?;
     let source = read(path)?;
     let key = parse(&source)?;
+    unlock_source(&source, &key, passphrase, None)?;
+    Ok(state(&key, true, source.digest))
+}
+fn unlock_source(
+    source: &Source,
+    key: &PrivateKey,
+    passphrase: &str,
+    generation: Option<u64>,
+) -> Result<(), String> {
     if !key.is_encrypted() {
-        return Ok(state(&key, true));
+        return Ok(());
     }
+    if passphrase.is_empty() || passphrase.len() > MAX_PASSPHRASE {
+        return Err(WRONG.into());
+    }
+    let _operation = UNLOCK.try_lock().map_err(|_| busy())?;
+    let generation = generation.unwrap_or(vault().lock().map_err(|_| busy())?.generation);
     check_kdf(key.kdf())?;
     let decoded = key.decrypt(passphrase).map_err(|_| WRONG.to_owned())?;
-    // Hash the exact bytes that were decrypted. Replacing/re-encrypting the
-    // file cannot silently reuse the cached identity under the same path.
-    vault()
-        .lock()
-        .map_err(|_| busy())?
-        .admit(source.digest, decoded)?;
-    Ok(state(&key, true))
+    let mut vault = vault().lock().map_err(|_| busy())?;
+    if vault.generation != generation {
+        return Err("Разблокировка отменена. Повторите ввод фразы.".into());
+    }
+    vault.admit(source.digest, decoded)
 }
+
 fn check_kdf(kdf: &ssh_key::Kdf) -> Result<(), String> {
     match kdf {
         ssh_key::Kdf::Bcrypt { rounds, salt }
@@ -191,19 +217,40 @@ pub fn forget(fingerprint: &str) -> Result<(), String> {
     Ok(())
 }
 pub fn load(path: &Path) -> Result<PrivateKey, String> {
+    load_with_saved(path, SAVED_LOADER.get().copied())
+}
+fn load_with_saved(path: &Path, loader: Option<SavedLoader>) -> Result<PrivateKey, String> {
     let unavailable = |error: String| format!("SSH_KEY_UNAVAILABLE: {error}");
     let source = read(path).map_err(unavailable)?;
     let key = parse(&source).map_err(unavailable)?;
     if !key.is_encrypted() {
         return Ok(key);
     }
-    vault()
+    if let Some(cached) = vault()
         .lock()
         .map_err(|_| busy())?
         .keys
         .get(&source.digest)
         .cloned()
-        .ok_or_else(|| LOCKED.into())
+    {
+        return Ok(cached);
+    }
+    let generation = vault().lock().map_err(|_| busy())?.generation;
+    if let Some(loader) = loader {
+        if let Some(phrase) = loader(source.digest)? {
+            // Reuse the already-read source: replacement during the OS prompt cannot
+            // bind a saved phrase to different bytes under the same file path.
+            unlock_source(&source, &key, &phrase, Some(generation))?;
+            return vault()
+                .lock()
+                .map_err(|_| busy())?
+                .keys
+                .get(&source.digest)
+                .cloned()
+                .ok_or_else(|| LOCKED.into());
+        }
+    }
+    Err(LOCKED.into())
 }
 
 #[cfg(test)]
@@ -355,5 +402,67 @@ mod tests {
                 .to_string(),
         );
         assert!(vault.keys.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod saved_phrase_tests {
+    use super::*;
+    #[test]
+    fn saved_phrase_decrypts_only_current_source_and_failure_does_not_cache() {
+        let _test = TEST_UNLOCK.lock().unwrap();
+        let private: PrivateKey = ssh_key::private::Ed25519Keypair::from_seed(&[93; 32]).into();
+        let encrypted = private
+            .encrypt_with(
+                ssh_key::Cipher::Aes256Ctr,
+                ssh_key::Kdf::Bcrypt {
+                    rounds: 1,
+                    salt: vec![7; 16],
+                },
+                42,
+                "test-only-saved-phrase",
+            )
+            .unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("st-saved-test-{}", rand::random::<u128>()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("identity");
+        std::fs::write(
+            &path,
+            encrypted
+                .to_openssh(ssh_key::LineEnding::LF)
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
+        let initial = inspect(&path).unwrap();
+        assert!(!initial.unlocked);
+        assert!(
+            load_with_saved(&path, Some(|_| Ok(Some(Zeroizing::new("wrong".into()))))).is_err()
+        );
+        assert!(!inspect(&path).unwrap().unlocked);
+        assert!(load_with_saved(
+            &path,
+            Some(|_| {
+                vault().lock().unwrap().generation += 1;
+                Ok(Some(Zeroizing::new("test-only-saved-phrase".into())))
+            })
+        )
+        .is_err());
+        assert!(!inspect(&path).unwrap().unlocked);
+        let restored = load_with_saved(
+            &path,
+            Some(|_| Ok(Some(Zeroizing::new("test-only-saved-phrase".into())))),
+        )
+        .unwrap();
+        assert_eq!(restored.public_key(), private.public_key());
+        assert!(inspect(&path).unwrap().unlocked);
+        // Re-importing the original bytes at another path retains the same binding.
+        let other = directory.join("copied");
+        std::fs::copy(&path, &other).unwrap();
+        assert_eq!(initial.key_id, inspect(&other).unwrap().key_id);
+        forget(&initial.fingerprint).unwrap();
+        assert!(!inspect(&path).unwrap().unlocked);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

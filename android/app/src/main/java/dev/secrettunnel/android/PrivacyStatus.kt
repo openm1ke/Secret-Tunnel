@@ -28,7 +28,7 @@ internal object PrivacyStatus {
         rows+=Row("guard",tr("При обрыве туннеля"),if(!fresh)tr("Нет свежих данных") else if(protectedCount>0)tr("Защита приложений включена · {0}",protectedCount) else tr("Строгая блокировка не подтверждена"),
             tr("Галочка приложения удерживает блокировку при восстановлении VPN. Для защиты при остановке самого VPN настройте Android Always-on и блокировку без VPN; это может ограничить остальные приложения."),fresh&&protectedCount==0)
         rows+=Row("dns-encryption",tr("Шифрование DNS"),if(dns!=null)tr("Захваченный DNS внутри SSH") else tr("Не проверено"),
-            tr("Агент использует обычный DNS к выбранному резолверу. Системный DNS VPS и DoH/DoT приложений имеют собственные настройки."))
+            if(dns?.optJSONObject("tls")!=null)tr("DoT до {0}:{1}; сертификат проверяется по имени, обычный DNS при ошибке не включается.",dns.getJSONObject("tls").optString("server_name"),dns.getJSONObject("tls").optInt("port",853)) else tr("Агент использует обычный DNS к выбранному резолверу. Системный DNS VPS и DoH/DoT приложений имеют собственные настройки."))
         if(security?.optBoolean("bootstrap_dns")==true)rows+=Row("bootstrap",tr("До подключения SSH"),tr("DNS на устройстве"),tr("Имя первого SSH-сервера разрешается на устройстве до подключения туннеля."),true)
         for(key in listOf("tcp","udp","dns","ipv6")) {
             val result=report?.optJSONObject(key)
@@ -38,6 +38,7 @@ internal object PrivacyStatus {
                 !current->tr("Результат устарел")
                 result.optString("status")=="passed"->tr("{0} мс",result.optLong("ms"))
                 result.optString("status")=="failed"->tr("Ошибка проверки")
+                result.optString("status")=="unverified"->tr("Не подтверждено")
                 else->tr("Не поддерживается")
             }
             rows+=Row("probe-$key",if(key=="ipv6")"IPv6" else key.uppercase(java.util.Locale.ROOT),value,

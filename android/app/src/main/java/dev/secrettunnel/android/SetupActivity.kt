@@ -30,6 +30,8 @@ internal class SshSetupSession(private val context: Context) {
     var user = "root"
     var password = ""
     var keyBytes: ByteArray? = null
+    var keyPhrase = charArrayOf()
+    fun setKeyPhrase(value:String) { keyPhrase.fill('\u0000'); keyPhrase=value.toCharArray() }
     var keyLabel = ""
     var fingerprint = ""
     var saved = false
@@ -104,6 +106,13 @@ internal class SshSetupSession(private val context: Context) {
                     require(error.isEmpty()) { error }
                     progress(tr("Повторный вход по новому ключу прошёл."))
                 } else {
+                    val state=JSONObject(NativeBridge.keyState(temporary.path))
+                    require(!state.has("error")) {state.optString("error")}
+                    if(state.optBoolean("encrypted")&&!state.optBoolean("unlocked")) {
+                        val phrase=keyPhrase.clone()
+                        val unlocked=try {JSONObject(NativeBridge.keyUnlock(temporary.path,phrase))}finally{phrase.fill('\u0000');keyPhrase.fill('\u0000');keyPhrase=charArrayOf()}
+                        require(!unlocked.has("error")) {unlocked.optString("error")}
+                    }
                     progress(tr("Проверяем вход по выбранному ключу…"))
                     val result = JSONObject(NativeBridge.checkServer(config.put("check_agent",false).toString()))
                     require(result.optBoolean("ok")) { result.optString("error") }
@@ -158,7 +167,7 @@ internal class SshSetupSession(private val context: Context) {
         fingerprint = ""
         notifyChange()
     }
-    fun clear() { password = ""; keyBytes?.fill(0); keyBytes = null }
+    fun clear() { keyPhrase.fill('\u0000');keyPhrase=charArrayOf(); password = ""; keyBytes?.fill(0); keyBytes = null }
 }
 
 class SetupActivity : LocalizedActivity() {
@@ -220,6 +229,7 @@ class SetupActivity : LocalizedActivity() {
                 field(tr("Пользователь"),session.user,2003) { session.user=it }
                 if (session.hasKey) {
                     text(if(session.keyLabel.isBlank())tr("Выберите приватный SSH-ключ, файл без .pub.") else session.keyLabel)
+                    field(tr("Парольная фраза ключа · если требуется"),String(session.keyPhrase),2006,InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) { session.setKeyPhrase(it) }
                     button(tr("Выбрать файл")) {
                         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),106)
                     }

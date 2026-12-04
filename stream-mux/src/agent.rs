@@ -41,6 +41,8 @@ pub struct Capabilities {
     pub elastic_tcp: bool,
     #[serde(default)]
     pub domain_dns: bool,
+    #[serde(default)]
+    pub dns_tls: bool,
 }
 
 /// Appended to a stdio command by a client that also sends elastically. Without
@@ -80,6 +82,7 @@ impl Capabilities {
             qos: false,
             elastic_tcp: false,
             domain_dns: false,
+            dns_tls: false,
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -352,8 +355,8 @@ mod dns_settings_tests {
     use super::*;
     #[tokio::test]
     async fn policy_is_bounded_and_precedes_other_settings_without_consuming_them() {
-        let policy=crate::dns::DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),domains:crate::dns::DomainDns::Selected};
-        let mut bytes=Vec::new();write_dns_settings(&mut bytes,policy).await.unwrap();
+        let policy=crate::dns::DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),domains:crate::dns::DomainDns::Selected,..Default::default()};
+        let mut bytes=Vec::new();write_dns_settings(&mut bytes,policy.clone()).await.unwrap();
         write_udp_window_request(&mut bytes,crate::UDP_WINDOW).await.unwrap();
         let mut reader=&bytes[..];assert_eq!(read_dns_settings(&mut reader).await.unwrap(),policy);
         assert_eq!(read_udp_window_request(&mut reader).await.unwrap(),crate::UDP_WINDOW);

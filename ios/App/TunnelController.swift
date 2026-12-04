@@ -109,6 +109,14 @@ final class TunnelController: ObservableObject {
         }
     }
 
+    func setDns(_ dns:DnsPolicy) throws {
+        guard canEditServer else {return}
+        _=try dns.json()
+        var updated=settings;updated.dns=dns
+        guard saveSettings(updated) else {throw SSHKeyAccess.Failure(text:message)}
+        settings=updated
+    }
+
     func setSocksPort(_ port: Int) -> Bool {
         guard canEditServer, (1024...65535).contains(port) else { return false }
         var updated = settings
@@ -182,7 +190,7 @@ final class TunnelController: ObservableObject {
     }
 
     func toggle() {
-        if isActive { manager?.connection.stopVPNTunnel() } else { Task { await connect() } }
+        if isActive { manager?.connection.stopVPNTunnel(); SSHKeyAccess.endSession() } else { Task { await connect() } }
     }
 
     private func checkedRuntimeConfig() -> String? {
@@ -209,7 +217,9 @@ final class TunnelController: ObservableObject {
         defer { startingVPN = false }
         do {
             let manager = try await preparedManager()
-            try manager.connection.startVPNTunnel()
+            let config=try settings.rustConfig(keyPath:Shared.keyURL.path)
+            let options=try await Task.detached {try SSHKeyAccess.providerOptions(config:config)}.value
+            try manager.connection.startVPNTunnel(options:options)
             statusChanged()
         } catch {
             vpnError = error.localizedDescription
@@ -259,7 +269,9 @@ final class TunnelController: ObservableObject {
 
     private func statusChanged() {
         guard let manager else { return }
+        let wasActive=isActive
         vpnStatus = manager.connection.status
+        if wasActive && !isActive {SSHKeyAccess.endSession()}
         pollTimer?.invalidate()
         if isActive {
             pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in

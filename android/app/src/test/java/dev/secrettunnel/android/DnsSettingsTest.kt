@@ -15,4 +15,15 @@ class DnsSettingsTest {
         assertEquals("169.254.1.53",normalizeDnsResolver("169.254.1.53"))
         assertEquals(DEFAULT_DNS_RESOLVER,normalizeDnsResolver(DEFAULT_DNS_RESOLVER))
     }
+    @Test fun dotForcesSelectedDnsAndRejectsBadTlsEndpoints() {
+        val plain=dnsPolicyJson("1.1.1.1",false,"",853)
+        assertFalse(plain.has("tls"));assertEquals("system",plain.getString("domains"))
+        val tls=dnsPolicyJson("1.1.1.1",false,"one.one.one.one",853)
+        assertEquals("selected",tls.getString("domains"));assertEquals(853,tls.getJSONObject("tls").getInt("port"))
+        for(name in listOf("", "https://dns.test", "dns..test", "-dns.test", "dns-.test", "dns.test:853")) {
+            assertTrue(runCatching{validateDnsTls(name,853)}.isFailure)
+        }
+        assertTrue(runCatching{validateDnsTls("dns.test",0)}.isFailure)
+        assertTrue(runCatching{validateDnsTls("dns.test",65536)}.isFailure)
+    }
 }

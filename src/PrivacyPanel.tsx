@@ -76,8 +76,8 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
     <section className="privacyCard privacyDns">
       <h3>{t("Шифрование DNS")}</h3>
       <dl><div><dt>{t("Устройство → VPS")}</dt><dd>{connected && status.dns ? t("Захваченный DNS внутри SSH") : t("Не проверено")}</dd></div>
-        <div><dt>{t("DNS агента → резолвер")}</dt><dd>{t("Обычный DNS, без DoH/DoT")}</dd></div></dl>
-      <p>{t("Агент использует обычный DNS к выбранному резолверу. Системный DNS VPS и DoH/DoT приложений имеют собственные настройки.")}</p>
+        <div><dt>{t("DNS агента → резолвер")}</dt><dd>{!connected || !status.dns ? t("Не проверено") : status.dns.tls ? "DNS over TLS" : t("Обычный DNS, без DoH/DoT")}</dd></div></dl>
+      <p>{connected && status.dns?.tls ? t("DoT до {0}:{1}; сертификат проверяется по имени, обычный DNS при ошибке не включается.", status.dns!.tls!.server_name, status.dns!.tls!.port) : t("Агент использует обычный DNS к выбранному резолверу. Системный DNS VPS и DoH/DoT приложений имеют собственные настройки.")}</p>
       {fresh && redirect.platform === "windows" && <p>{redirect.system_dns_protected ? t("Защита системного DNS Windows включена.") : t("Защита системного DNS Windows выключена.")}</p>}
       {security?.bootstrap_dns && <p className="privacyCaution">{t("Имя первого SSH-сервера разрешается на устройстве до подключения туннеля.")}</p>}
     </section>
@@ -88,8 +88,8 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
         const confirmed = currentReport && outcome?.status === "passed" && !checking;
         return <div key={key}><h4>{key === "ipv6" ? "IPv6" : key.toUpperCase()}</h4><strong className={confirmed ? "privacyConfirmed" : currentReport && outcome?.status === "failed" ? "privacyCaution" : ""}>
           {checking ? t("Проверяем…") : !outcome ? t("Нет проверки") : !currentReport ? t("Результат устарел") : outcome.status === "passed" ? t("{0} мс", outcome.ms)
-            : outcome.status === "failed" ? t("Ошибка проверки") : t("Не поддерживается")}</strong>
-          {currentReport && outcome?.status === "failed" && <p>{translateMessage(outcome.detail)}</p>}</div>;
+            : outcome.status === "unverified" ? t("Не подтверждено") : outcome.status === "failed" ? t("Ошибка проверки") : t("Не поддерживается")}</strong>
+          {currentReport && (outcome?.status === "failed" || outcome?.status === "unverified") && <p>{translateMessage(outcome.detail)}</p>}</div>;
       })}</div>
       <p>{t("Пробы идут через SOCKS. Успешный ответ не доказывает отсутствие DNS/IP-утечек или захват выбранного приложения.")}</p>
     </section>

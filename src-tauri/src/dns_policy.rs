@@ -169,7 +169,7 @@ mod tests {
             resolver: "9.9.9.9".parse().unwrap(),
             ..Default::default()
         };
-        let mut routing = DnsDatagrams::new(policy);
+        let mut routing = DnsDatagrams::new(policy.clone());
         let now = Instant::now();
         for original in ["192.168.1.1:53", "[fd00::53]:53"] {
             let packet = udp_protocol::encode_packet(original.parse().unwrap(), &query(1)).unwrap();
@@ -203,7 +203,7 @@ mod tests {
             resolver: "9.9.9.9".parse().unwrap(),
             ..Default::default()
         };
-        let mut routing = DnsDatagrams::new(policy);
+        let mut routing = DnsDatagrams::new(policy.clone());
         let now = Instant::now();
         let first =
             udp_protocol::encode_packet("192.168.1.1:53".parse().unwrap(), &query(1)).unwrap();
@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn name_collision_expiry_and_admission_are_bounded_without_an_id_rewrite() {
         let policy = DnsPolicy::default();
-        let mut routing = DnsDatagrams::new(policy);
+        let mut routing = DnsDatagrams::new(policy.clone());
         let now = Instant::now();
         let packet =
             udp_protocol::encode_packet("192.168.1.1:53".parse().unwrap(), &query(7)).unwrap();

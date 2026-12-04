@@ -134,7 +134,7 @@ pub struct EmbeddedTunnelHandle {
 
 impl EmbeddedTunnelHandle {
     pub fn ssh_security(&self) -> ssh_security::Snapshot { self.security.snapshot() }
-    pub fn dns_policy(&self) -> DnsPolicy { self.dns }
+    pub fn dns_policy(&self) -> DnsPolicy { self.dns.clone() }
     pub fn agent_summary(&self) -> String {
         self.agent.summary()
     }
@@ -916,7 +916,7 @@ fn start_embedded_worker(
     startup: StartupTrace,
 ) -> Result<EmbeddedTunnelHandle, String> {
     options.dns.validate()?;
-    let dns = options.dns;
+    let dns = options.dns.clone();
     let counters = Arc::new(TrafficCounters::default());
     let tunnel_counters = Arc::clone(&counters);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -1150,7 +1150,7 @@ async fn run_embedded_tunnel(
         None
     };
     let observations = options.observations.clone();
-    let dns = options.dns;
+    let dns = options.dns.clone();
     let probe_ipv6 = options.probe_ipv6;
     let log_tcp = options.protect_socket.is_none();
     let ssh_tuning = options.ssh_tuning.clone();
@@ -1190,7 +1190,7 @@ async fn run_embedded_tunnel(
         cap_default_udp_receive_slots,
         tcp_interactive_bytes,
         ssh_tuning.tcp_receive_window_bytes,
-        dns,
+        dns.clone(),
     )
     .await?;
     super::log_line(&logs, agent.summary());
@@ -1203,7 +1203,7 @@ async fn run_embedded_tunnel(
     );
     let ipv6 = if probe_ipv6 {
         startup.stage("ipv6_probe");
-        let support = ipv6::probe(&transport).await;
+        let support = ipv6::probe(&transport, dns.tls.is_some()).await;
         super::log_line(&logs, format!("IPv6 через SSH: TCP {} · UDP {}. Недоступный IPv6 не отправляется напрямую.",
             if support.tcp { "доступен" } else { "недоступен" },
             if support.udp { "доступен" } else { "недоступен" }));
@@ -1282,6 +1282,7 @@ async fn run_embedded_tunnel(
                 let observation_scope = observations.as_ref().map(|scope| scope.with_channel(channel));
                 let logs = logs.clone(); let buffers = buffers.clone();
                 let capacity = capacity.clone();
+                let dns = dns.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
                     if let Err(error) = handle_socks_client(stream, originator_addr, transport, counters, &logs, buffers, udp_only, ipv6, observation_scope, dns, socket_trace).await {
@@ -1444,6 +1445,9 @@ async fn start_agent_transport_qos(
     dns: DnsPolicy,
 ) -> Result<(Endpoint, AgentCapabilities), String> {
     let discovery = discover_agent(session).await?;
+    if dns.tls.is_some() && !discovery.dns_tls {
+        return Err("AGENT_INCOMPATIBLE: Обновите агент: сервер не поддерживает DNS over TLS".into());
+    }
     if dns.domains==crate::dns_policy::DomainDns::Selected && !discovery.domain_dns {
         return Err("AGENT_INCOMPATIBLE: Для выбранного DNS доменных адресов SOCKS обновите серверный агент.".into());
     }
@@ -1554,31 +1558,23 @@ pub fn diagnose_server_with_options(
         .build()
         .map_err(|e| e.to_string())?;
     let timeout = route_connect_timeout(&options) + Duration::from_secs(15);
-    let dns=options.dns;
+    let dns=options.dns.clone();
     let tcp_interactive_bytes = options.ssh_tuning.tcp_interactive_bytes;
     let tcp_receive_window = options.ssh_tuning.tcp_receive_window_bytes;
     runtime.block_on(async {
         tokio::time::timeout(timeout, async {
             let route = connect_route(&server, options).await?;
             let result = if check_agent {
-                start_agent_transport_qos(
-                    &route.destination,
-                    64,
-                    None,
-                    None,
-                    false,
-                    tcp_interactive_bytes,
-                    tcp_receive_window,
-                    dns,
-                )
-                .await
-                .map(|(transport, discovery)| {
-                    transport.shutdown();
-                    format!(
-                        "SSH и ключ: OK. {}. Проверка STMUX003: OK.",
-                        discovery.summary()
-                    )
-                })
+                match start_agent_transport_qos(
+                    &route.destination,64,None,None,false,tcp_interactive_bytes,tcp_receive_window,dns.clone(),
+                ).await {
+                    Ok((transport,discovery))=> {
+                        let check=if dns.tls.is_some() {probe_agent_dns(&transport,&dns).await} else {Ok(())};
+                        transport.shutdown();
+                        check.map(|_|format!("SSH и ключ: OK. {}. Проверка STMUX003: OK.{}",discovery.summary(),if dns.tls.is_some(){" DNS over TLS: OK."}else{""}))
+                    },
+                    Err(error)=>Err(error)
+                }
             } else {
                 Ok("SSH и ключ: OK.".into())
             };
@@ -1588,6 +1584,21 @@ pub fn diagnose_server_with_options(
         .await
         .map_err(|_| format!("Проверка SSH/агента не завершилась за {} с", timeout.as_secs()))?
     })
+}
+
+/// A policy-aware data check: a capability alone cannot prove TLS reachability.
+async fn probe_agent_dns(transport:&Endpoint, dns:&DnsPolicy)->Result<(),String> {
+    tokio::time::timeout(Duration::from_secs(3),async {
+        let mut flow=transport.open(FlowKind::Udp,vec![]).await?;
+        let query=crate::connection_checks::dns_probe_query(rand::random());
+        flow.sender().send(udp_protocol::encode_packet(dns.endpoint(),&query).map_err(|e|e.to_string())?).await?;
+        while let Some(packet)=flow.recv().await? {
+            if let Ok(reply)=udp_protocol::parse_packet(&packet) {
+                if reply.address==udp_protocol::PacketAddress::Socket(dns.endpoint()) && crate::connection_checks::dns_probe_succeeded(reply.payload,&query) {return Ok::<_,String>(());}
+            }
+        }
+        Err("DNS over TLS: поток закрыт без ответа".into())
+    }).await.map_err(|_|"DNS over TLS: нет ответа за 3 с; обычный DNS не включён".to_owned())?
 }
 
 /// The primary physical interface macOS reports (`scutil --nwi`), with its
@@ -2329,11 +2340,11 @@ async fn relay_udp_association(
     let mut usage: Option<Arc<app_usage::FlowUsage>> = None;
     // True while every datagram of this association went to port 53.
     let mut dns_only = true;
-    let mut dns_datagrams = DnsDatagrams::new(dns);
+    let mut dns_datagrams = DnsDatagrams::new(dns.clone());
     let mut sent = false;
     let mut answered = false;
     let mut last_activity = tokio::time::Instant::now();
-    let mut observed = UdpObservations::new(observations.clone(), dns);
+    let mut observed = UdpObservations::new(observations.clone(), dns.clone());
     let result: Result<(),String> = async { loop {
         let dns_deadline = last_activity + if answered { dns_idle.answered } else { dns_idle.unanswered };
         tokio::select! {
@@ -2593,7 +2604,7 @@ mod udp_association_tests {
     #[tokio::test]
     async fn custom_dns_uses_only_the_chosen_mux_destination_and_preserves_concurrent_sources() {
         let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),..Default::default()};
-        let association=association_using_dns(FAST,true,Some(Ipv6Support {tcp:false,udp:false,checked_at_ms:1}),dns).await;
+        let association=association_using_dns(FAST,true,Some(Ipv6Support {tcp:false,udp:false,checked_at_ms:1}),dns.clone()).await;
         let first=udp_protocol::encode_packet("192.168.1.1:53".parse().unwrap(),&crate::connection_checks::dns_probe_query([1,1])).unwrap();
         let second=udp_protocol::encode_packet("[fd00::53]:53".parse().unwrap(),&crate::connection_checks::dns_probe_query([2,2])).unwrap();
         for packet in [&first,&second] {association.app_udp.send_to(packet,association.relay).await.unwrap();}

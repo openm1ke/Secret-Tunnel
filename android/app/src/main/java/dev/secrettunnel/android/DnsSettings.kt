@@ -16,3 +16,15 @@ internal fun normalizeDnsResolver(value: String): String {
     }
     return result
 }
+
+internal fun dnsTlsPreset(resolver:String):String? = mapOf("1.1.1.1" to "one.one.one.one","9.9.9.9" to "dns.quad9.net","8.8.8.8" to "dns.google")[resolver]
+internal fun validateDnsTls(name:String,port:Int) {
+    require(port in 1..65535 && name.isNotEmpty() && name.length<=253 && name.split('.').all {
+        it.length in 1..63 && Regex("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?").matches(it)
+    }) { "Укажите TLS-имя DNS-сервера и порт DoT" }
+}
+internal fun dnsPolicyJson(resolver:String, selected:Boolean, tlsName:String, tlsPort:Int):org.json.JSONObject {
+    val value=org.json.JSONObject().put("resolver",normalizeDnsResolver(resolver)).put("domains",if(selected||tlsName.isNotBlank())"selected" else "system")
+    if(tlsName.isNotBlank()) {validateDnsTls(tlsName,tlsPort);value.put("tls",org.json.JSONObject().put("server_name",tlsName).put("port",tlsPort))}
+    return value
+}

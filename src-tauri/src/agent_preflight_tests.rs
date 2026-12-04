@@ -1144,7 +1144,7 @@ async fn chosen_domain_dns_requires_capability_and_is_sent_before_qos() {
     for mode in [Mode::Current,Mode::DomainDns] {
         let fixture=fixture(mode).await;
         let session=connect_ssh(&fixture.server,(&*fixture.server.host,fixture.server.port),fixture.options.clone()).await.unwrap();
-        let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),domains:crate::dns_policy::DomainDns::Selected};
+        let dns=DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),domains:crate::dns_policy::DomainDns::Selected,..Default::default()};
         let result=start_agent_transport_qos(&session,64,None,None,false,Some(65536),secret_tunnel_mux::TCP_RECEIVE_WINDOW,dns).await;
         if matches!(mode,Mode::Current) {
             let error=result.err().expect("old agent silently accepted chosen DNS");
@@ -1157,4 +1157,15 @@ async fn chosen_domain_dns_requires_capability_and_is_sent_before_qos() {
         }
         session.disconnect(russh::Disconnect::ByApplication,"done","").await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn dot_rejects_an_agent_without_tls_before_opening_a_data_channel() {
+    let fixture=fixture(Mode::DomainDns).await;
+    let session=connect_ssh(&fixture.server,(&*fixture.server.host,fixture.server.port),fixture.options.clone()).await.unwrap();
+    let dns=DnsPolicy {domains:crate::dns_policy::DomainDns::Selected,tls:Some(secret_tunnel_mux::dns::DnsTls {server_name:"one.one.one.one".into(),port:853}),..Default::default()};
+    let result=start_agent_transport_qos(&session,64,None,None,false,Some(65536),secret_tunnel_mux::TCP_RECEIVE_WINDOW,dns).await;
+    assert!(result.err().unwrap().starts_with("AGENT_INCOMPATIBLE:"));
+    assert_eq!(fixture.commands.lock().unwrap().len(),1);
+    session.disconnect(russh::Disconnect::ByApplication,"done","").await.unwrap();
 }

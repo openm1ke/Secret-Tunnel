@@ -386,6 +386,7 @@ struct ContentView: View {
                 }
                 action(tr("Получить отпечаток сервера"), c.probeServer)
                     .disabled(!c.canEditServer || !c.hasEndpoint || speedCheck.running)
+                SSHRouteKeysView(settings:c.settings).disabled(!c.canEditServer)
                 action(tr("Проверить вход и агент"), primary: c.isConfigured, c.checkServer)
                     .disabled(c.busy || !c.isConfigured || speedCheck.running)
                 if !c.message.isEmpty { detail(c.message) }
@@ -433,6 +434,7 @@ struct ContentView: View {
                         .background(RoundedRectangle(cornerRadius: 14).fill(palette.raised))
                 }
             }
+            card { DnsSettingsView() }
             card {
                 Text(tr("Конфиденциальность")).font(.headline)
                 Toggle(tr("Скрывать IP-адреса"), isOn: $hideSensitive)

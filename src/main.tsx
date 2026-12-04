@@ -4,7 +4,7 @@ import ServerProfilesPanel from "./ServerProfilesPanel";
 import ProxyProfilesPanel from "./ProxyProfilesPanel";
 import { useDesktopState } from "./hooks/useDesktopState";
 import { useProfileEditors } from "./hooks/useProfileEditors";
-import DnsSettings, { defaultDns, validDnsResolver } from "./DnsSettings";
+import DnsSettings, { validDnsPolicy } from "./DnsSettings";
 import { t, translateMessage, formatLocale, getLanguage, useLanguage } from "./i18n";
 import DomainsPanel from "./DomainsPanel";
 import SetupWizard from "./SetupWizard";
@@ -1217,7 +1217,7 @@ function App() {
               </fieldset>
 
               <div className="actions">
-                <button className="primary" disabled={busy !== null || !validDnsResolver(settingsDraft.dns?.resolver ?? defaultDns)} onClick={() => runAction("save", async () => {
+                <button className="primary" disabled={busy !== null || !validDnsPolicy(settingsDraft.dns)} onClick={() => runAction("save", async () => {
                   await persistSettings(settingsEditor.snapshot(), settingsDraft);
                   return t("Настройки сохранены");
                 })}><Save size={15} />{t("Сохранить настройки")}</button>

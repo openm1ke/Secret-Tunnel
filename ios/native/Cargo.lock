@@ -1954,6 +1954,7 @@ dependencies = [
  "secret-tunnel-core",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

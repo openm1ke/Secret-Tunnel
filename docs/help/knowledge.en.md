@@ -67,3 +67,18 @@ IPv6 traffic covered by the VPN must either use the tunnel or be blocked when th
 ## Server catalog
 
 Flags identify server locations. Latency is the median of five TCP connections from your current network, not ICMP ping. A provider's test endpoint may differ from the VPS you purchase. Advertised port speed is not a guarantee of tunnel speed. Check the final price, taxes, IPv4 cost and traffic allowance with the provider.
+
+
+## Encrypted SSH keys and DNS over TLS
+
+The embedded SSH engine supports encrypted OpenSSH keys. Enter the key's
+passphrase in the server editor or setup wizard. Desktop users may opt in to
+Keychain / Credential Manager storage. Android can require device authentication
+for each new manual start; active VPN recovery stays automatic.
+
+Settings → DNS from VPS to resolver → DNS over TLS encrypts DNS from the final
+SSH server to the selected resolver. Configure its numeric IP, certificate name
+and port (853), update app and agent together to 0.3.46 or newer, then reconnect.
+Certificate or TLS failures never fall back to plain DNS. This does not control
+an application's own DoH/DoT. The Privacy screen shows observed session state and
+probe results; it does not certify application capture or the absence of leaks.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.46 — 2026-12-04
+
+- Add optional strict DNS over TLS from the final SSH server to the selected resolver. Verify the TLS certificate name and trust chain, reuse bounded connections, preserve DNS IDs and negative replies, and never fall back to plaintext after a TLS failure. Update the server agent together with the app.
+- Support encrypted OpenSSH keys in desktop, Android and the experimental iOS client. Keep original key files encrypted; add passphrase inputs to setup wizards. Desktop users can opt in to Keychain / Credential Manager storage; Android can require device authentication for each new manual tunnel start while automatic recovery keeps an active session running.
+- Add a dedicated privacy status screen on desktop and Android/TV with observed SSH algorithms, server trust, session DNS, interception state and connection probes. A displayed status is not a guarantee of application capture or leak prevention.
+- Preserve encrypted SSH key bytes in QR/link/file transfers. Transfers still require their separate encryption code; an encrypted SSH key also requires its original passphrase on the receiving device.
+- Speed up Windows installer driver verification using bounded block comparison, retain an identical locked driver, show progress and stop explicitly on timeout. Retain guard-aware update/uninstall behavior and final native DNS packet protection.
+- Validate real Keychain access across process restart, Android/TV unit and lint checks, iOS simulator key handoff, and Realme SSH/DoT through macOS and Ubuntu agents. Windows guard and system DNS options remain experimental and disabled by default; physical sleep/network changes, full VPS UDP/second SSH and iPad extension acceptance remain open. iOS is excluded from published release assets.
+
 ## 0.3.45 — 2026-12-03 (pre-release)
 
 - Windows: add optional system DNS capture over SSH and an opt-in persistent application guard. A protected SCM service retains filters across GUI, worker and service failures; explicit Stop releases protection. Keep both options disabled by default.

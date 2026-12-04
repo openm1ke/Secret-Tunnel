@@ -1680,5 +1680,8 @@
   "Не удалось открыть хранилище. В настройках можно восстановить доступ и заново ввести SSH-фразы. Серверы останутся.": "Could not open the vault. Recover access in settings and enter SSH passphrases again. Servers will stay in place.",
   "Сначала подтвердите доступ к SSH-ключам отпечатком или кодом устройства.": "Confirm access to SSH keys with a fingerprint or device credential first.",
   "Подтвердите доступ к SSH-ключам": "Confirm access to SSH keys",
-  "Подтвердите доступ, чтобы проверить ключ и открыть сохранённые фразы. Список серверов и импорт остаются доступны.": "Confirm access to inspect the key and open saved passphrases. The server list and import remain available."
+  "Подтвердите доступ, чтобы проверить ключ и открыть сохранённые фразы. Список серверов и импорт остаются доступны.": "Confirm access to inspect the key and open saved passphrases. The server list and import remain available.",
+  "SSH-ключ слишком велик для переноса: допустимо до 16 КиБ.": "The SSH key is too large to transfer: up to 16 KiB is supported.",
+  "SSH-ключи сохраняют своё шифрование. После импорта введите их парольные фразы в редакторе сервера. Фразы не входят в пакет переноса.": "SSH keys keep their own encryption. After importing, enter their passphrases in the server editor. The transfer package does not include passphrases.",
+  "SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа».": "This SSH key requires a passphrase. After importing, open the server → Key passphrase."
 }

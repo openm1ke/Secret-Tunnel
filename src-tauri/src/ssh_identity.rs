@@ -57,7 +57,7 @@ static VAULT: OnceLock<Mutex<Vault>> = OnceLock::new();
 static UNLOCK: Mutex<()> = Mutex::new(());
 // Test runtimes share the process-wide, deliberately single-admission KDF gate.
 #[cfg(test)]
-pub(super) static TEST_UNLOCK: Mutex<()> = Mutex::new(());
+pub(crate) static TEST_UNLOCK: Mutex<()> = Mutex::new(());
 fn vault() -> &'static Mutex<Vault> {
     VAULT.get_or_init(Default::default)
 }
@@ -88,16 +88,49 @@ fn read(path: &Path) -> Result<Source, String> {
     Ok(Source { text, digest })
 }
 fn parse(source: &Source) -> Result<PrivateKey, String> {
-    if source
-        .text
+    parse_text(&source.text)
+}
+fn parse_text(text: &str) -> Result<PrivateKey, String> {
+    if text
         .trim_start()
         .starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")
     {
-        PrivateKey::from_openssh(source.text.trim()).map_err(|_| INVALID.into())
+        PrivateKey::from_openssh(text.trim()).map_err(|_| INVALID.into())
     } else {
         // Existing unencrypted PEM/PPK keys retain the engine's decoder.
-        decode_secret_key(&source.text, None).map_err(|_| INVALID.into())
+        decode_secret_key(text, None).map_err(|_| INVALID.into())
     }
+}
+
+pub struct TransferKey {
+    pub encoded: Zeroizing<String>,
+    pub encrypted: bool,
+}
+
+/// A transfer is a copy of the file, never an export of the unlocked cache.
+pub fn prepare_transfer(text: &str) -> Result<TransferKey, String> {
+    const LIMIT: usize = 16 * 1024;
+    if text.len() > LIMIT {
+        return Err("SSH-ключ слишком велик для переноса: допустимо до 16 КиБ.".into());
+    }
+    let key = parse_text(text)?;
+    let encrypted = key.is_encrypted();
+    let encoded = if encrypted {
+        check_kdf(key.kdf())?;
+        // Preserve the ciphertext, KDF parameters, comments and exact line endings.
+        Zeroizing::new(text.to_owned())
+    } else {
+        key.to_openssh(ssh_key::LineEnding::LF)
+            .map_err(|_| INVALID.to_owned())?
+    };
+    if encoded.len() > LIMIT {
+        return Err("SSH-ключ слишком велик для переноса: допустимо до 16 КиБ.".into());
+    }
+    Ok(TransferKey { encoded, encrypted })
+}
+
+pub fn prepare_transfer_file(path: &Path) -> Result<TransferKey, String> {
+    prepare_transfer(&read(path)?.text)
 }
 fn state(key: &PrivateKey, unlocked: bool) -> KeyState {
     KeyState {
@@ -176,6 +209,55 @@ pub fn load(path: &Path) -> Result<PrivateKey, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transfer_preserves_encryption_even_when_the_cache_is_unlocked() {
+        let _test = TEST_UNLOCK.lock().unwrap();
+        let key: PrivateKey = ssh_key::private::Ed25519Keypair::from_seed(&[143; 32]).into();
+        let encrypted = key
+            .encrypt_with(
+                ssh_key::Cipher::Aes256Ctr,
+                ssh_key::Kdf::Bcrypt {
+                    rounds: 1,
+                    salt: vec![42; 16],
+                },
+                123,
+                "transfer fixture 🔐",
+            )
+            .unwrap()
+            .to_openssh(ssh_key::LineEnding::CRLF)
+            .unwrap();
+        let source = prepare_transfer(&encrypted).unwrap();
+        assert!(source.encrypted);
+        assert_eq!(source.encoded.as_bytes(), encrypted.as_bytes());
+        let path = std::env::temp_dir().join(format!("st-transfer-{}.key", rand::random::<u128>()));
+        let fingerprint = key
+            .public_key()
+            .fingerprint(ssh_key::HashAlg::Sha256)
+            .to_string();
+        struct Cleanup(std::path::PathBuf, String);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                let _ = forget(&self.1);
+            }
+        }
+        let _cleanup = Cleanup(path.clone(), fingerprint);
+        std::fs::write(&path, encrypted.as_bytes()).unwrap();
+        assert!(!inspect(&path).unwrap().unlocked);
+        unlock(&path, "transfer fixture 🔐").unwrap();
+        let exported = prepare_transfer_file(&path).unwrap();
+        assert!(exported.encrypted);
+        assert_eq!(exported.encoded.as_bytes(), encrypted.as_bytes());
+        assert!(PrivateKey::from_openssh(exported.encoded.as_bytes())
+            .unwrap()
+            .is_encrypted());
+        assert_eq!(std::fs::read(&path).unwrap(), encrypted.as_bytes());
+        let plain = key.to_openssh(ssh_key::LineEnding::LF).unwrap();
+        assert!(!prepare_transfer(&plain).unwrap().encrypted);
+        assert!(prepare_transfer("not a private key").is_err());
+        assert!(prepare_transfer(&"x".repeat(16 * 1024 + 1)).is_err());
+    }
 
     #[test]
     fn encrypted_file_requires_exact_phrase_and_changed_bytes_invalidate_unlock() {

@@ -2,13 +2,12 @@ use super::*;
 use secret_tunnel_profile_transfer as exchange;
 
 #[derive(Serialize)]
-pub struct ExportedProfiles { link: String, code: String, qr_svg: Option<String>, server_count: usize, skipped: Vec<String> }
+pub struct ExportedProfiles { link: String, code: String, qr_svg: Option<String>, server_count: usize, encrypted_keys: usize, skipped: Vec<String> }
 
 #[tauri::command]
 pub async fn transfer_export(server_ids: Vec<String>) -> Result<ExportedProfiles, String> {
     #[cfg(feature = "embedded-ssh")]
     return tauri::async_runtime::spawn_blocking(move || {
-        use russh::keys::ssh_key::LineEnding;
         if server_ids.is_empty() || server_ids.len() > 32 { return Err("Выберите от 1 до 32 серверов".into()); }
         let config = load_config()?;
         let mut roots = Vec::new(); let mut skipped = Vec::new();
@@ -27,13 +26,14 @@ pub async fn transfer_export(server_ids: Vec<String>) -> Result<ExportedProfiles
             }
         }
         let mut servers = Vec::new();
+        let mut encrypted_keys = 0;
         for profile in profiles {
             let path = expand_home(&profile.key_path);
             if fs::metadata(&path).map_err(|_| format!("Не найден ключ сервера «{}»", profile.name))?.len() > 1_048_576 {
                 return Err("Файл SSH-ключа больше 1 МБ".into());
             }
-            let key = russh::keys::load_secret_key(&path, None)
-                .map_err(|e| embedded_ssh::setup::friendly_error(&e.to_string()))?;
+            let key = embedded_ssh::identity::prepare_transfer_file(Path::new(&path))?;
+            encrypted_keys += usize::from(key.encrypted);
             let pin = match profile.host_key_sha256.as_ref().filter(|pin| exchange::valid_pin(pin)) {
                 Some(pin) => pin.clone(),
                 None => {
@@ -50,13 +50,13 @@ pub async fn transfer_export(server_ids: Vec<String>) -> Result<ExportedProfiles
                 }
             };
             servers.push(exchange::Server { id: profile.id.clone(), name: profile.name.clone(), host: profile.host.clone(), port: profile.port,
-                user: profile.user.clone(), host_key_sha256: pin, private_key: key.to_openssh(LineEnding::LF).map_err(|e| e.to_string())?.to_string(), jump_id: profile.jump_server_id.clone() });
+                user: profile.user.clone(), host_key_sha256: pin, private_key: key.encoded.to_string(), jump_id: profile.jump_server_id.clone() });
         }
         let document = exchange::Document { version: 1, roots, servers };
         let code = exchange::generate_code();
         let link = exchange::encrypt(&document, &code)?;
         let qr_svg = exchange::qr_svg(&link);
-        Ok(ExportedProfiles { link, code, qr_svg, server_count: document.servers.len(), skipped })
+        Ok(ExportedProfiles { link, code, qr_svg, server_count: document.servers.len(), encrypted_keys, skipped })
     }).await.map_err(|_| "Не удалось подготовить перенос".to_string())?;
     #[cfg(not(feature = "embedded-ssh"))]
     { let _ = server_ids; Err("Перенос ключей требует сборку со встроенным SSH".into()) }
@@ -66,8 +66,20 @@ pub async fn transfer_export(server_ids: Vec<String>) -> Result<ExportedProfiles
 pub async fn transfer_preview(payload: String, code: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let document = exchange::decrypt(&payload, &code)?;
+        #[cfg(feature = "embedded-ssh")]
+        return preview_document(&document);
+        #[cfg(not(feature = "embedded-ssh"))]
         serde_json::to_value(document.preview()).map_err(|e| e.to_string())
     }).await.map_err(|_| "Не удалось расшифровать серверы".to_string())?
+}
+
+#[cfg(feature = "embedded-ssh")]
+fn preview_document(document: &exchange::Document) -> Result<Value, String> {
+    let mut value = serde_json::to_value(document.preview()).map_err(|e| e.to_string())?;
+    for (server, item) in document.servers.iter().zip(value["servers"].as_array_mut().ok_or("Не удалось прочитать перенос")?) {
+        item["key_encrypted"] = embedded_ssh::identity::prepare_transfer(&server.private_key)?.encrypted.into();
+    }
+    Ok(value)
 }
 
 #[tauri::command]
@@ -81,14 +93,11 @@ pub async fn transfer_import(payload: String, code: String) -> Result<Vec<String
 
 #[cfg(feature = "embedded-ssh")]
 fn import_document(document: exchange::Document) -> Result<Vec<String>, String> {
-    use russh::keys::ssh_key::{LineEnding, PrivateKey};
     document.validate()?;
     let mut prepared = Vec::new();
     // Validate every key before creating files or changing the configuration.
     for server in &document.servers {
-        let private = PrivateKey::from_openssh(&server.private_key).map_err(|_| "В переносе есть некорректный SSH-ключ")?;
-        if private.is_encrypted() { return Err("Перенос содержит ключ с парольной фразой. Создайте отдельный ключ в мастере.".into()); }
-        prepared.push(private.to_openssh(LineEnding::LF).map_err(|e| e.to_string())?);
+        prepared.push(embedded_ssh::identity::prepare_transfer(&server.private_key)?.encoded);
     }
     let ids: std::collections::HashMap<_, _> = document.servers.iter().map(|s| (s.id.clone(), format!("transfer-{:032x}", rand::random::<u128>()))).collect();
     let directory = app_config_dir("secret-tunnel")?.join("keys");
@@ -158,6 +167,14 @@ mod tests {
         let directory = app_config_dir("secret-tunnel").unwrap(); fs::create_dir_all(&directory).unwrap();
         let first_key = embedded_ssh::setup::generate_key().unwrap();
         let second_key = embedded_ssh::setup::generate_key().unwrap();
+        let encrypted_fixture = std::env::var_os("PROFILE_TRANSFER_ENCRYPTED_FIXTURE").is_some();
+        let phrase = "  transfer fixture 🔐  ";
+        let second_key = if encrypted_fixture {
+            use russh::keys::ssh_key::{self,PrivateKey};
+            PrivateKey::from_openssh(&second_key).unwrap()
+                .encrypt_with(ssh_key::Cipher::Aes256Ctr,ssh_key::Kdf::Bcrypt { rounds:1,salt:vec![17;16] },123,phrase)
+                .unwrap().to_openssh(ssh_key::LineEnding::LF).unwrap().to_string()
+        } else { second_key };
         let mut config = default_config();
         let mut relay = config.servers[0].clone(); relay.id = "relay".into(); relay.name = "Demo RU".into(); relay.host = "203.0.113.10".into(); relay.user = "demo".into();
         relay.host_key_sha256 = Some(format!("SHA256:{}", "A".repeat(43)));
@@ -168,9 +185,11 @@ mod tests {
         save_config(config.clone()).unwrap();
         let exported = tauri::async_runtime::block_on(transfer_export(vec![target.id.clone()])).unwrap();
         assert_eq!(exported.server_count, 2); assert!(exported.qr_svg.is_some());
+        assert_eq!(exported.encrypted_keys,usize::from(encrypted_fixture));
         let preview = tauri::async_runtime::block_on(transfer_preview(exported.link.clone(), exported.code.clone())).unwrap();
         assert_eq!(preview["servers"].as_array().unwrap().len(), 2);
         assert!(!preview.to_string().contains("private_key"));
+        assert_eq!(preview["servers"][1]["key_encrypted"],encrypted_fixture);
         let original = fs::read(config_path().unwrap()).unwrap();
         assert!(tauri::async_runtime::block_on(transfer_import(exported.link.clone(), exchange::generate_code())).is_err());
         assert_eq!(fs::read(config_path().unwrap()).unwrap(), original);
@@ -183,12 +202,21 @@ mod tests {
         assert_ne!(hop.id, relay.id); assert_eq!(fs::read_to_string(&hop.key_path).unwrap(), first_key);
         assert_eq!(fs::read_to_string(&imported.key_path).unwrap(), second_key);
         assert_eq!(fs::read_to_string(&relay.key_path).unwrap(), first_key);
+        if encrypted_fixture {
+            let _gate = embedded_ssh::identity::TEST_UNLOCK.lock().unwrap();
+            assert!(!embedded_ssh::identity::inspect(Path::new(&imported.key_path)).unwrap().unlocked);
+            assert!(embedded_ssh::identity::unlock(Path::new(&imported.key_path),"wrong transfer fixture phrase").is_err());
+            embedded_ssh::identity::unlock(Path::new(&imported.key_path),phrase).unwrap();
+            let state=embedded_ssh::identity::inspect(Path::new(&imported.key_path)).unwrap();
+            assert!(state.encrypted&&state.unlocked);
+            embedded_ssh::identity::forget(&state.fingerprint).unwrap();
+        }
         if let Ok(fixture) = std::env::var("PROFILE_TRANSFER_FIXTURE") {
             let path = PathBuf::from(fixture);
             fs::write(path.with_extension("svg"), exported.qr_svg.as_ref().unwrap()).unwrap();
             fs::write(path.with_extension("stprofile"), &exported.link).unwrap();
             assert_eq!(tauri::async_runtime::block_on(transfer_read_file(path.with_extension("stprofile").to_string_lossy().into_owned())).unwrap(), exported.link);
-            fs::write(path, serde_json::json!({"link":exported.link,"code":exported.code,"private_key":second_key}).to_string()).unwrap();
+            fs::write(path, serde_json::json!({"link":exported.link,"code":exported.code,"private_key":second_key,"passphrase":if encrypted_fixture {phrase}else{""},"encrypted":encrypted_fixture}).to_string()).unwrap();
         }
     }
 }

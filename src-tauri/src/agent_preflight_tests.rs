@@ -507,7 +507,8 @@ async fn ssh_chain_forwards_only_ssh_and_runs_tcp_udp_at_the_destination() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut exit = fixture(Mode::Current).await;
         let mut middle = fixture(Mode::Relay(exit.server.port)).await;
-        let first = fixture(Mode::Relay(middle.server.port)).await;
+        let mut first = fixture(Mode::Relay(middle.server.port)).await;
+        first.server.name = "Entry one".into();middle.server.name = "Entry two".into();exit.server.name = "Exit".into();
         exit.server.host = "exit.invalid".into();
         middle.server.host = "middle.invalid".into();
         exit.options.jumps = [&first, &middle].map(|fixture| EmbeddedJump {
@@ -515,6 +516,16 @@ async fn ssh_chain_forwards_only_ssh_and_runs_tcp_udp_at_the_destination() {
             host_key_sha256: fixture.options.host_key_sha256.clone(),
         }).into();
         let route = connect_route(&exit.server, exit.options.clone()).await.unwrap();
+        let metadata = serde_json::to_value(route.security.snapshot()).unwrap();
+        assert_eq!(metadata["hops"].as_array().unwrap().iter().map(|hop|hop["name"].as_str().unwrap()).collect::<Vec<_>>(),["Entry one","Entry two","Exit"]);
+        assert_eq!(metadata["bootstrap_dns"], false, "only the numeric first hop is resolved locally");
+        for hop in metadata["hops"].as_array().unwrap() {
+            assert_eq!(hop["trust"], "pinned");
+            assert!(!hop["algorithms"]["kex"].as_str().unwrap().is_empty());
+            assert_eq!(hop["algorithms"]["cipher"], "chacha20-poly1305@openssh.com");
+            assert_eq!(hop["algorithms"]["host_key"], "ssh-ed25519");
+        }
+        assert!(!metadata.to_string().contains("shared_secret"));
         let (transport, _) = start_agent_transport(&route.destination, 64, None, None, false).await.unwrap();
         for kind in [FlowKind::Tcp, FlowKind::Udp] {
             let mut flow = transport.open(kind, vec![]).await.unwrap();
@@ -604,6 +615,10 @@ async fn forced_cipher_and_small_queue_apply_to_every_ssh_hop() {
         let route = connect_route(&exit.server, exit.options.clone())
             .await
             .unwrap();
+        let observed = serde_json::to_value(route.security.snapshot()).unwrap();
+        for hop in observed["hops"].as_array().unwrap() {
+            assert_eq!(hop["algorithms"]["cipher"], "aes128-gcm@openssh.com");
+        }
         let stats = route.outer_tcp.snapshot();
         assert!(stats.connected);
         #[cfg(any(target_os="linux",target_os="android",windows))]
@@ -900,6 +915,9 @@ async fn ready_socks_greets_and_relays_first_udp_after_repeated_rebind() {
         .await
         .unwrap()
         .unwrap();
+        let observed = serde_json::to_value(handle.ssh_security()).unwrap();
+        assert_eq!(observed["hops"][0]["trust"], "pinned");
+        assert!(observed["hops"][0]["algorithms"]["cipher"].is_string());
         let mut control = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .unwrap();

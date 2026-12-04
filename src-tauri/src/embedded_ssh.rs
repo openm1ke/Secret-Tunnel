@@ -23,6 +23,8 @@ mod agent_preflight_tests;
 mod tls_target;
 #[path = "ssh_transport.rs"]
 mod ssh_transport;
+#[path = "ssh_security.rs"]
+pub mod ssh_security;
 #[path = "ssh_identity.rs"]
 pub mod identity;
 #[path = "ssh_setup.rs"]
@@ -63,6 +65,8 @@ pub struct EmbeddedJump {
 /// in the Android adapter; an empty pin observes the host key but rejects it.
 #[derive(Clone, Default)]
 pub struct EmbeddedOptions {
+    #[doc(hidden)]
+    pub security_observer: Option<Arc<ssh_security::HopObserver>>,
     pub dns: DnsPolicy,
     pub host_key_sha256: Option<String>,
     pub observed_host_key: Option<Arc<std::sync::Mutex<Option<String>>>>,
@@ -123,11 +127,13 @@ pub struct EmbeddedTunnelHandle {
     agent: AgentCapabilities,
     outer_tcp: Arc<TcpObserver>,
     ssh_tuning: SshTuning,
+    security: ssh_security::Session,
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     priority_udp_port: Option<u16>,
 }
 
 impl EmbeddedTunnelHandle {
+    pub fn ssh_security(&self) -> ssh_security::Snapshot { self.security.snapshot() }
     pub fn dns_policy(&self) -> DnsPolicy { self.dns }
     pub fn agent_summary(&self) -> String {
         self.agent.summary()
@@ -501,6 +507,11 @@ fn check_desktop_host_key(
 impl client::Handler for SshClient {
     type Error = russh::Error;
 
+    async fn kex_done(&mut self, _shared_secret: Option<&[u8]>, names: &russh::Names, _session: &mut client::Session) -> Result<(), Self::Error> {
+        if let Some(observer) = &self.options.security_observer { observer.negotiated(names); }
+        Ok(())
+    }
+
     async fn check_server_key(
         &mut self,
         identity: &PublicKeyOrCertificate,
@@ -517,29 +528,30 @@ impl client::Handler for SshClient {
             }
         }
         if let Some(expected) = &self.options.host_key_sha256 {
-            return Ok(!expected.is_empty() && expected == &fingerprint);
+            let accepted = !expected.is_empty() && expected == &fingerprint;
+            if accepted { if let Some(observer) = &self.options.security_observer { observer.trust(ssh_security::Trust::Pinned); } }
+            return Ok(accepted);
         }
-        match self.strict_host_key_checking.as_str() {
-            "no" => Ok(true),
+        let (accepted, trust) = match self.strict_host_key_checking.as_str() {
+            "no" => (true, ssh_security::Trust::Unverified),
             "accept-new" => {
                 match check_desktop_host_key(&self.host, self.port, &server_public_key) {
-                    Ok(true) => Ok(true),
-                    Ok(false) => {
-                        Ok(learn_known_hosts(&self.host, self.port, &server_public_key).is_ok())
-                    }
-                    Err(_) => Ok(false),
+                    Ok(true) => (true, ssh_security::Trust::KnownHosts),
+                    Ok(false) => (learn_known_hosts(&self.host, self.port, &server_public_key).is_ok(), ssh_security::Trust::AcceptedNew),
+                    Err(_) => (false, ssh_security::Trust::Unverified),
                 }
             }
-            _ => Ok(
-                check_desktop_host_key(&self.host, self.port, &server_public_key).unwrap_or(false),
-            ),
-        }
+            _ => (check_desktop_host_key(&self.host, self.port, &server_public_key).unwrap_or(false), ssh_security::Trust::KnownHosts),
+        };
+        if accepted { if let Some(observer) = &self.options.security_observer { observer.trust(trust); } }
+        Ok(accepted)
     }
 }
 
 struct SshRoute {
     destination: client::Handle<SshClient>,
     jumps: Vec<client::Handle<SshClient>>,
+    security: ssh_security::Session,
     outer_tcp: Arc<TcpObserver>,
 }
 
@@ -962,7 +974,7 @@ fn start_embedded_worker(
             .unwrap_or_else(|| "Embedded SSH startup failed".into()));
     }
 
-    let (ipv6, transport, agent, outer_tcp, ssh_tuning, _priority_udp_port) = readiness.unwrap();
+    let (ipv6, transport, agent, outer_tcp, ssh_tuning, _priority_udp_port, security) = readiness.unwrap();
     Ok(EmbeddedTunnelHandle {
         dns,
         stop_tx,
@@ -974,12 +986,13 @@ fn start_embedded_worker(
         agent,
         outer_tcp,
         ssh_tuning,
+        security,
         #[cfg(any(target_os = "macos", target_os = "android", windows))]
         priority_udp_port: _priority_udp_port,
     })
 }
 
-type WorkerReady = (Option<Ipv6Support>, Endpoint, AgentCapabilities, Arc<TcpObserver>, SshTuning, Option<u16>);
+type WorkerReady = (Option<Ipv6Support>, Endpoint, AgentCapabilities, Arc<TcpObserver>, SshTuning, Option<u16>, ssh_security::Session);
 
 // These owners record handle release after dropping it. Accepted streams can
 // still exist until the runtime stops; this event is specifically the listener.
@@ -1218,7 +1231,7 @@ async fn run_embedded_tunnel(
     let priority_udp_port = None;
     startup.stage("socks_ready");
     startup.ready = true;
-    let _ = ready.send((ipv6, transport.clone(), agent, route.outer_tcp.clone(), ssh_tuning, priority_udp_port));
+    let _ = ready.send((ipv6, transport.clone(), agent, route.outer_tcp.clone(), ssh_tuning, priority_udp_port, route.security.clone()));
     let mut tcp_tick = tokio::time::interval(Duration::from_secs(5));
     tcp_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -1940,9 +1953,14 @@ async fn route_handshake(server: &EmbeddedServer, mut options: EmbeddedOptions) 
             return Err("SSH-маршрут повторяет адрес сервера".into());
         }
     }
+    let entry = jumps.first().map(|jump| &jump.server).unwrap_or(server);
+    let mut security = ssh_security::Session { hops: Vec::with_capacity(jumps.len() + 1), bootstrap_dns: entry.host.parse::<std::net::IpAddr>().is_err() };
     let mut sessions = Vec::with_capacity(jumps.len());
     for (index, jump) in jumps.into_iter().enumerate() {
+        let observer = ssh_security::HopObserver::new(&jump.server.name);
+        security.hops.push(observer.clone());
         let hop_options = EmbeddedOptions {
+            security_observer: Some(observer),
             ssh_tuning: options.ssh_tuning.clone(),
             host_key_sha256: jump.host_key_sha256,
             protect_socket: options.protect_socket.clone(),
@@ -1958,8 +1976,11 @@ async fn route_handshake(server: &EmbeddedServer, mut options: EmbeddedOptions) 
         }.await;
         sessions.push(result.map_err(|error| format!("SSH-звено {} ({}): {error}", index + 1, jump.server.name))?);
     }
+    let observer = ssh_security::HopObserver::new(&server.name);
+    security.hops.push(observer.clone());
+    options.security_observer = Some(observer);
     let destination = handshake_via(server, options, sessions.last(), outer_tcp.clone()).await?;
-    Ok(SshRoute { destination, jumps: sessions, outer_tcp })
+    Ok(SshRoute { destination, jumps: sessions, outer_tcp, security })
 }
 
 async fn connect_route(server: &EmbeddedServer, options: EmbeddedOptions) -> Result<SshRoute, String> {

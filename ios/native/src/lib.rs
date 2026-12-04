@@ -205,6 +205,7 @@ fn start(raw: String) -> Result<(), String> {
         },
         logs(),
         EmbeddedOptions {
+            security_observer: None,
             dns: cfg.dns,
             host_key_sha256: Some(cfg.host_key_sha256),
             observed_host_key: Some(observed()),

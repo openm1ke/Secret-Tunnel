@@ -817,3 +817,34 @@ input.switch:checked::after { transform: translateX(14px); }
 }
 .keyUnlockField input { flex: 1 1 220px; min-width: 0; }
 .keyUnlockField button { flex: 0 0 auto; }
+
+/* Observations keep their scope and freshness; there is no aggregate privacy score. */
+.privacyPanel { display: grid; gap: 20px; max-width: 1200px; margin: 0 auto; }
+.privacyHero, .privacySectionHeading { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.privacyHero h2 { font-size: 32px; margin: 8px 0; }
+.privacyHero p, .privacyCard p { color: var(--muted); margin: 8px 0 0; }
+.privacyEyebrow { display: flex; align-items: center; gap: 8px; color: var(--teal); }
+.privacyFreshness { margin: 0; color: var(--muted); font-size: 12px; }
+.privacyGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.privacyCard { min-width: 0; padding: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.privacyCard h3 { margin: 0; font-size: 15px; color: var(--ink-soft); }
+.privacyCard .privacyValue { color: var(--ink); font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.privacyPanel .privacyCaution { color: var(--amber); }
+.privacyPanel .privacyConfirmed { color: var(--teal); }
+.privacyPanel dl { margin: 12px 0 0; display: grid; gap: 8px; }
+.privacyPanel dl div { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr); gap: 12px; }
+.privacyPanel dt { color: var(--muted); }
+.privacyPanel dd { margin: 0; overflow-wrap: anywhere; }
+.privacyHop { border-top: 1px solid var(--line-soft); margin-top: 16px; padding-top: 16px; }
+.privacyHop h4 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
+.privacySectionHeading span { font-size: 12px; color: var(--muted); }
+.privacyProbes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 20px 0; }
+.privacyProbes h4 { margin: 0 0 8px; }
+.privacyProbes strong { overflow-wrap: anywhere; }
+.privacyProbes p { font-size: 12px; overflow-wrap: anywhere; }
+.privacyPanel footer { display: flex; gap: 12px; }
+@media (max-width: 1100px) {
+  .privacyHero { align-items: flex-start; flex-direction: column; }
+  .privacyGrid { grid-template-columns: minmax(0, 1fr); }
+  .privacyProbes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

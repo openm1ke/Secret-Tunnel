@@ -1,3 +1,4 @@
+import type { SshSecurity } from "./PrivacyPanel";
 import type { DnsPolicy } from "./DnsSettings";
 import type { ConnectionChecks } from "./ConnectionHealth";
 import type { TransportHealthSnapshot } from "./TransportHealth";
@@ -68,6 +69,8 @@ export type AppConfig = {
 };
 
 export type TunnelStatus = {
+  ssh_security?: SshSecurity | null;
+  priority_udp_security?: SshSecurity | null;
   dns?: DnsPolicy | null;
   failover?: {enabled:boolean;backup:boolean;switches:number;retry_in_ms:number;target_name:string};
   state: string;
@@ -100,7 +103,7 @@ export type TunnelStatus = {
 export type Leak = { app: string; process: string; path: string; rule: string; flows: number };
 /** A program a selected application started that was given a rule while running. */
 export type Followed = { app: string; process: string; rule: string };
-export type Tab = "connect" | "servers" | "catalog" | "proxies" | "applications" | "domains" | "stats" | "speed" | "settings" | "about";
+export type Tab = "connect" | "privacy" | "servers" | "catalog" | "proxies" | "applications" | "domains" | "stats" | "speed" | "settings" | "about";
 export type DomainRule = { id: string; pattern: string; enabled: boolean; action: "tunnel" | "direct" };
 export type DomainStats = { events: number; unknown: number; rules: { id: string; observed: number; tunnel: number; direct: number }[] };
 export type RedirectStatus = { running: boolean; starting: boolean; platform: string; requires_administrator: boolean; supports_system_ssh: boolean; supports_domains: boolean; setup_message: string; pid: number | null; administrator: boolean; component_available: boolean; last_error: string; domain_stats?: DomainStats; system_dns_protected?: boolean; system_dns_blocking?: boolean; application_guard?: { active: boolean; ready: boolean; error: string; restarts?: number } | null };

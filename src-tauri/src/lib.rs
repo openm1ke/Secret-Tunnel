@@ -235,7 +235,7 @@ impl Default for AppSettings {
             udp_receive_window: None,
             agent_udp_receive_window: None,
             app_added_at: Default::default(),
-            check_updates: !windows_dns_test_build(),
+            check_updates: !windows_dns_test_build() && !privacy_test_build(),
         }
     }
 }
@@ -260,6 +260,10 @@ struct TunnelStatus {
     ssh_route: Vec<String>,
     #[cfg(feature = "embedded-ssh")]
     ssh_transport: Option<embedded_ssh::SshSnapshot>,
+    #[cfg(feature = "embedded-ssh")]
+    ssh_security: Option<embedded_ssh::ssh_security::Snapshot>,
+    #[cfg(feature = "embedded-ssh")]
+    priority_udp_security: Option<embedded_ssh::ssh_security::Snapshot>,
     #[cfg(feature = "embedded-ssh")]
     transport_health: Option<embedded_ssh::transport_health::TransportHealth>,
     #[cfg(feature = "embedded-ssh")]
@@ -627,15 +631,24 @@ fn windows_dns_test_build() -> bool {
     cfg!(debug_assertions) && option_env!("SECRET_TUNNEL_TEST_VARIANT") == Some("windows-dns")
 }
 
+fn privacy_test_build() -> bool {
+    cfg!(debug_assertions) && option_env!("SECRET_TUNNEL_TEST_VARIANT") == Some("privacy-status")
+}
+
 fn config_app_name(app_name: &str) -> &str {
     if windows_dns_test_build() && app_name == "secret-tunnel" {
         "secret-tunnel-windows-dns-test"
+    } else if privacy_test_build() && app_name == "secret-tunnel" {
+        "secret-tunnel-privacy-test"
     } else {
         app_name
     }
 }
 
 fn ensure_app_update_allowed() -> Result<(), String> {
+    if privacy_test_build() {
+        return Err("Тестовая сборка приватности обновляется вручную".into());
+    }
     if windows_dns_test_build() {
         return Err("Тестовая сборка DNS обновляется вручную".into());
     }
@@ -646,7 +659,7 @@ fn ensure_app_update_allowed() -> Result<(), String> {
 fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
     let app_name = config_app_name(app_name);
     #[cfg(debug_assertions)]
-    if app_name == "secret-tunnel" {
+    if app_name == "secret-tunnel" || app_name == "secret-tunnel-privacy-test" {
         if let Some(path) = std::env::var_os("SECRET_TUNNEL_TEST_CONFIG_DIR") {
             return Ok(PathBuf::from(path));
         }
@@ -667,7 +680,7 @@ fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
 fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
     let app_name = config_app_name(app_name);
     #[cfg(debug_assertions)]
-    if app_name == "secret-tunnel" {
+    if app_name == "secret-tunnel" || app_name == "secret-tunnel-privacy-test" {
         if let Some(path) = std::env::var_os("SECRET_TUNNEL_TEST_CONFIG_DIR") {
             return Ok(PathBuf::from(path));
         }
@@ -1379,6 +1392,15 @@ fn build_status(
             TunnelHandle::Embedded(tunnel) => Some(tunnel.ssh_stats()),
             _ => None,
         }),
+        #[cfg(feature = "embedded-ssh")]
+        ssh_security: runtime.and_then(|runtime| match &runtime.handle { TunnelHandle::Embedded(tunnel) => Some(tunnel.ssh_security()), _ => None }),
+        #[cfg(feature = "embedded-ssh")]
+        priority_udp_security: {
+            #[cfg(any(target_os = "macos", windows))]
+            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).map(|t| t.ssh_security()) }
+            #[cfg(not(any(target_os = "macos", windows)))]
+            { None }
+        },
         #[cfg(feature = "embedded-ssh")]
         transport_health: runtime.and_then(|runtime| match &runtime.handle {
             TunnelHandle::Embedded(tunnel) => Some(tunnel.transport_health()),
@@ -2256,7 +2278,7 @@ fn tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
     }
     if snapshot.phase != Phase::Running {
         #[cfg(feature = "embedded-ssh")]
-        { status.transport_health = None; status.priority_udp_health = None; }
+        { status.transport_health = None; status.priority_udp_health = None; status.ssh_security = None; status.priority_udp_security = None; }
         status.pid = None;
         status.started_at = None;
         status.ip.clear();
@@ -2978,6 +3000,11 @@ mod recovery_storage_tests {
             assert!(!super::AppSettings::default().check_updates);
             assert!(super::ensure_app_update_allowed().is_err());
             assert!(super::config_path().unwrap().ends_with("secret-tunnel-windows-dns-test/config.json"));
+        } else if super::privacy_test_build() {
+            assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel-privacy-test");
+            assert!(!super::AppSettings::default().check_updates);
+            assert!(super::ensure_app_update_allowed().is_err());
+            assert!(super::config_path().unwrap().ends_with("secret-tunnel-privacy-test/config.json"));
         } else {
             assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel");
             assert!(super::AppSettings::default().check_updates);

@@ -318,6 +318,7 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
         let observation_route = jumps.iter().map(|j|j.server.name.clone()).chain(std::iter::once(server.name.clone())).collect();
         let observation_scope = state().lock().unwrap().observations.begin_session(observation_route, false);
         let options = EmbeddedOptions {
+            security_observer: None,
             dns: cfg.dns,
             observations: Some(observation_scope),
             host_key_sha256: Some(cfg.host_key_sha256),
@@ -491,11 +492,11 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(
     transport["ssh"] = json!(s.tunnel.as_ref().map(|t| t.primary.ssh_stats()));
     let priority_status = priority.map(|t| {
         let (rx, tx) = t.priority.as_ref().map(EmbeddedTunnelHandle::traffic_totals).unwrap_or_default();
-        json!({"separate":separate,"error":t.priority_error,"port":t.primary.priority_udp_port(),"rx":rx,"tx":tx,"health":t.priority.as_ref().filter(|_|separate).map(EmbeddedTunnelHandle::transport_health)})
+        json!({"separate":separate,"error":t.priority_error,"port":t.primary.priority_udp_port(),"rx":rx,"tx":tx,"health":t.priority.as_ref().filter(|_|separate).map(EmbeddedTunnelHandle::transport_health),"security":t.priority.as_ref().filter(|_|separate).map(EmbeddedTunnelHandle::ssh_security)})
     });
     let checks = if running { s.checks.snapshot() } else { Default::default() };
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
-    let value=json!({"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
+    let value=json!({"ssh_security":s.tunnel.as_ref().filter(|_|running).map(|t|t.primary.ssh_security()),"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
     output(&mut env, value)
 }
 

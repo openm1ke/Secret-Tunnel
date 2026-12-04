@@ -13,6 +13,7 @@ import ProfileTransfer from "./ProfileTransfer";
 import StatsPanel, { SessionRecord, knownAppMatcher } from "./StatsPanel";
 import SpeedPanel, { SpeedLive, SpeedRun, emptyLive } from "./SpeedPanel";
 import AboutPanel, { Release, UpdateDownload } from "./AboutPanel";
+import PrivacyPanel from "./PrivacyPanel";
 import ConnectionHealth from "./ConnectionHealth";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
@@ -42,6 +43,7 @@ import {
   Save,
   Search,
   Server,
+  ShieldCheck,
   Settings,
 } from "lucide-react";
 import appIconUrl from "./assets/app-icon.png";
@@ -174,7 +176,7 @@ function App() {
   }, [appearance]);
 
   const desktop = useDesktopState();
-  const { config, status, traffic, logs, redirect, now, busy, message, setMessage, notify,
+  const { config, status, sampledAt, traffic, logs, redirect, now, busy, message, setMessage, notify,
     settingsDraft, settings: settingsEditor, updateSettings, persistSettings,
     getConfig, mutateConfig, reloadConfig, refreshAll, runAction } = desktop;
   const profiles = useProfileEditors(desktop);
@@ -631,6 +633,7 @@ function App() {
 
   const nav: { tab: Tab; label: string; icon: React.ReactNode; badge?: string }[] = [
     { tab: "connect", label: t("Подключение"), icon: <Power size={17} /> },
+    { tab: "privacy", label: t("Приватность"), icon: <ShieldCheck size={17} /> },
     { tab: "servers", label: t("Серверы"), icon: <Server size={17} />, badge: String(config.servers.length || "") },
     { tab: "catalog", label: t("Каталог серверов"), icon: <Globe size={17} /> },
     { tab: "proxies", label: t("Локальный прокси"), icon: <Network size={17} /> },
@@ -676,6 +679,9 @@ function App() {
 
       <section className="workspace">
         <div className={activeTab === "connect" ? "workspaceContent fill" : "workspaceContent"}>
+          {activeTab === "privacy" && <PrivacyPanel status={status} redirect={redirect} sampledAt={sampledAt} rxBps={latest?.rx_bps} txBps={latest?.tx_bps}
+            onCheck={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}
+            onApplications={() => setActiveTab("applications")} onSettings={() => setActiveTab("settings")}/>}
           {activeTab === "connect" && (
             <section className="connect">
               <div className={`hero phase-${phase}`}>

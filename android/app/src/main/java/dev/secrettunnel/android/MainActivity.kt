@@ -128,6 +128,8 @@ class MainActivity:LocalizedActivity() {
     }
     private val main=Handler(Looper.getMainLooper())
     private val meter=TrafficMeter()
+    private var privacyView:PrivacyStatusView?=null
+    private var lastStatusSampleAt:Long?=null
     private var lastStatus=JSONObject()
     private var previousConnectionFailure: PreviousConnectionFailure? = null
     private var startupFailed = false
@@ -152,7 +154,7 @@ class MainActivity:LocalizedActivity() {
         override fun run(){
             try{
                 if (TunnelVpnService.nativeStatusAvailable) {
-                    lastStatus=JSONObject(NativeBridge.status())
+                    lastStatus=JSONObject(NativeBridge.status());lastStatusSampleAt=SystemClock.elapsedRealtime()
                 }
                 val rx=lastStatus.optLong("rx");val tx=lastStatus.optLong("tx")
                 val rate=meter.sample(SystemClock.elapsedRealtime(),rx,tx)
@@ -167,6 +169,7 @@ class MainActivity:LocalizedActivity() {
                 update(downTotal,tr("Всего: ")+TrafficMeter.bytes(rx.toDouble()));update(upTotal,tr("Всего: ")+TrafficMeter.bytes(tx.toDouble()))
                 update(exitView,exitLine())
                 refreshConnectionHealth()
+                if(page=="privacy")refreshPrivacy(rate)
                 if(page=="home")refreshTraffic()
                 if(page=="logs")update(logView,diagnostics())
                 if(page=="connections")refreshObservations()
@@ -309,13 +312,13 @@ class MainActivity:LocalizedActivity() {
         page!="home"->go("home")
         else->finish()
     }}
-    private val moreSections=setOf("servers","proxies","settings","logs","about","help","stats","connections")
+    private val moreSections=setOf("servers","proxies","settings","logs","about","help","stats","connections","privacy")
     private val phoneDestinations=listOf(
         "home" to tr("Главная"), "apps" to tr("Приложения"), "catalog" to tr("Каталог"),
         "speed" to tr("Скорость"), "more" to tr("Ещё"),
     )
     private val tvDestinations=listOf(
-        "home" to tr("Главная"), "apps" to tr("Приложения"), "servers" to tr("Серверы"), "proxies" to tr("Прокси"),
+        "home" to tr("Главная"), "privacy" to tr("Приватность"), "apps" to tr("Приложения"), "servers" to tr("Серверы"), "proxies" to tr("Прокси"),
         "catalog" to tr("Каталог серверов"),
         "speed" to tr("Скорость"), "stats" to tr("Статистика"), "logs" to tr("Журнал"), "connections" to tr("Наблюдаемые соединения"),
         "settings" to tr("Настройки"), "about" to tr("О программе"), "help" to tr("Справка"),
@@ -366,6 +369,7 @@ class MainActivity:LocalizedActivity() {
         pageScroll = null
         heroTitle=null;heroDetail=null;connectButton=null;downSpeed=null;upSpeed=null;downTotal=null;upTotal=null;chart=null;logView=null
         observationSerial++;observationBusy=false;observationText=null;observationCapture=null;observationState=null
+        privacyView=null
         connectionLayers=null;connectionProbes=null;connectionRecovery=null;checkConnectionButton=null
         connectionTransport=null;transportDetailsButton=null
         chartPeaks=null;appTrafficList=null;appTrafficEmpty=null;appTrafficTitle=null;appTrafficRows.clear()
@@ -443,7 +447,7 @@ class MainActivity:LocalizedActivity() {
                 content.addView(scroll)
             }
             when(page){"servers"->serversPage();"proxies"->proxiesPage();"logs"->logsPage();"connections"->observationsPage();"serverEditor"->serverEditor();"proxyEditor"->proxyEditor()
-                "speed"->speedPage();"stats"->statsPage();"more"->morePage();"settings"->settingsPage()
+                "privacy"->privacyPage();"speed"->speedPage();"stats"->statsPage();"more"->morePage();"settings"->settingsPage()
                 "about"->aboutPage();"help"->helpPage();else->{page="home";homePage()}}
         }
         if(isTv){
@@ -486,8 +490,9 @@ class MainActivity:LocalizedActivity() {
         checkConnectionButton=button(tr("Проверить соединение")){
             val error=NativeBridge.checkConnection()
             if(error.isNotBlank())toast(error)
-            else { lastStatus=JSONObject(NativeBridge.status());refreshConnectionHealth() }
+            else { lastStatus=JSONObject(NativeBridge.status());lastStatusSampleAt=SystemClock.elapsedRealtime();refreshConnectionHealth() }
         }.also{health.addView(it,spaced(8))}
+        health.addView(button(tr("Приватность")){go("privacy")},spaced(8))
         health.addView(label(tr("TCP проверяется по независимым адресам, UDP и DNS — через выбранный резолвер. Проверки через SOCKS не проверяют захват приложений или системный DNS."),12,false,palette.muted),spaced(6))
         body.addView(health,spaced(12))
         refreshConnectionHealth()
@@ -535,6 +540,19 @@ class MainActivity:LocalizedActivity() {
         body.addView(apps,spaced(12))
         refreshTraffic()
         body.addView(button(if(store.packages.isEmpty())tr("Выбрать приложения") else tr("Выбрать приложения · {0}", store.packages.size)){go("apps")},spaced(12))
+    }
+
+    private fun privacyPage() {
+        privacyView=PrivacyStatusView(uiContext,palette,{
+            attempt { val error=NativeBridge.checkConnection();if(error.isNotBlank())toast(error) }
+        },{go("connections")},{go("settings")}).also{body.addView(it)}
+        refreshPrivacy(TrafficMeter.Rate(0.0,0.0))
+    }
+    private fun refreshPrivacy(rate:TrafficMeter.Rate) {
+        // A service that has never started is an observed idle state, not failed IPC.
+        val age=if(lastStatus.length()==0&&!TunnelVpnService.active)0L else lastStatusSampleAt?.let{SystemClock.elapsedRealtime()-it}?:Long.MAX_VALUE
+        privacyView?.show(PrivacyStatus.snapshot(lastStatus,age,TunnelVpnService.phase,TunnelVpnService.interceptionActive,
+            TunnelVpnService.protectedCount,System.currentTimeMillis(),rate),age)
     }
 
     private fun refreshConnectionHealth() {
@@ -890,6 +908,7 @@ class MainActivity:LocalizedActivity() {
             val card=card();card.addView(label("$title  ›",17,true,palette.accent));card.addView(label(detail,13,false,palette.muted),spaced(6))
             card.setOnClickListener{go(id)};tvCardFocus(card);card.contentDescription=title;body.addView(card,spaced(12))
         }
+        item("privacy",tr("Приватность"),tr("Состояние компонентов"))
         item("servers",tr("Серверы"),tr("SSH-серверы, ключи доступа, цепочки и проверка агента · {0}", store.servers().size))
         item("stats",tr("Статистика"),tr("Трафик текущего сеанса"))
         item("proxies",tr("Прокси"),tr("Профили подключения и локальный порт SOCKS5 · {0}", store.proxies().size))

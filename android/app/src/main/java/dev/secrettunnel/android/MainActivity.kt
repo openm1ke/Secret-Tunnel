@@ -182,6 +182,7 @@ class MainActivity:LocalizedActivity() {
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        if(DeviceKeyVault(this).enabled)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         try {
             initialize(savedInstanceState)
         } catch (error: Exception) {
@@ -236,7 +237,7 @@ class MainActivity:LocalizedActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (startupFailed) return
+        if (startupFailed || !::store.isInitialized) return
         registerReceiver(packageChanges, IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -255,9 +256,10 @@ class MainActivity:LocalizedActivity() {
         super.onStop()
     }
 
-    override fun onResume(){super.onResume();if(startupFailed)return;main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
+    override fun onResume(){super.onResume();if(startupFailed||!::store.isInitialized||isFinishing)return;main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
     override fun onPause(){main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
     override fun onSaveInstanceState(out:Bundle){
+        if(!::store.isInitialized){super.onSaveInstanceState(out);return}
         out.putString("page",page);out.putString("editingId",editingId);out.putString("importId",importId);out.putString("pendingProxy",pendingProxy);out.putString("search",searchQuery)
         out.putString("chartRange",chartRange.name)
         out.putString("helpSection",helpSection);out.putString("helpQuery",helpQuery)
@@ -298,7 +300,7 @@ class MainActivity:LocalizedActivity() {
     }
 
     @Deprecated("Platform back callback")
-    override fun onBackPressed(){handleBack()}
+    override fun onBackPressed(){if(::store.isInitialized)handleBack() else finish()}
     private fun handleBack(){when{
         startupFailed->finish()
         page.endsWith("Editor")->go(if(page=="serverEditor")"servers" else "proxies")
@@ -1002,6 +1004,28 @@ class MainActivity:LocalizedActivity() {
         connection.addView(label(tr("Строгий Private DNS Android использует своего провайдера и может не разрешать внутренние имена выхода. Эта настройка управляет портом 53, а не DoT/DoH. Проверьте системную настройку Private DNS."),12,false,palette.muted),spaced(8))
         body.addView(connection,spaced(16))
         val privacy=card();privacy.addView(label(tr("Конфиденциальность"),16,true))
+        val deviceVault=DeviceKeyVault(this)
+        privacy.addView(button(tr("Подтверждать запуск туннеля")+" · "+if(deviceVault.enabled)tr("Включён") else tr("Выключен")) {
+            AlertDialog.Builder(uiContext).setTitle(tr("Подтверждать запуск туннеля"))
+                .setMessage(tr("Каждый новый запуск туннеля требует отпечаток или код устройства. Сохранённые SSH-фразы шифруются в Keystore. После остановки ключи блокируются, а автоматическое переподключение работающего VPN не требует подтверждения. Выключение опции сохраняет фразы и разрешает их автоматическое использование. Для переустановки сохраните исходные SSH-ключи и их фразы отдельно."))
+                .setPositiveButton(if(deviceVault.enabled)tr("Выключить") else tr("Включить")) { _,_ ->
+                    if(!deviceVault.enabled&&!deviceVault.available())toast(tr("Для защиты нужен Android 11 или новее и PIN, пароль или графический ключ устройства."))
+                    else startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode",if(deviceVault.enabled)"disable" else "enable"),108)
+                }.setNegativeButton(tr("Отмена"),null).show()
+        }.apply { tag="tunnel-unlock-setting" },spaced(12))
+        privacy.addView(label(tr("Выключено: сохранённые фразы используются автоматически. Включено: новый запуск требует подтверждения. Работающий VPN переподключается без запросов."),12,false,palette.muted),spaced(8))
+        if(deviceVault.configured)privacy.addView(button(tr("Восстановить доступ к хранилищу")) {
+            AlertDialog.Builder(uiContext).setTitle(tr("Восстановить доступ к хранилищу?"))
+                .setMessage(tr("Удалятся только сохранённые SSH-фразы. Серверы и импортированные SSH-ключи останутся. Фразы нужно будет ввести заново. Настройка подтверждения запуска не изменится. При включённой защите потребуется код устройства или отпечаток."))
+                .setPositiveButton(tr("Продолжить")) { _,_ ->
+                    if(deviceVault.enabled)startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","reset"),108)
+                    else Thread {
+                        val result=runCatching { deviceVault.resetAutomatic() }
+                        runOnUiThread { if(!isFinishing&&!isDestroyed)result.onSuccess { render(keepTvPosition=true) }.onFailure { message(tr("Не удалось сохранить защищённое хранилище")) } }
+                    }.start()
+                }
+                .setNegativeButton(tr("Отмена"),null).show()
+        },spaced(12))
         settingsToggle(privacy,tr("Скрывать IP-адреса"),tr("Адреса закрыты точками, пока не нажать на них. Удобно для скриншотов."),store.hideSensitive){store.hideSensitive=it;revealIp=false}
         body.addView(privacy,spaced(12))
         val updates = card()
@@ -1704,7 +1728,11 @@ class MainActivity:LocalizedActivity() {
             }
         }
     }
-    override fun onDestroy(){observationSerial++;if(observationWorker.isInitialized())observationWorker.value.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){
+        observationSerial++;if(observationWorker.isInitialized())observationWorker.value.shutdownNow()
+        if(isFinishing&&!TunnelVpnService.active){TunnelStartAuthorization.revoke();DeviceKeyVault(this).forgetSession()}
+        super.onDestroy()
+    }
 
     private fun logsPage(){
         heading(tr("Журнал"),tr("Диагностика подключения и ошибок"))
@@ -1827,6 +1855,10 @@ class MainActivity:LocalizedActivity() {
             editingId=server.id;navigate("serverEditor");toast(tr("Заполните сервер и добавьте SSH-ключ"));return
         }
         if(store.packages.isEmpty()){navigate("apps");toast(tr("Выберите приложения для туннеля"));return}
+        if(DeviceKeyVault(this).enabled&&TunnelStartAuthorization.peek()==null) {
+            startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","connect"),109)
+            return
+        }
         val session = store.snapshot()
         pendingProxy = store.activeProxyId
         fun prepareVpn() {
@@ -1850,9 +1882,13 @@ class MainActivity:LocalizedActivity() {
     }
     private fun startTunnel() {
         require(pendingProxy == store.activeProxyId) { tr("Профиль изменился. Подключитесь заново.") }
+        if(DeviceKeyVault(this).enabled&&TunnelStartAuthorization.peek()==null) {
+            startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","connect"),109)
+            return
+        }
         ConnectionAttempt.mark(this, tr("Запуск службы VPN"))
         try {
-            startForegroundService(Intent(this, TunnelVpnService::class.java))
+            startForegroundService(Intent(this, TunnelVpnService::class.java).putExtra("start_permit",TunnelStartAuthorization.peek()))
         } catch (error: Exception) {
             ConnectionAttempt.clear(this)
             throw error
@@ -2012,6 +2048,20 @@ class MainActivity:LocalizedActivity() {
     @Deprecated("Platform activity result")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(!::store.isInitialized)return
+        if(requestCode==110){
+            if(resultCode==RESULT_OK&&store.server(editingId)!=null)KeyUnlockDialog.show(this,uiContext,SettingsStore(this,editingId))
+            return
+        }
+        if(requestCode==109){
+            if(resultCode==RESULT_OK&&!TunnelVpnService.active)attempt { connectOrStop() } else ConnectionAttempt.clear(this)
+            return
+        }
+        if(requestCode==108){
+            if(DeviceKeyVault(this).enabled)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            render(keepTvPosition=true);return
+        }
         if(requestCode==105){if(resultCode==RESULT_OK)navigate("home");return}
         if(requestCode==107){if(resultCode==RESULT_OK)navigate("servers");return}
         if (requestCode == UPDATE_INSTALL_REQUEST) {

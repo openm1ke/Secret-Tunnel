@@ -154,6 +154,13 @@ class ProfileTransferActivity:LocalizedActivity(){
         button(tr("Расшифровать и проверить"),true){session.unlock()}
     }
     private fun exportUi(){
+        if(DeviceKeyVault(this).locked){
+            text(tr("Сначала подтвердите доступ к SSH-ключам отпечатком или кодом устройства."))
+            button(tr("Подтвердить доступ к сохранённым фразам"),true){
+                startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","keys"),205)
+            }
+            return
+        }
         val exported=session.exported
         if(exported==null){
             text(tr("Подключение включает ключ доступа. Получатель сможет войти на ваш сервер."))
@@ -213,6 +220,7 @@ class ProfileTransferActivity:LocalizedActivity(){
     }
     @Deprecated("Platform activity result") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==205){render();return}
         val scanned=IntentIntegrator.parseActivityResult(requestCode,resultCode,data)
         if(scanned!=null){if(scanned.contents!=null){session.payload=scanned.contents.take(MAX_TRANSFER_BYTES+1);session.preview=null;render()};return}
         if(resultCode!=RESULT_OK)return

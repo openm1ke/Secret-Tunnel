@@ -96,6 +96,7 @@ data class TunnelSession(val route:List<SshEndpoint>, val socksPort:Int, val pac
 internal fun isTrustedSshPin(value: String) = Regex("SHA256:[A-Za-z0-9+/]{43}").matches(value)
 
 class SettingsStore(private val context:Context, private val profileId:String?=null) {
+    internal val appContext:Context get()=context
     val prefs = context.getSharedPreferences("tunnel", Context.MODE_PRIVATE)
     init { migrate() }
     private fun migrate() = synchronized(SettingsStore::class.java) {
@@ -182,6 +183,7 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
                 }
                 val store = SettingsStore(context, server.id)
                 require(store.hasKey()) { "Добавьте SSH-ключ для сервера «${server.name}»" }
+                if(!DeviceKeyVault(context).enabled)runCatching { SshKeyAccess.restoreProfile(store) }
                 val file = File.createTempFile("ssh-route-", ".runtime", context.cacheDir)
                 files.add(file)
                 val bytes = store.decryptKey()
@@ -292,11 +294,20 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
             .putString(scoped("key_cipher"), Base64.encodeToString(cipher.doFinal(bytes), Base64.NO_WRAP)).apply()
     }
     fun decryptKey(): ByteArray {
+        check(!DeviceKeyVault(context).locked) { tr("Сначала подтвердите доступ к SSH-ключам отпечатком или кодом устройства.") }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
             init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(prefs.getString(scoped("key_iv"), ""), Base64.NO_WRAP)))
         }
         return cipher.doFinal(Base64.decode(prefs.getString(scoped("key_cipher"), ""), Base64.NO_WRAP))
     }
+
+    internal fun credentialBinding():String {
+        val bytes=decryptKey()
+        try { return credentialBinding(bytes) } finally { bytes.fill(0) }
+    }
+
+    internal fun credentialBinding(bytes:ByteArray):String = currentId()+":"+
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
 
     internal fun <T> withKeyFile(action: (File) -> T): T {
         require(hasKey()) { tr("Сначала импортируйте SSH-ключ") }

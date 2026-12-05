@@ -771,6 +771,8 @@ impl Session {
             let mut s = self.status.lock().unwrap();
             s.active = true;
             s.ready = false;
+            s.worker_started_at_ms = None;
+            s.worker_ready_at_ms = None;
             s.error.clear();
         }
         self.spawn(&profile)
@@ -808,6 +810,8 @@ impl Session {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
+        let started_at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_millis() as u64;
         let record = WorkerRecord {
             pid: child.id(),
             created: creation(child.as_raw_handle())?,
@@ -906,6 +910,10 @@ impl Session {
         s.active = true;
         s.ready = true;
         s.pid = Some(child.id());
+        s.worker_started_at_ms = Some(started_at_ms);
+        // This is after RUNNING and the first health PONG, not process creation.
+        s.worker_ready_at_ms = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_millis() as u64);
         s.policy_sha256 = policy_sha256(profile);
         s.error.clear();
         drop(s);
@@ -1377,6 +1385,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
                     let mut s = status.lock().unwrap();
                     s.ready = false;
                     s.pid = None;
+                    s.worker_ready_at_ms = None;
                     s.restarts += 1;
                     s.error = error;
                     retry = Instant::now();

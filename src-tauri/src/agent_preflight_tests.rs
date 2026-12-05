@@ -17,6 +17,7 @@ enum Mode {
     ElasticTcp,
     LimitedUdpSlots,
     Relay(u16),
+    RelayHang(u16),
     OldAgent,
     NetworkDrop,
     Missing,
@@ -84,9 +85,13 @@ impl server::Handler for Handler {
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
-        let Mode::Relay(target) = self.mode else { return Ok(()) };
+        let (Mode::Relay(target) | Mode::RelayHang(target)) = self.mode else { return Ok(()) };
         if port != u32::from(target) || !host.ends_with(".invalid") {
             return Ok(());
+        }
+        if matches!(self.mode, Mode::RelayHang(_)) {
+            // Hold the opening request without confirming or rejecting it.
+            std::future::pending::<()>().await;
         }
         let Ok(mut socket) = tokio::net::TcpStream::connect(("127.0.0.1", target)).await else {
             return Ok(());
@@ -500,6 +505,50 @@ async fn remote_command_drains_output_during_upload_and_returns_exit_status() {
     assert_eq!(status, 7);
     assert_eq!(stdout, "x".repeat(64 * 1024));
     assert_eq!(stderr, "fixture stderr");
+}
+
+#[tokio::test]
+async fn route_timeout_identifies_a_stalled_forwarding_request() {
+    let exit = fixture(Mode::Current).await;
+    let relay = fixture(Mode::RelayHang(exit.server.port)).await;
+    let mut target = exit.server.clone();
+    target.host = "exit.invalid".into();
+    target.name = "Exit".into();
+    let mut options = exit.options.clone();
+    options.jumps.push(EmbeddedJump { server: relay.server.clone(), host_key_sha256: relay.options.host_key_sha256.clone() });
+    let error = connect_route_with_limit(&target, options, Duration::from_secs(3), None).await.err().unwrap();
+    assert!(error.contains("SSH-звено 2/2 (Exit)") && error.contains("открытие direct-tcpip"), "{error}");
+    assert!(exit.commands.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn route_timeout_identifies_nested_handshake_and_keeps_attempt_trace() {
+    let exit = fixture(Mode::Current).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let blackhole = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        let _ = socket.read_to_end(&mut bytes).await;
+    });
+    let relay = fixture(Mode::Relay(port)).await;
+    let mut target = exit.server.clone();
+    target.host = "exit.invalid".into(); target.name = "Exit".into(); target.port = port;
+    let mut options = exit.options.clone();
+    options.jumps.push(EmbeddedJump { server: relay.server.clone(), host_key_sha256: relay.options.host_key_sha256.clone() });
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let trace = SocksTrace { logs: logs.clone(), started: std::time::Instant::now(), attempt: 71, role: "main", port: Some(1080), peer_port: None, connection: None };
+    let error = connect_route_with_limit(&target, options, Duration::from_secs(3), Some(trace)).await.err().unwrap();
+    assert!(error.contains("SSH-звено 2/2 (Exit)") && error.contains("SSH-handshake через промежуточный сервер"), "{error}");
+    let events = logs.lock().unwrap().iter().map(|line|serde_json::from_str::<serde_json::Value>(line.split_once("SSH startup ").unwrap().1).unwrap()).collect::<Vec<_>>();
+    let forward = events.iter().position(|event|event["stage"]=="route_direct_tcpip").unwrap();
+    let handshake = events.iter().position(|event|event["stage"]=="route_handshake").unwrap();
+    assert!(forward < handshake);
+    assert_eq!(events[handshake]["hop"], 2); assert_eq!(events[handshake]["hops"], 2);
+    assert_eq!(events[handshake]["attempt"], 71);
+    assert!(!logs.lock().unwrap().join("\n").contains("exit.invalid"), "route trace must not publish addresses");
+    assert!(exit.commands.lock().unwrap().is_empty());
+    blackhole.abort();
 }
 
 #[tokio::test]

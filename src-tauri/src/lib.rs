@@ -616,7 +616,7 @@ async fn hosting_request(state: State<'_, AppState>, request: String) -> Result<
 fn log_line(logs: &Arc<Mutex<Vec<String>>>, message: impl Into<String>) {
     let message = message.into();
     #[cfg(windows)]
-    if windows_dns_test_build() {
+    if windows_dns_test_build() || privacy_test_build() {
         startup_trace::enqueue(&message, || app_config_dir("secret-tunnel"));
     }
     let line = format!("[{}] {}", now_epoch(), message);
@@ -2238,14 +2238,16 @@ fn start_system_ssh_tunnel(
 
 #[tauri::command(async)]
 fn stop_tunnel(state: State<'_, AppState>) -> Result<String, String> {
-    #[cfg(windows)]
-    if system_dns_protected(&state) && !state.redirect.lock().map_err(|e|e.to_string())?.guard_active() {
-        stop_application_redirect(&state)?;
-        log_line(&state.logs, "Защита системного DNS выключена по запросу пользователя");
-    }
+    request_tunnel_stop(&state);
+    Ok("Tunnel stop requested".into())
+}
+
+fn request_tunnel_stop(state: &AppState) {
+    // Disconnect controls SSH only. Keep the DNS filter and its redirector so
+    // reconnect can use the same SOCKS endpoint without a direct-DNS interval.
+    // Only the explicit interception/DNS controls release that protection.
     state.observations.end_session();
     state.control.cancel();
-    Ok("Tunnel stop requested".into())
 }
 
 #[tauri::command(async)]
@@ -2997,6 +2999,38 @@ fn shutdown(state: &AppState) {
 
 #[cfg(test)]
 mod recovery_storage_tests {
+    #[test]
+    fn manual_disconnect_cancels_ssh_without_releasing_dns_protection() {
+        let state = super::AppState::default();
+        #[cfg(windows)]
+        let closed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        #[cfg(windows)]
+        {
+            *state.redirect.lock().unwrap() = super::app_redirect::RedirectState::with_test_dns_guard(closed.clone());
+        }
+        for _ in 0..3 {
+            assert!(state.control.request(super::default_config()));
+            super::request_tunnel_stop(&state);
+            assert!(state.control.snapshot().plan.is_none());
+            assert_eq!(state.control.snapshot().phase, super::Phase::Stopping);
+            #[cfg(windows)]
+            {
+                let mut redirect = state.redirect.lock().unwrap();
+                // This is the runtime retirement path used after Stop.
+                redirect.stop_if_unprotected();
+                assert!(redirect.protects_system_dns());
+                assert_eq!(closed.load(std::sync::atomic::Ordering::SeqCst), 0);
+            }
+            state.control.stopped();
+        }
+        #[cfg(windows)]
+        {
+            // Avoid querying or controlling any real service during this test.
+            state.redirect.lock().unwrap().stop();
+            assert_eq!(closed.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
+    }
+
     #[test]
     fn windows_dns_test_config_isolation() {
         assert_eq!(super::config_app_name("another-app"), "another-app");

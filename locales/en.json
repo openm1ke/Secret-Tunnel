@@ -1556,6 +1556,7 @@
   "Начать сбор": "Start capture",
   "Очистить наблюдения": "Clear observations",
   "Копировать показанные": "Copy displayed entries",
+  "Кнопка «Отключить» останавливает SSH, сохраняя блокировку прямого DNS. После подключения DNS снова идёт через туннель. Для прямого доступа выключите эту настройку или явно остановите перехват.": "Disconnect stops SSH while keeping direct DNS blocked. DNS resumes through the tunnel after reconnecting. To allow direct access, turn off this setting or explicitly stop interception.",
   "Показать назначения и ошибки": "Show destinations and errors",
   "Скрыть назначения и ошибки": "Hide destinations and errors",
   "Поиск наблюдений": "Search observations",

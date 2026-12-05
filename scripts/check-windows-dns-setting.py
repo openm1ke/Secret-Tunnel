@@ -70,6 +70,26 @@ def run(component,executable):
             runtime=Runtime(executable,component,profile)
             assert runtime.initial['running'] and runtime.initial['system_dns_protected']
             for cycle in range(3):
+                # Disconnect SSH/SOCKS, retaining the actual production
+                # redirector and DROP filter. No interception restart follows.
+                port=server.port
+                server.stop()
+                result=runtime.state('tunnel-stop')
+                assert result['running'] and result['system_dns_protected'],'Disconnect released the DNS filter or redirector'
+                pid=result['pid']
+                observer=proof.Observer(api,-2000,expression)
+                for tcp in (False,True):
+                    assert not proof.query(prefix+f'-ssh-off-{cycle}-{int(tcp)}.test.',tcp=tcp,timeout=3),'DNS unexpectedly answered without SOCKS'
+                assert observer.count==0 and not observer.error,'DNS escaped after disconnect'
+                server=proof.Socks(prefix,port=port)
+                for tcp in (False,True):
+                    assert proof.query(prefix+f'-ssh-returned-{cycle}-{int(tcp)}.test.',tcp=tcp),'DNS did not recover when SOCKS returned'
+                result=runtime.state('status')
+                assert result['pid']==pid and result['running'] and result['system_dns_protected'],'Reconnect replaced or lost the retained redirector'
+                assert observer.count==0 and not observer.error,'Recovered DNS escaped'
+                observer.stop();observer=None
+                checks.append(f'disconnect-reconnect-retains-dns-{cycle+1}')
+            for cycle in range(3):
                 observer=proof.Observer(api,-2000,expression)
                 assert proof.query(prefix+f'-on-{cycle}.test.'),'Protected DNS did not work'
                 assert observer.count==0 and not observer.error,'Protected DNS escaped'

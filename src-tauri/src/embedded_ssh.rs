@@ -1036,6 +1036,9 @@ struct SocksTrace {
 }
 impl SocksTrace {
     fn stage(&self, stage: &str) {
+        self.event(stage, None);
+    }
+    fn event(&self, stage: &str, hop: Option<(usize, usize)>) {
         super::log_line(
             &self.logs,
             format!(
@@ -1044,7 +1047,8 @@ impl SocksTrace {
                     "attempt":self.attempt,"role":self.role,"stage":stage,
                     "elapsed_ms":self.started.elapsed().as_millis() as u64,
                 "emitted_at_ms":secret_tunnel_mux::unix_millis(),
-                    "port":self.port,"peer_port":self.peer_port,"connection":self.connection
+                "port":self.port,"peer_port":self.peer_port,"connection":self.connection,
+                    "hop":hop.map(|(index,_)|index),"hops":hop.map(|(_,total)|total)
                 })
             ),
         );
@@ -1173,9 +1177,10 @@ async fn run_embedded_tunnel(
     }
     let route_note = options.route_note.clone();
     startup.stage("route_connect");
-    let route = tokio::time::timeout(route_connect_timeout(&options), connect_route(&server, options))
-    .await
-    .map_err(|_| format!("Embedded SSH connect/authentication timed out: {route_description}"))??;
+    let connect_limit = route_connect_timeout(&options);
+    let mut route_trace = startup.socket(0, None, None);
+    route_trace.port = startup.port;
+    let route = connect_route_with_limit(&server, options, connect_limit, Some(route_trace)).await?;
     if let Some(note) = route_note.and_then(|note| note.lock().ok().and_then(|mut slot| slot.take())) {
         super::log_line(&logs, note);
     }
@@ -1563,7 +1568,8 @@ pub fn diagnose_server_with_options(
     let tcp_receive_window = options.ssh_tuning.tcp_receive_window_bytes;
     runtime.block_on(async {
         tokio::time::timeout(timeout, async {
-            let route = connect_route(&server, options).await?;
+            let connect_limit = route_connect_timeout(&options);
+            let route = connect_route_with_limit(&server, options, connect_limit, None).await?;
             let result = if check_agent {
                 match start_agent_transport_qos(
                     &route.destination,64,None,None,false,tcp_interactive_bytes,tcp_receive_window,dns.clone(),
@@ -1784,9 +1790,8 @@ pub fn verify_login(server: EmbeddedServer, pin: String, jumps: Vec<EmbeddedJump
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let options = EmbeddedOptions { host_key_sha256: Some(pin), jumps, ..Default::default() };
     runtime.block_on(async {
-        let route = tokio::time::timeout(route_connect_timeout(&options), connect_route(&server, options))
-        .await
-        .map_err(|_| "SSH authentication timed out".to_string())??;
+        let connect_limit = route_connect_timeout(&options);
+        let route = connect_route_with_limit(&server, options, connect_limit, None).await?;
         route.disconnect().await;
         Ok(())
     })
@@ -1935,23 +1940,77 @@ fn route_connect_timeout(options: &EmbeddedOptions) -> Duration {
     Duration::from_secs(if options.jumps.is_empty() { 15 } else { 25 })
 }
 
+/// A timeout must identify the blocked hop, without publishing keys or addresses.
+struct RouteProgress {
+    total: usize,
+    current: std::sync::Mutex<Option<(usize, String, &'static str, std::time::Instant)>>,
+    trace: Option<SocksTrace>,
+}
+impl RouteProgress {
+    fn new(total: usize, trace: Option<SocksTrace>) -> Self {
+        Self { total, current: Default::default(), trace }
+    }
+    fn enter(&self, hop: usize, name: &str, phase: &'static str) {
+        *self.current.lock().unwrap() = Some((hop, name.into(), phase, std::time::Instant::now()));
+        if let Some(trace) = &self.trace {
+            trace.event(phase, Some((hop, self.total)));
+        }
+    }
+    fn waiting(&self) -> String {
+        let current = self.current.lock().unwrap();
+        let Some((hop, name, phase, since)) = current.as_ref() else {
+            return "Проверяем SSH-маршрут".into();
+        };
+        let detail = match *phase {
+            "route_key_load" => "загрузка ключа",
+            "route_direct_tcpip" => "открытие direct-tcpip на предыдущем сервере",
+            "route_handshake" => "SSH-handshake через промежуточный сервер",
+            "route_entry" => "TCP и SSH-handshake входного сервера",
+            "route_authentication" => "аутентификация SSH",
+            _ => "подключение SSH",
+        };
+        format!("SSH-звено {hop}/{} ({name}). Этап: {detail}; ожидание {} мс", self.total, since.elapsed().as_millis())
+    }
+}
+
+async fn connect_route_with_limit(
+    server: &EmbeddedServer,
+    options: EmbeddedOptions,
+    limit: Duration,
+    trace: Option<SocksTrace>,
+) -> Result<SshRoute, String> {
+    let progress = RouteProgress::new(options.jumps.len() + 1, trace);
+    tokio::time::timeout(limit, connect_route_observed(server, options, &progress)).await
+        .map_err(|_| format!("Embedded SSH connect/authentication timed out. {}", progress.waiting()))?
+}
+
 async fn handshake_via(
     server: &EmbeddedServer,
     options: EmbeddedOptions,
     previous: Option<&client::Handle<SshClient>>,
     observer: Arc<TcpObserver>,
+    progress: &RouteProgress,
+    hop: usize,
 ) -> Result<client::Handle<SshClient>, String> {
     if let Some(previous) = previous {
+        progress.enter(hop, &server.name, "route_direct_tcpip");
         let channel = previous.channel_open_direct_tcpip(&server.host, server.port.into(), "127.0.0.1", 0)
             .await
             .map_err(|error| format!("SSH-проброс до {}:{} отклонён или недоступен: {error}", server.host, server.port))?;
+        progress.enter(hop, &server.name, "route_handshake");
         handshake_stream(server, channel.into_stream(), options).await
     } else {
+        progress.enter(hop, &server.name, "route_entry");
         handshake(server, (server.host.as_str(), server.port), options, observer).await
     }
 }
 
-async fn route_handshake(server: &EmbeddedServer, mut options: EmbeddedOptions) -> Result<SshRoute, String> {
+async fn route_handshake(server: &EmbeddedServer, options: EmbeddedOptions) -> Result<SshRoute, String> {
+    let progress = RouteProgress::new(options.jumps.len() + 1, None);
+    route_handshake_observed(server, options, &progress).await
+}
+
+async fn route_handshake_observed(server: &EmbeddedServer, mut options: EmbeddedOptions, progress: &RouteProgress) -> Result<SshRoute, String> {
     options.ssh_tuning.validate()?;
     let outer_tcp = Arc::new(TcpObserver::default());
     let jumps = std::mem::take(&mut options.jumps);
@@ -1980,8 +2039,10 @@ async fn route_handshake(server: &EmbeddedServer, mut options: EmbeddedOptions) 
             ..Default::default()
         };
         let result = async {
+            progress.enter(index + 1, &jump.server.name, "route_key_load");
             let identity = load_identity(&jump.server)?;
-            let mut session = handshake_via(&jump.server, hop_options, sessions.last(), outer_tcp.clone()).await?;
+            let mut session = handshake_via(&jump.server, hop_options, sessions.last(), outer_tcp.clone(), progress, index + 1).await?;
+            progress.enter(index + 1, &jump.server.name, "route_authentication");
             authenticate_ssh(&jump.server, &mut session, identity).await?;
             Ok::<_, String>(session)
         }.await;
@@ -1990,13 +2051,20 @@ async fn route_handshake(server: &EmbeddedServer, mut options: EmbeddedOptions) 
     let observer = ssh_security::HopObserver::new(&server.name);
     security.hops.push(observer.clone());
     options.security_observer = Some(observer);
-    let destination = handshake_via(server, options, sessions.last(), outer_tcp.clone()).await?;
+    let destination = handshake_via(server, options, sessions.last(), outer_tcp.clone(), progress, security.hops.len()).await?;
     Ok(SshRoute { destination, jumps: sessions, outer_tcp, security })
 }
 
 async fn connect_route(server: &EmbeddedServer, options: EmbeddedOptions) -> Result<SshRoute, String> {
+    let progress = RouteProgress::new(options.jumps.len() + 1, None);
+    connect_route_observed(server, options, &progress).await
+}
+
+async fn connect_route_observed(server: &EmbeddedServer, options: EmbeddedOptions, progress: &RouteProgress) -> Result<SshRoute, String> {
+    progress.enter(options.jumps.len() + 1, &server.name, "route_key_load");
     let identity = load_identity(server)?;
-    let mut route = route_handshake(server, options).await?;
+    let mut route = route_handshake_observed(server, options, progress).await?;
+    progress.enter(progress.total, &server.name, "route_authentication");
     authenticate_ssh(server, &mut route.destination, identity).await?;
     Ok(route)
 }

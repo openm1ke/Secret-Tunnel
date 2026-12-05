@@ -751,7 +751,7 @@ function App() {
                 <strong>{systemDnsProtected
                   ? redirect.system_dns_blocking ? t("Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.") : t("Защита DNS включена: обычный DNS направляется через SSH.")
                   : t("Защита системного DNS Windows выключена.")}</strong>
-                {systemDnsProtected && !redirectActive && <button className="ghost" disabled={busy !== null}
+                {systemDnsProtected && !redirectActive && !redirect.application_guard?.active && <button className="ghost" disabled={busy !== null}
                   onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Выключить защиту DNS")}</button>}
               </div>}
 
@@ -1130,6 +1130,7 @@ function App() {
                   <p className="fieldNote">{t("Пока включён перехват, обычный DNS на порт 53 всех программ идёт через SSH. При сбое SSH или движка прямой DNS блокируется. Собственные DoH/DoT приложений не входят в этот режим.")}</p>
                   <p className="fieldNote">{t("Нужны числовой IP первого SSH-сервера и порт SSH, отличный от 53, для основного и резервного маршрутов. Локальные имена могут стать недоступны.")}</p>
                   <p className="fieldNote">{t("При работающем перехвате сохранение сразу применяет эту защиту DNS. Если перехват выключен, включённая защита сработает при его запуске.")}</p>
+                  <p className="fieldNote">{t("Кнопка «Отключить» останавливает SSH, сохраняя блокировку прямого DNS. После подключения DNS снова идёт через туннель. Для прямого доступа выключите эту настройку или явно остановите перехват.")}</p>
                   {redirect.system_dns_protected && !settingsDraft.windows_system_dns && <p className="fieldNote">{t("Защита пока включена. Нажмите «Сохранить настройки», чтобы выключить её.")}</p>}
                   <p className="fieldNote" role="status">{redirect.system_dns_protected
                     ? redirect.system_dns_blocking ? t("Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.") : t("Защита DNS включена: обычный DNS направляется через SSH.")

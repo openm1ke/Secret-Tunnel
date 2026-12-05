@@ -110,10 +110,12 @@ def status(executable):
     return None if result.returncode else json.loads(result.stdout)
 
 
-def ready(executable,old_pid=None):
+def ready(executable,old_pid=None,trace=None):
     deadline=time.monotonic()+25;last=None
     while time.monotonic()<deadline:
         last=status(executable)
+        if trace is not None:
+            trace.append({'at_ms':time.time_ns()//1_000_000,'monotonic_ms':round(time.monotonic()*1000,3),'status':last})
         if last and last['active'] and last['ready'] and (old_pid is None or last['pid']!=old_pid):return last
         time.sleep(.15)
     raise AssertionError('Service did not recover: '+str(last))
@@ -155,21 +157,29 @@ def first_dns_after_restart(cycle,tcp,direct_socks=None):
         else:
             client.sendto(body,destination);answer,peer=client.recvfrom(1024)
             assert peer==destination,'Unexpected DNS source'
-        assert answer[:2]==body[:2] and socket.inet_aton(proof.ANSWER) in answer,'First DNS answer after SOCKS restart was missing'
+        assert answer[:2]==body[:2] and socket.inet_aton(proof.ANSWER) in answer,'First DNS answer after restart was missing'
 
 
-def compare_first_dns(cycle,port):
-    barrier=threading.Barrier(2)
-    def run(direct):
-        barrier.wait(timeout=5);began=time.perf_counter()
+def compare_first_dns(cycle,port,selected=None):
+    paths=['direct_socks_udp','native_dns_udp']+(['selected_udp'] if selected else [])
+    barrier=threading.Barrier(len(paths))
+    def run(path):
+        barrier.wait(timeout=5);began=time.perf_counter();started_at_ms=time.time_ns()//1_000_000
+        details={}
         try:
-            first_dns_after_restart(cycle,False,port if direct else None)
-            return {'ok':True,'elapsed_ms':round((time.perf_counter()-began)*1000,3)}
+            if path=='selected_udp':
+                probe=command(selected,'--probe','udp',53454,f'st-worker-first-{cycle}',ok=False)
+                details={'exit_code':probe.returncode,'stdout':probe.stdout,'stderr':probe.stderr}
+                if probe.returncode:raise AssertionError('Selected first UDP probe failed')
+            else:
+                first_dns_after_restart(cycle,False,port if path=='direct_socks_udp' else None)
+            return {'ok':True,'started_at_ms':started_at_ms,'elapsed_ms':round((time.perf_counter()-began)*1000,3),**details}
         except Exception as error:
-            return {'ok':False,'elapsed_ms':round((time.perf_counter()-began)*1000,3),'error':str(error),'kind':type(error).__name__}
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        direct=pool.submit(run,True);native=pool.submit(run,False)
-        return {'direct_socks_udp':direct.result(),'native_dns_udp':native.result()}
+            return {'ok':False,'started_at_ms':started_at_ms,'elapsed_ms':round((time.perf_counter()-began)*1000,3),
+                    'error':str(error),'kind':type(error).__name__,'errno':getattr(error,'errno',None),'winerror':getattr(error,'winerror',None),**details}
+    with ThreadPoolExecutor(max_workers=len(paths)) as pool:
+        futures={path:pool.submit(run,path) for path in paths}
+        return {path:future.result() for path,future in futures.items()}
 
 
 @contextmanager
@@ -419,7 +429,11 @@ def run(component,fixture,installer_control=None):
             assert protected.count==0,'A generic DHCP port exclusion leaked selected traffic'
             checks.append('reserved-udp-ports-do-not-bypass')
             for cycle in range(3):
-                pid=live['pid'];command('taskkill.exe','/PID',pid,'/F')
+                pid=live['pid']
+                recovery={'old_worker_pid':pid,'kill_requested_at_ms':time.time_ns()//1_000_000,'status_trace':[]}
+                measurements[f'worker_restart_{cycle+1}']=recovery
+                command('taskkill.exe','/PID',pid,'/F')
+                recovery['kill_completed_at_ms']=time.time_ns()//1_000_000
                 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as reserve:
                     reserve.bind(('0.0.0.0',0));local_port=reserve.getsockname()[1]
                 command(selected,'--probe','udp',53454,'st-fault-'+str(cycle),'send',local_port)
@@ -427,7 +441,14 @@ def run(component,fixture,installer_control=None):
                 # direct process while old captured packets may still be queued.
                 reuse=subprocess.Popen([str(other),'--probe','udp','53455','reused','send',str(local_port),'1500'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
                 try:
-                    live=ready(fixture,pid);traffic('recovered-'+str(cycle))
+                    live=ready(fixture,pid,recovery['status_trace'])
+                    recovery['ready_observed_at_ms']=time.time_ns()//1_000_000
+                    recovery['new_worker']=live
+                    # Do not warm up the new UDP relay with traffic() first.
+                    pair=compare_first_dns(30+cycle,socks.port,selected)
+                    recovery['first_dns_after_ready']=pair
+                    assert all(result['ok'] for result in pair.values()),'First DNS UDP after worker ready failed: '+str(recovery)
+                    traffic('recovered-'+str(cycle))
                     assert reuse.wait(5)==0,'UDP source port could not be reused'
                 finally:
                     if reuse.poll() is None:reuse.kill();reuse.wait(5)

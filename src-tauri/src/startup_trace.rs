@@ -30,6 +30,11 @@ enum Stage {
     SocketReleased,
     Reserved,
     RouteConnect,
+    RouteKeyLoad,
+    RouteEntry,
+    RouteDirectTcpip,
+    RouteHandshake,
+    RouteAuthentication,
     AgentPreflight,
     Ipv6Probe,
     SocksReady,
@@ -50,13 +55,25 @@ struct Event {
     connection: Option<u64>,
     #[serde(default)]
     emitted_at_ms: Option<u64>,
+    #[serde(default)]
+    hop: Option<u16>,
+    #[serde(default)]
+    hops: Option<u16>,
 }
 fn event(message: &str) -> Option<Event> {
     let payload = message.strip_prefix(PREFIX)?;
-    if payload.len() > 256 {
+    // Include the complete numeric schema even for the largest u64 counters.
+    if payload.len() > 512 {
         return None;
     }
-    serde_json::from_str(payload).ok()
+    let parsed: Event = serde_json::from_str(payload).ok()?;
+    let per_hop = matches!(parsed.stage, Stage::RouteKeyLoad | Stage::RouteEntry |
+        Stage::RouteDirectTcpip | Stage::RouteHandshake | Stage::RouteAuthentication);
+    match (parsed.hop, parsed.hops) {
+        (None, None) if !per_hop => Some(parsed),
+        (Some(hop), Some(hops)) if per_hop && hop > 0 && hop <= hops => Some(parsed),
+        _ => None,
+    }
 }
 fn millis() -> u128 {
     SystemTime::now()
@@ -150,6 +167,33 @@ pub(super) fn enqueue(message: &str, directory: fn() -> Result<std::path::PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn producer_socket_events_with_null_hops_are_persistable() {
+        // Every current socket event carries these fields, even outside a hop.
+        assert!(event(r#"SSH startup {"attempt":1,"role":"main","stage":"socks_ready","elapsed_ms":10,"emitted_at_ms":1234,"port":1080,"peer_port":null,"connection":null,"hop":null,"hops":null}"#).is_some());
+    }
+    #[test]
+    fn route_events_keep_hop_and_timestamp_without_accepting_arbitrary_data() {
+        for stage in ["route_key_load","route_entry","route_direct_tcpip","route_handshake","route_authentication"] {
+            let value = serde_json::json!({"attempt":u64::MAX,"role":"priority","stage":stage,
+                "elapsed_ms":u64::MAX,"emitted_at_ms":u64::MAX,"port":65535,"peer_port":65535,
+                "connection":u64::MAX,"hop":2,"hops":2});
+            let encoded = format!("SSH startup {value}");
+            let parsed = event(&encoded).expect("route evidence rejected");
+            let stored = serde_json::to_value(parsed).unwrap();
+            assert_eq!(stored["stage"],stage);
+            assert_eq!(stored["hop"],2);
+            assert_eq!(stored["hops"],2);
+            assert_eq!(stored["emitted_at_ms"],u64::MAX);
+            for invalid in [serde_json::json!({"hop":0}),serde_json::json!({"hop":3}),
+                serde_json::json!({"hops":null}),serde_json::json!({"host":"203.0.113.1"})] {
+                let mut bad = value.clone();
+                for (key,value) in invalid.as_object().unwrap() { bad[key] = value.clone(); }
+                assert!(event(&format!("SSH startup {bad}")).is_none());
+            }
+        }
+    }
+
     fn sample() -> Event {
         event(r#"SSH startup {"attempt":1,"role":"main","stage":"socks_ready","elapsed_ms":10}"#)
             .unwrap()

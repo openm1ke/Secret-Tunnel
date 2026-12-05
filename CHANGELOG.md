@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.47 — 2026-12-05
+
+- Windows: keep system DNS interception active when SSH is stopped; release it only when interception is explicitly disabled. Apply DNS-policy changes to the running redirector and preserve fail-closed behavior while SSH is unavailable.
+- Record Windows worker start/readiness and structured SSH route stages so reconnect delays can be distinguished by hop and phase. Keep existing connection deadlines; do not retry an unfinished direct-tcpip channel.
+- Validate the exact r2 candidate on Windows 10: direct DNS TCP/UDP returned after explicit Stop in 3/3 cycles; selected traffic remained blocked during SSH loss and recovered without re-enabling interception. A first UDP sent before Stop completed remained blocked as expected.
+- RU → FR may still time out before the second SSH handshake because SYN packets are intermittently absent at FR. This network-path limitation is documented separately and is not changed by this release.
+
 ## 0.3.46 — 2026-12-04
 
 - Add optional strict DNS over TLS from the final SSH server to the selected resolver. Verify the TLS certificate name and trust chain, reuse bounded connections, preserve DNS IDs and negative replies, and never fall back to plaintext after a TLS failure. Update the server agent together with the app.

@@ -331,6 +331,13 @@ pub fn discord_processes() -> Vec<String> {
     processes
 }
 impl RedirectState {
+    #[cfg(test)]
+    pub(crate) fn with_test_dns_guard(closed: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        let mut state = Self::default();
+        state.dns_guard = Some(crate::windows_dns_guard::DnsGuard::for_test(closed));
+        state
+    }
+
     pub fn status(&mut self) -> RedirectStatus {
         #[cfg(windows)]
         match secret_tunnel_windows_guard::probe() {

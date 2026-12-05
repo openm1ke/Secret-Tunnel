@@ -42,6 +42,10 @@ pub struct Status {
     pub active: bool,
     pub ready: bool,
     pub pid: Option<u32>,
+    #[serde(default)]
+    pub worker_started_at_ms: Option<u64>,
+    #[serde(default)]
+    pub worker_ready_at_ms: Option<u64>,
     pub restarts: u64,
     pub policy_sha256: String,
     pub error: String,
@@ -196,6 +200,17 @@ pub fn control_cli(args: &[String]) -> Option<Result<Option<Status>, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_status_without_worker_timestamps_is_still_readable() {
+        let status: Status = serde_json::from_value(serde_json::json!({
+            "protocol":1,"active":true,"ready":true,"pid":42,
+            "restarts":0,"policy_sha256":"fixture","error":""
+        })).unwrap();
+        assert!(status.ready);
+        assert_eq!(status.worker_started_at_ms, None);
+        assert_eq!(status.worker_ready_at_ms, None);
+    }
+
     #[test]
     fn heartbeat_deadline_catches_a_live_but_unresponsive_worker() {
         use std::time::Duration as D;

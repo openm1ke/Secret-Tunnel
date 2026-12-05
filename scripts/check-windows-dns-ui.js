@@ -37,6 +37,11 @@ async page => {
             Object.assign(fixture.redirect,{running:true,system_dns_protected:true,system_dns_blocking:false}); return 'Started';
           case 'stop_redirect':
             Object.assign(fixture.redirect,{running:false,starting:false,application_guard:null,system_dns_protected:false,system_dns_blocking:false}); return 'Stopped';
+          case 'stop_tunnel':
+            fixture.status.state='stopped';
+            fixture.redirect.system_dns_blocking=fixture.redirect.system_dns_protected;return 'Disconnected';
+          case 'start_tunnel':
+            fixture.status.state='running';fixture.redirect.system_dns_blocking=false;return 'Connected';
           case 'traffic_history': case 'get_logs': case 'scan_installed_applications': case 'session_history': return [];
           case 'update_status': return {running:false,ready:false,error:''};
           case 'application_icons': return {};
@@ -62,6 +67,15 @@ async page => {
   await page.getByRole('button',{name:'Применить выбор',exact:true}).click();
   await page.waitForFunction(()=>window.__dnsFixture.calls.includes('restart_redirect'));
   if (await page.evaluate(()=>window.__dnsFixture.calls.includes('stop_redirect'))) throw Error('Apply releases DNS guard');
+  await page.getByRole('button',{name:'Подключение',exact:true}).click();
+  await page.evaluate(()=>window.__dnsFixture.calls=[]);
+  await page.getByRole('button',{name:'Отключить',exact:true}).click();
+  await page.getByText('Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Выключить перехват',exact:true}).waitFor();
+  if (await page.evaluate(()=>window.__dnsFixture.calls.includes('stop_redirect'))) throw Error('Disconnect releases interception');
+  if (!await page.evaluate(()=>window.__dnsFixture.redirect.running)) throw Error('Disconnect stopped the retained redirector');
+  await page.getByRole('button',{name:'Подключить',exact:true}).click();
+  await page.getByText('Защита DNS включена: обычный DNS направляется через SSH.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   await setting.uncheck();
   await page.getByText('Защита DNS включена: обычный DNS направляется через SSH.',{exact:true}).waitFor();
@@ -78,10 +92,13 @@ async page => {
   await page.getByText('Защита DNS включена: обычный DNS направляется через SSH.',{exact:true}).waitFor();
   await page.evaluate(()=>window.__dnsFixture.failDnsApply=false);
   // A draft is not the state of the running guard, including a failed redirector.
-  await page.evaluate(()=>Object.assign(window.__dnsFixture.redirect,{running:false,system_dns_blocking:true}));
+  await page.evaluate(()=>{window.__dnsFixture.status.state='stopped';Object.assign(window.__dnsFixture.redirect,{running:true,system_dns_blocking:true});});
   await page.getByText('Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.',{exact:true}).waitFor();
   await page.getByRole('group',{name:'Подключение',exact:true}).screenshot({path:'output/playwright/windows-dns-settings-ru-light.png'});
   await page.getByRole('button',{name:'Подключение',exact:true}).click();
+  await page.getByRole('button',{name:'Выключить перехват',exact:true}).click();
+  await page.getByText('Защита системного DNS Windows выключена.',{exact:true}).waitFor();
+  await page.evaluate(()=>Object.assign(window.__dnsFixture.redirect,{running:false,system_dns_protected:true,system_dns_blocking:true}));
   await page.getByRole('button',{name:'Выключить защиту DNS',exact:true}).click();
   await page.getByText('Защита системного DNS Windows выключена.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Приложения',exact:true}).click();
@@ -102,5 +119,5 @@ async page => {
   await page.evaluate(()=>window.__dnsFixture.redirect.platform='macos');
   await page.getByRole('checkbox',{name:'Windows system DNS through SSH',exact:true}).waitFor({state:'detached'});
   if (errors.length) throw Error(errors.join('\n'));
-  return 'PASS: Windows-only opt-in, legacy default, DNS-only start, guard-preserving apply, save applies DNS on/off, failed apply retains protection, actual state independent of drafts, explicit stop, RU/EN and themes. IPC mocked.';
+  return 'PASS: Windows-only opt-in, legacy default, DNS-only start, guard-preserving apply, disconnect retains interception, reconnect, explicit DNS release while worker lives, save applies DNS on/off, failed apply retains protection, actual state independent of drafts, RU/EN and themes. IPC mocked.';
 }

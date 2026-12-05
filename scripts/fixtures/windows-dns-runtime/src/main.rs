@@ -62,6 +62,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "on" => state.apply_system_dns_setting(true).map(|_|()),
             "off" => state.apply_system_dns_setting(false).map(|_|()),
             "status" => Ok(()),
+            // Same retirement operation as the desktop session loop. SOCKS
+            // availability is controlled independently by the test harness.
+            "tunnel-stop" => {state.stop_if_unprotected();Ok(())},
             "stop" => {state.stop();status(&mut state);break;},
             _ => Err("Unknown fixture command".into()),
         };

@@ -42,6 +42,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --manifest-path scripts/fixtures/windows-dns-runtime/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path scripts/fixtures/windows-dns-runtime/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $names=@('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','source-revision.txt','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt')
           $manifest=@{}
           foreach($name in $names){$manifest[$name]=(Get-FileHash "src-tauri/resources/proxybridge/$name" -Algorithm SHA256).Hash.ToLower()}
@@ -121,6 +123,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
           cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked windows_dns_test_config_isolation
           if($LASTEXITCODE -ne 0){throw 'Test build isolation failed'}
+          cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked manual_disconnect_cancels_ssh_without_releasing_dns_protection
+          if($LASTEXITCODE -ne 0){throw 'Disconnect DNS regression failed'}
           npm run tauri -- build --debug --no-bundle --features embedded-ssh,windows-guard-test --config src-tauri/tauri.dns-test.conf.json --ci
           if($LASTEXITCODE -ne 0){throw 'Test application build failed'}
           $stage='artifacts/windows-dns-test'

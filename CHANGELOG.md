@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.49 — 2026-12-10 (unreleased)
+
+- Desktop: check whether the SSH exit agent supports DNS over TLS and the selected resolver for SOCKS domain names before enabling interception. On Windows, require reconnecting SSH when the saved DNS policy differs from the active session.
+- Windows: show separate statuses for system DNS routing, blocking and unconfirmed protection. After resume or a change to the SSH route, show the result of fresh data-path probes and report unconfirmed UDP separately.
+- Update audited Rust dependencies and DOMPurify. See the [dependency review](docs/DEPENDENCY-STABILIZATION-2026-11-30.md).
+- Windows 10: verify strict DoT on FR and through RU → FR, check the older RU agent's compatibility errors, and confirm DNS and HTTPS return within 3.07 s after one S3 resume. Physical network switching and the pre-SSH interval after resume remain open. See the [Windows QA report](docs/WINDOWS-DNS-RECOVERY-QA-2026-12-10.md).
+
 ## 0.3.48 — 2026-12-10
 
 - Windows: after an upgrade, switch the saved legacy ProxyBridge path to the bundled component when it supports system DNS protection. Keep custom paths, application rules, and DNS settings. New configurations find the bundled component relative to the installed app.

@@ -979,7 +979,7 @@ function App() {
               )}
 
               <footer className="appsFooter">
-                {redirect.platform === "windows" && <div>
+                {redirect.platform === "windows" && <div className="appGuardSettings">
                   <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.windows_app_guard ?? false} disabled={busy !== null || redirectActive}
                     onChange={event => { const checked=event.target.checked; settingsEditor.update(current=>({...current,windows_app_guard:checked,...(checked?{windows_system_dns:true,ssh_engine:"embedded"}:{})})); }} />
                     {t("Блокировать выбранные приложения при сбое туннеля")}</label>

@@ -436,8 +436,11 @@ input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; widt
 input.switch:checked { background: var(--teal); }
 input.switch:checked::after { background: var(--on-accent); }
 input.switch:checked::after { transform: translateX(14px); }
-.appsFooter { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
-.appsFooter details.advanced { border-top: 0; padding-top: 0; flex: 1; }
+.appsFooter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; align-content: start; gap: 12px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.appsFooter > .advanced { min-width: 0; border-top: 0; padding-top: 0; }
+.appsFooter > .advanced[open], .appGuardSettings { grid-column: 1 / -1; }
+.appGuardSettings { border-bottom: 1px solid var(--line-soft); padding-bottom: 12px; }
+.appsFooter > button { grid-column: 2; }
 
 /* Log dock */
 .logDock { flex: none; position: relative; display: flex; flex-direction: column; background: #101c24; color: #d9e3e9; border-top: 1px solid #263845; min-height: 0; }

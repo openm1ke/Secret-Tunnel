@@ -104,8 +104,22 @@ async page => {
   await page.getByRole('button',{name:'Приложения',exact:true}).click();
   await page.getByRole('checkbox',{name:'Блокировать выбранные приложения при сбое туннеля',exact:true}).check();
   await page.getByText('Дополнительно: правила вручную и компонент перехвата',{exact:true}).click();
-  await page.getByRole('textbox',{name:'Имена exe или полные пути через запятую',exact:true}).fill('demo.exe');
-  await page.getByRole('button',{name:'Сохранить выбор',exact:true}).click();
+  const manualRules = page.getByRole('textbox',{name:'Имена exe или полные пути через запятую',exact:true});
+  const component = page.getByPlaceholder('Путь к ProxyBridge_CLI.exe',{exact:true});
+  const save = page.getByRole('button',{name:'Сохранить выбор',exact:true});
+  for (const width of [960, 1280]) {
+    await page.setViewportSize({width,height:900});
+    const footer = await page.locator('.appsFooter').boundingBox();
+    const rules = await manualRules.boundingBox();
+    const path = await component.boundingBox();
+    const button = await save.boundingBox();
+    if (!footer || !rules || !path || !button || rules.width < footer.width * 0.9 ||
+        path.width < footer.width * 0.8 || button.y <= path.y + path.height) {
+      throw Error(`Advanced rules and component path must use full rows at ${width}px`);
+    }
+  }
+  await manualRules.fill('demo.exe');
+  await save.click();
   await page.waitForFunction(()=>window.__dnsFixture.config.settings.windows_app_guard===true && window.__dnsFixture.config.settings.windows_system_dns===true && window.__dnsFixture.config.settings.ssh_engine==='embedded');
   await page.evaluate(()=>{window.__dnsFixture.status.state='stopped';Object.assign(window.__dnsFixture.redirect,{running:false,starting:true,system_dns_protected:true,application_guard:{active:true,ready:false,error:''}});});
   await page.getByText('Служба удерживает трафик и восстанавливает перехватчик',{exact:true}).waitFor();

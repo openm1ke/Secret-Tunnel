@@ -136,7 +136,7 @@ struct AppSettings {
     windows_system_dns: bool,
     #[serde(default)]
     windows_app_guard: bool,
-    #[serde(default = "default_redirect_cli")]
+    #[serde(default = "default_redirect_cli_setting")]
     redirect_cli_path: String,
     #[serde(default = "default_redirect_processes")]
     redirect_processes: Vec<String>,
@@ -216,7 +216,7 @@ impl Default for AppSettings {
             dns: Default::default(),
             windows_system_dns: false,
             windows_app_guard: false,
-            redirect_cli_path: default_redirect_cli(),
+            redirect_cli_path: default_redirect_cli_setting(),
             redirect_processes: default_redirect_processes(),
             domain_rules: Vec::new(),
             ipinfo_token: String::new(),
@@ -528,18 +528,30 @@ fn default_redirect_processes() -> Vec<String> {
     vec!["Discord.exe".into()]
 }
 
+fn default_redirect_cli_setting() -> String {
+    // Keep using the component beside the running app if its install location changes.
+    #[cfg(windows)]
+    return String::new();
+    #[cfg(not(windows))]
+    default_redirect_cli()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn bundled_redirect_cli() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let bundled = executable
+        .parent()?
+        .join("tools/proxybridge/ProxyBridge_CLI.exe");
+    bundled.is_file().then_some(bundled)
+}
+
 fn default_redirect_cli() -> String {
     #[cfg(target_os = "macos")]
     return macos_redirect::EXECUTABLE.into();
     #[cfg(not(target_os = "macos"))]
     {
-        if let Ok(executable) = std::env::current_exe() {
-            if let Some(directory) = executable.parent() {
-                let bundled = directory.join("tools/proxybridge/ProxyBridge_CLI.exe");
-                if bundled.is_file() {
-                    return bundled.to_string_lossy().into_owned();
-                }
-            }
+        if let Some(bundled) = bundled_redirect_cli() {
+            return bundled.to_string_lossy().into_owned();
         }
         app_config_dir("secret-tunnel")
             .map(|dir| {
@@ -548,6 +560,24 @@ fn default_redirect_cli() -> String {
                     .into_owned()
             })
             .unwrap_or_default()
+    }
+}
+
+#[cfg(windows)]
+fn migrate_legacy_redirect_cli(path: &mut String, config_dir: &Path, bundled: Option<&Path>) {
+    let legacy = config_dir.join("tools/proxybridge-domains/ProxyBridge_CLI.exe");
+    let configured = path.trim().replace('/', "\\");
+    let legacy = legacy.to_string_lossy().replace('/', "\\");
+    if !configured.eq_ignore_ascii_case(&legacy) {
+        return;
+    }
+
+    // Older installs saved this per-user component even after setup supplied its replacement.
+    let dns_profile = serde_json::json!({"SecretTunnelSystemDns": true});
+    if bundled.is_some_and(|cli| {
+        app_redirect::RedirectState::validate_component_files(cli, &dns_profile).is_ok()
+    }) {
+        path.clear();
     }
 }
 
@@ -810,7 +840,17 @@ fn load_config_unlocked() -> Result<AppConfig, String> {
         write_config_at(&path, &config)?;
         return Ok(config);
     }
-    read_config_at(&path)
+    #[allow(unused_mut)]
+    let mut config = read_config_at(&path)?;
+    #[cfg(windows)]
+    if let Some(config_dir) = path.parent() {
+        migrate_legacy_redirect_cli(
+            &mut config.settings.redirect_cli_path,
+            config_dir,
+            bundled_redirect_cli().as_deref(),
+        );
+    }
+    Ok(config)
 }
 fn load_config() -> Result<AppConfig, String> {
     let _guard = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
@@ -827,7 +867,16 @@ fn mutate_config(
     let _guard = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
     let mut config = load_config_unlocked()?;
     update(&mut config)?;
-    write_config_at(&config_path()?, &config)?;
+    let path = config_path()?;
+    #[cfg(windows)]
+    if let Some(config_dir) = path.parent() {
+        migrate_legacy_redirect_cli(
+            &mut config.settings.redirect_cli_path,
+            config_dir,
+            bundled_redirect_cli().as_deref(),
+        );
+    }
+    write_config_at(&path, &config)?;
     Ok(config)
 }
 
@@ -2999,6 +3048,53 @@ fn shutdown(state: &AppState) {
 
 #[cfg(test)]
 mod recovery_storage_tests {
+    #[cfg(windows)]
+    #[test]
+    fn legacy_redirect_path_requires_a_compatible_bundled_replacement() {
+        use super::{fs, migrate_legacy_redirect_cli};
+
+        assert!(super::AppSettings::default().redirect_cli_path.is_empty());
+        let root = tempfile::tempdir().unwrap();
+        let config_dir = root.path().join("config");
+        let legacy = config_dir.join("tools/proxybridge-domains/ProxyBridge_CLI.exe");
+        let mut configured = legacy.to_string_lossy().into_owned();
+        let bundle = root.path().join("install/tools/proxybridge");
+        fs::create_dir_all(&bundle).unwrap();
+        for file in [
+            "ProxyBridge_CLI.exe",
+            "ProxyBridgeCore.dll",
+            "WinDivert.dll",
+            "WinDivert64.sys",
+        ] {
+            fs::write(bundle.join(file), []).unwrap();
+        }
+        let cli = bundle.join("ProxyBridge_CLI.exe");
+        let revision = bundle.join("source-revision.txt");
+        let base = "cb897b017a88a142ec803c3af138b0ad75c2ae12\r\nSecret Tunnel patch: stdin stop + parent EOF cleanup.\r\n";
+        fs::write(&revision, base).unwrap();
+
+        migrate_legacy_redirect_cli(&mut configured, &config_dir, None);
+        migrate_legacy_redirect_cli(&mut configured, &config_dir, Some(&cli));
+        assert_eq!(configured, legacy.to_string_lossy());
+
+        fs::write(
+            &revision,
+            format!("{base}{}\r\n", super::windows_dns_guard::COMPONENT_MARKER),
+        )
+        .unwrap();
+        let mut custom = root
+            .path()
+            .join("custom/ProxyBridge_CLI.exe")
+            .to_string_lossy()
+            .into_owned();
+        let original_custom = custom.clone();
+        migrate_legacy_redirect_cli(&mut custom, &config_dir, Some(&cli));
+        assert_eq!(custom, original_custom);
+
+        migrate_legacy_redirect_cli(&mut configured, &config_dir, Some(&cli));
+        assert!(configured.is_empty());
+    }
+
     #[test]
     fn manual_disconnect_cancels_ssh_without_releasing_dns_protection() {
         let state = super::AppState::default();

@@ -499,6 +499,13 @@ impl RedirectState {
         if !administrator() {
             return Err("Запустите Secret Tunnel от имени администратора".into());
         }
+        Self::validate_component_files(executable, value)
+    }
+
+    pub(crate) fn validate_component_files(
+        executable: &Path,
+        value: &Value,
+    ) -> Result<PathBuf, String> {
         let executable = executable
             .canonicalize()
             .map_err(|_| "Не найден ProxyBridge_CLI.exe".to_string())?;
@@ -539,7 +546,7 @@ impl RedirectState {
         }
         if value["SecretTunnelSystemDns"].as_bool().unwrap_or(false)
             && !revision.lines().any(|line| line.trim() == crate::windows_dns_guard::COMPONENT_MARKER) {
-            return Err("Для защиты системного DNS обновите компонент перехвата Windows".into());
+            return Err("Компонент не поддерживает защиту системного DNS. В разделе «Приложения» → «Дополнительно» очистите поле «Компонент перехвата», чтобы использовать встроенный комплект.".into());
         }
         Ok(executable)
     }

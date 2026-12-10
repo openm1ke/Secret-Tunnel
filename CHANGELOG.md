@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.48 — 2026-12-10
+
+- Windows: after an upgrade, switch the saved legacy ProxyBridge path to the bundled component when it supports system DNS protection. Keep custom paths, application rules, and DNS settings. New configurations find the bundled component relative to the installed app.
+- Desktop: give manual application rules and the interception component path full-width fields in the expanded Applications settings. Refresh the Windows guide.
+
 ## 0.3.47 — 2026-12-05
 
 - Windows: keep system DNS interception active when SSH is stopped; release it only when interception is explicitly disabled. Apply DNS-policy changes to the running redirector and preserve fail-closed behavior while SSH is unavailable.

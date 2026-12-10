@@ -1,5 +1,6 @@
 import type { SshSecurity } from "./PrivacyPanel";
 import type { DnsPolicy } from "./DnsSettings";
+import type { WindowsRecoveryStatus } from "./RecoveryStatus";
 import type { ConnectionChecks } from "./ConnectionHealth";
 import type { TransportHealthSnapshot } from "./TransportHealth";
 
@@ -94,6 +95,7 @@ export type TunnelStatus = {
   tx_total: number;
   last_error: string;
   checks: ConnectionChecks;
+  recovery?: WindowsRecoveryStatus | null;
   transport_health?: TransportHealthSnapshot | null;
   priority_udp_health?: TransportHealthSnapshot | null;
   priority_udp_ssh?: { separate: boolean; error: string | null } | null;

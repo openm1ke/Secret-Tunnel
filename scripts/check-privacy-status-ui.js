@@ -68,12 +68,14 @@ async page => {
   await routedDns.waitFor();
   await page.evaluate(()=>{
     window.__privacy.state='reconnecting';
+    window.__privacy.recovery={cause:'resume',stage:'waiting_ssh'};
     window.__privacyRedirect.application_guard.ready=false;
     window.__privacyRedirect.system_dns_blocking=true;
   });
   const blockedDns = dnsSection.getByText('Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.',{exact:true});
   await blockedDns.waitFor();
   await panel.getByText('Служба удерживает блокировку',{exact:true}).waitFor();
+  await panel.getByText('После пробуждения',{exact:true}).waitFor();
   if(await dnsSection.getByText('Обычный DNS, без DoH/DoT',{exact:true}).count())throw new Error('Offline session still presents an active DNS transport');
   await page.evaluate(()=>{
     Object.assign(window.__privacyRedirect,{
@@ -88,13 +90,19 @@ async page => {
   await dnsSection.getByText('Защита системного DNS Windows выключена.',{exact:true}).waitFor();
   await page.evaluate(()=>{
     window.__privacy.state='running';
+    window.__privacy.recovery={cause:'route_changed',stage:'checking'};
     window.__privacyRedirect.system_dns_protected=true;
   });
   await routedDns.waitFor();
+  await panel.getByText('После смены сетевого маршрута',{exact:true}).waitFor();
+  await panel.getByText(/SSH доступен\. Проверяем передачу через SOCKS/).waitFor();
+  await page.evaluate(()=>{window.__privacy.recovery.stage='confirmed';});
+  await panel.getByText(/Проверка передачи через SOCKS прошла/).waitFor();
   await page.evaluate(()=>{window.__privacyNoPoll=true;});
   await panel.getByText('Нет свежих данных от приложения',{exact:true}).waitFor({timeout:16000});
   if(await panel.locator('.privacyConfirmed').count())throw new Error('IPC gap retained a confirmed status');
   if(await routedDns.count())throw new Error('IPC gap retained a confirmed DNS route');
+  if(await panel.getByText('После смены сетевого маршрута',{exact:true}).count())throw new Error('IPC gap retained a recovery verdict');
   await page.evaluate(()=>{window.__privacyNoPoll=false;window.__privacy.ssh_engine='system';window.__privacy.ssh_security=null;window.__privacy.priority_udp_ssh=null;window.__privacy.priority_udp_security=null;});
   await panel.getByText('Нет наблюдаемых параметров SSH',{exact:true}).waitFor();
   await page.evaluate(()=>localStorage.setItem('secret-tunnel.appearance','dark'));

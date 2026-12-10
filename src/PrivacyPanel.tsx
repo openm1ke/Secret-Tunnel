@@ -3,6 +3,7 @@ import { RefreshCcw, ShieldCheck } from "lucide-react";
 import type { RedirectStatus, TunnelStatus } from "./appModel";
 import { formatBitRate } from "./components";
 import { windowsSystemDnsStatus } from "./DnsSettings";
+import RecoveryStatus from "./RecoveryStatus";
 import { t, translateMessage } from "./i18n";
 
 export type SshSecurity = {
@@ -63,6 +64,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
     </header>
     <p className={`privacyFreshness${!fresh ? " privacyCaution" : ""}`} role="status">{!fresh ? t("Нет свежих данных от приложения")
       : t("Состояние обновлено {0} с назад", Math.floor(age / 1000))}</p>
+    {fresh && <RecoveryStatus recovery={status.recovery}/>}
     <div className="privacyGrid">
       <Card title={t("Туннель SSH")} value={!fresh ? t("Нет свежих данных") : connected ? t("Подключён") : t("Не подключён")}
         note={connected ? route || t("Маршрут SSH не подтверждён телеметрией") : t("Подключите туннель, чтобы проверить действующий маршрут.")}/>

@@ -32,6 +32,8 @@ mod connection_checks;
 mod startup_trace;
 mod dns_policy;
 mod windows_dns_guard;
+#[cfg(windows)]
+mod windows_recovery;
 pub mod connection_observations;
 mod speedtest;
 mod updater;
@@ -284,6 +286,8 @@ struct TunnelStatus {
     tx_total: u64,
     last_error: String,
     checks: connection_checks::Snapshot,
+    #[cfg(windows)]
+    recovery: Option<windows_recovery::Status>,
     failover: FailoverStatus,
     dns: Option<dns_policy::DnsPolicy>,
     #[cfg(any(target_os = "macos", windows))]
@@ -616,6 +620,8 @@ struct AppState {
     runtime: Mutex<Option<TunnelRuntime>>,
     control: Controller<AppConfig>,
     cached_status: Mutex<TunnelStatus>,
+    #[cfg(windows)]
+    recovery: Mutex<Option<(u64, windows_recovery::Status)>>,
     closing: AtomicBool,
     latency: Mutex<Option<u64>>,
     logs: Arc<Mutex<Vec<String>>>,
@@ -1480,6 +1486,8 @@ fn build_status(
             .map(|runtime| runtime.last_error.clone())
             .unwrap_or_default(),
         checks: Default::default(), failover: Default::default(),
+        #[cfg(windows)]
+        recovery: None,
         dns: runtime.filter(|r| r.ssh_engine()=="embedded").map(TunnelRuntime::dns_policy),
         #[cfg(any(target_os = "macos", windows))]
         priority_udp_ssh: runtime.and_then(TunnelRuntime::priority_udp_status),
@@ -1595,11 +1603,15 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
         if settings.ssh_engine != "embedded" {
             return Err("Для защиты системного DNS выберите Embedded Rust SSH".into());
         }
-        let mut redirect = state.redirect.lock().map_err(|e| e.to_string())?;
-        if !redirect.protects_system_dns() && redirect.status().running {
+        let applying = {
+            let mut redirect = state.redirect.lock().map_err(|e| e.to_string())?;
+            !redirect.protects_system_dns() && redirect.status().running
+        };
+        if applying {
             // Validate the active route, not a server selected for a future session.
             let active_plan = state.control.snapshot().plan;
             validate_system_dns_bootstrap(active_plan.as_ref().unwrap_or(&load_config()?))?;
+            validate_interception_dns(&settings.dns, state.runtime.lock().map_err(|e| e.to_string())?.as_ref())?;
         }
     }
     let enabled = settings.windows_system_dns;
@@ -1661,6 +1673,29 @@ async fn test_server(server: ServerProfile, state: State<'_, AppState>) -> Resul
         log_line(&state.logs, format!("Проверка сервера «{name}» не прошла: {error}"));
     }
     result
+}
+
+#[tauri::command]
+async fn check_dns_support(dns: dns_policy::DnsPolicy) -> Result<(), String> {
+    dns.validate()?;
+    #[cfg(feature = "embedded-ssh")]
+    {
+        let mut config = load_config()?;
+        config.settings.dns = dns;
+        let server = selected_server(&config)?;
+        validate_server(&server)?;
+        let mut options = embedded_route(&config, &server)?;
+        // Check the configured exit, independently of optional UDP prioritization.
+        options.ssh_tuning.tcp_interactive_bytes = None;
+        let server = embedded_server(&server);
+        tauri::async_runtime::spawn_blocking(move || {
+            embedded_ssh::diagnose_server_with_options(server, options, true).map(|_| ())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(feature = "embedded-ssh"))]
+    Err("Встроенный SSH недоступен в этой сборке".into())
 }
 
 fn check_server(server: &ServerProfile, logs: &Arc<Mutex<Vec<String>>>) -> Result<String, String> {
@@ -1879,6 +1914,8 @@ fn start_session_workers(app: tauri::AppHandle) {
     });
     thread::spawn(move || {
         let mut last_sample = Instant::now();
+        #[cfg(windows)]
+        let mut recovery_monitor = windows_recovery::Monitor::default();
         loop {
             let state = app.state::<AppState>();
             if state.closing.load(Ordering::SeqCst) {
@@ -1889,6 +1926,18 @@ fn start_session_workers(app: tauri::AppHandle) {
             let mut healthy_generation = None;
             let retired = {
                 let mut slot = state.runtime.lock().unwrap();
+                #[cfg(windows)]
+                {
+                    if snapshot.plan.is_some() {
+                        let runtime = slot.as_ref().filter(|runtime| runtime.generation == snapshot.generation);
+                        let recovery = recovery_monitor
+                            .update(snapshot.generation, snapshot.phase, runtime)
+                            .map(|report| (snapshot.generation, report));
+                        *state.recovery.lock().unwrap() = recovery;
+                    } else {
+                        *state.recovery.lock().unwrap() = None;
+                    }
+                }
                 if let Some(runtime) = slot.as_mut() {
                     if snapshot.plan.is_none() || runtime.generation != snapshot.generation {
                         slot.take()
@@ -2319,6 +2368,12 @@ fn tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
         .filter(|runtime| snapshot.phase == Phase::Running && runtime.generation == snapshot.generation)
         .map(|runtime| runtime.checks.snapshot())
         .unwrap_or_default();
+    #[cfg(windows)]
+    {
+        status.recovery = state.recovery.lock().map_err(|e| e.to_string())?
+            .filter(|(generation, _)| snapshot.plan.is_some() && *generation == snapshot.generation)
+            .map(|(_, report)| report);
+    }
     {
         let f=state.failover.lock().unwrap();
         if f.generation==snapshot.generation {
@@ -2718,6 +2773,8 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
     let proxy = {
         let mut runtime = state.runtime.lock().map_err(|e| e.to_string())?;
         let runtime = runtime.as_mut().ok_or("Сначала запустите SSH-туннель")?;
+        #[cfg(windows)]
+        validate_interception_dns(&config.settings.dns, Some(runtime))?;
         if let Some(error) = runtime.try_wait()? {
             return Err(format!("SSH-туннель уже завершился: {error}"));
         }
@@ -2873,10 +2930,26 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
 #[tauri::command(async)]
 fn restart_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     #[cfg(windows)]
-    state.redirect.lock().map_err(|e| e.to_string())?.stop_for_reload();
+    {
+        let dns = load_config()?.settings.dns;
+        validate_interception_dns(&dns, state.runtime.lock().map_err(|e| e.to_string())?.as_ref())?;
+        state.redirect.lock().map_err(|e| e.to_string())?.stop_for_reload();
+    }
     #[cfg(not(windows))]
     stop_application_redirect(&state)?;
     start_redirect(app, state)
+}
+
+#[cfg(windows)]
+fn validate_interception_dns(dns: &dns_policy::DnsPolicy, runtime: Option<&TunnelRuntime>) -> Result<(), String> {
+    if dns.tls.is_none() && dns.domains != dns_policy::DomainDns::Selected {
+        return Ok(());
+    }
+    // The running session negotiated the capabilities for its immutable DNS policy.
+    if runtime.is_some_and(|session| session.ssh_engine() == "embedded" && session.dns_policy() == *dns) {
+        return Ok(());
+    }
+    Err("Сначала переподключите SSH с сохранёнными настройками DNS, затем включите перехват.".into())
 }
 
 #[tauri::command(async)]
@@ -2993,6 +3066,7 @@ pub fn run() {
             default_settings,
             reset_config,
             test_server,
+            check_dns_support,
             start_tunnel,
             stop_tunnel,
             restart_tunnel,

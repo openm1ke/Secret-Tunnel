@@ -2,6 +2,7 @@ import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
 import { RefreshCcw } from "lucide-react";
 import TransportHealth, { TransportHealthSnapshot } from "./TransportHealth";
 import ConnectionObservations from "./ConnectionObservations";
+import RecoveryStatus, { type WindowsRecoveryStatus } from "./RecoveryStatus";
 
 type Outcome =
   | { status: "passed"; ms: number }
@@ -21,6 +22,7 @@ type Props = {
   interceptionError: string;
   directWarning: string;
   checks: ConnectionChecks;
+  recovery?: WindowsRecoveryStatus | null;
   dnsResolver?: string;
   dnsDomains?: "system" | "selected";
   priorityUdp?: { separate: boolean; error: string | null } | null;
@@ -34,7 +36,7 @@ type Props = {
 
 export default function ConnectionHealth({
   ssh, connected, interception, interceptionError, directWarning, checks, priorityUdp, interceptionRunning, onCheck,
-  transportHealth, priorityHealth, route, onCopyObservations, dnsResolver, dnsDomains,
+  transportHealth, priorityHealth, route, onCopyObservations, dnsResolver, dnsDomains, recovery,
 }: Props) {
   const report = connected ? checks.report : null;
   const running = connected && checks.running;
@@ -50,6 +52,7 @@ export default function ConnectionHealth({
         {priorityUdp && <span>{t("UDP отмеченных приложений ")}<strong>{!interceptionRunning ? t("Включите перехват")
           : priorityUdp.separate ? t("Отдельный SSH") : t("Основной SSH")}</strong></span>}
       </div>
+      <RecoveryStatus recovery={recovery}/>
       {priorityUdp?.error && <p className="fieldNote" title={priorityUdp.error}>{t("Второй SSH недоступен. При включённом перехвате новые UDP-соединения отмеченных приложений используют основной туннель.")}</p>}
       {interceptionError && <p className="connectionError">{translateMessage(interceptionError)}</p>}
       {directWarning && <p className="fieldNote">{translateMessage(directWarning)}</p>}

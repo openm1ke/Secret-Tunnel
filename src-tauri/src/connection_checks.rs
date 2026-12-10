@@ -75,7 +75,31 @@ pub struct Snapshot {
 #[derive(Default)]
 pub struct Checks(Mutex<Snapshot>);
 
+#[cfg(windows)]
+pub(crate) enum RecoveryResult {
+    Confirmed,
+    UdpUnconfirmed,
+    Failed,
+}
+
 impl Checks {
+    #[cfg(windows)]
+    pub(crate) fn recovery_result(&self, supports_udp: bool) -> Option<RecoveryResult> {
+        let snapshot = self.0.lock().unwrap();
+        let report = snapshot.report.as_ref()?;
+        if !matches!(report.tcp, Outcome::Passed { .. }) {
+            return Some(RecoveryResult::Failed);
+        }
+        if !supports_udp {
+            return Some(RecoveryResult::Confirmed);
+        }
+        Some(match (&report.dns, &report.udp) {
+            (Outcome::Passed { .. }, Outcome::Passed { .. }) => RecoveryResult::Confirmed,
+            (Outcome::Passed { .. }, Outcome::Unverified { .. }) => RecoveryResult::UdpUnconfirmed,
+            _ => RecoveryResult::Failed,
+        })
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.0.lock().unwrap().clone()
     }

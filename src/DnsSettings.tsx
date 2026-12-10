@@ -1,4 +1,6 @@
-import { t } from "./i18n";
+import { invoke } from "@tauri-apps/api/core";
+import { useState } from "react";
+import { t, translateMessage } from "./i18n";
 import type { RedirectStatus } from "./appModel";
 
 export function windowsSystemDnsStatus(redirect: RedirectStatus) {
@@ -16,6 +18,32 @@ export function windowsSystemDnsStatus(redirect: RedirectStatus) {
 export type DnsPolicy = { resolver: string; domains?: "system" | "selected"; tls?: { server_name: string; port: number } | null };
 export const defaultDns = "1.1.1.1";
 export const dnsTlsNames: Record<string,string> = { "1.1.1.1": "one.one.one.one", "9.9.9.9": "dns.quad9.net", "8.8.8.8": "dns.google" };
+
+export function DnsSupportCheck({ dns, serverName, disabled }: { dns?: DnsPolicy; serverName: string; disabled: boolean }) {
+  const [result, setResult] = useState<{ state: "checking" | "ok" | "error"; detail?: string }>();
+  const checking = result?.state === "checking";
+
+  if (!dns?.tls && dns?.domains !== "selected") return null;
+
+  async function check() {
+    setResult({ state: "checking" });
+    try {
+      await invoke("check_dns_support", { dns });
+      setResult({ state: "ok" });
+    } catch (error) {
+      setResult({ state: "error", detail: String(error) });
+    }
+  }
+
+  return <div>
+    <button className="ghost" type="button" disabled={disabled || checking || !serverName || !validDnsPolicy(dns)} onClick={check}>
+      {checking ? t("Проверяем…") : t("Проверить поддержку DNS на сервере")}
+    </button>
+    {serverName && <p className="fieldNote">{t("Выход проверки — {0}. Перехват при проверке не включается.", serverName)}</p>}
+    {result?.state === "ok" && <p className="fieldNote" role="status">{t("Сервер поддерживает выбранный режим DNS.")}</p>}
+    {result?.state === "error" && <p className="connectionError" role="alert">{translateMessage(result.detail ?? "")}</p>}
+  </div>;
+}
 export function validDnsPolicy(value?: DnsPolicy) {
   const tls=value?.tls;
   return validDnsResolver(value?.resolver ?? defaultDns) && (!tls || value?.domains === "selected" && Number.isInteger(tls.port) && tls.port > 0 && tls.port <= 65535 && tls.server_name.length <= 253 && tls.server_name.split(".").every(label=>/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label)));

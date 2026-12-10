@@ -125,6 +125,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Test build isolation failed'}
           cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked manual_disconnect_cancels_ssh_without_releasing_dns_protection
           if($LASTEXITCODE -ne 0){throw 'Disconnect DNS regression failed'}
+          cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked windows_recovery::tests
+          if($LASTEXITCODE -ne 0){throw 'Windows network recovery checks failed'}
           npm run tauri -- build --debug --no-bundle --features embedded-ssh,windows-guard-test --config src-tauri/tauri.dns-test.conf.json --ci
           if($LASTEXITCODE -ne 0){throw 'Test application build failed'}
           $stage='artifacts/windows-dns-test'

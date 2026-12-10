@@ -4,7 +4,7 @@ import ServerProfilesPanel from "./ServerProfilesPanel";
 import ProxyProfilesPanel from "./ProxyProfilesPanel";
 import { useDesktopState } from "./hooks/useDesktopState";
 import { useProfileEditors } from "./hooks/useProfileEditors";
-import DnsSettings, { validDnsPolicy, windowsSystemDnsStatus } from "./DnsSettings";
+import DnsSettings, { DnsSupportCheck, validDnsPolicy, windowsSystemDnsStatus } from "./DnsSettings";
 import { t, translateMessage, formatLocale, getLanguage, useLanguage } from "./i18n";
 import DomainsPanel from "./DomainsPanel";
 import SetupWizard from "./SetupWizard";
@@ -737,6 +737,7 @@ function App() {
                 directWarning={isMac && redirect.component_available
                   ? t("При остановке или сбое перехвата новые соединения могут идти напрямую.") : ""}
                 checks={status.checks}
+                recovery={status.recovery}
                 dnsResolver={status.dns?.resolver} dnsDomains={status.dns?.domains}
                 onCopyObservations={text=>void copyText(text,"logs")}
                 transportHealth={status.transport_health}
@@ -1121,6 +1122,9 @@ function App() {
                 <p className="fieldNote">{t("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении.")}</p>
                 <DnsSettings value={settingsDraft.dns} onChange={dns=>updateSettings("dns",dns)} disabled={settingsDraft.ssh_engine!=="embedded"}/>
                 {redirect.platform === "windows" && <>
+                  <DnsSupportCheck key={JSON.stringify([config.selected_server_id, config.servers, settingsDraft.dns])}
+                    dns={settingsDraft.dns} serverName={config.servers.find(server => server.id === config.selected_server_id)?.name ?? ""}
+                    disabled={settingsDraft.ssh_engine !== "embedded" || busy !== null} />
                   <label className="checkboxLine"><input type="checkbox" aria-label={t("Системный DNS Windows через SSH")}
                     checked={settingsDraft.windows_system_dns ?? false} disabled={settingsDraft.ssh_engine !== "embedded" || settingsDraft.windows_app_guard}
                     onChange={event => updateSettings("windows_system_dns", event.target.checked)} />

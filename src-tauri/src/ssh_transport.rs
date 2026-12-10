@@ -104,11 +104,15 @@ type Socket = std::os::fd::RawFd;
 type Socket = std::os::windows::io::RawSocket;
 
 #[derive(Debug, Default)]
-pub(super) struct TcpObserver(Mutex<Option<Socket>>);
+pub(super) struct TcpObserver {
+    socket: Mutex<Option<Socket>>,
+    #[cfg(windows)]
+    peer: Mutex<Option<std::net::SocketAddr>>,
+}
 
 impl TcpObserver {
     pub(super) fn snapshot(&self) -> TcpSnapshot {
-        let guard = self.0.lock().unwrap();
+        let guard = self.socket.lock().unwrap();
         match *guard {
             Some(socket) => platform_snapshot(socket),
             None => TcpSnapshot {
@@ -117,6 +121,11 @@ impl TcpObserver {
                 ..Default::default()
             },
         }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn peer(&self) -> Option<std::net::SocketAddr> {
+        *self.peer.lock().unwrap()
     }
 }
 
@@ -135,7 +144,11 @@ impl ObservedStream {
         let socket = stream.as_raw_fd();
         #[cfg(windows)]
         let socket = stream.as_raw_socket();
-        *observer.0.lock().unwrap() = Some(socket);
+        #[cfg(windows)]
+        {
+            *observer.peer.lock().unwrap() = stream.peer_addr().ok();
+        }
+        *observer.socket.lock().unwrap() = Some(socket);
         Self { stream, observer }
     }
 }
@@ -144,7 +157,7 @@ impl Drop for ObservedStream {
     fn drop(&mut self) {
         // snapshot holds this lock during the OS call. Clear before closing the
         // stream, so it can never inspect a recycled descriptor/socket handle.
-        *self.observer.0.lock().unwrap() = None;
+        *self.observer.socket.lock().unwrap() = None;
     }
 }
 

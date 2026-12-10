@@ -14,14 +14,22 @@ async page => {
     config.servers[0].name='Основной сервер';config.servers.push({...config.servers[0],id:'backup',name:'Резервный сервер',host:'198.51.100.10'});
     config.settings.backup_server_id='backup';
     window.__transportFixture.dns={resolver:'9.9.9.9',domains:'selected'};
+    window.__dnsPlatform = 'macos';
+    window.__dnsChecks = [];
+    window.__redirectStarts = 0;
     Object.assign(window.__transportFixture,{server_id:'backup',server_name:'Резервный сервер',ssh_route:['Резервный сервер'],failover:{enabled:true,backup:true,switches:1,retry_in_ms:0,target_name:'Резервный сервер'}});
     window.__TAURI_INTERNALS__ = {transformCallback:()=>0,unregisterCallback:()=>{},metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},invoke: async (command,args) => {
       if(command==='save_settings'){config.settings=args.settings;window.__savedSettings=args.settings;return config;}
       switch(command) {
+        case 'check_dns_support':
+          window.__dnsChecks.push(args.dns);
+          if (window.__dnsCheckError) throw new Error(window.__dnsCheckError);
+          return null;
+        case 'start_redirect': window.__redirectStarts++; return null;
         case 'get_config': return config;
         case 'tunnel_status': return window.__transportFixture;
         case 'traffic_history': case 'get_logs': case 'scan_installed_applications': case 'session_history': return [];
-        case 'redirect_status': return {running:false,starting:false,platform:'macos',requires_administrator:false,supports_system_ssh:true,supports_domains:false,component_available:false,last_error:''};
+        case 'redirect_status': return {running:false,starting:false,platform:window.__dnsPlatform,requires_administrator:false,supports_system_ssh:true,supports_domains:false,component_available:false,last_error:''};
         case 'update_status': return {running:false,ready:false,error:''};
         case 'application_icons': return {};
         default: return null;
@@ -58,6 +66,20 @@ async page => {
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('combobox',{name:'DNS through the tunnel',exact:true}).waitFor();
   await page.getByRole('group',{name:'Connection',exact:true}).screenshot({path:'output/playwright/dns-settings-en-dark.png'});
+  await page.evaluate(() => { window.__dnsPlatform = 'windows'; });
+  await page.getByRole('combobox',{name:'DNS for SOCKS domain names',exact:true}).selectOption('selected');
+  const support = page.getByRole('button',{name:'Check DNS support on the server',exact:true});
+  await support.click();
+  const supported = page.getByText('The server supports the selected DNS mode.',{exact:true});
+  await supported.waitFor();
+  await page.evaluate(() => { window.__dnsCheckError = 'fixture DoT unsupported'; });
+  await page.getByRole('combobox',{name:'DNS from VPS to resolver',exact:true}).selectOption('tls');
+  await supported.waitFor({state:'detached'});
+  await support.click();
+  await page.getByText(/fixture DoT unsupported/).waitFor();
+  const observed = await page.evaluate(() => ({ policies: window.__dnsChecks, starts: window.__redirectStarts, saved: window.__savedSettings }));
+  if(observed.policies.length!==2 || observed.policies[0].domains!=='selected' || observed.policies[0].tls
+    || !observed.policies[1].tls || observed.starts || observed.saved)throw Error('DNS support check wrote settings or used a different policy');
   if(errors.length)throw Error(errors.join('\n'));
-  return 'PASS: default/preset/custom DNS, no hostnames, validation, immutable active policy, Russian/English/light/dark. Native IPC mocked.';
+  return 'PASS: default/preset/custom DNS, immutable active policy, Windows read-only selected/DoT checks, obsolete result cleared, Russian/English/light/dark. Native IPC mocked.';
 }

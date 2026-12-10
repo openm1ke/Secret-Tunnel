@@ -133,6 +133,8 @@ pub struct EmbeddedTunnelHandle {
 }
 
 impl EmbeddedTunnelHandle {
+    #[cfg(windows)]
+    pub fn first_peer(&self) -> Option<std::net::SocketAddr> { self.outer_tcp.peer() }
     pub fn ssh_security(&self) -> ssh_security::Snapshot { self.security.snapshot() }
     pub fn dns_policy(&self) -> DnsPolicy { self.dns.clone() }
     pub fn agent_summary(&self) -> String {

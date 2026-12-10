@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { RefreshCcw, ShieldCheck } from "lucide-react";
 import type { RedirectStatus, TunnelStatus } from "./appModel";
 import { formatBitRate } from "./components";
+import { windowsSystemDnsStatus } from "./DnsSettings";
 import { t, translateMessage } from "./i18n";
 
 export type SshSecurity = {
@@ -44,6 +45,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
   const age = sampledAt === null ? Infinity : Math.max(0, tick.mono - sampledAt);
   const fresh = age <= SAMPLE_TTL;
   const connected = fresh && status.state === "running";
+  const dns = connected ? status.dns : null;
   const security = connected ? status.ssh_security : null;
   const guard = fresh ? redirect.application_guard : null;
   const checks = connected ? status.checks : null;
@@ -66,8 +68,8 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
         note={connected ? route || t("Маршрут SSH не подтверждён телеметрией") : t("Подключите туннель, чтобы проверить действующий маршрут.")}/>
       <Card title={t("Перехват приложений")} value={!fresh ? t("Нет свежих данных") : interception ? t("Работает") : t("Выключен")}
         note={t("Это состояние перехватчика. Передачу конкретного приложения проверяйте в наблюдаемых соединениях.")}/>
-      <Card title={t("DNS текущего сеанса")} value={connected && status.dns ? status.dns.resolver : t("Нет данных в этом сеансе")}
-        note={connected && status.dns ? status.dns.domains === "selected" ? t("Домены SOCKS и захваченный DNS используют выбранный резолвер на VPS.")
+      <Card title={t("DNS текущего сеанса")} value={dns ? dns.resolver : t("Нет данных в этом сеансе")}
+        note={dns ? dns.domains === "selected" ? t("Домены SOCKS и захваченный DNS используют выбранный резолвер на VPS.")
           : t("Захваченный DNS использует выбранный резолвер; домены SOCKS — системный DNS выхода.") : t("Настройка DNS сама по себе не подтверждает путь запроса.")}/>
       <Card title={t("При обрыве туннеля")} value={!fresh ? t("Нет свежих данных") : guard?.active ? guard.ready ? t("Служба блокировки активна") : t("Служба удерживает блокировку") : t("Строгая блокировка не подтверждена")}
         caution={fresh && !guard?.active} note={guard?.active ? t("Состояние службы Windows. Это не результат внешнего теста утечек.")
@@ -75,10 +77,11 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
     </div>
     <section className="privacyCard privacyDns">
       <h3>{t("Шифрование DNS")}</h3>
-      <dl><div><dt>{t("Устройство → VPS")}</dt><dd>{connected && status.dns ? t("Захваченный DNS внутри SSH") : t("Не проверено")}</dd></div>
-        <div><dt>{t("DNS агента → резолвер")}</dt><dd>{!connected || !status.dns ? t("Не проверено") : status.dns.tls ? "DNS over TLS" : t("Обычный DNS, без DoH/DoT")}</dd></div></dl>
-      <p>{connected && status.dns?.tls ? t("DoT до {0}:{1}; сертификат проверяется по имени, обычный DNS при ошибке не включается.", status.dns!.tls!.server_name, status.dns!.tls!.port) : t("Агент использует обычный DNS к выбранному резолверу. Системный DNS VPS и DoH/DoT приложений имеют собственные настройки.")}</p>
-      {fresh && redirect.platform === "windows" && <p>{redirect.system_dns_protected ? t("Защита системного DNS Windows включена.") : t("Защита системного DNS Windows выключена.")}</p>}
+      <dl><div><dt>{t("Устройство → VPS")}</dt><dd>{dns ? t("Захваченный DNS внутри SSH") : t("Не проверено")}</dd></div>
+        <div><dt>{t("DNS агента → резолвер")}</dt><dd>{!dns ? t("Не проверено") : dns.tls ? "DNS over TLS" : t("Обычный DNS, без DoH/DoT")}</dd></div></dl>
+      {dns && <p>{dns.tls ? t("DoT до {0}:{1}; сертификат проверяется по имени, обычный DNS при ошибке не включается.", dns.tls.server_name, dns.tls.port) : t("Агент использует обычный DNS к выбранному резолверу. Системный DNS VPS и DoH/DoT приложений имеют собственные настройки.")}</p>}
+      {fresh && redirect.platform === "windows" && <p>{windowsSystemDnsStatus(redirect)}</p>}
+      {fresh && redirect.platform === "macos" && <p className="privacyCaution">{t("DoT шифрует запросы агента на VPS. Системный DNS macOS может идти мимо SSH, даже если приложение выбрано для перехвата.")}</p>}
       {security?.bootstrap_dns && <p className="privacyCaution">{t("Имя первого SSH-сервера разрешается на устройстве до подключения туннеля.")}</p>}
     </section>
     <section className="privacyCard" aria-label={t("Результаты проверок")}>

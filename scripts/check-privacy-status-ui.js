@@ -40,6 +40,7 @@ async page => {
   await panel.getByText('aes128-gcm@openssh.com',{exact:true}).waitFor();
   await panel.getByText('fixture UDP timeout',{exact:true}).waitFor();
   await panel.getByText('Имя первого SSH-сервера разрешается на устройстве до подключения туннеля.',{exact:true}).waitFor();
+  await panel.getByText('DoT шифрует запросы агента на VPS. Системный DNS macOS может идти мимо SSH, даже если приложение выбрано для перехвата.',{exact:true}).waitFor();
   await panel.getByRole('button',{name:'Проверить соединение',exact:true}).click();
   await panel.getByRole('button',{name:'Проверяем…',exact:true}).waitFor();
   if(await page.evaluate(()=>window.__probeCount)!==1)throw new Error('Duplicate or automatic probe');
@@ -56,11 +57,44 @@ async page => {
   await page.screenshot({path:'output/playwright/privacy-light.png'});
   await panel.getByRole('region',{name:'Результаты проверок',exact:true}).scrollIntoViewIfNeeded();
   await page.screenshot({path:'output/playwright/privacy-probes.png'});
-  await page.evaluate(()=>{window.__privacyRedirect.platform='windows';window.__privacyRedirect.application_guard={active:true,ready:false};window.__privacyRedirect.system_dns_protected=true;});
+  const dnsSection = panel.locator('.privacyDns');
+  await page.evaluate(()=>{
+    Object.assign(window.__privacyRedirect,{
+      platform:'windows', application_guard:{active:true,ready:true},
+      system_dns_protected:true, system_dns_blocking:false,
+    });
+  });
+  const routedDns = dnsSection.getByText('Защита DNS включена: обычный DNS направляется через SSH.',{exact:true});
+  await routedDns.waitFor();
+  await page.evaluate(()=>{
+    window.__privacy.state='reconnecting';
+    window.__privacyRedirect.application_guard.ready=false;
+    window.__privacyRedirect.system_dns_blocking=true;
+  });
+  const blockedDns = dnsSection.getByText('Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.',{exact:true});
+  await blockedDns.waitFor();
   await panel.getByText('Служба удерживает блокировку',{exact:true}).waitFor();
+  if(await dnsSection.getByText('Обычный DNS, без DoH/DoT',{exact:true}).count())throw new Error('Offline session still presents an active DNS transport');
+  await page.evaluate(()=>{
+    Object.assign(window.__privacyRedirect,{
+      application_guard:{active:false,ready:false,error:'fixture status query failed'},
+      system_dns_protected:false, system_dns_blocking:false,
+    });
+  });
+  await dnsSection.getByText('Состояние защиты системного DNS Windows не подтверждено.',{exact:true}).waitFor();
+  await page.evaluate(()=>{
+    window.__privacyRedirect.application_guard=null;
+  });
+  await dnsSection.getByText('Защита системного DNS Windows выключена.',{exact:true}).waitFor();
+  await page.evaluate(()=>{
+    window.__privacy.state='running';
+    window.__privacyRedirect.system_dns_protected=true;
+  });
+  await routedDns.waitFor();
   await page.evaluate(()=>{window.__privacyNoPoll=true;});
   await panel.getByText('Нет свежих данных от приложения',{exact:true}).waitFor({timeout:16000});
   if(await panel.locator('.privacyConfirmed').count())throw new Error('IPC gap retained a confirmed status');
+  if(await routedDns.count())throw new Error('IPC gap retained a confirmed DNS route');
   await page.evaluate(()=>{window.__privacyNoPoll=false;window.__privacy.ssh_engine='system';window.__privacy.ssh_security=null;window.__privacy.priority_udp_ssh=null;window.__privacy.priority_udp_security=null;});
   await panel.getByText('Нет наблюдаемых параметров SSH',{exact:true}).waitFor();
   await page.evaluate(()=>localStorage.setItem('secret-tunnel.appearance','dark'));
@@ -77,5 +111,5 @@ async page => {
   await page.getByRole('heading',{name:'Privacy',exact:true}).scrollIntoViewIfNeeded();
   await page.screenshot({path:'output/playwright/privacy-en.png'});
   if(errors.length)throw new Error(errors.join('\n'));
-  return 'PASS: observed route/DNS/KEX, unverified host, second SSH, stale probes and IPC, reconnect, service guard, system SSH, manual probes, themes, English and narrow desktop; IPC mocked.';
+  return 'PASS: observed route/DNS/KEX, unverified host, second SSH, stale probes and IPC, reconnect, Windows DNS routed/blocked/unconfirmed/off, macOS DNS boundary, system SSH, manual probes, themes, English and narrow desktop; IPC mocked.';
 }

@@ -1,4 +1,17 @@
 import { t } from "./i18n";
+import type { RedirectStatus } from "./appModel";
+
+export function windowsSystemDnsStatus(redirect: RedirectStatus) {
+  if (redirect.system_dns_protected) {
+    return redirect.system_dns_blocking
+      ? t("Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.")
+      : t("Защита DNS включена: обычный DNS направляется через SSH.");
+  }
+  if (redirect.application_guard?.error || redirect.system_dns_protected === undefined) {
+    return t("Состояние защиты системного DNS Windows не подтверждено.");
+  }
+  return t("Защита системного DNS Windows выключена.");
+}
 
 export type DnsPolicy = { resolver: string; domains?: "system" | "selected"; tls?: { server_name: string; port: number } | null };
 export const defaultDns = "1.1.1.1";

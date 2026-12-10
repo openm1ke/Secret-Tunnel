@@ -4,7 +4,7 @@ import ServerProfilesPanel from "./ServerProfilesPanel";
 import ProxyProfilesPanel from "./ProxyProfilesPanel";
 import { useDesktopState } from "./hooks/useDesktopState";
 import { useProfileEditors } from "./hooks/useProfileEditors";
-import DnsSettings, { validDnsPolicy } from "./DnsSettings";
+import DnsSettings, { validDnsPolicy, windowsSystemDnsStatus } from "./DnsSettings";
 import { t, translateMessage, formatLocale, getLanguage, useLanguage } from "./i18n";
 import DomainsPanel from "./DomainsPanel";
 import SetupWizard from "./SetupWizard";
@@ -748,9 +748,7 @@ function App() {
               />
 
               {redirect.platform === "windows" && <div className="fieldNote" role="status">
-                <strong>{systemDnsProtected
-                  ? redirect.system_dns_blocking ? t("Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.") : t("Защита DNS включена: обычный DNS направляется через SSH.")
-                  : t("Защита системного DNS Windows выключена.")}</strong>
+                <strong>{windowsSystemDnsStatus(redirect)}</strong>
                 {systemDnsProtected && !redirectActive && !redirect.application_guard?.active && <button className="ghost" disabled={busy !== null}
                   onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Выключить защиту DNS")}</button>}
               </div>}
@@ -1132,9 +1130,7 @@ function App() {
                   <p className="fieldNote">{t("При работающем перехвате сохранение сразу применяет эту защиту DNS. Если перехват выключен, включённая защита сработает при его запуске.")}</p>
                   <p className="fieldNote">{t("Кнопка «Отключить» останавливает SSH, сохраняя блокировку прямого DNS. После подключения DNS снова идёт через туннель. Для прямого доступа выключите эту настройку или явно остановите перехват.")}</p>
                   {redirect.system_dns_protected && !settingsDraft.windows_system_dns && <p className="fieldNote">{t("Защита пока включена. Нажмите «Сохранить настройки», чтобы выключить её.")}</p>}
-                  <p className="fieldNote" role="status">{redirect.system_dns_protected
-                    ? redirect.system_dns_blocking ? t("Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.") : t("Защита DNS включена: обычный DNS направляется через SSH.")
-                    : t("Защита системного DNS Windows выключена.")}</p>
+                  <p className="fieldNote" role="status">{windowsSystemDnsStatus(redirect)}</p>
                 </>}
                 <label className="inlineNumber">
                   <span>{t("Пауза перед переподключением, с")}</span>

@@ -217,3 +217,60 @@ SHA-256: `9e902927383572fe9b33242a135f8b9b864d81a496fb4947bad2df3b2c2882fe`.
 Перед слиянием остаётся пользовательская проверка на обычном телефоне
 и Windows 10. Физический телефон, реальный iOS VPN и длительная работа
 в слабой Wi-Fi/мобильной сети в этом этапе не проверялись.
+
+
+## Повторный аудит зависимостей — 10 декабря 2026
+
+База с GitHub — `1b71067` (выпущенная v0.3.48), база RustSec —
+`b6bd079d7`. Проверки ниже относятся к локальному кандидату.
+
+| Пакет | В v0.3.48 | В кандидате | Причина |
+| --- | --- | --- | --- |
+| `serde_json` | 1.0.154 | 1.0.157 | [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html), [0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html). Прямая зависимость общих модулей, клиентских приложений и агента. |
+| `p521` | 0.14.0 | 0.14.1 | RUSTSEC-2026-0662 в графе встроенного SSH через `russh` и `ssh-key`. [Исправление upstream](https://github.com/RustCrypto/elliptic-curves/pull/2010). |
+| `ecdsa` | 0.17.0 | 0.17.1 | Прежняя версия отозвана в реестре. |
+| `serde`, `serde_core`, `serde_derive` | 1.0.229 | 1.0.230 | Прежние версии отозваны в реестре. |
+| `DOMPurify` | 3.5.0 | 3.5.1 | Патч обработки HTML. Приложение использует его для справки. [Изменения](https://github.com/cure53/DOMPurify/releases/tag/3.5.1). |
+
+Аудит сверяет наличие зависимостей и диапазоны версий. Он не устанавливает
+эксплуатируемость уведомлений в конкретном сценарии приложения.
+Два вспомогательных стенда мультиплексора также переведены с отозванного
+`pin-project-lite 0.2.17` на `0.2.19`, уже используемую проектом.
+
+Проверки RustSec прошли для всех 12 основных lock-файлов и трёх фикстур.
+Сохранены прежние документированные предупреждения для `chrono` и стека GTK,
+исключения не добавлялись. `npm audit` вернул 0 уязвимостей.
+Локально прошли 365 Rust-тестов, 29 браузерных сценариев и 6 наборов проверок
+состояния desktop. Проверены локальный TCP/UDP echo агента, Android arm64,
+ядро iOS для симулятора и компиляция фикстуры Windows DNS для x64.
+Перехват с настоящим драйвером, сон и смена физической сети требуют Windows QA.
+
+`russh 0.66.1`, Tauri 2.13 с Dialog 2.9 и переход на Vite 8 оставлены
+для отдельных прогонов. Ближайшая мобильная проверка — сочетание AGP и
+Gradle на Android и TV. [Russh](https://github.com/Eugeny/russh/releases),
+[Tauri 2.13](https://github.com/tauri-apps/tauri/releases/tag/tauri-v2.13.0),
+[совместимость AGP 9.6](https://developer.android.com/build/releases/agp-9-6-0-release-notes).
+
+<details>
+<summary>SHA-256 входных и обновлённых lock-файлов</summary>
+
+| Путь | В коммите `1b71067` | Локальный кандидат |
+| --- | --- | --- |
+| `package-lock.json` | `5429cb404e2cc9054f7b5eee71691bc2680bf4354aa3d1b8f1237cb8e36c873d` | `fa353fe25e307070b1dbd69f33bd88493a52acdbb65209822f1803ca8751cf56` |
+| `src-tauri/Cargo.lock` | `e57721ece0015bbeae64f70b8d899371315300ff19664bcc2f63d4adcd69dac5` | `ab277e907b6889c46799f81f0768601f5c53f6c94d4d419ffbf5b5aee17363f8` |
+| `tunnel-core/Cargo.lock` | `6c14af858d62bed7f0a181ff2e5086d7cb06580925a4d50b7d7023250c47861c` | `940cc3fa193964409ea45e885f421bae2ab597267da418260e396bb4c1de1455` |
+| `android/native/Cargo.lock` | `0e8a77fffc042b0a3d0b7d2db1c3144aee5ebc51d8d065f6032740e3be125e67` | `564c87064c08d5c7896351b4a1e4e5ba0923e1bd70cbfd090af127e8e80617cf` |
+| `ios/native/Cargo.lock` | `55bb00d3435b09892c364c8c82153d3e48be7ec7091ced1036c60788b8911ec6` | `007a043e10ba73efb386b4022db0f2805c5cf2a6e36598399c1a76a987168ec2` |
+| `stream-mux/Cargo.lock` | `037ff1ef395ec4ddeae116f526f798513dd3b6691d5850de6492489d998ba18b` | `8461735443de37bdc931d21e8609395ff1abe7cda79c01dc3cf5e59ff205bb4a` |
+| `udp-agent/Cargo.lock` | `334817b6faa9d94477e545c6a17e730f5133aad11190ba67971d66787b60cb56` | `194d556800baf3f897bc78b595f7623de1a2098225101dab4cfa7b6206032470` |
+| `profile-transfer/Cargo.lock` | `73b2fde1442e38bb0e91f0aa061399b25ab1e8ebef4e8b52f076819fc45baddd` | `e7407a27687cca78c0816f2131ed5604afe4e325ccebde01b430e3b8a5f26865` |
+| `hosting-catalog/Cargo.lock` | `3627e16d1e6e06603fe411c492902a3b7bea92b646f50a23f112e50122851937` | `df61c0604169ca642a2dee7817b4afd1b9c0fc03c08f9820da52cc5daabab4af` |
+| `session-control/Cargo.lock` | `00cdfa04c42bc0989d003dd6068e7cd0696cc7d17043445e86b409781b2a564a` | `00cdfa04c42bc0989d003dd6068e7cd0696cc7d17043445e86b409781b2a564a` |
+| `routing-engine/Cargo.lock` | `09b16a927d7314b06223a5aef216dfcc979c3236e7d54656fbbf33015f1c9848` | `41c4ed8970997b8fdb8f45c85a353907eec664544a30d599cd30fa8f57b2bd7f` |
+| `release-trust/Cargo.lock` | `5ff31b90551c15f9eaedfdc7091a71f948c544b8f64352c1815d8b664461b1d4` | `a51fa52ceff77743c05fb258167f3d484579a7b743adb08e3b4e599b9a5d8286` |
+| `windows-guard/Cargo.lock` | `39ed0222e91606d0f2c7e2010c2dbb7a86fc01a3c05568cab74172e539a8da30` | `6f97600e933234e532475507367cea837fee34c1c0c1b382ad02aa0db6b77fb5` |
+| `scripts/fixtures/windows-dns-runtime/Cargo.lock` | `3bf4cd6c19bf386476ae147b468527ed1e3efabba7dab70153d503733c4af4b6` | `45cace64b4ba786a17d5b93a13822821e902c1de15464c8aa774afb5ac0bce04` |
+| `docs/audit-repros/mux-cancellation/Cargo.lock` | `8edfa9c1b5645594eeb0cca8d212a21a50948ebcb7984935e0a5885c3edc5190` | `45bb4ccb5b5b5de6c6fa49abe1a128ff0bc97c7dec72fa0aa3dc4808e0f9d610` |
+| `docs/audit-repros/mux-window-budget/Cargo.lock` | `8f849129a3334561891d2eae20b8c208282b69bd4c484dbd4022e1c5707f6cbe` | `8aa4b234c356dfa1d634c6c3a328e78e8a8b6a42e2fb303e5d14c786ca3a6980` |
+
+</details>

@@ -130,7 +130,8 @@ class DeviceKeyVaultTest {
         // GUI access stays available, but a forged raw service start must not open SSH or a TUN.
         val main=instrumentation.startActivitySync(Intent(target,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         TunnelStartAuthorization.revoke()
-        target.startForegroundService(Intent(target,TunnelVpnService::class.java).putExtra("start_permit","forged"))
+        target.startForegroundService(Intent(target,TunnelVpnService::class.java)
+            .setAction(TunnelVpnService.ACTION_CONNECT).putExtra("start_permit","forged"))
         await { TunnelVpnService.phase=="Ошибка"&&!TunnelVpnService.active }
         assertTrue(TunnelVpnService.detail.contains("Подтвердите запуск"))
         assertTrue(vault.locked);assertFalse(cachedKey().getBoolean("unlocked"))
@@ -165,6 +166,16 @@ class DeviceKeyVaultTest {
         SshKeyAccess.unlock(store,phrase.toCharArray(),true)
         auth("enable");assertTrue(vault.enabled)
         assertTrue(vault.hasPhrase(store.credentialBinding()))
+    }
+
+    @Test fun enableForAlwaysOnFixture() {
+        preflight()
+        val store = SettingsStore(target)
+        assertTrue(store.hasKey())
+        assertTrue(store.packages.isNotEmpty())
+        store.protectedPackages = store.packages
+        auth("enable")
+        assertTrue(vault.enabled)
     }
 
     @Test fun reopenAfterRestart() {

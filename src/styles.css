@@ -743,6 +743,7 @@ input.switch:checked::after { transform: translateX(14px); }
 
 .setupWizard { width: min(560px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; gap: 16px; }
 .setupWizard h3 { font-size: 20px; }
+.setupWizard .fileField { grid-template-columns: minmax(0, 1fr) auto; }
 .setupForm { display: grid; gap: 16px; }
 .setupChoices { display: grid; gap: 8px; }
 .setupChoices button { justify-content: flex-start; min-height: 56px; white-space: normal; text-align: left; padding: 12px 16px; }

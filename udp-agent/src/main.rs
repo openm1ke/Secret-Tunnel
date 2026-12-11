@@ -2,6 +2,7 @@ mod diagnostic_log;
 mod dns;
 mod dot;
 mod multiplex;
+mod policy;
 #[path = "../../src-tauri/src/udp_protocol.rs"]
 mod udp_protocol;
 
@@ -30,9 +31,11 @@ fn main() -> std::io::Result<()> {
             Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, USAGE))
         }
         [arg] if arg == "--capabilities" => {
+            let policy = policy::AgentPolicy::load()?;
+            policy.restrict_process()?;
             let mut caps = secret_tunnel_mux::agent::Capabilities::current(
                 env!("CARGO_PKG_VERSION"),
-                secret_tunnel_mux::socket_capacity(2048),
+                policy.flow_limit(),
             );
             caps.diagnostics = true;
             caps.flow_control = true;

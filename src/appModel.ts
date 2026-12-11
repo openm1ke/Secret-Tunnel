@@ -36,6 +36,7 @@ export type AppSettings = {
   dns?: DnsPolicy;
   windows_system_dns?: boolean;
   windows_app_guard?: boolean;
+  macos_app_guard?: boolean;
   redirect_cli_path: string;
   redirect_processes: string[];
   domain_rules: DomainRule[];

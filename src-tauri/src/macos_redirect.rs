@@ -1,7 +1,7 @@
 //! ProxyBridge macOS CLI adapter (profile contract checked against 4.1.2,
 //! cb897b017a88a142ec803c3af138b0ad75c2ae12). No Windows profile translation.
 use crate::app_redirect::{DomainStats, RedirectStatus};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -16,6 +16,8 @@ pub const EXECUTABLE: &str = "/Applications/ProxyBridge.app/Contents/MacOS/Proxy
 const GUARDIAN_ARG: &str = "--macos-redirect-guardian";
 /// Guardian command: hand the running rules over to the next CLI.
 const HANDOFF: &str = "handoff";
+const STOP: &str = "stop";
+const KEEP_RULES_ARG: &str = "--keep-rules";
 const PROXY_ID: &str = "secret-tunnel-socks";
 const PRIORITY_UDP_PROXY_ID: &str = "secret-tunnel-discord-udp";
 const BYPASS: &[&str] = &[
@@ -200,7 +202,84 @@ pub struct Plan {
     pub priority_udp_processes: Vec<String>,
     /// Add programs the selected applications start, while running.
     pub follow: bool,
+    /// Keep extension rules when the owning GUI disappears. System DNS is separate.
+    pub preserve_on_exit: bool,
     pub observations: Option<Arc<crate::connection_observations::Journal>>,
+}
+
+/// No keys, server addresses or passwords: only the local interception contract.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SavedGuard {
+    schema: u8,
+    ids: Vec<String>,
+    host: String,
+    port: u16,
+    udp: bool,
+    priority_udp_port: Option<u16>,
+    priority_udp_processes: Vec<String>,
+}
+impl SavedGuard {
+    fn profile(&self) -> Result<Value, String> {
+        if self.schema != 1 { return Err("Неизвестный формат сохранённой защиты macOS".into()); }
+        validate_ids(&self.priority_udp_processes)?;
+        profile_with_priority_udp(&self.ids, &[], &self.host, self.port, self.udp,
+            self.priority_udp_port.map(|port| (port, self.priority_udp_processes.as_slice())))
+    }
+    fn plan(self) -> Plan {
+        Plan { ids:self.ids, host:self.host, port:self.port, udp:self.udp,
+            priority_udp_port:self.priority_udp_port, priority_udp_processes:self.priority_udp_processes,
+            follow:false, preserve_on_exit:true, observations:None }
+    }
+}
+fn guard_path() -> Result<PathBuf, String> {
+    Ok(super::app_config_dir("secret-tunnel")?.join("macos-interception-guard.json"))
+}
+fn read_guard(path: &Path) -> Result<Option<SavedGuard>, String> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = match std::fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Не удалось прочитать сохранённую защиту macOS".into()),
+    };
+    const LIMIT: u64 = 1024 * 1024;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.nlink() != 1 || metadata.mode() & 0o077 != 0 || metadata.len() > LIMIT {
+        return Err("Некорректный файл сохранённой защиты macOS".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Некорректный файл сохранённой защиты macOS".into());
+    }
+    let value: SavedGuard = serde_json::from_slice(&bytes)
+        .map_err(|_| "Повреждён файл сохранённой защиты macOS")?;
+    value.profile()?;
+    Ok(Some(value))
+}
+struct GuardLock(std::fs::File);
+impl GuardLock {
+    fn acquire(path: &Path) -> Result<Self, String> {
+        use std::os::{fd::AsRawFd, unix::fs::{OpenOptionsExt, MetadataExt}};
+        std::fs::create_dir_all(path.parent().ok_or("Не найден каталог защиты")?).map_err(|e|e.to_string())?;
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true)
+            .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path.with_extension("lock"))
+            .map_err(|_| "Не удалось открыть блокировку защиты macOS")?;
+        let metadata=file.metadata().map_err(|e|e.to_string())?;
+        if !metadata.is_file() || metadata.uid()!=unsafe{libc::geteuid()} || metadata.nlink()!=1
+            || metadata.mode()&0o077!=0 || unsafe{libc::flock(file.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0 {
+            return Err("Защитой macOS уже управляет другой процесс или файл блокировки недоступен".into());
+        }
+        Ok(Self(file))
+    }
+}
+impl Drop for GuardLock {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::flock(self.0.as_raw_fd(),libc::LOCK_UN); }
+    }
 }
 
 /// A program started by a selected application whose connections went direct.
@@ -259,6 +338,8 @@ pub struct RedirectState {
     /// Set when a connection went direct: the follow loop looks right away.
     wake: Arc<(Mutex<bool>, std::sync::Condvar)>,
     watch: Option<Arc<Watch>>,
+    guard: bool,
+    guard_lock: Option<GuardLock>,
 }
 
 /// The executable of a running process.
@@ -488,6 +569,85 @@ fn describe_flow(flow: &FlowLine<'_>, app: Option<&str>) -> String {
 }
 
 impl RedirectState {
+    pub fn guard_active(&self) -> bool { self.guard }
+
+    fn save_guard(&mut self) -> Result<(), String> {
+        if !self.guard { return Ok(()); }
+        let path=guard_path()?;
+        if self.guard_lock.is_none() { self.guard_lock=Some(GuardLock::acquire(&path)?); }
+        let plan=self.plan.as_ref().ok_or("Перехват не настроен")?;
+        let mut ids=plan.ids.clone();
+        ids.extend(self.followed.iter().map(|f|f.rule.clone()));
+        let record=SavedGuard { schema:1, ids, host:plan.host.clone(),port:plan.port,udp:plan.udp,
+            priority_udp_port:plan.priority_udp_port,priority_udp_processes:plan.priority_udp_processes.clone() };
+        record.profile()?;
+        secret_tunnel_session_control::storage::replace(&path,&serde_json::to_vec(&record).map_err(|e|e.to_string())?)
+            .map_err(|e|format!("Не удалось сохранить защиту macOS: {e}"))
+    }
+
+    /// Reestablish control before starting SSH; a file alone is never readiness.
+    pub fn recover_guard(&mut self, executable:&Path, logs:Arc<Mutex<Vec<String>>>,
+        observations:Option<Arc<crate::connection_observations::Journal>>) -> Result<bool,String> {
+        if self.child.is_some() { return Ok(self.guard); }
+        let path=guard_path()?;
+        let Some(record)=read_guard(&path)? else {return Ok(false)};
+        if self.guard_lock.is_none() {self.guard_lock=Some(GuardLock::acquire(&path)?);}
+        self.guard=true;
+        let mut plan = record.plan();
+        plan.observations = observations;
+        self.start(executable,plan,logs,Selection::default())?;
+        Ok(true)
+    }
+
+    /// Replace stale local ports without clearing extension rules between sessions.
+    pub fn refresh_transport(&mut self,host:&str,port:u16,priority:Option<u16>) -> Result<(),String> {
+        if !self.guard {return Ok(())}
+        let plan=self.plan.as_mut().ok_or("Не найден сохранённый план перехвата")?;
+        plan.host=host.into();plan.port=port;plan.priority_udp_port=priority;
+        if self.child.is_none() {
+            let value=self.profile()?;
+            self.save_guard()?;
+            self.progress=Arc::new(Mutex::new(Progress::default()));
+            self.child=Some(self.spawn(&value)?);self.started=Some(Instant::now());
+            Ok(())
+        } else {self.reload()}
+    }
+
+    pub fn stop_if_unprotected(&mut self) -> Result<(),String> {
+        if self.guard {Ok(())} else {self.stop()}
+    }
+
+    pub fn preserve_for_exit(&mut self) -> Result<(),String> {
+        if !self.guard {return self.stop()}
+        self.end_watch();
+        if let Some(mut child)=self.child.take() {
+            // Protected EOF requests the same handoff if writing the command fails.
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = writeln!(stdin, "{HANDOFF}");
+            }
+            drop(child.stdin.take());
+            let deadline=Instant::now()+Duration::from_secs(3);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(exit)) if exit.success() => break,
+                    Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                    _ => return Err("Не подтверждено сохранение правил macOS после выхода".into()),
+                }
+            }
+        }
+        self.guard_lock=None;
+        Ok(())
+    }
+
+    pub fn stop_for_reload(&mut self) -> Result<(),String> {
+        if !self.guard {return self.stop()}
+        // Retain exclusive ownership across a reconfiguration in the same GUI.
+        let lock=self.guard_lock.take();
+        let result=self.preserve_for_exit();
+        self.guard_lock=lock;
+        result
+    }
+
     pub fn status(&mut self) -> RedirectStatus {
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
@@ -516,12 +676,13 @@ impl RedirectState {
                 .is_some_and(|start| start.elapsed() > Duration::from_secs(330))
             && !self.progress.lock().map(|p| p.ready).unwrap_or(false)
         {
-            let _ = self.stop();
+            let _ = self.preserve_for_exit();
             self.error = "Истекло время ожидания разрешения macOS. Проверьте Системные настройки → Конфиденциальность и безопасность".into();
         }
         let progress = self.progress.lock().unwrap_or_else(|p| p.into_inner());
         RedirectStatus {
-            application_guard:None,
+            application_guard:self.guard.then(||json!({"active":true,"ready":self.child.is_some()&&progress.ready,
+                "error":self.error,"kind":"macos_interception"})),
             running: self.child.is_some() && progress.ready,
             starting: self.child.is_some() && !progress.ready,
             pid: self.child.as_ref().map(Child::id),
@@ -557,6 +718,7 @@ impl RedirectState {
         self.followed.clear();
         self.logs = Some(logs);
         let follow = plan.follow;
+        self.guard=plan.preserve_on_exit;
         self.plan = Some(plan);
         self.end_watch();
         if follow {
@@ -578,6 +740,7 @@ impl RedirectState {
             self.refresh_related();
         }
         let value = self.profile()?;
+        self.save_guard()?;
         self.progress = Arc::new(Mutex::new(Progress {
             message: "Ожидаем запуск расширения. При первом запуске разрешите ProxyBridge в настройках macOS".into(),
             ..Default::default()
@@ -603,8 +766,8 @@ impl RedirectState {
     /// Start a guardian with a profile and read what it reports.
     fn spawn(&self, value: &Value) -> Result<Child, String> {
         let executable = self.executable.as_ref().ok_or("Не найден ProxyBridge")?;
-        // This small process owns the CLI and watches our stdin pipe. EOF after
-        // a GUI crash also sends SIGTERM, giving the extension time to clear rules.
+        // The guardian watches our pipe. Protected EOF retains the rules;
+        // only an explicit Stop may clear them after a GUI crash.
         let mut child = super::background_command(
             std::env::current_exe()
                 .map_err(|e| e.to_string())?
@@ -613,6 +776,7 @@ impl RedirectState {
         )
         .arg(GUARDIAN_ARG)
         .arg(executable)
+        .args(if self.guard { &[KEEP_RULES_ARG][..] } else { &[][..] })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -710,6 +874,7 @@ impl RedirectState {
     /// rules, and a new CLI replaces only the rules (about a second).
     fn reload(&mut self) -> Result<(), String> {
         let value = self.profile()?;
+        self.save_guard()?;
         let Some(mut old) = self.child.take() else {
             return Err("Перехват не запущен".into());
         };
@@ -728,12 +893,13 @@ impl RedirectState {
         }
         // The rules are still active; the new CLI only replaces them.
         self.progress = Arc::new(Mutex::new(Progress {
-            ready: true,
-            message: "Системное расширение перенаправляет новые соединения выбранных приложений".into(),
+            ready: false,
+            message: "Обновляем правила macOS; предыдущие правила остаются в расширении".into(),
             ..Default::default()
         }));
         let child = self.spawn(&value)?;
         self.child = Some(child);
+        self.started=Some(Instant::now());
         Ok(())
     }
 
@@ -886,17 +1052,45 @@ impl RedirectState {
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
+        // A new GUI can explicitly release rules left by a crashed predecessor.
+        if self.child.is_none() && guard_path()?.exists() {
+            let executable=super::load_config()?.settings.redirect_cli_path;
+            let observations = self.plan.as_ref().and_then(|plan| plan.observations.clone());
+            self.recover_guard(Path::new(if executable.is_empty(){EXECUTABLE}else{&executable}),self.logs.clone().unwrap_or_default(),observations)?;
+        }
+        if self.guard && self.child.is_some() {
+            let deadline=Instant::now()+Duration::from_secs(15);
+            while !self.progress.lock().map(|p|p.ready).unwrap_or(false) {
+                if self.child.as_mut().is_some_and(|c|matches!(c.try_wait(),Ok(Some(_)))) || Instant::now()>=deadline {
+                    return Err("Не удалось подтвердить управление расширением. Защита macOS не снята; повторите остановку".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
         let Some(mut child) = self.child.take() else {
+            if self.guard {return Err("Сначала восстановите управление защитой macOS, затем остановите её".into())}
             return Ok(());
         };
         self.generation += 1;
         self.end_watch();
-        // Closing the pipe is also the guardian's stop command.
+        // EOF deliberately preserves protected rules. Only explicit Stop clears them.
+        if self.guard {
+            child.stdin.as_mut().ok_or("Не открыт канал остановки защиты macOS")?
+                .write_all(format!("{STOP}\n").as_bytes()).map_err(|e|e.to_string())?;
+        }
         drop(child.stdin.take());
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
             match child.try_wait() {
                 Ok(Some(exit)) if exit.success() => {
+                    if self.guard {
+                        match std::fs::remove_file(guard_path()?) {
+                            Ok(()) => {},
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+                            Err(error) => return Err(format!("Не удалось удалить запись защиты macOS: {error}")),
+                        }
+                        self.guard=false;self.guard_lock=None;
+                    }
                     self.error.clear();
                     return Ok(());
                 }
@@ -917,7 +1111,7 @@ impl RedirectState {
 }
 impl Drop for RedirectState {
     fn drop(&mut self) {
-        let _ = self.stop();
+        let _ = self.preserve_for_exit();
     }
 }
 
@@ -925,11 +1119,29 @@ impl Drop for RedirectState {
 /// line, then keeps stdin open for the lifetime of the routing session.
 pub fn guardian_if_requested() -> bool {
     let args: Vec<_> = std::env::args_os().collect();
+    if matches!(args.get(1).and_then(|s|s.to_str()),Some("--macos-guard-status"|"--macos-guard-stop")) {
+        let result=(||->Result<Value,String>{
+            let saved=read_guard(&guard_path()?)?.is_some();
+            if args[1]=="--macos-guard-status" {
+                return Ok(json!({"requested":saved,"ready":false,"note":"Файл сохраняет намерение; готовность расширения подтверждает только работающий контроллер"}));
+            }
+            if saved {
+                let mut state=RedirectState::default();
+                state.stop()?;
+            }
+            Ok(json!({"requested":false,"stopped":true}))
+        })();
+        match result {
+            Ok(status)=>{println!("{status}");std::process::exit(0)},
+            Err(error)=>{eprintln!("ERROR: {error}");std::process::exit(1)},
+        }
+    }
     if args.get(1).and_then(|s| s.to_str()) != Some(GUARDIAN_ARG) {
         return false;
     }
     let result = (|| -> Result<i32, String> {
         let executable = args.get(2).ok_or("Не указан ProxyBridge")?;
+        let keep_rules=args.get(3).and_then(|s|s.to_str())==Some(KEEP_RULES_ARG);
         let mut input = BufReader::new(std::io::stdin());
         let mut payload = String::new();
         input
@@ -978,13 +1190,17 @@ pub fn guardian_if_requested() -> bool {
                 let _ = writer.flush();
             }
         });
-        // EOF stops the CLI, which clears the rules. A `handoff` line instead
-        // leaves the rules and the extension's tunnel running for the next CLI,
-        // so rules change without dropping any connection.
+        // Protected EOF and handoff leave extension rules in place. Stop is
+        // explicit; legacy EOF still clears rules for users who did not opt in.
         let (closed, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut line = String::new();
-            let handoff = input.read_line(&mut line).is_ok_and(|n| n > 0 && line.trim() == HANDOFF);
+            let received=input.read_line(&mut line);
+            let handoff=match received {
+                Ok(n) if n>0 && line.trim()==STOP => false,
+                Ok(n) if n>0 && line.trim()==HANDOFF => true,
+                _ => keep_rules,
+            };
             let _ = closed.send(handoff);
         });
         let outcome = loop {
@@ -1048,6 +1264,41 @@ fn terminate_cli(cli: &mut Child) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn saved_guard() -> SavedGuard {
+        SavedGuard { schema:1,ids:vec!["org.example.Chat".into()],host:"127.0.0.1".into(),port:1080,
+            udp:true,priority_udp_port:Some(1081),priority_udp_processes:vec!["org.example.Chat".into()] }
+    }
+    #[test]
+    fn saved_guard_reconstructs_only_local_proxies_and_exact_rules() {
+        let value=saved_guard();
+        let profile=value.profile().unwrap();
+        assert_eq!(profile["proxyRules"][1]["protocol"],"UDP");
+        assert_eq!(profile["proxyConfigs"][1]["port"],1081);
+        assert_eq!(profile["dnsEnabled"],false,"upstream DNS proxy is not DNS-over-SSH");
+        let encoded=serde_json::to_string(&value).unwrap();
+        assert!(!encoded.contains("private_key") && !encoded.contains("password"));
+        let mut bad=value.clone();bad.host="203.0.113.10".into();assert!(bad.profile().is_err());
+        let mut bad=value.clone();bad.ids=vec!["*".into()];assert!(bad.profile().is_err());
+        let mut bad=value.clone();bad.schema=2;assert!(bad.profile().is_err());
+        let mut bad=value;bad.priority_udp_port=Some(1080);assert!(bad.profile().is_err());
+    }
+    #[test]
+    fn guard_lock_and_file_do_not_trust_symlinks_or_loose_permissions() {
+        use std::os::unix::fs::{symlink,PermissionsExt};
+        let directory=tempfile::tempdir().unwrap();let path=directory.path().join("guard.json");
+        let lock=GuardLock::acquire(&path).unwrap();
+        assert!(GuardLock::acquire(&path).is_err());
+        drop(lock);let lock=GuardLock::acquire(&path).unwrap();drop(lock);
+        secret_tunnel_session_control::storage::replace(&path,&serde_json::to_vec(&saved_guard()).unwrap()).unwrap();
+        assert!(read_guard(&path).unwrap().is_some());
+        std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read_guard(&path).is_err());
+        let alias=directory.path().join("alias.json");symlink(&path,&alias).unwrap();
+        assert!(read_guard(&alias).is_err());
+        std::fs::remove_file(path.with_extension("lock")).unwrap();
+        symlink(&path,path.with_extension("lock")).unwrap();
+        assert!(GuardLock::acquire(&path).is_err());
+    }
     #[test]
     fn exact_rules_bypass_transport_and_block_unsupported_udp() {
         let p = profile(&["org.example.App".into()], &[], "127.0.0.1", 1080, false).unwrap();

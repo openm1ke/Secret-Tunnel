@@ -23,11 +23,12 @@ umask 077
 mkdir -p -- "$dest"
 lock="$dest/.secret-tunnel-agent.install-lock"
 mkdir -- "$lock" || fail 'Another agent installation is in progress.'
-staged= backup_tmp= pointer_tmp=
+staged= backup_tmp= pointer_tmp= self_test_home=
 cleanup() {
     for file in "$staged" "$backup_tmp" "$pointer_tmp"; do
         [ -z "$file" ] || rm -f -- "$file"
     done
+    [ -z "$self_test_home" ] || rmdir -- "$self_test_home" || :
     rmdir -- "$lock"
 }
 trap cleanup EXIT
@@ -61,7 +62,10 @@ if not (caps.get("schema") == 1 and caps.get("os") == "linux" and caps.get("arch
     raise SystemExit("Agent capabilities do not match STMUX003 requirements")
 print("Agent capabilities verified:", caps["agent_version"])
 PY
-    python3 "$base/test_echo.py" "$staged"
+    # Keep the real policy in the capability check above. The package self-test
+    # needs loopback even when a server owner intentionally blocks it in use.
+    self_test_home=$(mktemp -d "$dest/.secret-tunnel-agent.self-test.XXXXXX")
+    HOME="$self_test_home" python3 "$base/test_echo.py" "$staged"
     if [ -f "$target" ]; then
         old=$(digest "$target")
         [ "$old" != "$expected" ] || { echo 'Agent already matches this build.'; exit 0; }

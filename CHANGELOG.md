@@ -1,11 +1,14 @@
 # Changelog
 
-## 0.3.49 — 2026-12-10 (unreleased)
+## 0.3.49 — 2026-12-11
 
 - Desktop: check whether the SSH exit agent supports DNS over TLS and the selected resolver for SOCKS domain names before enabling interception. On Windows, require reconnecting SSH when the saved DNS policy differs from the active session.
 - Windows: show separate statuses for system DNS routing, blocking and unconfirmed protection. After resume or a change to the SSH route, show the result of fresh data-path probes and report unconfirmed UDP separately.
 - Update audited Rust dependencies and DOMPurify. See the [dependency review](docs/DEPENDENCY-STABILIZATION-2026-11-30.md).
 - Windows 10: verify strict DoT on FR and through RU → FR, check the older RU agent's compatibility errors, and confirm DNS and HTTPS return within 3.07 s after one S3 resume. Physical network switching and the pre-SSH interval after resume remain open. See the [Windows QA report](docs/WINDOWS-DNS-RECOVERY-QA-2026-12-10.md).
+- macOS: optionally retain selected application interception rules across SSH disconnects and app exit. A separate Stop action releases the rules. System DNS remains outside this protection.
+- Android 10+: support Android-managed Always-on VPN and show the system lockdown state. When device authentication is required, retain the protected routes and wait for authentication before starting SSH. System startup after reboot was verified on Android 14. Automatic restart after forced process termination remains open.
+- Linux agent: prevent new process privileges, add optional non-root enforcement and per-process resource limits, and support a public-only TCP/UDP egress policy with explicit CIDR exceptions. Existing destinations remain available until the server owner configures the policy.
 
 ## 0.3.48 — 2026-12-10
 

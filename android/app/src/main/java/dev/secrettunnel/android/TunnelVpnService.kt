@@ -42,6 +42,12 @@ class TunnelVpnService : VpnService() {
             private set
         @Volatile internal var interceptionActive = false
             private set
+        @Volatile internal var awaitingUnlock = false
+            private set
+        @Volatile internal var systemAlwaysOn = false
+            private set
+        @Volatile internal var systemLockdown = false
+            private set
         @Volatile internal var nextRouteAttemptAt=0L
             private set
         @Volatile var protectedCount = 0
@@ -62,6 +68,8 @@ class TunnelVpnService : VpnService() {
         @Volatile var sessionId: String? = null
         private const val CHANNEL = "ssh-tunnel"
         private const val NOTICE = 1080
+        internal const val ACTION_CONNECT = "dev.secrettunnel.android.CONNECT"
+        internal const val ACTION_STOP = "STOP"
     }
     external fun TProxyStartService(configPath: String, fd: Int, priorityUdpPort: Int): Boolean
     external fun TProxyStopService(): Boolean
@@ -87,6 +95,7 @@ class TunnelVpnService : VpnService() {
     private var recoveryLink: UnderlyingNetworkTracker.Link<Network>? = null
     @Volatile private var prepared = false
     private var polling = false // Main-handler owned.
+    private var systemLaunch = false
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { main.post(networkWatch) }
@@ -177,6 +186,7 @@ class TunnelVpnService : VpnService() {
     private val monitor = object : Runnable {
         override fun run() {
             if (!prepared || stopping.get() || worker.isShutdown || polling) return
+            updateSystemMode()
             polling = true
             worker.execute {
                 val link = underlying.currentLink()
@@ -375,22 +385,68 @@ class TunnelVpnService : VpnService() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, tr("SSH-туннель"), NotificationManager.IMPORTANCE_LOW))
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") { stopAsync(); return START_NOT_STICKY }
-        if (!started.compareAndSet(false, true)) return START_NOT_STICKY
-        recovery.reset()
-        traffic.clear()
-        appTraffic = null
-        exitIp = ""; exitCountry = ""; sessionId = null
-        protectedCount = 0
-        active = true; phase = "Подключение"; detail = "Запускаем VPN."
-        val notification = notification()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTICE, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(NOTICE, notification)
+        val action = intent?.action
+        // Android's VPN start can arrive before isAlwaysOn() recognizes this UID
+        // as the running provider. Only the system can start this private service
+        // with SERVICE_INTERFACE, and only its managed sessions are sticky.
+        if (Build.VERSION.SDK_INT >= 29 && (action == SERVICE_INTERFACE || intent == null)) {
+            systemLaunch = true
+        }
+        updateSystemMode()
+        val restart = if (systemAlwaysOn) START_STICKY else START_NOT_STICKY
+        if (action == ACTION_STOP) {
+            if (!systemAlwaysOn) stopAsync()
+            return restart
+        }
+        val manual = action == ACTION_CONNECT
+        if (!manual && !systemAlwaysOn) {
+            if (!started.get()) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (started.compareAndSet(false, true)) {
+            recovery.reset()
+            traffic.clear()
+            appTraffic = null
+            exitIp = ""; exitCountry = ""; sessionId = null
+            protectedCount = 0
+            active = true; phase = "Подключение"; detail = "Запускаем VPN."
+            val notice = notification()
+            if (Build.VERSION.SDK_INT >= 34) startForeground(NOTICE, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(NOTICE, notice)
+        } else if (!manual || !awaitingUnlock) {
+            return restart
+        }
+        val permit = intent?.getStringExtra("start_permit")
         worker.execute {
             try {
-                if(DeviceKeyVault(this).enabled)check(TunnelStartAuthorization.consume(intent?.getStringExtra("start_permit"))) {
+                if (stopping.get() || prepared) return@execute
+                val waitForUnlock = DeviceKeyVault(this).enabled && !TunnelStartAuthorization.consume(permit)
+                check(!waitForUnlock || systemAlwaysOn) {
                     tr("Подтвердите запуск туннеля отпечатком или кодом устройства.")
                 }
+                val settings = SettingsStore(this)
+                val snapshot = settings.snapshot()
+                require(snapshot.route.all { isTrustedSshPin(it.fingerprint) }) { "Ключ сервера не подтверждён" }
+                require(packageName !in snapshot.packages) { "Нельзя перехватывать собственный SSH-транспорт" }
+                val installed = snapshot.packages.filterTo(mutableSetOf()) {
+                    try { packageManager.getApplicationInfo(it, 0); true }
+                    catch (_: PackageManager.NameNotFoundException) { false }
+                }
+                require(installed.isNotEmpty()) { "Выберите хотя бы одно установленное приложение" }
+                val guarded = snapshot.protectedPackages.intersect(installed)
+                if (stopping.get()) return@execute
+                if (guarded.isNotEmpty()) {
+                    establishRoutes(Routes(guarded, false))
+                    protectedCount = guarded.size
+                }
+                if (waitForUnlock) {
+                    awaitingUnlock = true
+                    ConnectionAttempt.clear(this)
+                    setState("Ожидаем разблокировку", tr("Подтвердите запуск туннеля отпечатком или кодом устройства."), blocked = true)
+                    return@execute
+                }
+                awaitingUnlock = false
+                setState("Подключение", "Запускаем VPN.", blocked = true)
                 ConnectionAttempt.mark(this, "Загрузка библиотеки SSH")
                 NativeBridge.requireAvailable()
                 nativeStatusAvailable = true
@@ -399,17 +455,7 @@ class TunnelVpnService : VpnService() {
                     throw IllegalStateException("Не удалось загрузить обработчик TCP/UDP: ${it.message}", it)
                 }
                 enginesReady = true
-                ConnectionAttempt.mark(this, "Чтение конфигурации VPN")
-                val settings = SettingsStore(this)
-                val snapshot = settings.snapshot()
                 SshKeyAccess.restoreSaved(this)
-                require(packageName !in snapshot.packages) { "Нельзя перехватывать собственный SSH-транспорт" }
-                val installed = snapshot.packages.filterTo(mutableSetOf()) {
-                    try { packageManager.getApplicationInfo(it, 0); true }
-                    catch (_: PackageManager.NameNotFoundException) { false }
-                }
-                require(installed.isNotEmpty()) { "Выберите хотя бы одно установленное приложение" }
-                val guarded = snapshot.protectedPackages.intersect(installed)
                 session = snapshot.copy(packages = installed, protectedPackages = guarded)
                 backupActive=false
                 NativeBridge.configureFailover(snapshot.backupRoute!=null)
@@ -420,10 +466,6 @@ class TunnelVpnService : VpnService() {
                     }.toSet()
                 }
                 if (stopping.get()) return@execute
-                if (guarded.isNotEmpty()) {
-                    establishRoutes(Routes(guarded, false))
-                    protectedCount = guarded.size
-                }
                 verifyExit = settings.verifyProxy
                 prepared = true
                 ConnectionAttempt.mark(this, "Ожидание сети для SSH")
@@ -433,7 +475,18 @@ class TunnelVpnService : VpnService() {
                 if (!stopping.get()) failStart(error.message.orEmpty())
             }
         }
-        return START_NOT_STICKY
+        return restart
+    }
+    private fun updateSystemMode() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val managed = isAlwaysOn
+        val alwaysOn = managed || systemLaunch && !interceptionActive
+        if (managed || interceptionActive) systemLaunch = false
+        val lockdown = isLockdownEnabled
+        if (systemAlwaysOn == alwaysOn && systemLockdown == lockdown) return
+        systemAlwaysOn = alwaysOn
+        systemLockdown = lockdown
+        notifyState()
     }
     private fun failStart(reason: String) {
         stopping.set(true)
@@ -582,11 +635,13 @@ class TunnelVpnService : VpnService() {
         transportLink?.let { arrayOf(it.network) } ?: emptyArray()
     private fun notification(): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val stop = PendingIntent.getService(this, 1, Intent(this, TunnelVpnService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle("Secret Tunnel: ${tr(phase)}").setContentText(tr(detail)).setContentIntent(open)
             .setStyle(Notification.BigTextStyle().bigText(detail)).setOngoing(true)
-        if (protectedCount == 0) builder.addAction(Notification.Action.Builder(null, "Остановить", stop).build())
+        if (protectedCount == 0 && !systemAlwaysOn) {
+            val stop = PendingIntent.getService(this, 1, Intent(this, TunnelVpnService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(Notification.Action.Builder(null, tr("Остановить"), stop).build())
+        }
         return builder.build()
     }
     private fun connectionBudget():Int {
@@ -633,6 +688,7 @@ class TunnelVpnService : VpnService() {
     private fun finishService(state: String, reason: String) {
         cleanup()
         ConnectionAttempt.clear(this)
+        awaitingUnlock = false
         phase = state
         detail = reason
         active = false

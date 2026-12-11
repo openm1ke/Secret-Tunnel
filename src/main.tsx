@@ -689,7 +689,8 @@ function App() {
                   <h2>{stateTitle(status.state)}</h2>
                   <p className="heroSub">
                     {connected ? <>{t("SSH до ")}{status.server_name || currentServer.name}{country ? <> · <Flag code={status.country_code} label={country} /> {country}</> : null}{t(". В сети ")}{formatUptime(status.started_at, now)}.</>
-                      : status.state === "stopping" ? t("Закрываем SSH и останавливаем перехват.")
+                      : status.state === "stopping" ? (redirect.application_guard?.active
+                        ? t("Закрываем SSH. Защита приложений остаётся включённой.") : t("Закрываем SSH и останавливаем перехват."))
                       : phase === "busy" ? t("Устанавливаем SSH-соединение.")
                       : phase === "error" ? (translateMessage(status.last_error) || t("Соединение прервалось. Подробности в журнале ниже."))
                       : currentServer.id ? t("Нажмите «Подключить», чтобы направить трафик через {0}.", currentServer.name) : t("Добавьте SSH-сервер во вкладке «Серверы».")}
@@ -735,7 +736,8 @@ function App() {
                   : !redirectSupported || !redirect.component_available ? t("Компонент недоступен") : t("Выключен")}
                 interceptionError={redirect.last_error}
                 directWarning={isMac && redirect.component_available
-                  ? t("При остановке или сбое перехвата новые соединения могут идти напрямую.") : ""}
+                  ? redirect.application_guard?.active ? t("Правила сохраняются после выхода. Системный DNS macOS не входит в эту защиту.")
+                    : t("При остановке или сбое перехвата новые соединения могут идти напрямую.") : ""}
                 checks={status.checks}
                 recovery={status.recovery}
                 dnsResolver={status.dns?.resolver} dnsDomains={status.dns?.domains}
@@ -978,6 +980,19 @@ function App() {
               )}
 
               <footer className="appsFooter">
+                {isMac && <div className="appGuardSettings">
+                  <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.macos_app_guard ?? false}
+                    disabled={busy !== null || redirectActive || !!redirect.application_guard?.active}
+                    onChange={event=>updateSettings("macos_app_guard",event.target.checked)}/>
+                    {t("Сохранять защиту приложений после выхода")}</label>
+                  <p className="fieldNote">{t("После включения перехвата выбранные TCP/UDP-соединения остаются направлены в SSH при его обрыве и после закрытия приложения. Без работающего туннеля они не открываются. Явная остановка защиты разрешает прямой выход.")}</p>
+                  <p className="fieldNote">{t("Системный DNS macOS не входит в эту защиту. После перезагрузки Mac или отключения расширения запустите приложение и включите перехват заново.")}</p>
+                  {redirect.application_guard?.active && <>
+                    <p className="fieldNote" role="status">{redirect.application_guard.ready
+                      ? t("Расширение подтвердило сохранённые правила") : t("Правила запрошены, состояние расширения пока не подтверждено")}</p>
+                    <button className="danger" disabled={busy!==null} onClick={()=>runAction("disconnect",()=>invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>
+                  </>}
+                </div>}
                 {redirect.platform === "windows" && <div className="appGuardSettings">
                   <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.windows_app_guard ?? false} disabled={busy !== null || redirectActive}
                     onChange={event => { const checked=event.target.checked; settingsEditor.update(current=>({...current,windows_app_guard:checked,...(checked?{windows_system_dns:true,ssh_engine:"embedded"}:{})})); }} />
@@ -1006,7 +1021,7 @@ function App() {
                       }}><FolderOpen size={16} /></button>
                     </div>
                   </label>
-                  <p className="fieldNote">{isMac ? t("Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. Захваченные DNS-запросы выбранных приложений идут к резолверу из настроек через туннель.") : t("Нужен проверенный комплект ProxyBridge с WinDivert. Системный DNS может идти напрямую.")} {(isMac || !settingsDraft.windows_app_guard) && t(" При аварии перехвата прямой выход не блокируется.")}</p>
+                  <p className="fieldNote">{isMac ? t("Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. Захваченные DNS-запросы выбранных приложений идут к резолверу из настроек через туннель.") : t("Нужен проверенный комплект ProxyBridge с WinDivert. Системный DNS может идти напрямую.")} {(isMac ? !settingsDraft.macos_app_guard : !settingsDraft.windows_app_guard) && t(" При аварии перехвата прямой выход не блокируется.")}</p>
                 </details>
                 <button disabled={busy !== null} onClick={() => runAction("save", async () => {
                   const settings = applicationSettings();

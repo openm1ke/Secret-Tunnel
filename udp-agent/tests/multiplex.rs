@@ -2,6 +2,7 @@ use secret_tunnel_mux::{agent as agent_protocol, Config, Endpoint, FlowKind, Flo
 use std::{
     io,
     pin::Pin,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
     task::{Context, Poll},
@@ -58,7 +59,13 @@ fn prepare_limits() {
     }
 }
 async fn agent(max_flows: usize) -> (Endpoint, tokio::process::Child) {
+    agent_with_home(max_flows, None).await
+}
+async fn agent_with_home(max_flows: usize, home: Option<&Path>) -> (Endpoint, tokio::process::Child) {
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_secret-tunnel-agent"));
+    if let Some(home) = home {
+        command.env("HOME", home);
+    }
     command
         .arg("--stdio-v3")
         .stdin(Stdio::piped())
@@ -97,6 +104,77 @@ async fn agent(max_flows: usize) -> (Endpoint, tokio::process::Child) {
     .await
     .unwrap();
     (endpoint, child)
+}
+
+#[tokio::test]
+async fn server_owned_policy_filters_tcp_and_udp_before_sending() {
+    struct PolicyHome(PathBuf);
+    impl Drop for PolicyHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("st-policy-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&path).unwrap();
+    let home = PolicyHome(path);
+    let config_dir = home.0.join(".config/secret-tunnel");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let file = config_dir.join("agent-policy.json");
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let tcp_target = target(tcp.local_addr().unwrap().port());
+    let mut udp_packet = target(udp.local_addr().unwrap().port());
+    udp_packet.extend_from_slice(b"agent policy check");
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    std::io::Write::write_all(&mut options.open(&file).unwrap(),
+        br#"{"max_flows":32,"outbound_mib":2,"egress":{"public_only":true}}"#).unwrap();
+    let (endpoint, mut child) = agent_with_home(64, Some(&home.0)).await;
+    assert_eq!(endpoint.snapshot().limit, 32);
+    let mut name = vec![0, 0, 0, 3, 9];
+    name.extend_from_slice(b"localhost");
+    name.extend_from_slice(&tcp.local_addr().unwrap().port().to_be_bytes());
+    for destination in [tcp_target.clone(), name] {
+        match endpoint.open(FlowKind::Tcp, destination).await {
+            Ok(_) => panic!("Private TCP destination was accepted"),
+            Err(error) => assert!(error.contains("blocked by agent egress policy"), "{error}"),
+        }
+    }
+    let udp_flow = endpoint.open(FlowKind::Udp, vec![]).await.unwrap();
+    assert!(udp_flow.sender().try_send_datagram(udp_packet.clone()).unwrap());
+    let mut received = [0; 32];
+    assert!(tokio::time::timeout(Duration::from_millis(250), udp.recv_from(&mut received)).await.is_err());
+    drop(udp_flow);
+    endpoint.shutdown();
+    drop(endpoint);
+    assert!(child.wait().await.unwrap().success());
+
+    std::fs::write(&file, r#"{"egress":{"public_only":true,"allow_cidrs":["127.0.0.1/32"]}}"#).unwrap();
+    let (endpoint, mut child) = agent_with_home(64, Some(&home.0)).await;
+    let (flow, accepted) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(endpoint.open(FlowKind::Tcp, tcp_target), tcp.accept())
+    }).await.unwrap();
+    assert!(flow.is_ok());
+    assert!(accepted.is_ok());
+    let mut udp_flow = endpoint.open(FlowKind::Udp, vec![]).await.unwrap();
+    assert!(udp_flow.sender().try_send_datagram(udp_packet.clone()).unwrap());
+    let (length, source) = tokio::time::timeout(Duration::from_secs(2), udp.recv_from(&mut received)).await.unwrap().unwrap();
+    udp.send_to(&received[..length], source).await.unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(2), udp_flow.recv()).await.unwrap().unwrap().unwrap();
+    assert_eq!(&*reply, udp_packet.as_slice());
+    drop(reply);
+    drop(udp_flow);
+    drop(flow);
+    endpoint.shutdown();
+    drop(endpoint);
+    assert!(child.wait().await.unwrap().success());
 }
 
 #[tokio::test]

@@ -945,10 +945,12 @@ version = "0.3.49"
 dependencies = [
  "futures-util",
  "hickory-resolver",
+ "ipnet",
  "libc",
  "rcgen",
  "rustls",
  "secret-tunnel-mux",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-rustls",

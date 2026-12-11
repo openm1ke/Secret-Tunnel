@@ -73,8 +73,11 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
       <Card title={t("DNS текущего сеанса")} value={dns ? dns.resolver : t("Нет данных в этом сеансе")}
         note={dns ? dns.domains === "selected" ? t("Домены SOCKS и захваченный DNS используют выбранный резолвер на VPS.")
           : t("Захваченный DNS использует выбранный резолвер; домены SOCKS — системный DNS выхода.") : t("Настройка DNS сама по себе не подтверждает путь запроса.")}/>
-      <Card title={t("При обрыве туннеля")} value={!fresh ? t("Нет свежих данных") : guard?.active ? guard.ready ? t("Служба блокировки активна") : t("Служба удерживает блокировку") : t("Строгая блокировка не подтверждена")}
-        caution={fresh && !guard?.active} note={guard?.active ? t("Состояние службы Windows. Это не результат внешнего теста утечек.")
+      <Card title={t("При обрыве туннеля")} value={!fresh ? t("Нет свежих данных") : guard?.active ? redirect.platform === "macos"
+        ? guard.ready ? t("Расширение подтвердило сохранённые правила") : t("Правила запрошены, состояние расширения пока не подтверждено")
+        : guard.ready ? t("Служба блокировки активна") : t("Служба удерживает блокировку") : t("Строгая блокировка не подтверждена")}
+        caution={fresh && (!guard?.active || (redirect.platform === "macos" && !guard.ready))} note={guard?.active ? redirect.platform === "macos"
+          ? t("Правила сохраняются после выхода. Системный DNS macOS не входит в эту защиту.") : t("Состояние службы Windows. Это не результат внешнего теста утечек.")
           : t("При остановке перехвата трафик может пойти напрямую. Проверьте возможности защиты вашей платформы.")}/>
     </div>
     <section className="privacyCard privacyDns">

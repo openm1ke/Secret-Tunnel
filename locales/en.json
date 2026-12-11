@@ -1791,5 +1791,19 @@
   "Ключ защищён парольной фразой. Разблокируйте его в настройках сервера или в мастере подключения.": "This key is protected by a passphrase. Unlock it in server settings or in the setup wizard.",
   "Достигнут лимит разблокированных ключей.": "The unlocked key limit has been reached.",
   "Разблокируйте приватный ключ SSH в настройках сервера.": "Unlock the private SSH key in server settings.",
-  "Слишком большой запрос разблокировки.": "The unlock request is too large."
+  "Слишком большой запрос разблокировки.": "The unlock request is too large.",
+  "Закрываем SSH. Защита приложений остаётся включённой.": "Closing SSH. App protection stays enabled.",
+  "Сохранять защиту приложений после выхода": "Keep app protection after quitting",
+  "После включения перехвата выбранные TCP/UDP-соединения остаются направлены в SSH при его обрыве и после закрытия приложения. Без работающего туннеля они не открываются. Явная остановка защиты разрешает прямой выход.": "Once interception is enabled, selected TCP/UDP connections keep using SSH when it disconnects and after the app quits. They cannot open without a working tunnel. Explicitly stopping protection permits direct connections.",
+  "Системный DNS macOS не входит в эту защиту. После перезагрузки Mac или отключения расширения запустите приложение и включите перехват заново.": "macOS system DNS is outside this protection. After restarting your Mac or disabling the extension, launch the app and enable interception again.",
+  "Расширение подтвердило сохранённые правила": "The extension confirmed the retained rules",
+  "Правила запрошены, состояние расширения пока не подтверждено": "Rules requested; extension state is not yet confirmed",
+  "Правила сохраняются после выхода. Системный DNS macOS не входит в эту защиту.": "Rules remain after quitting. macOS system DNS is outside this protection.",
+  "Настройки VPN Android": "Android VPN settings",
+  "Откройте настройки VPN на устройстве.": "Open the VPN settings on your device.",
+  "Разблокировать и подключить": "Unlock and connect",
+  "Ожидаем разблокировку": "Waiting for unlock",
+  "Постоянный VPN · Соединения без VPN заблокированы Android": "Always-on VPN · Android is blocking connections outside the VPN",
+  "Постоянный VPN · Управляет Android": "Always-on VPN · Managed by Android",
+  "Постоянный VPN запускает туннель после перезапуска Android. Если требуется PIN или отпечаток, откройте приложение и подтвердите запуск. Системная блокировка соединений без VPN также лишает сети приложения вне списка туннеля.": "Always-on VPN starts the tunnel after Android restarts. If a PIN or fingerprint is required, open the app to confirm startup. Blocking connections without a VPN also disconnects apps outside the tunnel list."
 }

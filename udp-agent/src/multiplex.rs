@@ -1,5 +1,6 @@
 use crate::{
     diagnostic_log::DiagnosticLog,
+    policy::{AgentPolicy, EgressPolicy},
     udp_protocol::{self, PacketAddress},
 };
 use secret_tunnel_mux::{
@@ -49,10 +50,6 @@ impl AsyncWrite for Stdio {
     }
 }
 
-fn capacity() -> usize {
-    secret_tunnel_mux::socket_capacity(2048)
-}
-
 pub enum Mode {
     Basic,
     Diagnostics,
@@ -62,16 +59,18 @@ pub enum Mode {
 }
 
 pub fn run(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool) -> io::Result<()> {
+    let policy = AgentPolicy::load()?;
+    policy.restrict_process()?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let result = runtime.block_on(serve(mode, elastic_tcp, syslog, dns_config));
+    let result = runtime.block_on(serve(mode, elastic_tcp, syslog, dns_config, policy));
     // Stdin reads run on a blocking worker. An expired handshake can leave one
     // waiting for input, so this short-lived agent exits without joining it.
     runtime.shutdown_background();
     result
 }
 
-async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool) -> io::Result<()> {
-    let limit = capacity();
+async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool, policy: AgentPolicy) -> io::Result<()> {
+    let limit = policy.flow_limit();
     if limit < 32 {
         return Err(io::Error::other(
             "Not enough file descriptors for the agent",
@@ -82,11 +81,15 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool) ->
         input: tokio::io::stdin(),
         output: tokio::io::stdout(),
     };
-    let policy=if dns_config {
+    let dns_policy=if dns_config {
         tokio::time::timeout(Duration::from_secs(5),secret_tunnel_mux::agent::read_dns_settings(&mut stream)).await
             .map_err(|_|io::Error::new(io::ErrorKind::TimedOut,"DNS configuration timed out"))??
     } else {secret_tunnel_mux::dns::DnsPolicy::default()};
-    let resolver=crate::dns::Resolver::new(policy)?;
+    if dns_policy.domains == secret_tunnel_mux::dns::DomainDns::Selected
+        && !policy.egress().allows(dns_policy.endpoint().ip()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "The selected DNS resolver is blocked by the agent egress policy"));
+    }
+    let resolver=crate::dns::Resolver::new(dns_policy)?;
     let qos = if matches!(mode, Mode::Qos) {
         Some(
             tokio::time::timeout(
@@ -125,6 +128,7 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool) ->
                 secret_tunnel_mux::BASE_TCP_WINDOW
             },
             udp_window,
+            outbound_bytes: policy.outbound_bytes(),
             tcp_interactive_bytes: qos.map(|settings| settings.tcp_interactive_bytes),
             ..Default::default()
         },
@@ -136,23 +140,41 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool) ->
     let mut telemetry = tokio::time::interval(Duration::from_secs(5));
     let log = DiagnosticLog::new(detailed && syslog);
     let mut reported = None;
+    let mut last_flow_error = None::<Instant>;
+    let egress = Arc::new(policy.egress().clone());
     loop {
         tokio::select! {
             incoming=endpoint.accept()=>{
-                let Some(incoming)=incoming else {break};let buffers=buffers.clone();let resolver=resolver.clone();
+                let Some(incoming) = incoming else { break; };
+                if tasks.len() >= limit {
+                    while tasks.try_join_next().is_some() {}
+                }
+                if tasks.len() >= limit {
+                    incoming.flow.reject("Agent worker limit reached");
+                    continue;
+                }
+                let buffers = buffers.clone();
+                let resolver = resolver.clone();
+                let egress = egress.clone();
                 tasks.spawn(async move {
-                    let result=match incoming.kind {
-                        FlowKind::Tcp=>tcp_with(incoming.flow,incoming.target,resolver).await,
-                        FlowKind::Udp=>udp(incoming.flow,buffers,resolver).await,
-                    };
-                    if let Err(error)=result {
-                        if !secret_tunnel_mux::is_flow_cancellation(&error) {
-                            eprintln!("Multiplex flow: {error}");
-                        }
+                    match incoming.kind {
+                        FlowKind::Tcp => tcp_with(incoming.flow, incoming.target, resolver, &egress).await,
+                        FlowKind::Udp => udp(incoming.flow, buffers, resolver, egress).await,
                     }
                 });
             }
-            Some(result)=tasks.join_next(),if !tasks.is_empty()=>{if let Err(error)=result{eprintln!("Multiplex task: {error}");}}
+            Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+                let error = match result {
+                    Ok(Err(error)) if !secret_tunnel_mux::is_flow_cancellation(&error) => Some(error),
+                    Err(error) => Some(error.to_string()),
+                    _ => None,
+                };
+                // A stream of malformed opens must not fill SSH stderr.
+                if let Some(error) = error.filter(|_| last_flow_error.is_none_or(|last| last.elapsed() >= Duration::from_secs(1))) {
+                    last_flow_error = Some(Instant::now());
+                    eprintln!("Multiplex flow: {error}");
+                }
+            }
             _=telemetry.tick()=>{
                 let s = endpoint.snapshot();
                 let d = &s.diagnostics;
@@ -242,7 +264,7 @@ async fn connect(mut addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
     }
     Err(last)
 }
-pub(crate) async fn tcp_with(mut flow: Flow, target: Vec<u8>, resolver: crate::dns::Resolver) -> secret_tunnel_mux::Result<()> {
+pub(crate) async fn tcp_with(mut flow: Flow, target: Vec<u8>, resolver: crate::dns::Resolver, egress: &EgressPolicy) -> secret_tunnel_mux::Result<()> {
     if udp_protocol::parse_packet(&target).map_err(|e|e.to_string())?.address.port() == 53 {
         if let Some(dot) = resolver.dot() { return tcp_dns(flow, dot).await; }
     }
@@ -256,7 +278,7 @@ pub(crate) async fn tcp_with(mut flow: Flow, target: Vec<u8>, resolver: crate::d
             return Ok(());
         },
     };
-    let addresses = match addresses {
+    let mut addresses = match addresses {
         Ok(addresses) => {
             flow.record_tcp(TcpStage::Dns, dns_started.elapsed(), Ok(()));
             addresses
@@ -268,6 +290,13 @@ pub(crate) async fn tcp_with(mut flow: Flow, target: Vec<u8>, resolver: crate::d
             return Ok(());
         }
     };
+    addresses.retain(|address| egress.allows(address.ip()));
+    if addresses.is_empty() {
+        let error = "TCP destination blocked by agent egress policy";
+        flow.record_tcp(TcpStage::Connect, Duration::ZERO, Err(error));
+        flow.reject(error);
+        return Ok(());
+    }
     let connect_started = Instant::now();
     let result = tokio::select! {
         result = tokio::time::timeout_at(deadline, connect(addresses)) => match result {
@@ -350,6 +379,7 @@ const DNS_CACHE_ENTRIES: usize = 128;
 /// Sockets and peer filter of one SOCKS UDP association on the exit server.
 struct Relay {
     sender: secret_tunnel_mux::Sender,
+    egress: Arc<EgressPolicy>,
     buffers: DatagramBuffers,
     allowed: Allowed,
     activity: Arc<Mutex<Instant>>,
@@ -361,8 +391,9 @@ struct Relay {
 impl Relay {
     /// Send `payload` to the first usable address; failures are counted.
     async fn send(&mut self, addresses: &[SocketAddr], payload: &[u8]) {
-        let mut send_error = String::from("No UDP destination address");
-        for &destination in addresses {
+        let mut send_error = String::from("UDP destination blocked by agent egress policy");
+        let egress = self.egress.clone();
+        for &destination in addresses.iter().filter(|address| egress.allows(address.ip())) {
             let slot = if destination.is_ipv4() { &mut self.v4 } else { &mut self.v6 };
             if slot.is_none() {
                 let bind = if destination.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
@@ -413,11 +444,11 @@ impl Relay {
     }
 }
 
-pub(crate) async fn udp(flow: Flow, buffers: DatagramBuffers, resolver: crate::dns::Resolver) -> secret_tunnel_mux::Result<()> {
+pub(crate) async fn udp(flow: Flow, buffers: DatagramBuffers, resolver: crate::dns::Resolver, egress: Arc<EgressPolicy>) -> secret_tunnel_mux::Result<()> {
     let cache= !resolver.selected_mode();
     let dot=resolver.dot();
     let lookup: Resolver=Arc::new(move |host,port| {let resolver=resolver.clone();Box::pin(async move {resolver.lookup(&host,port).await})});
-    udp_with_cache(flow,buffers,lookup,cache,dot).await
+    udp_with_cache(flow,buffers,lookup,cache,dot,egress).await
 }
 
 /// Relay one association. Datagrams to an IP address go out at once; those to
@@ -430,14 +461,15 @@ pub(crate) async fn udp_with(
     buffers: DatagramBuffers,
     resolver: Resolver,
 ) -> secret_tunnel_mux::Result<()> {
-    udp_with_cache(flow,buffers,resolver,true,None).await
+    udp_with_cache(flow,buffers,resolver,true,None,Arc::default()).await
 }
-async fn udp_with_cache(flow:Flow,buffers:DatagramBuffers,resolver:Resolver,cache_names:bool,dot:Option<crate::dot::Client>)->secret_tunnel_mux::Result<()> {
+async fn udp_with_cache(flow:Flow,buffers:DatagramBuffers,resolver:Resolver,cache_names:bool,dot:Option<crate::dot::Client>,egress:Arc<EgressPolicy>)->secret_tunnel_mux::Result<()> {
     flow.accept()?;
     let sender = flow.sender();
     let activity = Arc::new(Mutex::new(Instant::now()));
     let relay = Relay {
         sender: sender.clone(),
+        egress,
         buffers,
         allowed: Default::default(),
         activity: activity.clone(),
@@ -617,6 +649,7 @@ mod dns_tests {
                 });
                 let relay = Relay {
                     sender: accepted.sender(),
+                    egress: Arc::default(),
                     buffers: DatagramBuffers::default(),
                     allowed: Default::default(),
                     activity: Arc::new(Mutex::new(Instant::now())),

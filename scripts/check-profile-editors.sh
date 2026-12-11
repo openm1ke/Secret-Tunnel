@@ -34,7 +34,7 @@ while True:
             raise
         time.sleep(0.1)
 PY
-for ui_fixture in profile-editors dns-ui windows-dns-ui route-failover-ui transport-health-ui connection-observations-ui privacy-status-ui; do
+for ui_fixture in profile-editors dns-ui windows-dns-ui route-failover-ui transport-health-ui connection-observations-ui privacy-status-ui macos-guard-ui; do
   ui_script="scripts/check-$ui_fixture.js"
   "${ui_cli[@]}" --session "$ui_session" open "http://127.0.0.1:$ui_port/__test_ready" > "output/playwright/$ui_fixture-browser.log" 2>&1
   if ! "${ui_cli[@]}" --session "$ui_session" run-code --filename "$ui_script" > "output/playwright/$ui_fixture-checks.log" 2>&1; then
@@ -46,7 +46,7 @@ done
 python3 - <<'PY'
 import json, pathlib
 results = {}
-for suite in ['profile-editors', 'dns-ui', 'windows-dns-ui', 'route-failover-ui', 'transport-health-ui', 'connection-observations-ui', 'privacy-status-ui']:
+for suite in ['profile-editors', 'dns-ui', 'windows-dns-ui', 'route-failover-ui', 'transport-health-ui', 'connection-observations-ui', 'privacy-status-ui', 'macos-guard-ui']:
     path = pathlib.Path(f'output/playwright/{suite}-checks.log')
     result = json.loads(path.read_text().split('### Result\n', 1)[1].splitlines()[0])
     if suite == 'profile-editors':

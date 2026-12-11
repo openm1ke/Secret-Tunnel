@@ -253,8 +253,8 @@ async fn actual_mux_tcp_and_udp_dns_use_tls_and_restore_wire_ids() {
         loop {
             tokio::select! {
                 incoming=server.accept()=>{let Some(incoming)=incoming else{break};let resolver=resolver.clone();jobs.spawn(async move {
-                    match incoming.kind {FlowKind::Tcp=>crate::multiplex::tcp_with(incoming.flow,incoming.target,resolver).await,
-                        FlowKind::Udp=>crate::multiplex::udp(incoming.flow,DatagramBuffers::default(),resolver).await}
+                    match incoming.kind {FlowKind::Tcp=>crate::multiplex::tcp_with(incoming.flow,incoming.target,resolver,&Default::default()).await,
+                        FlowKind::Udp=>crate::multiplex::udp(incoming.flow,DatagramBuffers::default(),resolver,Arc::default()).await}
                 });},
                 Some(_)=jobs.join_next(),if !jobs.is_empty()=>{}
             }

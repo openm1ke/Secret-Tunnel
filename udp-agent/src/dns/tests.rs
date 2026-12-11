@@ -309,8 +309,8 @@ async fn actual_tcp_and_udp_flows_share_resolver_and_udp_does_not_keep_stale_thi
                 incoming=server.accept()=>{
                     let Some(incoming)=incoming else {break};let resolver=resolver.clone();
                     jobs.spawn(async move{let result=match incoming.kind {
-                        FlowKind::Tcp=>crate::multiplex::tcp_with(incoming.flow,incoming.target,resolver).await,
-                        FlowKind::Udp=>crate::multiplex::udp(incoming.flow,DatagramBuffers::default(),resolver).await,
+                        FlowKind::Tcp=>crate::multiplex::tcp_with(incoming.flow,incoming.target,resolver,&Default::default()).await,
+                        FlowKind::Udp=>crate::multiplex::udp(incoming.flow,DatagramBuffers::default(),resolver,Arc::default()).await,
                     }; if let Err(error)=result {assert!(secret_tunnel_mux::is_flow_cancellation(&error),"{error}");}});
                 }
                 Some(done)=jobs.join_next(),if !jobs.is_empty()=>{done.unwrap();}

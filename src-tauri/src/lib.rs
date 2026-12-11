@@ -138,6 +138,8 @@ struct AppSettings {
     windows_system_dns: bool,
     #[serde(default)]
     windows_app_guard: bool,
+    #[serde(default)]
+    macos_app_guard: bool,
     #[serde(default = "default_redirect_cli_setting")]
     redirect_cli_path: String,
     #[serde(default = "default_redirect_processes")]
@@ -218,6 +220,7 @@ impl Default for AppSettings {
             dns: Default::default(),
             windows_system_dns: false,
             windows_app_guard: false,
+            macos_app_guard: false,
             redirect_cli_path: default_redirect_cli_setting(),
             redirect_processes: default_redirect_processes(),
             domain_rules: Vec::new(),
@@ -239,7 +242,7 @@ impl Default for AppSettings {
             udp_receive_window: None,
             agent_udp_receive_window: None,
             app_added_at: Default::default(),
-            check_updates: !windows_dns_test_build() && !privacy_test_build(),
+            check_updates: !windows_dns_test_build() && !privacy_test_build() && !macos_guard_test_build(),
         }
     }
 }
@@ -673,9 +676,15 @@ fn privacy_test_build() -> bool {
     cfg!(debug_assertions) && option_env!("SECRET_TUNNEL_TEST_VARIANT") == Some("privacy-status")
 }
 
+fn macos_guard_test_build() -> bool {
+    cfg!(debug_assertions) && option_env!("SECRET_TUNNEL_TEST_VARIANT") == Some("macos-guard")
+}
+
 fn config_app_name(app_name: &str) -> &str {
     if windows_dns_test_build() && app_name == "secret-tunnel" {
         "secret-tunnel-windows-dns-test"
+    } else if macos_guard_test_build() && app_name == "secret-tunnel" {
+        "secret-tunnel-macos-guard-test"
     } else if privacy_test_build() && app_name == "secret-tunnel" {
         "secret-tunnel-privacy-test"
     } else {
@@ -684,6 +693,7 @@ fn config_app_name(app_name: &str) -> &str {
 }
 
 fn ensure_app_update_allowed() -> Result<(), String> {
+    if macos_guard_test_build() {return Err("Тестовая сборка macOS обновляется вручную".into());}
     if privacy_test_build() {
         return Err("Тестовая сборка приватности обновляется вручную".into());
     }
@@ -1595,6 +1605,15 @@ fn select_proxy(id: String) -> Result<AppConfig, String> {
 #[tauri::command(async)]
 fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<AppConfig, String> {
     validate_settings(&settings)?;
+    #[cfg(target_os="macos")]
+    {
+        let current=load_config()?;
+        let mut redirect=state.redirect.lock().map_err(|e|e.to_string())?;
+        let status = redirect.status();
+        if current.settings.macos_app_guard!=settings.macos_app_guard && (status.running || status.starting || redirect.guard_active()) {
+            return Err("Сначала явно остановите защиту приложений macOS, затем измените настройку".into());
+        }
+    }
     if cfg!(windows) && settings.windows_app_guard && (!settings.windows_system_dns || settings.ssh_engine != "embedded" || settings.redirect_processes.is_empty()) {
         return Err("Для защиты выберите приложения, встроенный SSH и системный DNS через SSH".into());
     }
@@ -2002,7 +2021,9 @@ fn start_session_workers(app: tauri::AppHandle) {
                         Ok(mut redirect) => redirect.stop_if_unprotected(),
                         Err(error) => log_line(&state.logs, format!("Не удалось обновить перехват: {error}")),
                     }
-                    #[cfg(not(windows))]
+                    #[cfg(target_os="macos")]
+                    if let Err(error)=state.redirect.lock().map_err(|e|e.to_string()).and_then(|mut r|r.stop_if_unprotected()) {log_line(&state.logs,error);}
+                    #[cfg(not(any(windows,target_os="macos")))]
                     if let Err(error) = stop_application_redirect(&state) { log_line(&state.logs, error); }
                 }
             }
@@ -2047,11 +2068,20 @@ fn start_session_workers(app: tauri::AppHandle) {
                             }
                         }
                         let mut runtime = Some(runtime);
+                        #[cfg(all(target_os="macos",feature="embedded-ssh"))]
+                        let guard_ports=runtime.as_ref().map(|r| (r.proxy.host.clone(),r.proxy.port,match &r.handle {
+                            TunnelHandle::Embedded(h)=>h.priority_udp_port(), _=>None,
+                        })).unwrap();
                         if !state.control.publish(generation, || {
                             *state.runtime.lock().unwrap() = runtime.take();
                         }) {
                             runtime.unwrap().stop(&state.logs);
                         } else {
+                            #[cfg(all(target_os="macos",feature="embedded-ssh"))]
+                            if let Err(error)=state.redirect.lock().map_err(|e|e.to_string())
+                                .and_then(|mut r|r.refresh_transport(&guard_ports.0,guard_ports.1,guard_ports.2)) {
+                                log_line(&state.logs,format!("Не удалось обновить сохранённый перехват macOS: {error}"));
+                            }
                             log_line(
                                 &state.logs,
                                 "Tunnel ready; interception can be enabled explicitly",
@@ -2835,6 +2865,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             priority_udp_port: _priority_udp_port,
             priority_udp_processes: priority,
             follow: config.settings.follow_child_processes,
+            preserve_on_exit: config.settings.macos_app_guard,
             observations: Some(state.observations.clone()),
         };
         let generation = state.redirect.lock().map_err(|e| e.to_string())?.start(
@@ -2935,7 +2966,9 @@ fn restart_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result
         validate_interception_dns(&dns, state.runtime.lock().map_err(|e| e.to_string())?.as_ref())?;
         state.redirect.lock().map_err(|e| e.to_string())?.stop_for_reload();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os="macos")]
+    state.redirect.lock().map_err(|e|e.to_string())?.stop_for_reload()?;
+    #[cfg(not(any(windows,target_os="macos")))]
     stop_application_redirect(&state)?;
     start_redirect(app, state)
 }
@@ -2978,6 +3011,15 @@ pub fn run() {
             report_config_recovery(&app.state::<AppState>());
             *app.state::<AppState>().cached_status.lock().unwrap() =
                 build_status("stopped", None, &initial, &app.state::<AppState>());
+            #[cfg(target_os="macos")]
+            {
+                let state=app.state::<AppState>();
+                let executable=if initial.settings.redirect_cli_path.is_empty(){default_redirect_cli()}else{initial.settings.redirect_cli_path.clone()};
+                if let Err(error)=state.redirect.lock().map_err(|e|e.to_string())
+                    .and_then(|mut r|r.recover_guard(Path::new(&executable),state.logs.clone(),Some(state.observations.clone()))) {
+                    log_line(&state.logs,format!("Восстановление защиты macOS: {error}"));
+                }
+            }
             start_session_workers(app.handle().clone());
             if let Err(error) = tray::create(app.handle()) {
                 log_line(&app.state::<AppState>().logs, format!("Значок в трее недоступен: {error}"));
@@ -3108,6 +3150,11 @@ fn shutdown(state: &AppState) {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     if let Ok(mut redirect) = state.redirect.lock() {
+        #[cfg(target_os = "macos")]
+        if let Err(error) = redirect.preserve_for_exit() {
+            log_line(&state.logs, error);
+        }
+        #[cfg(not(target_os = "macos"))]
         let _ = redirect.stop();
     }
     let runtime = match state.runtime.lock() {
@@ -3214,6 +3261,11 @@ mod recovery_storage_tests {
             assert!(!super::AppSettings::default().check_updates);
             assert!(super::ensure_app_update_allowed().is_err());
             assert!(super::config_path().unwrap().ends_with("secret-tunnel-privacy-test/config.json"));
+        } else if super::macos_guard_test_build() {
+            assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel-macos-guard-test");
+            assert!(!super::AppSettings::default().check_updates);
+            assert!(super::ensure_app_update_allowed().is_err());
+            assert!(super::config_path().unwrap().ends_with("secret-tunnel-macos-guard-test/config.json"));
         } else {
             assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel");
             assert!(super::AppSettings::default().check_updates);
@@ -3227,8 +3279,9 @@ mod recovery_storage_tests {
         let mut old = serde_json::to_value(AppSettings::default()).unwrap();
         old.as_object_mut().unwrap().remove("windows_system_dns");
         old.as_object_mut().unwrap().remove("windows_app_guard");
+        old.as_object_mut().unwrap().remove("macos_app_guard");
         let old=serde_json::from_value::<AppSettings>(old).unwrap();
-        assert!(!old.windows_system_dns && !old.windows_app_guard);
+        assert!(!old.windows_system_dns && !old.windows_app_guard && !old.macos_app_guard);
         let mut config = default_config();
         config.settings.ssh_engine = "system".into();
         assert!(validate_system_dns_bootstrap(&config).is_err());

@@ -160,11 +160,11 @@ class MainActivity:LocalizedActivity() {
                 val rate=meter.sample(SystemClock.elapsedRealtime(),rx,tx)
                 val phase=TunnelVpnService.phase
                 refreshHeader(phase)
-                update(heroTitle,when{checking->tr("Проверяем сервер");pendingTrust->tr("Подтвердите ключ сервера");phase=="Работает"->tr("Туннель работает");TunnelVpnService.active->phase;phase.contains("Ошибка")->tr("Не удалось подключиться");store.activeProxy==null->tr("Добавьте подключение");else->if(readinessAction()==tr("Подключить"))tr("Готов к подключению") else tr("Настройте подключение")})
+                update(heroTitle,when{checking->tr("Проверяем сервер");pendingTrust->tr("Подтвердите ключ сервера");phase=="Работает"->tr("Туннель работает");TunnelVpnService.active->tr(phase);phase.contains("Ошибка")->tr("Не удалось подключиться");store.activeProxy==null->tr("Добавьте подключение");else->if(readinessAction()==tr("Подключить"))tr("Готов к подключению") else tr("Настройте подключение")})
                 update(heroDetail,when{checking->checkingDetail;pendingTrust->tr("Сверьте отпечаток в открытом диалоге");phase=="Работает"->activeTunnelDetails();TunnelVpnService.active->TunnelVpnService.detail;phase.contains("Ошибка")->friendlyError(TunnelVpnService.detail);else->tr("Выберите профиль и приложения. Остальной трафик идёт напрямую.")})
                 listOf(nameField,hostField,portField,userField,serverSpinner).forEach{it?.isEnabled=!checking&&!pendingTrust&&!TunnelVpnService.active}
                 refreshServerCheck()
-                connectButton?.apply{val value=if(TunnelVpnService.active)tr("Остановить") else readinessAction();if(text.toString()!=value)text=value;isEnabled=!checking&&!pendingTrust&&phase!=tr("Остановка");alpha=if(isEnabled)1f else .45f}
+                connectButton?.apply{val value=connectionButtonLabel();if(text.toString()!=value)text=value;isEnabled=!checking&&!pendingTrust&&phase!="Остановка";alpha=if(isEnabled)1f else .45f}
                 update(downSpeed,TrafficMeter.bytes(rate.down)+tr("/с"));update(upSpeed,TrafficMeter.bytes(rate.up)+tr("/с"))
                 update(downTotal,tr("Всего: ")+TrafficMeter.bytes(rx.toDouble()));update(upTotal,tr("Всего: ")+TrafficMeter.bytes(tx.toDouble()))
                 update(exitView,exitLine())
@@ -473,7 +473,7 @@ class MainActivity:LocalizedActivity() {
         heroDetail=label(tr("Выберите профиль и приложения"),14,false,palette.muted).also{hero.addView(it,spaced(8))}
         if(store.servers().none{it.host.isNotBlank()&&SettingsStore(this,it.id).hasKey()})
             hero.addView(button(tr("Настроить подключение"),true){startActivityForResult(Intent(this,SetupActivity::class.java),105)},spaced(12))
-        connectButton=button(tr("Подключить"),true){connectOrStop()};hero.addView(connectButton,spaced(18));body.addView(hero,spaced(12))
+        connectButton=button(connectionButtonLabel(),true){connectOrStop()};hero.addView(connectButton,spaced(18));body.addView(hero,spaced(12))
         updateNotice = button(tr("Обновления")) { go("about") }.apply {
             visibility = View.GONE
             body.addView(this, spaced(12))
@@ -576,7 +576,12 @@ class MainActivity:LocalizedActivity() {
         val routeInfo=if(TunnelVpnService.active && routeStatus?.optBoolean("enabled")==true)"\n"+(if(routeStatus.optBoolean("backup"))tr("Резервный маршрут") else tr("Основной маршрут"))+" · "+(if(connected && phase=="Работает")TunnelVpnService.connectedRoute else TunnelVpnService.routeTarget).joinToString(" → ") else ""
         val retrySeconds=((TunnelVpnService.nextRouteAttemptAt-android.os.SystemClock.elapsedRealtime()+999)/1000).coerceAtLeast(0)
         val retryInfo=if(routeInfo.isNotEmpty())"\n"+tr("Переключений: {0}",routeStatus?.optInt("switches")?:0)+(if(retrySeconds>0)" · "+tr("Следующая попытка через {0} с",retrySeconds) else "") else ""
-        update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute)+routeInfo+retryInfo)
+        val systemVpn = when {
+            !TunnelVpnService.active || !TunnelVpnService.systemAlwaysOn -> ""
+            TunnelVpnService.systemLockdown -> "\n" + tr("Постоянный VPN · Соединения без VPN заблокированы Android")
+            else -> "\n" + tr("Постоянный VPN · Управляет Android")
+        }
+        update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute)+routeInfo+retryInfo+systemVpn)
         val checks=lastStatus.optJSONObject("checks")
         val usable=connected && phase=="Работает"
         val hasTransport=usable && lastStatus.optJSONObject("health")!=null
@@ -1016,6 +1021,10 @@ class MainActivity:LocalizedActivity() {
         val connection=card();connection.addView(label(tr("Подключение"),16,true))
         settingsToggle(connection,tr("Проверять прокси после подключения"),tr("Проверяет TCP, UDP, DNS и IPv6 через локальный SOCKS и запрашивает внешний IP и страну."),store.verifyProxy){store.verifyProxy=it}
         connection.addView(label(tr("При смене сети или обрыве SSH приложение переподключается автоматически, пока VPN включён."),12,false,palette.muted),spaced(14))
+        if (Build.VERSION.SDK_INT >= 29) {
+            connection.addView(button(tr("Настройки VPN Android")) { openSystemVpnSettings() }, spaced(12))
+            connection.addView(label(tr("Постоянный VPN запускает туннель после перезапуска Android. Если требуется PIN или отпечаток, откройте приложение и подтвердите запуск. Системная блокировка соединений без VPN также лишает сети приложения вне списка туннеля."),12,false,palette.muted),spaced(8))
+        }
         connection.addView(button(tr("Резервный маршрут: {0}",store.backupServerId?.let{store.server(it)?.name}?:tr("Выключен"))){
             val choices=listOf(null to tr("Выключен"))+store.servers().filter{it.id!=store.activeProxy?.serverId}.map{it.id to it.name}
             AlertDialog.Builder(uiContext).setTitle(tr("Резервный маршрут"))
@@ -1875,9 +1884,28 @@ class MainActivity:LocalizedActivity() {
         if(store.packages.isEmpty())return tr("Выбрать приложения")
         return tr("Подключить")
     }
+    private fun connectionButtonLabel() = when {
+        TunnelVpnService.awaitingUnlock -> tr("Разблокировать и подключить")
+        TunnelVpnService.active && TunnelVpnService.systemAlwaysOn -> tr("Настройки VPN Android")
+        TunnelVpnService.active -> tr("Остановить")
+        else -> readinessAction()
+    }
+    private fun openSystemVpnSettings() {
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }
+            .onFailure { toast(tr("Откройте настройки VPN на устройстве.")) }
+    }
     private fun connectOrStop(){
+        if (TunnelVpnService.awaitingUnlock) {
+            pendingProxy = store.activeProxyId
+            startTunnel()
+            return
+        }
         if (TunnelVpnService.active) {
-            fun stop() { startService(Intent(this, TunnelVpnService::class.java).setAction("STOP")) }
+            if (TunnelVpnService.systemAlwaysOn) {
+                openSystemVpnSettings()
+                return
+            }
+            fun stop() { startService(Intent(this, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_STOP)) }
             if (TunnelVpnService.protectedCount == 0) stop()
             else AlertDialog.Builder(uiContext).setTitle(tr("Остановить туннель?"))
                 .setMessage(tr("После остановки приложения смогут выходить в интернет напрямую."))
@@ -1925,7 +1953,8 @@ class MainActivity:LocalizedActivity() {
         }
         ConnectionAttempt.mark(this, tr("Запуск службы VPN"))
         try {
-            startForegroundService(Intent(this, TunnelVpnService::class.java).putExtra("start_permit",TunnelStartAuthorization.peek()))
+            startForegroundService(Intent(this, TunnelVpnService::class.java)
+                .setAction(TunnelVpnService.ACTION_CONNECT).putExtra("start_permit",TunnelStartAuthorization.peek()))
         } catch (error: Exception) {
             ConnectionAttempt.clear(this)
             throw error
@@ -2091,7 +2120,7 @@ class MainActivity:LocalizedActivity() {
             return
         }
         if(requestCode==109){
-            if(resultCode==RESULT_OK&&!TunnelVpnService.active)attempt { connectOrStop() } else ConnectionAttempt.clear(this)
+            if(resultCode==RESULT_OK&&(!TunnelVpnService.active||TunnelVpnService.awaitingUnlock))attempt { connectOrStop() } else ConnectionAttempt.clear(this)
             return
         }
         if(requestCode==108){

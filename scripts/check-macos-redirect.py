@@ -63,7 +63,21 @@ def main():
         unconfirmed.stdin.close()
         assert unconfirmed.wait(timeout=10) != 0, 'exit 0 without cleanup ACK must fail'
         assert b'ERROR:' in unconfirmed.stderr.read()
-    print("PASS: CLI arguments, stdin profile + EOF, SIGTERM cleanup + ACK, rejection of missing ACK and invalid profile")
+        # The protected controller distinguishes a lost GUI from an explicit
+        # release. Never clear retained extension rules just because stdin dies.
+        for control, cleaned in [(b'', False), (b'handoff\n', False), (b'stop\n', True)]:
+            marker = root / 'cleaned'
+            if marker.exists(): marker.unlink()
+            protected = subprocess.Popen([str(binary), '--macos-redirect-guardian', str(cli), '--keep-rules'],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            protected.stdin.write(b'{"proxyConfigs":[],"proxyRules":[]}\n')
+            protected.stdin.flush()
+            assert protected.stdout.readline().startswith(b'Redirecting traffic.')
+            if control: protected.stdin.write(control); protected.stdin.flush()
+            protected.stdin.close()
+            assert protected.wait(timeout=10) == 0, protected.stderr.read().decode()
+            assert marker.exists() == cleaned, (control, 'unexpected rule cleanup')
+    print("PASS: CLI profile, legacy cleanup ACK, protected EOF/handoff retention, explicit Stop, missing ACK and invalid input")
 
 
 if __name__ == "__main__":

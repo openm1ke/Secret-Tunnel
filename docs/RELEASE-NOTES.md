@@ -1,31 +1,17 @@
-Secret Tunnel 0.3.46
+## Secret Tunnel 0.3.49
 
-Новый выпуск объединяет доработки ключей, DNS и диагностики, а также исправления установщика Windows.
+- **Windows.** В настройках можно проверить поддержку DoT и выбранного DNS выходным агентом до включения перехвата. После сна или смены маршрута к первому SSH-узлу приложение показывает результат свежих проверок передачи. На Windows 10 DoT прошёл напрямую через FR и через встроенную цепочку RU → FR. После одного цикла сна S3 DNS и HTTPS ответили через 2,60–3,07 с. Реальная смена сети ещё не проверена. [Результаты Windows QA](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.49/docs/WINDOWS-DNS-RECOVERY-QA-2026-12-10.md)
+- **macOS.** Опция «Сохранять защиту приложений после выхода» оставляет выбранные TCP/UDP-соединения под правилами ProxyBridge при обрыве SSH и выходе из клиента. Кнопка «Остановить защиту приложений» возвращает прямой доступ. Системный DNS macOS остаётся за пределами этой защиты. [Настройка macOS](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.49/docs/MACOS.md)
+- **Android 10 и новее.** Добавлена поддержка системного постоянного VPN. Если подтверждение запуска включено, VPN сохраняет блокировку защищённых приложений до PIN или отпечатка. Системная опция блокировки также лишает сети приложения вне списка туннеля. На эмуляторе Android 14 проверены запуск после перезагрузки и ожидание PIN. В одном прогоне после принудительного завершения процесса Android не перезапустил процесс в течение 35 секунд наблюдения. [Режимы Android VPN](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.49/docs/ANDROID-UI.md)
+- **Агент Linux.** Запрещено получение новых привилегий. Владелец сервера может задать лимиты потоков и очереди, потребовать запуск от непривилегированного пользователя и закрыть доступ к частным адресам с явными исключениями. Без файла политики прежний доступ сохраняется. [Параметры агента](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.49/docs/SERVER-UDP-SETUP.md)
 
-- **DNS over TLS:** в настройках выберите «DNS от VPS до резолвера → DNS over TLS (DoT)». Агент проверяет сертификат и TLS-имя резолвера, переиспользует соединение и не переходит на обычный DNS при ошибке. По умолчанию остаётся прежний режим; изменения применяются после переподключения.
-- **Зашифрованные SSH-ключи:** ввод парольной фразы в настройках сервера и мастере подключения. macOS/Windows могут сохранить фразу в Keychain/Credential Manager по явному выбору пользователя. Android позволяет включить подтверждение нового ручного запуска туннеля системным PIN/паролем или биометрией. Восстановление уже работающего VPN не требует повторного подтверждения.
-- **Приватность:** отдельный экран desktop и Android/TV показывает наблюдаемые параметры SSH, доверие ключам серверов, DNS текущего сеанса и результаты проб. Он помогает диагностике, но не заменяет внешний тест утечек.
-- **QR, ссылка и файл:** перенос сохраняет исходный зашифрованный SSH-ключ. Код переноса защищает пакет; парольная фраза самого ключа остаётся отдельной и не включается в него.
-- **Windows:** проверка драйвера при установке выполняется блоками с ограничением времени и понятным ходом операции. Одинаковый занятый драйвер сохраняется. Остались проверки защиты при обновлении/удалении и запрет прямых DNS-пакетов при активной защите.
+Обновление клиента само по себе не устанавливает агент на VPS. Для DoT и выбранного DNS обновите агент на выходном SSH-сервере, если проверка совместимости предлагает это сделать.
 
-**Обновляйте приложение и агент конечного SSH-сервера вместе до 0.3.46.** Старый агент не поддерживает DoT; приложение покажет необходимость обновления. Публикация этого релиза сама не меняет агенты на ваших серверах. После установки приложения обновите агент через «О программе» / мастер, затем включайте DoT. При ошибке DoT запрос не отправляется открытым DNS.
+## English
 
-Новые опции Windows «Системный DNS Windows через SSH» и защиты выбранных приложений остаются **экспериментальными и выключенными по умолчанию**. При восстановлении недоступного перехватчика строгая служба удерживает TCP/UDP всего компьютера. Закрытие GUI не снимает защиту; используйте явную остановку перед обновлением. Полный UDP через VPS/второй SSH на Windows, физические смена сети/сон, глобальный IPv6 и настоящий установщик/UAC ещё требуют приёмки. DoH/DoT самих приложений и mDNS/LLMNR не покрываются одной галочкой системного DNS.
+- **Windows.** Check exit-agent support for DoT and selected SOCKS DNS before enabling interception. Fresh data-path checks show recovery after sleep or a change to the first SSH hop's route. Physical network switching remains unverified.
+- **macOS.** An opt-in ProxyBridge mode retains selected application rules when SSH disconnects or the app quits. Stop protection explicitly to restore direct traffic. The macOS system resolver is outside this protection.
+- **Android 10+.** Android-managed Always-on VPN supports startup after reboot. Protected routes stay in place while the app waits for device authentication. Android's system lockdown also blocks apps outside the VPN list. A forced process termination did not restart within the 35-second observation window in one emulator run.
+- **Linux agent.** The process cannot acquire new privileges. Server owners can opt into non-root enforcement, per-process limits, public-only TCP/UDP egress and specific private CIDR exceptions.
 
-Проверены: 132 desktop Rust-теста, 80 тестов общего ядра, 62 mux, по 29 тестов агента на macOS и Ubuntu, по 54 Android/TV unit-теста и lint, 29 браузерных сценариев и 6 наборов состояния. Реальные Keychain и новый процесс прошли отдельно. На Realme проверены зашифрованный ключ, SSH/DoT, отказ неверного TLS-имени и восстановление через лабораторные агенты macOS/Ubuntu; это не подтверждает перехват выбранного приложения в реальной сети.
-
-Сборки: Windows x64 установщик/portable, macOS universal, Android, Android TV, статический Linux x86_64 агент, SHA256SUMS.txt и независимая подпись SHA256SUMS.txt.sig. iOS остаётся экспериментальным: код ключей/DoT и тесты симулятора включены в исходники, публичного IPA нет. Отдельные SSH-ключи для разрешения/отзыва устройств и биометрия iOS остаются следующими этапами.
-
----
-
-Secret Tunnel 0.3.46 combines SSH key protection, strict exit DNS over TLS, privacy diagnostics and Windows installer improvements.
-
-- Optional DoT verifies the resolver's certificate and TLS name, reuses bounded connections, preserves negative DNS responses and never falls back to plaintext on TLS failure. Enable it under “DNS from VPS to resolver”; reconnect to apply.
-- Encrypted OpenSSH keys work in desktop/Android setup and the experimental iOS client. Desktop passphrases can be saved explicitly in Keychain / Credential Manager. Android can require system device authentication for each new manual start while an active session recovers automatically.
-- The desktop and Android/TV privacy screen displays observed SSH algorithms, server trust, session DNS and probe results. It does not certify application interception or absence of leaks.
-- QR/link/file transfer preserves encrypted key bytes. The transfer code and the SSH key's own passphrase remain separate.
-- Windows installation compares drivers in bounded blocks, retains identical locked files and reports progress/timeouts while preserving guard-aware update and uninstall checks.
-
-**Update both the app and final SSH server agent to 0.3.46 before enabling DoT.** Publishing does not modify existing servers. Experimental Windows system DNS and persistent application protection remain disabled by default; physical network/sleep, real VPS UDP/second SSH and release installer/UAC acceptance remain open. During strict interceptor recovery, computer-wide TCP/UDP is held; explicitly Stop protection before updating.
-
-Downloads include Windows x64 installer/portable, universal macOS, Android/TV, static Linux x86_64 agent and independently signed checksums. iOS source changes and simulator tests are included, but no public IPA is published. Independent device-key enrollment/revocation and iOS biometric unlock are still planned.
+Artifacts include Windows x64, universal macOS, Android, Android TV and the Linux x86_64 agent. Update manifests are independently signed.

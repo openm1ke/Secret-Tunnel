@@ -1,17 +1,19 @@
-## Secret Tunnel 0.3.49
+## Secret Tunnel 0.3.50
 
-- **Windows.** В настройках можно проверить поддержку DoT и выбранного DNS выходным агентом до включения перехвата. После сна или смены маршрута к первому SSH-узлу приложение показывает результат свежих проверок передачи. На Windows 10 DoT прошёл напрямую через FR и через встроенную цепочку RU → FR. После одного цикла сна S3 DNS и HTTPS ответили через 2,60–3,07 с. Реальная смена сети ещё не проверена. [Результаты Windows QA](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.49/docs/WINDOWS-DNS-RECOVERY-QA-2026-12-10.md)
-- **macOS.** Опция «Сохранять защиту приложений после выхода» оставляет выбранные TCP/UDP-соединения под правилами ProxyBridge при обрыве SSH и выходе из клиента. Кнопка «Остановить защиту приложений» возвращает прямой доступ. Системный DNS macOS остаётся за пределами этой защиты. [Настройка macOS](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.49/docs/MACOS.md)
-- **Android 10 и новее.** Добавлена поддержка системного постоянного VPN. Если подтверждение запуска включено, VPN сохраняет блокировку защищённых приложений до PIN или отпечатка. Системная опция блокировки также лишает сети приложения вне списка туннеля. На эмуляторе Android 14 проверены запуск после перезагрузки и ожидание PIN. В одном прогоне после принудительного завершения процесса Android не перезапустил процесс в течение 35 секунд наблюдения. [Режимы Android VPN](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.49/docs/ANDROID-UI.md)
-- **Агент Linux.** Запрещено получение новых привилегий. Владелец сервера может задать лимиты потоков и очереди, потребовать запуск от непривилегированного пользователя и закрыть доступ к частным адресам с явными исключениями. Без файла политики прежний доступ сохраняется. [Параметры агента](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.49/docs/SERVER-UDP-SETUP.md)
+На Windows x64 откройте «Приложения → Режим перехвата» и выберите нужный режим.
 
-Обновление клиента само по себе не устанавливает агент на VPS. Для DoT и выбранного DNS обновите агент на выходном SSH-сервере, если проверка совместимости предлагает это сделать.
+- **Все приложения (WinDivert)** направляет новые TCP/UDP-соединения и системный DNS через SSH. Список приложений можно оставить пустым.
+- **Весь интернет (TUN)** создаёт виртуальный адаптер Wintun, устанавливает маршруты IPv4 и IPv6 и передаёт TCP/UDP через основной SSH. Для запуска укажите IP первого SSH-узла и отключите резервный маршрут.
+- **Выбранные приложения** подхватывает дочерние процессы при их новых соединениях, в том числе если они запущены после включения перехвата. Для установленных версий Discord обновлятор добавляется по его точному пути.
+
+На Windows 11 в Parallels проверили выбор маршрута для сокетов нового дочернего процесса, передачу TCP, UDP и DNS от Wintun к локальному SOCKS и восстановление исходного маршрута после остановки. Пакетный прогон WinDivert и проверка обоих режимов через реальный SSH на Windows 10 ещё открыты. [Инструкция для Windows](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.50/docs/WINDOWS-RELEASE.md)
 
 ## English
 
-- **Windows.** Check exit-agent support for DoT and selected SOCKS DNS before enabling interception. Fresh data-path checks show recovery after sleep or a change to the first SSH hop's route. Physical network switching remains unverified.
-- **macOS.** An opt-in ProxyBridge mode retains selected application rules when SSH disconnects or the app quits. Stop protection explicitly to restore direct traffic. The macOS system resolver is outside this protection.
-- **Android 10+.** Android-managed Always-on VPN supports startup after reboot. Protected routes stay in place while the app waits for device authentication. Android's system lockdown also blocks apps outside the VPN list. A forced process termination did not restart within the 35-second observation window in one emulator run.
-- **Linux agent.** The process cannot acquire new privileges. Server owners can opt into non-root enforcement, per-process limits, public-only TCP/UDP egress and specific private CIDR exceptions.
+On Windows x64, choose an interception mode under Applications.
 
-Artifacts include Windows x64, universal macOS, Android, Android TV and the Linux x86_64 agent. Update manifests are independently signed.
+- **All apps (WinDivert)** sends new TCP/UDP connections and system DNS through SSH. It works with an empty app selection.
+- **All internet traffic (TUN)** uses a Wintun adapter to route IPv4 and IPv6 internet traffic. TCP and UDP use the main SSH session. Configure an IP address for the first hop and disable the backup route for TUN mode.
+- **Selected apps** handles new connections from child processes started after interception begins. For installed Discord editions, the app includes the updater by its installation path.
+
+Windows 11 testing in Parallels verified child socket routing, TCP/UDP/DNS from Wintun to a local SOCKS endpoint, and route cleanup on Stop. Physical Windows 10 capture and live SSH tests for both new modes remain open. [Windows setup](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.50/docs/WINDOWS-RELEASE.md)

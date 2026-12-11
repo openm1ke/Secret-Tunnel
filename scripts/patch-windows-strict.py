@@ -31,13 +31,13 @@ PROXYBRIDGE_API BOOL ProxyBridge_SetStrictGuard(BOOL enabled) {
 '''
     # Uncertain ownership and unusable proxy settings are never direct exits.
     source = source.replace('if (pid == 0)\n        return RULE_ACTION_DIRECT;',
-                            'if (pid == 0)\n        return st_guard_enabled ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
+                            'if (pid == 0)\n        return (st_guard_enabled || st_all_apps) ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
     source = source.replace('if (pid == 0) return RULE_ACTION_DIRECT;',
-                            'if (pid == 0) return st_guard_enabled ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
+                            'if (pid == 0) return (st_guard_enabled || st_all_apps) ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
     source = source.replace('if (!get_process_name_from_pid(pid, process_name, sizeof(process_name)))\n        return RULE_ACTION_DIRECT;',
-                            'if (!get_process_name_from_pid(pid, process_name, sizeof(process_name)))\n        return st_guard_enabled ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
+                            'if (!get_process_name_from_pid(pid, process_name, sizeof(process_name)))\n        return (st_guard_enabled || st_all_apps) ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;')
     source = source.replace('return RULE_ACTION_DIRECT;  // No proxy configured',
-                            'return st_guard_enabled ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;  // No proxy configured')
+                            'return (st_guard_enabled || st_all_apps) ? RULE_ACTION_BLOCK : RULE_ACTION_DIRECT;  // No proxy configured')
     path.write_text(source, encoding='utf-8')
     path = root / 'ProxyBridge.c'
     source = path.read_text(encoding='utf-8-sig')
@@ -81,8 +81,11 @@ static BOOL st_guard_blocks_direct(PVOID packet, UINT length, const WINDIVERT_AD
     BOOL owner = st_find_webview_owner(pid,image,st_webview_owner,sizeof(st_webview_owner));
     if (!owner && _stricmp(extract_filename(image),"msedgewebview2.exe") == 0) return TRUE;
     UINT32 proxy = 0;
+    st_match_family_begin(pid);
     RuleAction action = ip ? match_rule(image, ip->DstAddr, remote, udp != NULL, &proxy)
         : match_rule_v6(image,(const UINT8 *)ip6->DstAddr,remote,udp != NULL,&proxy);
+    st_match_family_begin(0);
+    st_webview_owner[0] = 0;
     if (action == RULE_ACTION_DIRECT) return FALSE;
     // A stale DIRECT owner/cache may have bypassed the redirect path. Drop this
     // packet and let the next retry derive a fresh owner, rather than leak it.

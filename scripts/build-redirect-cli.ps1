@@ -43,6 +43,8 @@ $patched = Join-Path $outputRoot 'secret-tunnel-proxybridge-cli.c'
 Set-Content -LiteralPath $patched -Value $source -Encoding utf8
 & python "$PSScriptRoot/patch-windows-dns.py" --cli $patched
 if ($LASTEXITCODE -ne 0) { throw 'System DNS CLI patch failed.' }
+& python "$PSScriptRoot/patch-domain-engine.py" --cli $patched
+if ($LASTEXITCODE -ne 0) { throw 'Child process CLI patch failed.' }
 & python "$PSScriptRoot/patch-windows-capture.py" --cli $patched
 if ($LASTEXITCODE -ne 0) { throw 'Shared capture CLI patch failed.' }
 & python "$PSScriptRoot/patch-windows-strict.py" --cli $patched

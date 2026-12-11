@@ -1,9 +1,64 @@
 """Patch a disposable copy of the pinned ProxyBridge sources, never the checkout."""
 import pathlib
 import re
+import shutil
 import sys
 
+if sys.argv[1] == '--cli':
+    p = pathlib.Path(sys.argv[2])
+    s = p.read_text(encoding='utf-8-sig')
+    needle = '    int         system_dns;'
+    assert s.count(needle) == 1
+    s = s.replace(needle, needle + '\n    int         follow_children;\n    int         all_apps;')
+    needle = '    prof->system_dns = jbool(json, "SecretTunnelSystemDns", false) ? 1 : 0;'
+    assert s.count(needle) == 1
+    s = s.replace(needle, needle + '\n    prof->follow_children = jbool(json, "SecretTunnelFollowChildren", false) ? 1 : 0;'
+        '\n    prof->all_apps = jbool(json, "SecretTunnelAllApps", false) ? 1 : 0;')
+    needle = '    if (prof.system_dns) {'
+    assert s.count(needle) == 1
+    s = s.replace(needle, r'''    if (prof.all_apps) {
+        typedef void (*SetAllApps)(BOOL);
+        SetAllApps configure = (SetAllApps)GetProcAddress(g_hDll, "ProxyBridge_SetAllApps");
+        if (!configure || !prof.system_dns) {
+            fprintf(stderr, "ERROR: All-app routing requires system DNS interception and a matching engine.\n");
+            FreeLibrary(g_hDll);
+            return 1;
+        }
+        configure(TRUE);
+    }
+    if (prof.follow_children) {
+        typedef void (*SetFollowChildren)(BOOL);
+        SetFollowChildren configure = (SetFollowChildren)GetProcAddress(g_hDll, "ProxyBridge_SetFollowChildren");
+        if (!configure) {
+            fprintf(stderr, "ERROR: Child process interception is unsupported.\n");
+            FreeLibrary(g_hDll);
+            return 1;
+        }
+        configure(TRUE);
+    }
+''' + needle)
+    p.write_text(s, encoding='utf-8')
+    sys.exit(0)
+
 root = pathlib.Path(sys.argv[1])
+shutil.copyfile(pathlib.Path(__file__).with_name('native') / 'windows_process_family.h',
+                root / 'st_process_family.h')
+p = root / 'pb_internal.h'
+s = p.read_text(encoding='utf-8-sig')
+needle = 'BOOL get_process_name_from_pid(DWORD pid, char *name, DWORD name_size);'
+assert s.count(needle) == 1
+s = s.replace(needle, needle + '''
+#define ST_FAMILY_DEPTH 16
+typedef struct {
+    size_t count;
+    char image[ST_FAMILY_DEPTH][MAX_PROCESS_NAME];
+} StProcessFamily;
+void st_read_process_family(DWORD pid, StProcessFamily *family);
+void st_match_family_begin(DWORD pid);
+extern volatile LONG st_all_apps;
+''')
+p.write_text(s, encoding='utf-8')
+
 p = root / 'pb_rules.c'
 s = p.read_text(encoding='utf-8-sig')
 s = 'extern int st_regex_match(const char *, const char *);\n' + s
@@ -29,24 +84,57 @@ s = s.replace(needle, needle + '''
 __declspec(thread) char st_webview_owner[MAX_PROCESS_NAME];
 BOOL st_find_webview_owner(DWORD pid, const char *image, char *owner, DWORD capacity);
 
-static BOOL st_match_process(const char *list, const char *image) {
-    return match_process_list(list, image)
-        || (st_webview_owner[0] && match_process_list(list, st_webview_owner));
+static volatile LONG st_follow_children;
+volatile LONG st_all_apps;
+static __declspec(thread) DWORD st_family_pid;
+static __declspec(thread) BOOL st_family_read;
+static __declspec(thread) StProcessFamily st_family;
+
+PROXYBRIDGE_API void ProxyBridge_SetFollowChildren(BOOL enabled) {
+    InterlockedExchange(&st_follow_children, enabled != FALSE);
+}
+PROXYBRIDGE_API void ProxyBridge_SetAllApps(BOOL enabled) {
+    InterlockedExchange(&st_all_apps, enabled != FALSE);
+}
+
+void st_match_family_begin(DWORD pid) {
+    st_family_pid = pid;
+    st_family_read = FALSE;
+}
+
+static BOOL st_match_process(const PROCESS_RULE *rule, const char *image) {
+    if (match_process_list(rule->process_name, image)
+        || (st_webview_owner[0] && match_process_list(rule->process_name, st_webview_owner)))
+        return TRUE;
+    // Transport exemptions apply to the transport itself, never propagate to
+    // arbitrary descendants. Inheritance adds only explicit proxy routes.
+    if (!st_family_pid || rule->action != RULE_ACTION_PROXY
+        || !InterlockedCompareExchange(&st_follow_children, 0, 0))
+        return FALSE;
+    if (!st_family_read) {
+        st_read_process_family(st_family_pid, &st_family);
+        st_family_read = TRUE;
+    }
+    for (size_t i = 0; i < st_family.count; ++i)
+        if (match_process_list(rule->process_name, st_family.image[i]))
+            return TRUE;
+    return FALSE;
 }
 ''')
 needle = 'if (match_process_list(rule->process_name, process_name))'
 assert s.count(needle) == 2
-s = s.replace(needle, 'if (st_match_process(rule->process_name, process_name))')
+s = s.replace(needle, 'if (st_match_process(rule, process_name))')
 for suffix in ('v6', ''):
     needle = f'    RuleAction action = match_rule{"_" + suffix if suffix else ""}(process_name,'
     assert s.count(needle) == 1
     before = '''    st_webview_owner[0] = '\\0';
     if (g_proxy_config_count > 1)
         st_find_webview_owner(pid, process_name, st_webview_owner, sizeof(st_webview_owner));
+    st_match_family_begin(pid);
 '''
     pos = s.index(needle)
     end = s.index('\n', pos)
-    s = s[:pos] + before + s[pos:end] + "\n    st_webview_owner[0] = '\\0';" + s[end:]
+    s = s[:pos] + before + s[pos:end] + "\n    st_match_family_begin(0);\n    st_webview_owner[0] = '\\0';" + s[end:]
 p.write_text(s, encoding='utf-8')
 
 p = root / 'pb_process.c'
@@ -102,6 +190,8 @@ BOOL st_find_webview_owner(DWORD pid, const char *image, char *owner, DWORD capa
     CloseHandle(snapshot);
     return found;
 }
+
+#include "st_process_family.h"
 '''
 p.write_text(s, encoding='utf-8')
 

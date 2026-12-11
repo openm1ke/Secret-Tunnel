@@ -12,6 +12,8 @@ use std::{
 
 #[derive(Default)]
 pub struct RedirectState {
+    #[cfg(all(windows, feature = "embedded-ssh"))]
+    tun: Option<crate::windows_tun::Session>,
     service_mode: bool,
     child: Option<Child>,
     dns_guard: Option<crate::windows_dns_guard::DnsGuard>,
@@ -42,6 +44,7 @@ pub struct RedirectStatus {
     pub administrator: bool,
     pub last_error: String,
     pub component_available: bool,
+    pub tun_available: bool,
     pub domain_stats: DomainStats,
     pub system_dns_protected: bool,
     pub system_dns_blocking: bool,
@@ -240,15 +243,32 @@ pub fn profile(
 /// mode. Keep the transport exemption first and UDP's second channel before TCP.
 pub fn guard_profile(mut value:Value)->Result<Value,String> {
     if value["SecretTunnelSystemDns"]!=true{return Err("Защита приложений требует системный DNS через SSH".into());}
+    let all = value["SecretTunnelAllApps"] == true;
     let rules=value["ProxyRules"].as_array_mut().ok_or("Нет правил перехвата")?;
     let mut selected=Vec::new();let mut other=Vec::new();
     for rule in rules.drain(..) {
         if rule["Action"]=="PROXY" && rule["ProcessName"]!="*" {selected.push(rule)} else {other.push(rule)}
     }
-    if selected.is_empty(){return Err("Выберите приложения для защиты".into());}
+    if selected.is_empty() && !all{return Err("Выберите приложения для защиты".into());}
     let transport=other.first().cloned().ok_or("Нет исключения транспорта")?;
     let mut ordered=vec![transport];ordered.extend(selected);ordered.extend(other.into_iter().skip(1));*rules=ordered;
     Ok(value)
+}
+
+pub fn route_all_apps(value: &mut Value) -> Result<(), String> {
+    let rules = value["ProxyRules"].as_array_mut().ok_or("Нет правил перехвата")?;
+    let transport = rules.first_mut().ok_or("Нет исключения транспорта")?;
+    let names = transport["ProcessName"].as_str().ok_or("Нет имени транспорта")?;
+    // The global mode uses embedded SSH. Other SSH clients are ordinary apps.
+    transport["ProcessName"] = json!(names.split(';').filter(|name| *name != "ssh.exe").collect::<Vec<_>>().join(";"));
+    let fallback = rules.last_mut().ok_or("Нет правила по умолчанию")?;
+    if fallback["ProcessName"] != "*" || fallback["Action"] != "DIRECT" {
+        return Err("Неверное правило перехвата по умолчанию".into());
+    }
+    fallback["Name"] = json!("All applications");
+    fallback["Action"] = json!("PROXY");
+    value["SecretTunnelAllApps"] = json!(true);
+    Ok(())
 }
 
 pub fn domain_profile(
@@ -308,25 +328,54 @@ pub fn domain_profile_with_priority_udp(
     value["SecretTunnelDomains"] = serde_json::to_value(domains).map_err(|e| e.to_string())?;
     Ok(value)
 }
+const DISCORD_CHANNELS: [(&str, &str); 3] = [
+    ("Discord", "Discord.exe"),
+    ("DiscordCanary", "DiscordCanary.exe"),
+    ("DiscordPTB", "DiscordPTB.exe"),
+];
+
+#[cfg(any(windows, test))]
+pub(crate) fn include_discord_updaters(
+    processes: &[String],
+    local_app_data: Option<&Path>,
+) -> Vec<String> {
+    let mut expanded = processes.to_vec();
+    let Some(local_app_data) = local_app_data else { return expanded };
+    let normalized = |value: &str| value.trim().replace('\\', "/").to_lowercase();
+    for (directory, image) in DISCORD_CHANNELS {
+        let root = local_app_data.join(directory);
+        let updater = root.join("Update.exe");
+        let Some(path) = updater.to_str().filter(|_| updater.is_file()) else { continue };
+        let prefix = format!("{}/", normalized(&root.to_string_lossy()));
+        let image = image.to_ascii_lowercase();
+        let selected = processes.iter().any(|entry| {
+            let entry = normalized(entry);
+            if entry == image {
+                return true;
+            }
+            let Some(relative) = entry.strip_prefix(&prefix) else { return false };
+            relative == image || relative.split_once('/').is_some_and(|(version, executable)| {
+                version.starts_with("app-") && executable == image
+            })
+        });
+        if selected && !expanded.iter().any(|entry| normalized(entry) == normalized(path)) {
+            expanded.push(path.to_owned());
+        }
+    }
+    expanded
+}
+
 pub fn discord_processes() -> Vec<String> {
     let mut processes = vec!["Discord.exe".into()];
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        for (dir, exe) in [
-            ("Discord", "Discord.exe"),
-            ("DiscordCanary", "DiscordCanary.exe"),
-            ("DiscordPTB", "DiscordPTB.exe"),
-        ] {
-            let dir = std::path::PathBuf::from(&local).join(dir);
-            if dir.is_dir() {
-                if !processes.iter().any(|n| n == exe) {
-                    processes.push(exe.into());
-                }
-                let updater = dir.join("Update.exe");
-                if updater.is_file() {
-                    processes.push(updater.to_string_lossy().into_owned());
-                }
+        let root = Path::new(&local);
+        for (directory, image) in DISCORD_CHANNELS.into_iter().skip(1) {
+            if root.join(directory).is_dir() {
+                processes.push(image.into());
             }
         }
+        #[cfg(any(windows, test))]
+        return include_discord_updaters(&processes, Some(root));
     }
     processes
 }
@@ -339,19 +388,24 @@ impl RedirectState {
     }
 
     pub fn status(&mut self) -> RedirectStatus {
+        #[cfg(all(windows, feature = "embedded-ssh"))]
+        if self.tun.as_ref().is_some_and(|tun| tun.is_finished()) {
+            let result = self.tun.take().expect("finished TUN session").finish();
+            self.error = result.err().unwrap_or_else(|| "Перехват TUN завершился".into());
+        }
         #[cfg(windows)]
         match secret_tunnel_windows_guard::probe() {
             Ok(Some(guard)) if guard.active => {
                 self.service_mode=true;
                 return RedirectStatus{running:guard.ready,starting:!guard.ready,platform:"windows".into(),requires_administrator:true,
                     supports_system_ssh:false,supports_domains:true,setup_message:"Защита работает в системной службе".into(),pid:guard.pid,
-                    administrator:administrator(),last_error:guard.error.clone(),component_available:true,
+                    administrator:administrator(),last_error:guard.error.clone(),component_available:true,tun_available:false,
                     domain_stats:DomainStats::default(),system_dns_protected:true,system_dns_blocking:!guard.ready,
                     application_guard:serde_json::to_value(guard).ok()};
             }
             Err(error) if self.service_mode => return RedirectStatus{running:false,starting:false,platform:"windows".into(),requires_administrator:true,
                 supports_system_ssh:false,supports_domains:true,setup_message:"Состояние службы защиты не подтверждено".into(),pid:None,
-                administrator:administrator(),last_error:error.clone(),component_available:true,domain_stats:DomainStats::default(),
+                administrator:administrator(),last_error:error.clone(),component_available:true,tun_available:false,domain_stats:DomainStats::default(),
                 system_dns_protected:false,system_dns_blocking:false,application_guard:Some(json!({"active":false,"ready":false,"error":error}))},
             Ok(_) => self.service_mode=false,
             _=>{},
@@ -366,19 +420,21 @@ impl RedirectState {
                 _ => {}
             }
         }
+        let tun = self.tun_running();
         RedirectStatus {
             application_guard:None,
-            running: self.child.is_some(),
+            running: self.child.is_some() || tun,
             starting: false,
             platform: std::env::consts::OS.into(),
             requires_administrator: cfg!(windows),
             supports_system_ssh: false,
-            supports_domains: cfg!(windows),
-            setup_message: String::new(),
+            supports_domains: cfg!(windows) && !tun,
+            setup_message: if tun { "Виртуальный адаптер TUN включён".into() } else { String::new() },
             pid: self.child.as_ref().map(Child::id),
             administrator: administrator(),
             last_error: self.error.clone(),
             component_available: false,
+            tun_available: false,
             domain_stats: self.stats.lock().map(|s| s.clone()).unwrap_or_default(),
             system_dns_protected: self.dns_guard.is_some(),
             system_dns_blocking: self.dns_guard.is_some() && self.child.is_none(),
@@ -544,6 +600,16 @@ impl RedirectState {
         {
             return Err("Для второго SSH обновите компонент перехвата в разделе «Приложения» → «Дополнительно».".into());
         }
+        if value["SecretTunnelFollowChildren"] == true
+            && !revision.lines().any(|line| line.trim() == "windows-process-family-v1")
+        {
+            return Err("Для перехвата дочерних процессов выберите встроенный компонент перехвата или выключите эту настройку.".into());
+        }
+        if value["SecretTunnelAllApps"] == true
+            && !revision.lines().any(|line| line.trim() == "windows-all-apps-v1")
+        {
+            return Err("Для режима всех приложений выберите обновлённый встроенный компонент перехвата.".into());
+        }
         if value["SecretTunnelSystemDns"].as_bool().unwrap_or(false)
             && !revision.lines().any(|line| line.trim() == crate::windows_dns_guard::COMPONENT_MARKER) {
             return Err("Компонент не поддерживает защиту системного DNS. В разделе «Приложения» → «Дополнительно» очистите поле «Компонент перехвата», чтобы использовать встроенный комплект.".into());
@@ -599,6 +665,8 @@ impl RedirectState {
         Ok(true)
     }
     pub fn stop(&mut self) {
+        #[cfg(all(windows, feature = "embedded-ssh"))]
+        self.tun.take();
         if self.service_mode { return; } // GUI exit is not explicit policy release.
         self.stop_child();
         self.dns_guard.take();
@@ -607,12 +675,18 @@ impl RedirectState {
         self.dns_guard.is_some() || self.service_mode
     }
     pub fn stop_for_reload(&mut self) {
+        #[cfg(all(windows, feature = "embedded-ssh"))]
+        self.tun.take();
         if self.service_mode { return; }
         self.stop_child();
     }
     pub fn guard_active(&self)->bool { self.service_mode }
     pub fn expect_guard(&mut self,expected:bool) {self.service_mode|=expected;}
     pub fn stop_checked(&mut self)->Result<(),String> {
+        if self.tun_running() {
+            self.stop();
+            return Ok(());
+        }
         self.disable_guard()?;
         self.stop();Ok(())
     }
@@ -639,7 +713,24 @@ impl RedirectState {
         self.dns_guard.take();self.error.clear();Ok(())
     }
     pub fn stop_if_unprotected(&mut self) {
-        if self.dns_guard.is_none() { self.stop(); }
+        if self.dns_guard.is_none() && !self.tun_running() { self.stop(); }
+    }
+    fn tun_running(&self) -> bool {
+        #[cfg(all(windows, feature = "embedded-ssh"))]
+        return self.tun.is_some();
+        #[cfg(not(all(windows, feature = "embedded-ssh")))]
+        false
+    }
+    #[cfg(all(windows, feature = "embedded-ssh"))]
+    pub fn start_tun(&mut self, proxy: std::net::SocketAddr, peer: std::net::SocketAddr, dns: std::net::IpAddr) -> Result<(), String> {
+        let status = self.status();
+        if !status.administrator || status.running || status.starting || self.protects_system_dns() || self.service_mode {
+            return Err("Для TUN нужны права администратора и остановленный перехват WinDivert".into());
+        }
+        self.tun = Some(crate::windows_tun::Session::start(proxy, peer, dns)?);
+        self.stats = Arc::default();
+        self.error.clear();
+        Ok(())
     }
     fn stop_child(&mut self) {
         if let Some(mut child) = self.child.take() {
@@ -763,6 +854,27 @@ mod tests {
         drop(state);
         assert_eq!(closed.load(Ordering::SeqCst), 1);
     }
+    #[test]
+    fn all_apps_works_without_a_selection_and_preserves_explicit_rules() {
+        let domains = [DomainRule {
+            id: "local".into(),
+            pattern: r"^example\.test$".into(),
+            action: DomainAction::Direct,
+            enabled: true,
+        }];
+        let mut value = domain_profile(&[], &domains, "127.0.0.1", 1080, "client.exe").unwrap();
+        route_all_apps(&mut value).unwrap();
+        value["SecretTunnelSystemDns"] = json!(true);
+        let guarded = guard_profile(value).unwrap();
+        let rules = guarded["ProxyRules"].as_array().unwrap();
+        assert_eq!(rules[0]["Action"], "DIRECT");
+        assert!(!rules[0]["ProcessName"].as_str().unwrap().split(';').any(|name| name == "ssh.exe"));
+        assert_eq!(rules[1]["Action"], "DIRECT");
+        assert_eq!(rules[2]["ProcessName"], "*");
+        assert_eq!(rules[2]["Action"], "PROXY");
+        assert_eq!(rules[2]["Protocol"], "BOTH");
+    }
+
     #[test]
     fn scoped_processes_and_transport() {
         for name in [

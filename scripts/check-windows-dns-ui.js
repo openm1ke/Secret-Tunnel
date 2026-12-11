@@ -34,7 +34,7 @@ async page => {
             }
             return fixture.config;
           case 'start_redirect': case 'restart_redirect':
-            Object.assign(fixture.redirect,{running:true,system_dns_protected:true,system_dns_blocking:false}); return 'Started';
+            Object.assign(fixture.redirect,{running:true,system_dns_protected:Boolean(fixture.config.settings.windows_system_dns),system_dns_blocking:false}); return 'Started';
           case 'stop_redirect':
             Object.assign(fixture.redirect,{running:false,starting:false,application_guard:null,system_dns_protected:false,system_dns_blocking:false}); return 'Stopped';
           case 'stop_tunnel':
@@ -42,7 +42,8 @@ async page => {
             fixture.redirect.system_dns_blocking=fixture.redirect.system_dns_protected;return 'Disconnected';
           case 'start_tunnel':
             fixture.status.state='running';fixture.redirect.system_dns_blocking=false;return 'Connected';
-          case 'traffic_history': case 'get_logs': case 'scan_installed_applications': case 'session_history': return [];
+          case 'scan_installed_applications': return fixture.apps ?? [];
+          case 'traffic_history': case 'get_logs': case 'session_history': return [];
           case 'update_status': return {running:false,ready:false,error:''};
           case 'application_icons': return {};
           default: return null;
@@ -125,6 +126,44 @@ async page => {
   await page.getByText('Служба удерживает трафик и восстанавливает перехватчик',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Остановить защиту приложений',exact:true}).click();
   await page.waitForFunction(()=>window.__dnsFixture.redirect.application_guard===null && !window.__dnsFixture.redirect.system_dns_protected);
+  await page.reload();
+  await page.getByRole('button',{name:'Приложения',exact:true}).click();
+  const mode = page.getByLabel('Режим перехвата',{exact:true});
+  await mode.selectOption('all_apps');
+  await start.click();
+  await page.waitForFunction(()=>window.__dnsFixture.config.settings.windows_route_mode==='all_apps' &&
+    window.__dnsFixture.config.settings.redirect_processes.length===0 &&
+    window.__dnsFixture.config.settings.windows_system_dns && window.__dnsFixture.redirect.running);
+  await page.locator('.appsControl').getByText('Перехват всех приложений включён',{exact:true}).waitFor();
+  if (!await mode.isDisabled()) throw Error('Routing mode must remain fixed while interception is active');
+  await page.getByRole('button',{name:'Выключить',exact:true}).click();
+  await mode.selectOption('tun');
+  if (await start.isEnabled()) throw Error('TUN enabled without Wintun');
+  await page.evaluate(()=>window.__dnsFixture.redirect.tun_available=true);
+  await start.click();
+  await page.waitForFunction(()=>window.__dnsFixture.config.settings.windows_route_mode==='tun' &&
+    !window.__dnsFixture.config.settings.windows_system_dns && window.__dnsFixture.redirect.running);
+  await page.locator('.appsControl').getByText('TUN включён',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Выключить',exact:true}).click();
+  await mode.selectOption('selected');
+  await page.evaluate(()=>{
+    const example = (id,name) => {
+      const path = `C:\\Programs\\${id}.exe`;
+      return {id,name,executable:path,patterns:[path],source:'installed'};
+    };
+    window.__dnsFixture.apps = [example('Browser','Браузер'),example('Messenger','Мессенджер'),example('Player','Проигрыватель')];
+  });
+  await page.setViewportSize({width:1250,height:940});
+  await page.getByRole('button',{name:'Обновить',exact:true}).click();
+  await page.getByRole('checkbox',{name:'Направлять Браузер через туннель',exact:true}).check();
+  await page.getByRole('checkbox',{name:'Направлять Мессенджер через туннель',exact:true}).check();
+  await page.getByText('Дополнительно: правила вручную и компонент перехвата',{exact:true}).click();
+  const dismiss = page.getByRole('button',{name:'Скрыть сообщение',exact:true});
+  if (await dismiss.isVisible()) await dismiss.click();
+  const log = page.locator('.logTitle');
+  if (await log.getAttribute('aria-expanded') === 'true') await log.click();
+  await page.mouse.move(5,5);
+  await page.locator('.appsPanel').screenshot({path:'output/playwright/windows-apps-routing.png'});
   await page.evaluate(()=>{localStorage.setItem('secret-tunnel.language','en');localStorage.setItem('secret-tunnel.appearance','dark');});
   await page.reload();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
@@ -133,5 +172,5 @@ async page => {
   await page.evaluate(()=>window.__dnsFixture.redirect.platform='macos');
   await page.getByRole('checkbox',{name:'Windows system DNS through SSH',exact:true}).waitFor({state:'detached'});
   if (errors.length) throw Error(errors.join('\n'));
-  return 'PASS: Windows-only opt-in, legacy default, DNS-only start, guard-preserving apply, disconnect retains interception, reconnect, explicit DNS release while worker lives, save applies DNS on/off, failed apply retains protection, actual state independent of drafts, RU/EN and themes. IPC mocked.';
+  return 'PASS: legacy DNS, disconnect/recovery and Guard, all-app start with an empty app list, separate TUN availability and status, RU/EN and themes. IPC mocked.';
 }

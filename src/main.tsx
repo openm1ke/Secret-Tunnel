@@ -227,12 +227,16 @@ function App() {
   const deviceLabel = isMac || (redirect.platform === "unknown" && navigator.userAgent.includes("Mac")) ? t("Этот Mac")
     : redirect.platform === "windows" || navigator.userAgent.includes("Windows") ? t("Этот ПК") : t("Этот компьютер");
   const redirectActive = redirect.running || redirect.starting;
+  const windowsRouteMode = redirect.platform === "windows" ? settingsDraft.windows_route_mode ?? "selected" : "selected";
+  const allWindowsApps = windowsRouteMode === "all_apps";
+  const windowsTun = windowsRouteMode === "tun";
+  const redirectComponentReady = windowsTun ? redirect.tun_available === true : redirect.component_available;
   const systemDnsRequested = redirect.platform === "windows" && Boolean(settingsDraft.windows_system_dns);
   const systemDnsProtected = Boolean(redirect.system_dns_protected);
   const redirectSupported = isMac || redirect.platform === "windows";
   const showPriorityChoices = redirectSupported && embeddedForProfile && settingsDraft.priority_udp_ssh
     && callPriority === voiceTcpBudget;
-  const canRedirect = redirectSupported && connected && !redirectActive && redirect.component_available &&
+  const canRedirect = redirectSupported && connected && !redirectActive && redirectComponentReady &&
     (!redirect.requires_administrator || redirect.administrator) &&
     (redirect.supports_system_ssh || status.ssh_engine === "embedded");
   const showSensitive = !config.settings.hide_sensitive;
@@ -256,7 +260,7 @@ function App() {
   const priorityPatterns = new Set((settingsDraft.priority_udp_processes ?? []).map(normalizeAppPattern));
   const isPriorityApp = (app: InstalledApp) => appOwnKeys(app).some((pattern) => priorityPatterns.has(pattern));
   const domainRulesOn = (settingsDraft.domain_rules || []).some((rule) => rule.enabled);
-  const canStartInterception = busy === null && canRedirect && (selectedApps.length > 0 || domainRulesOn || systemDnsRequested) && !(isMac && domainRulesOn);
+  const canStartInterception = busy === null && canRedirect && (windowsRouteMode !== "selected" || selectedApps.length > 0 || domainRulesOn || systemDnsRequested) && !(isMac && domainRulesOn);
   const emptyAppsHint = appsScanning ? t("Ищем установленные программы…") : selectedAppsOnly ? t("Пока ничего не выбрано. Переключитесь на «Все» и отметьте программы.") : t("Ничего не найдено. Измените запрос или добавьте {0} вручную.", isMac ? ".app" : ".exe");
   // Traffic of each listed program over 30 days, matched the way the statistics match it.
   const appTraffic = useMemo(() => {
@@ -665,7 +669,8 @@ function App() {
             <div><dt>{t("В сети")}</dt><dd>{connected ? formatUptime(status.started_at, now) : "—"}</dd></div>
             <div><dt>{t("Сейчас")}</dt><dd className="rates" title={t("Скорость сейчас")}><span><ArrowDown size={12} />{connected && latest ? formatBitRate(latest.rx_bps) : "—"}</span><span><ArrowUp size={12} />{connected && latest ? formatBitRate(latest.tx_bps) : "—"}</span></dd></div>
           </dl>
-          {redirect.running && <p className="sideNote">{t("Перехват: ")}{selectedApps.length} {t(" прил.")}</p>}
+          {redirect.running && <p className="sideNote">{windowsTun ? t("TUN включён") : allWindowsApps
+            ? t("Перехват всех приложений включён") : <>{t("Перехват: ")}{selectedApps.length} {t(" прил.")}</>}</p>}
         </section>
 
         <nav className="tabs" aria-label={t("Разделы")}>
@@ -709,10 +714,10 @@ function App() {
                   )}
                   <button className="ghost" disabled={busy !== null || !currentServer.id || !currentProxy.id} onClick={() => runAction("restart", () => invoke<string>("restart_tunnel"))}>
                     <RefreshCcw size={15} />{t("Переподключить")}</button>
-                  {redirectSupported && (selectedApps.length > 0 || redirectActive || systemDnsRequested) && (!redirectActive ? (
+                  {redirectSupported && (windowsRouteMode !== "selected" || selectedApps.length > 0 || redirectActive || systemDnsRequested) && (!redirectActive ? (
                     <button className="ghost" disabled={!canStartInterception} onClick={startInterception}
-                      title={!connected ? t("Сначала подключите туннель") : !redirect.component_available ? t("Компонент перехвата не найден — подробности на вкладке «Приложения»") : t("Направить {0} {1} через туннель", selectedApps.length, plural(selectedApps.length, t("программу"), t("программы"), t("программ")))}>
-                      <LayoutGrid size={15} />{t("Включить перехват · ")}{selectedApps.length}
+                      title={!connected ? t("Сначала подключите туннель") : !redirectComponentReady ? t("Компонент перехвата не найден — подробности на вкладке «Приложения»") : undefined}>
+                      <LayoutGrid size={15} />{windowsRouteMode === "selected" ? <>{t("Включить перехват · ")}{selectedApps.length}</> : t("Включить перехват")}
                     </button>
                   ) : (
                     <button className="ghost" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>
@@ -733,7 +738,7 @@ function App() {
                 connected={connected}
                 interception={redirect.running ? (connected ? t("Включён") : t("Без SSH")) : redirect.starting ? t("Запускается")
                   : redirect.last_error ? t("Ошибка") : redirect.platform === "unknown" ? t("Проверяем")
-                  : !redirectSupported || !redirect.component_available ? t("Компонент недоступен") : t("Выключен")}
+                  : !redirectSupported || !redirectComponentReady ? t("Компонент недоступен") : t("Выключен")}
                 interceptionError={redirect.last_error}
                 directWarning={isMac && redirect.component_available
                   ? redirect.application_guard?.active ? t("Правила сохраняются после выхода. Системный DNS macOS не входит в эту защиту.")
@@ -828,11 +833,17 @@ function App() {
               <header className="panelHead">
                 <div>
                   <h2>{t("Приложения через туннель")}</h2>
-                  <p className="panelIntro">{t("Отмеченные программы идут через SSH-туннель целиком, по TCP и UDP. Остальные работают напрямую.")}</p>
+                  <p className="panelIntro">{windowsTun
+                    ? t("Windows направляет интернет-трафик в виртуальный адаптер Secret Tunnel.")
+                    : allWindowsApps
+                      ? t("Новые TCP- и UDP-соединения всех приложений и системный DNS идут через SSH.")
+                      : t("Отмеченные программы идут через SSH-туннель целиком, по TCP и UDP. Остальные работают напрямую.")}</p>
                 </div>
                 <div className="appsControl">
                   <span className={redirect.running ? "chip good" : redirect.starting ? "chip busy" : "chip"}>
-                    {redirect.starting ? t("Ждём разрешения macOS") : redirect.running ? t("Перехват включён · {0}", selectedApps.length) : t("Перехват выключен")}
+                    {redirect.starting ? isMac ? t("Ждём разрешения macOS") : t("Запускаем перехват") : redirect.running
+                      ? windowsTun ? t("TUN включён") : allWindowsApps ? t("Перехват всех приложений включён") : t("Перехват включён · {0}", selectedApps.length)
+                      : t("Перехват выключен")}
                   </span>
                   {!redirectActive ? (
                     <button className="primary" disabled={!canStartInterception}
@@ -847,6 +858,25 @@ function App() {
               </header>
 
               <div className="notices">
+              {redirect.platform === "windows" && <label className="appRoutingMode">
+                <span>{t("Режим перехвата")}</span>
+                <select aria-label={t("Режим перехвата")} value={windowsRouteMode} disabled={busy !== null || redirectActive || systemDnsProtected || !!redirect.application_guard?.active}
+                  onChange={event => {
+                    const mode = event.target.value as NonNullable<AppSettings["windows_route_mode"]>;
+                    settingsEditor.update(current => ({
+                      ...current, windows_route_mode: mode,
+                      ...(mode !== "selected" ? { ssh_engine: "embedded" } : {}),
+                      ...(mode === "all_apps" ? { windows_system_dns: true } : {}),
+                      ...(mode === "tun" ? { windows_system_dns: false, windows_app_guard: false } : {}),
+                    }));
+                  }}>
+                  <option value="selected">{t("Выбранные приложения")}</option>
+                  <option value="all_apps">{t("Все приложения (WinDivert)")}</option>
+                  <option value="tun">{t("Весь интернет (TUN)")}</option>
+                </select>
+              </label>}
+                {windowsTun && !redirect.tun_available && <div className="notice">{t("Для режима TUN нужен компонент Wintun из Windows-сборки.")}</div>}
+                {windowsTun && <div className="notice info">{t("TUN использует один SSH для TCP и UDP. Правила приложений и доменов применяются в режиме WinDivert.")}</div>}
                 {followed.length > 0 && (
                   <div className="notice info followNotice">
                     <strong>{t("Подхвачены на ходу, без перезапуска перехвата:")}</strong>
@@ -877,7 +907,7 @@ function App() {
                 {!connected && redirectSupported && <div className="notice info">{t("Перехват работает поверх подключённого туннеля. Подключитесь на вкладке «Подключение».")}</div>}
                 {!redirectSupported && redirect.platform !== "unknown" && <div className="notice">{t("Перехват приложений доступен на macOS и Windows.")}</div>}
                 {redirect.requires_administrator && !redirect.administrator && <div className="notice">{t("Для перехвата запустите Secret Tunnel от имени администратора.")}</div>}
-                {!redirect.component_available && <div className="notice">{isMac ? <>{t("Установите ")}<a href="https://github.com/InterceptSuite/ProxyBridge/releases" target="_blank" rel="noreferrer">{t("ProxyBridge 4.1.2 или новее")}</a> {t(" в «Программы» и разрешите его сетевое расширение в системных настройках. Окно ProxyBridge должно быть закрыто.")}</> : t("Компонент перехвата не установлен. Укажите путь к нему в разделе «Дополнительно» ниже.")}</div>}
+                {!windowsTun && !redirect.component_available && <div className="notice">{isMac ? <>{t("Установите ")}<a href="https://github.com/InterceptSuite/ProxyBridge/releases" target="_blank" rel="noreferrer">{t("ProxyBridge 4.1.2 или новее")}</a> {t(" в «Программы» и разрешите его сетевое расширение в системных настройках. Окно ProxyBridge должно быть закрыто.")}</> : t("Компонент перехвата не установлен. Укажите путь к нему в разделе «Дополнительно» ниже.")}</div>}
                 {isMac && status.ssh_engine !== "embedded" && <div className="notice">{t("Системный OpenSSH передаёт только TCP, UDP выбранных приложений будет заблокирован. Для TCP и UDP выберите встроенный SSH в настройках.")}</div>}
                 {!isMac && status.ssh_engine !== "embedded" && <div className="notice">{t("Для TCP и UDP выберите встроенный SSH в настройках и переподключитесь.")}</div>}
                 {isMac && (settingsDraft.domain_rules || []).some((r) => r.enabled) && <div className="notice">{t("Отключите доменные правила: на macOS они пока не применяются.")}</div>}
@@ -993,10 +1023,10 @@ function App() {
                     <button className="danger" disabled={busy!==null} onClick={()=>runAction("disconnect",()=>invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>
                   </>}
                 </div>}
-                {redirect.platform === "windows" && <div className="appGuardSettings">
+                {redirect.platform === "windows" && !windowsTun && <div className="appGuardSettings">
                   <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.windows_app_guard ?? false} disabled={busy !== null || redirectActive}
                     onChange={event => { const checked=event.target.checked; settingsEditor.update(current=>({...current,windows_app_guard:checked,...(checked?{windows_system_dns:true,ssh_engine:"embedded"}:{})})); }} />
-                    {t("Блокировать выбранные приложения при сбое туннеля")}</label>
+                    {allWindowsApps ? t("Блокировать трафик всех приложений при сбое туннеля") : t("Блокировать выбранные приложения при сбое туннеля")}</label>
                   <p className="fieldNote">{t("Служба сохраняет защиту после выхода из программы. Остановить её можно здесь. DNS всего компьютера идёт через SSH и блокируется при его обрыве. При сбое перехватчика весь TCP/UDP блокируется до восстановления или явной остановки защиты. Требуются права администратора.")}</p>
                   {redirect.application_guard?.active && <p className="fieldNote" role="status">{redirect.application_guard.ready ? t("Служба защиты активна") : t("Служба удерживает трафик и восстанавливает перехватчик")}</p>}
                   {redirect.application_guard && <button className="danger" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>}
@@ -1027,7 +1057,7 @@ function App() {
                   const settings = applicationSettings();
                   await persistSettings(settingsEditor.snapshot(), settings);
                   if (redirectActive || systemDnsProtected) {
-                    if (settings.redirect_processes.length || (settings.domain_rules || []).some((r) => r.enabled) || settings.windows_system_dns) return invoke<string>("restart_redirect");
+                    if (windowsRouteMode !== "selected" || settings.redirect_processes.length || (settings.domain_rules || []).some((r) => r.enabled) || settings.windows_system_dns) return invoke<string>("restart_redirect");
                     await invoke<string>("stop_redirect");
                     return t("Выбор очищен, перехват выключен");
                   }
@@ -1041,7 +1071,7 @@ function App() {
             <>
               <div className="notice" hidden={redirect.supports_domains}>{t("Доменные правила применяются только в Windows. На macOS используйте выбор приложений и отключите ранее сохранённые доменные правила.")}</div>
               <DomainsPanel rules={settingsDraft.domain_rules || []} stats={redirect.domain_stats}
-                running={redirect.running} busy={busy !== null} canStart={canRedirect && redirect.supports_domains}
+                running={redirect.running} busy={busy !== null} canStart={canRedirect && redirect.supports_domains && !windowsTun}
                 onChange={(rules) => updateSettings("domain_rules", rules)}
                 onSave={() => runAction("save", async () => {
                   await persistSettings(settingsEditor.snapshot(), settingsDraft);
@@ -1122,8 +1152,10 @@ function App() {
                   <SettingLabel hint={t("SSH-соединение к серверу идёт напрямую через Wi-Fi или Ethernet, даже если включён другой VPN (Clash, v2RayTun). Иначе туннель окажется внутри чужого VPN: двойное шифрование и ниже скорость. Выключите, если сервер доступен только через тот VPN.")}>{t("SSH мимо других VPN")}</SettingLabel></label>}
                 <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.close_to_tray ?? true} onChange={(event) => updateSettings("close_to_tray", event.target.checked)} />
                   <SettingLabel hint={t("Закрытие окна прячет приложение {0}, туннель продолжает работать. Подключиться, отключиться и выйти можно из меню значка.", isMac ? t("в строку меню") : t("в трей"))}>{isMac ? t("Сворачивать в строку меню при закрытии окна") : t("Сворачивать в трей при закрытии окна")}</SettingLabel></label>
-                {isMac && <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.follow_child_processes ?? true} onChange={(event) => updateSettings("follow_child_processes", event.target.checked)} />
-                  <SettingLabel hint={t("Программы, которые запускают выбранные приложения (node, python, MCP-серверы, программы обновления), macOS опознаёт по их собственной подписи. Перехват замечает их за пару секунд и добавляет правило, не обрывая соединения. Командные оболочки и мелкие утилиты не добавляются.")}>{t("Подхватывать программы, запущенные выбранными приложениями")}</SettingLabel></label>}
+                {redirectSupported && <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.follow_child_processes ?? true} onChange={(event) => updateSettings("follow_child_processes", event.target.checked)} />
+                  <SettingLabel hint={isMac
+                    ? t("Программы, которые запускают выбранные приложения (node, python, MCP-серверы, программы обновления), macOS опознаёт по их собственной подписи. Перехват замечает их за пару секунд и добавляет правило, не обрывая соединения. Командные оболочки и мелкие утилиты не добавляются.")
+                    : t("Новые соединения дочерних процессов тоже идут через туннель, если Windows может определить их связь с выбранным приложением. Настройка применяется при следующем запуске перехвата.")}>{t("Подхватывать программы, запущенные выбранными приложениями")}</SettingLabel></label>}
                 <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.auto_reconnect} onChange={(event) => updateSettings("auto_reconnect", event.target.checked)} />
                   <SettingLabel hint={t("Если соединение оборвалось, приложение подключится снова с выбранным сервером и прокси.")}>{t("Переподключаться автоматически")}</SettingLabel></label>
                 <label>
@@ -1141,7 +1173,7 @@ function App() {
                     dns={settingsDraft.dns} serverName={config.servers.find(server => server.id === config.selected_server_id)?.name ?? ""}
                     disabled={settingsDraft.ssh_engine !== "embedded" || busy !== null} />
                   <label className="checkboxLine"><input type="checkbox" aria-label={t("Системный DNS Windows через SSH")}
-                    checked={settingsDraft.windows_system_dns ?? false} disabled={settingsDraft.ssh_engine !== "embedded" || settingsDraft.windows_app_guard}
+                    checked={settingsDraft.windows_system_dns ?? false} disabled={settingsDraft.ssh_engine !== "embedded" || settingsDraft.windows_app_guard || windowsRouteMode !== "selected"}
                     onChange={event => updateSettings("windows_system_dns", event.target.checked)} />
                     <span>{t("Системный DNS Windows через SSH")}</span></label>
                   <p className="fieldNote">{t("Пока включён перехват, обычный DNS на порт 53 всех программ идёт через SSH. При сбое SSH или движка прямой DNS блокируется. Собственные DoH/DoT приложений не входят в этот режим.")}</p>

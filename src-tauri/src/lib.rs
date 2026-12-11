@@ -34,6 +34,8 @@ mod dns_policy;
 mod windows_dns_guard;
 #[cfg(windows)]
 mod windows_recovery;
+#[cfg(all(windows, feature = "embedded-ssh"))]
+mod windows_tun;
 pub mod connection_observations;
 mod speedtest;
 mod updater;
@@ -130,6 +132,15 @@ struct ProxyProfile {
     port: u16,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WindowsRouteMode {
+    #[default]
+    Selected,
+    AllApps,
+    Tun,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct AppSettings {
     #[serde(default)]
@@ -138,6 +149,8 @@ struct AppSettings {
     windows_system_dns: bool,
     #[serde(default)]
     windows_app_guard: bool,
+    #[serde(default)]
+    windows_route_mode: WindowsRouteMode,
     #[serde(default)]
     macos_app_guard: bool,
     #[serde(default = "default_redirect_cli_setting")]
@@ -220,6 +233,7 @@ impl Default for AppSettings {
             dns: Default::default(),
             windows_system_dns: false,
             windows_app_guard: false,
+            windows_route_mode: WindowsRouteMode::Selected,
             macos_app_guard: false,
             redirect_cli_path: default_redirect_cli_setting(),
             redirect_processes: default_redirect_processes(),
@@ -1605,6 +1619,14 @@ fn select_proxy(id: String) -> Result<AppConfig, String> {
 #[tauri::command(async)]
 fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<AppConfig, String> {
     validate_settings(&settings)?;
+    #[cfg(windows)]
+    if load_config()?.settings.windows_route_mode != settings.windows_route_mode {
+        let mut redirect = state.redirect.lock().map_err(|error| error.to_string())?;
+        let status = redirect.status();
+        if status.running || status.starting || redirect.protects_system_dns() || redirect.guard_active() {
+            return Err("Сначала остановите действующий перехват, затем смените режим".into());
+        }
+    }
     #[cfg(target_os="macos")]
     {
         let current=load_config()?;
@@ -1614,8 +1636,17 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
             return Err("Сначала явно остановите защиту приложений macOS, затем измените настройку".into());
         }
     }
-    if cfg!(windows) && settings.windows_app_guard && (!settings.windows_system_dns || settings.ssh_engine != "embedded" || settings.redirect_processes.is_empty()) {
+    if cfg!(windows) && settings.windows_app_guard && (!settings.windows_system_dns || settings.ssh_engine != "embedded"
+        || (settings.windows_route_mode == WindowsRouteMode::Selected && settings.redirect_processes.is_empty())) {
         return Err("Для защиты выберите приложения, встроенный SSH и системный DNS через SSH".into());
+    }
+    #[cfg(windows)]
+    if settings.windows_route_mode == WindowsRouteMode::AllApps && !settings.windows_system_dns {
+        return Err("Режим всех приложений требует системный DNS через SSH".into());
+    }
+    #[cfg(windows)]
+    if settings.windows_route_mode == WindowsRouteMode::Tun && (settings.windows_app_guard || settings.windows_system_dns) {
+        return Err("Для TUN сначала выключите перехват WinDivert и его защиту DNS".into());
     }
     #[cfg(windows)]
     if settings.windows_system_dns {
@@ -2494,6 +2525,8 @@ fn redirect_status(state: State<'_, AppState>) -> Result<app_redirect::RedirectS
     }
     #[cfg(not(target_os = "macos"))]
     {
+        #[cfg(all(windows, feature = "embedded-ssh"))]
+        { status.tun_available = crate::windows_tun::component().is_some(); }
         status.component_available = cfg!(windows)
             && Path::new(&executable).is_file()
             && Path::new(&executable)
@@ -2800,6 +2833,46 @@ fn redirect_leaks(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, 
 #[tauri::command(async)]
 fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let config = load_config()?;
+    #[cfg(windows)]
+    if config.settings.windows_route_mode == WindowsRouteMode::Tun {
+        #[cfg(not(feature = "embedded-ssh"))]
+        return Err("Для TUN нужен встроенный SSH".into());
+        #[cfg(feature = "embedded-ssh")]
+        {
+            if config.settings.windows_system_dns || config.settings.windows_app_guard {
+                return Err("Для TUN сначала выключите перехват WinDivert и его защиту DNS".into());
+            }
+            let plan = state.control.snapshot().plan.ok_or("Сначала запустите SSH-туннель")?;
+            if plan.settings.backup_server_id.is_some() {
+                return Err("Для TUN выключите резервный маршрут и переподключите SSH".into());
+            }
+            let exit = selected_server(&plan)?;
+            let jumps = server_jumps(&plan, &exit)?;
+            let first = jumps.first().copied().unwrap_or(&exit);
+            let first_ip = first.host.parse::<std::net::IpAddr>()
+                .map_err(|_| "Для TUN укажите IP-адрес первого узла SSH и переподключитесь")?;
+            let dns = std::net::IpAddr::V4(config.settings.dns.resolver);
+            let (proxy, peer) = {
+                let slot = state.runtime.lock().map_err(|error| error.to_string())?;
+                let runtime = slot.as_ref().ok_or("Сначала запустите SSH-туннель")?;
+                validate_interception_dns(&config.settings.dns, Some(runtime))?;
+                let TunnelHandle::Embedded(handle) = &runtime.handle else {
+                    return Err("Для TUN нужен встроенный SSH".into());
+                };
+                let peer = handle.first_peer().ok_or("Первый узел SSH ещё недоступен")?;
+                if peer.ip() != first_ip || peer.port() != first.port {
+                    return Err("Проверьте первый узел SSH и адрес DNS для TUN".into());
+                }
+                let proxy = std::net::SocketAddr::new(runtime.proxy.host.parse::<std::net::IpAddr>()
+                    .map_err(|error| error.to_string())?, runtime.proxy.port);
+                (proxy, peer)
+            };
+            state.redirect.lock().map_err(|error| error.to_string())?
+                .start_tun(proxy, peer, dns)?;
+            log_line(&state.logs, "Виртуальный адаптер TUN включён");
+            return Ok("TUN включён".into());
+        }
+    }
     let proxy = {
         let mut runtime = state.runtime.lock().map_err(|e| e.to_string())?;
         let runtime = runtime.as_mut().ok_or("Сначала запустите SSH-туннель")?;
@@ -2912,8 +2985,15 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             let active_plan = state.control.snapshot().plan;
             validate_system_dns_bootstrap(active_plan.as_ref().unwrap_or(&config))?;
         }
-        let mut value = app_redirect::domain_profile_with_priority_udp(
+        #[cfg(windows)]
+        let processes = app_redirect::include_discord_updaters(
             &config.settings.redirect_processes,
+            std::env::var_os("LOCALAPPDATA").as_deref().map(Path::new),
+        );
+        #[cfg(not(windows))]
+        let processes = &config.settings.redirect_processes;
+        let mut value = app_redirect::domain_profile_with_priority_udp(
+            &processes,
             &config.settings.domain_rules,
             &proxy.host,
             proxy.port,
@@ -2921,6 +3001,18 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             _priority_udp_port.map(|port| (port, config.settings.priority_udp_processes.as_slice())),
         )?;
         value["SecretTunnelSystemDns"] = serde_json::json!(config.settings.windows_system_dns);
+        #[cfg(windows)]
+        if config.settings.windows_route_mode == WindowsRouteMode::AllApps {
+            if !config.settings.windows_system_dns {
+                return Err("Режим всех приложений требует системный DNS через SSH".into());
+            }
+            app_redirect::route_all_apps(&mut value)?;
+        }
+        #[cfg(windows)]
+        if config.settings.follow_child_processes && !processes.is_empty()
+            && (config.settings.windows_route_mode == WindowsRouteMode::Selected || value["ProxyConfigs"].as_array().is_some_and(|proxies| proxies.len() > 1)) {
+            value["SecretTunnelFollowChildren"] = serde_json::Value::Bool(true);
+        }
         #[cfg(windows)]
         if config.settings.windows_app_guard {
             if windows_dns_test_build() && !cfg!(feature="windows-guard-test") {
@@ -3169,6 +3261,39 @@ fn shutdown(state: &AppState) {
 
 #[cfg(test)]
 mod recovery_storage_tests {
+    #[test]
+    fn discord_updaters_are_scoped_to_the_selected_installation() {
+        use super::app_redirect::include_discord_updaters;
+
+        let local = tempfile::tempdir().unwrap();
+        let stable = local.path().join("Discord");
+        let canary = local.path().join("DiscordCanary");
+        for root in [&stable, &canary] {
+            std::fs::create_dir(root).unwrap();
+            std::fs::write(root.join("Update.exe"), []).unwrap();
+        }
+        let main = stable.join("app-1.0.900").join("Discord.exe");
+        let updater = stable.join("Update.exe").to_string_lossy().into_owned();
+        let manual = main.to_string_lossy().into_owned();
+        assert_eq!(
+            include_discord_updaters(&[manual.clone()], Some(local.path())),
+            [manual, updater.clone()],
+        );
+        assert_eq!(
+            include_discord_updaters(&["Discord.EXE".into(), updater.clone()], Some(local.path())),
+            ["Discord.EXE".into(), updater],
+        );
+        let unrelated = r"C:\\Other\\Discord.exe".to_string();
+        assert_eq!(
+            include_discord_updaters(&[unrelated.clone()], Some(local.path())),
+            [unrelated],
+        );
+        assert_eq!(
+            include_discord_updaters(&["DiscordPTB.exe".into()], Some(local.path())),
+            ["DiscordPTB.exe"],
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn legacy_redirect_path_requires_a_compatible_bundled_replacement() {

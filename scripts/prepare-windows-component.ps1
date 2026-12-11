@@ -50,6 +50,24 @@ New-Item -ItemType Directory -Force -Path $destination | Out-Null
 foreach($file in @('ProxyBridge_CLI.exe','ProxyBridgeCore.dll','WinDivert.dll','WinDivert64.sys','LICENSE.ProxyBridge.txt','LICENSE.WinDivert.txt','source-revision.txt')){
     Copy-Item -LiteralPath (Join-Path $output $file) -Destination (Join-Path $destination $file)
 }
+$wintunArchive = Join-Path $WorkDirectory 'wintun-0.14.1.zip'
+$wintunPin = '07C256185D6EE3652E09FA55C0B673E2624B565E02C4B9091C79CA7D2F24EF51'
+if (-not (Test-Path -LiteralPath $wintunArchive)) {
+    $download = "$wintunArchive.download"
+    Invoke-WebRequest https://www.wintun.net/builds/wintun-0.14.1.zip -OutFile $download -TimeoutSec 90
+    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $wintunPin) {
+        throw 'Wintun download integrity check failed'
+    }
+    Move-Item -LiteralPath $download -Destination $wintunArchive
+}
+if ((Get-FileHash -LiteralPath $wintunArchive -Algorithm SHA256).Hash -ne $wintunPin) {
+    throw 'Wintun archive integrity check failed'
+}
+Expand-Archive -LiteralPath $wintunArchive -DestinationPath $WorkDirectory -Force
+$wintunDestination = Join-Path $repo 'src-tauri/resources/tun'
+New-Item -ItemType Directory -Force -Path $wintunDestination | Out-Null
+Copy-Item -LiteralPath (Join-Path $WorkDirectory 'wintun/bin/amd64/wintun.dll') -Destination $wintunDestination -Force
+Copy-Item -LiteralPath (Join-Path $WorkDirectory 'wintun/LICENSE.txt') -Destination (Join-Path $wintunDestination 'LICENSE.Wintun.txt') -Force
 # The NSIS hooks embed this fresh control-only helper, including in their
 # uninstaller. It is not a service payload and accepts no paths or PIDs.
 $guardFlagsBefore=$env:RUSTFLAGS

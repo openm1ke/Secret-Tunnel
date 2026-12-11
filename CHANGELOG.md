@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.50 — 2026-12-11
+
+- Windows x64 can route new TCP and UDP connections from all applications through WinDivert with system DNS interception and an exception for the embedded SSH transport.
+- Add an optional Wintun adapter for IPv4 and IPv6 internet routes. It forwards TCP and UDP through the main SSH session and restores the original routes on Stop. Use an IP address for the first SSH hop and disable the backup route for this mode.
+- Windows resolves child processes as they make new connections, including children started after interception begins. Existing Discord selections also pick up the updater by its installation path.
+- Verify child socket attribution and all-app rules on Windows 11. In Parallels, verify TCP, UDP, DNS and route cleanup through Wintun with a local SOCKS endpoint. Physical Windows 10 interception and both new modes over a live SSH server remain open.
+
 ## 0.3.49 — 2026-12-11
 
 - Desktop: check whether the SSH exit agent supports DNS over TLS and the selected resolver for SOCKS domain names before enabling interception. On Windows, require reconnecting SSH when the saved DNS policy differs from the active session.

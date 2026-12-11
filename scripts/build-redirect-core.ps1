@@ -47,6 +47,8 @@ Write-Output 'Component prepared. Driver has not been loaded by this build scrip
 
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'domain-regex-v1'
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'webview-owner-v1'
+Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-process-family-v1'
+Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-all-apps-v1'
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-system-dns-v1'
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-shared-capture-v1'
 Add-Content -LiteralPath (Join-Path $outputRoot 'source-revision.txt') -Value 'windows-strict-guard-v1'

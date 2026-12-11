@@ -79,11 +79,19 @@ pub fn validate_policy(value: &Value) -> Result<(), String> {
             "ProxyRules",
             "SecretTunnelDomains",
             "SecretTunnelSystemDns",
+            "SecretTunnelFollowChildren",
+            "SecretTunnelAllApps",
         ]
         .contains(&key.as_str())
         {
             return Err(format!("Неизвестное поле профиля защиты: {key}"));
         }
+    }
+    if object.get("SecretTunnelFollowChildren").is_some_and(|setting| !setting.is_boolean()) {
+        return Err("Некорректная настройка перехвата дочерних процессов".into());
+    }
+    if object.get("SecretTunnelAllApps").is_some_and(|setting| !setting.is_boolean()) {
+        return Err("Некорректный режим перехвата всех приложений".into());
     }
     if value["SecretTunnelSystemDns"] != true || value["LocalhostViaProxy"] != false {
         return Err(
@@ -158,7 +166,15 @@ pub fn validate_policy(value: &Value) -> Result<(), String> {
             selected |= rule["ProcessName"] != "*" && rule["IsEnabled"] == true;
         }
     }
-    if !selected {
+    let all = value["SecretTunnelAllApps"] == true;
+    if all && !rules.last().is_some_and(|last| {
+        last["ProcessName"] == "*" && last["TargetHosts"] == "*" && last["TargetPorts"] == "*"
+            && last["TargetDomains"] == "*" && last["Protocol"] == "BOTH" && last["Action"] == "PROXY"
+            && last["IsEnabled"] == true && last["ProxyConfigId"] == 1
+    }) {
+        return Err("Нет общего правила TCP и UDP через основной SOCKS".into());
+    }
+    if !selected && !all {
         return Err("Выберите хотя бы одно приложение для защиты".into());
     }
     Ok(())
@@ -247,6 +263,24 @@ mod tests {
         assert!(serde_json::from_str::<Request>(r#"{"op":"stop","pid":4}"#).is_err());
         let mut p = policy();
         p["Executable"] = "evil.exe".into();
+        assert!(validate_policy(&p).is_err());
+    }
+    #[test]
+    fn process_family_policy_is_an_optional_boolean() {
+        let mut p = policy();
+        p["SecretTunnelFollowChildren"] = true.into();
+        assert!(validate_policy(&p).is_ok());
+        p["SecretTunnelFollowChildren"] = "true".into();
+        assert!(validate_policy(&p).is_err());
+    }
+    #[test]
+    fn global_policy_requires_the_default_route_to_the_main_socks() {
+        let mut p = policy();
+        p["ProxyRules"][0]["ProcessName"] = "*".into();
+        assert!(validate_policy(&p).is_err());
+        p["SecretTunnelAllApps"] = true.into();
+        assert!(validate_policy(&p).is_ok());
+        p["ProxyRules"][0]["Action"] = "DIRECT".into();
         assert!(validate_policy(&p).is_err());
     }
     #[test]

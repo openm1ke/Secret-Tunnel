@@ -689,6 +689,7 @@ impl RedirectState {
             administrator: false,
             last_error: self.error.clone(),
             component_available: false,
+            tun_available: false,
             platform: "macos".into(),
             requires_administrator: false,
             supports_system_ssh: true,

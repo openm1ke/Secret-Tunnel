@@ -9,6 +9,8 @@
       "resources/proxybridge/LICENSE.ProxyBridge.txt": "tools/proxybridge/LICENSE.ProxyBridge.txt",
       "resources/proxybridge/LICENSE.WinDivert.txt": "tools/proxybridge/LICENSE.WinDivert.txt",
       "resources/proxybridge/source-revision.txt": "tools/proxybridge/source-revision.txt",
+      "resources/tun/wintun.dll": "tools/tun/wintun.dll",
+      "resources/tun/LICENSE.Wintun.txt": "tools/tun/LICENSE.Wintun.txt",
       "resources/server/": "server/",
       "resources/licenses/": "licenses/",
       "../docs/WINDOWS-RELEASE.md": "README-Windows.md",

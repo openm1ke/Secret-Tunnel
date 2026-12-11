@@ -9,6 +9,8 @@ extern __declspec(thread) char st_webview_owner[MAX_PROCESS_NAME];
 extern BOOL ProxyBridge_SetSystemDnsProxy(UINT32 id);
 extern BOOL st_system_dns_port(UINT16 port);
 extern BOOL ProxyBridge_SetStrictGuard(BOOL);
+extern void ProxyBridge_SetFollowChildren(BOOL);
+extern void ProxyBridge_SetAllApps(BOOL);
 extern BOOL st_system_dns_blocks_send(const void *, UINT, const WINDIVERT_ADDRESS *);
 static void check_dns_send_guard(BOOL enabled) {
     for (int ipv6 = 0; ipv6 <= 1; ++ipv6) for (int tcp = 0; tcp <= 1; ++tcp) {
@@ -117,31 +119,127 @@ static void check_ipv6_reply_scope(UINT32 proxy) {
     assert(find_v6_udp_sender(router, 53, result, &port, &scope, 0) && scope == 0);
     remove_connection(23451, TRUE, TRUE);
 }
-static void check_webview_owner(void) {
-    char exe[MAX_PATH], directory[MAX_PATH], child[MAX_PATH], command[MAX_PATH + 32];
+static int family_child(const char *ready) {
+    WSADATA wsa;
+    assert(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    SOCKET sockets[4];
+    UINT16 ports[4];
+    for (int i = 0; i < 4; ++i) {
+        int family = i < 2 ? AF_INET : AF_INET6;
+        int type = (i % 2) ? SOCK_DGRAM : SOCK_STREAM;
+        SOCKADDR_STORAGE address = {0};
+        address.ss_family = family;
+        int length = sizeof(SOCKADDR_IN);
+        if (family == AF_INET) {
+            ((SOCKADDR_IN *)&address)->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        } else {
+            ((SOCKADDR_IN6 *)&address)->sin6_addr.u.Byte[15] = 1;
+            length = sizeof(SOCKADDR_IN6);
+        }
+        sockets[i] = socket(family, type, 0);
+        assert(sockets[i] != INVALID_SOCKET);
+        assert(bind(sockets[i], (SOCKADDR *)&address, length) == 0);
+        if (type == SOCK_STREAM) assert(listen(sockets[i], 1) == 0);
+        assert(getsockname(sockets[i], (SOCKADDR *)&address, &length) == 0);
+        ports[i] = ntohs(family == AF_INET ? ((SOCKADDR_IN *)&address)->sin_port
+            : ((SOCKADDR_IN6 *)&address)->sin6_port);
+    }
+    FILE *signal = NULL;
+    assert(fopen_s(&signal, ready, "w") == 0);
+    fprintf(signal, "%hu %hu %hu %hu\n", ports[0], ports[1], ports[2], ports[3]);
+    fclose(signal);
+    Sleep(10000);
+    for (int i = 0; i < 4; ++i) closesocket(sockets[i]);
+    WSACleanup();
+    return 0;
+}
+
+static void check_process_family(UINT32 main_proxy, UINT32 udp_proxy) {
+    char exe[MAX_PATH], executable_directory[MAX_PATH], directory[MAX_PATH];
+    char child[MAX_PATH], ready[MAX_PATH], command[2 * MAX_PATH + 32];
     assert(GetModuleFileNameA(NULL, exe, sizeof(exe)) > 0);
+    assert(strcpy_s(executable_directory, sizeof(executable_directory), exe) == 0);
+    char *filename = strrchr(executable_directory, '\\');
+    assert(filename);
+    *filename = '\0';
     assert(GetTempPathA(sizeof(directory), directory) > 0);
     char scratch[MAX_PATH];
     assert(GetTempFileNameA(directory, "stw", 0, scratch));
     assert(DeleteFileA(scratch));
     assert(CreateDirectoryA(scratch, NULL));
     assert(sprintf_s(child, sizeof(child), "%s\\msedgewebview2.exe", scratch) > 0);
+    assert(sprintf_s(ready, sizeof(ready), "%s\\ports.txt", scratch) > 0);
     assert(CopyFileA(exe, child, TRUE));
-    assert(sprintf_s(command, sizeof(command), "\"%s\" --webview-child", child) > 0);
+    assert(sprintf_s(command, sizeof(command), "\"%s\" --family-child \"%s\"", child, ready) > 0);
     STARTUPINFOA startup = {0};
     PROCESS_INFORMATION process = {0};
     startup.cb = sizeof(startup);
-    assert(CreateProcessA(child, command, NULL, NULL, FALSE, CREATE_SUSPENDED,
-        NULL, NULL, &startup, &process));
+    assert(ProxyBridge_AddRule(exe, "*", "*", "*", RULE_PROTOCOL_UDP, RULE_ACTION_PROXY, udp_proxy, FALSE));
+    assert(ProxyBridge_AddRule(exe, "*", "*", "*", RULE_PROTOCOL_BOTH, RULE_ACTION_PROXY, main_proxy, FALSE));
+    ProxyBridge_SetFollowChildren(TRUE);
+    // The rules are active before the helper exists.
+    assert(CreateProcessA(child, command, NULL, NULL, FALSE, CREATE_NO_WINDOW,
+        NULL, executable_directory, &startup, &process));
     char owner[MAX_PROCESS_NAME] = {0};
     BOOL found = st_find_webview_owner(process.dwProcessId, child, owner, sizeof(owner));
-    TerminateProcess(process.hProcess, 0);
-    WaitForSingleObject(process.hProcess, 3000);
+    assert(found && _stricmp(owner, exe) == 0);
+    UINT32 destination = inet_addr("192.0.2.9"), selected = 0;
+    UINT8 destination6[16] = {0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9};
+    UINT16 ports[4];
+    ULONGLONG socket_deadline = GetTickCount64() + 5000;
+    for (;;) {
+        FILE *signal = NULL;
+        if (fopen_s(&signal, ready, "r") == 0) {
+            int count = fscanf_s(signal, "%hu %hu %hu %hu", &ports[0], &ports[1], &ports[2], &ports[3]);
+            fclose(signal);
+            if (count == 4) break;
+        }
+        assert(GetTickCount64() < socket_deadline);
+        Sleep(25);
+    }
+    // Exercise owner lookup from real sockets created by the late child.
+    const UINT8 loopback6[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    for (int udp = 0; udp <= 1; ++udp) {
+        DWORD pid = 0;
+        UINT32 expected = udp ? udp_proxy : main_proxy;
+        assert(check_process_rule(htonl(INADDR_LOOPBACK), ports[udp], destination, 443, udp, &pid, &selected) == RULE_ACTION_PROXY);
+        assert(pid == process.dwProcessId && selected == expected);
+        assert(check_process_rule_v6(loopback6, ports[2 + udp], destination6, 443, udp, &pid, &selected) == RULE_ACTION_PROXY);
+        assert(pid == process.dwProcessId && selected == expected);
+    }
+    st_match_family_begin(process.dwProcessId);
+    for (int udp = 0; udp <= 1; ++udp) {
+        UINT32 expected = udp ? udp_proxy : main_proxy;
+        assert(match_rule(child, destination, 443, udp, &selected) == RULE_ACTION_PROXY && selected == expected);
+        assert(match_rule_v6(child, destination6, 443, udp, &selected) == RULE_ACTION_PROXY && selected == expected);
+        // A direct exception for the actual executable must still win.
+        assert(match_rule("client.exe", destination, 443, udp, &selected) == RULE_ACTION_DIRECT);
+    }
+    st_match_family_begin(0);
+    assert(match_rule(child, destination, 443, FALSE, &selected) == RULE_ACTION_DIRECT);
+    ProxyBridge_SetFollowChildren(FALSE);
+    st_match_family_begin(process.dwProcessId);
+    assert(match_rule(child, destination, 443, FALSE, &selected) == RULE_ACTION_DIRECT);
+    st_match_family_begin(0);
+    assert(TerminateProcess(process.hProcess, 0));
+    assert(WaitForSingleObject(process.hProcess, 3000) == WAIT_OBJECT_0);
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    assert(DeleteFileA(child));
+    assert(DeleteFileA(ready));
+    assert(SetFileAttributesA(child, FILE_ATTRIBUTE_NORMAL));
+    // The executable may still be open in a scanner after its process exits.
+    ULONGLONG deadline = GetTickCount64() + 3000;
+    while (!DeleteFileA(child)) {
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND)
+            break;
+        if (GetTickCount64() >= deadline) {
+            fprintf(stderr, "Cannot remove process fixture: Win32 %lu\n", error);
+            abort();
+        }
+        Sleep(25);
+    }
     assert(RemoveDirectoryA(scratch));
-    assert(found && _stricmp(owner, exe) == 0);
 }
 
 #include "st_proxy_loopback.h"
@@ -170,7 +268,8 @@ static void check_proxy_loopback(void) {
     assert(ProxyBridge_SetStrictGuard(FALSE));
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "--family-child") == 0) return family_child(argv[2]);
     check_dns_guard_filter();
     dns_cache_init();
     UINT32 cfg=ProxyBridge_AddProxyConfig(PROXY_TYPE_SOCKS5,"127.0.0.1",1080,"","",TRUE);
@@ -240,7 +339,18 @@ int main(void) {
     assert(check_process_rule(0,0,known,443,TRUE,NULL,NULL)==RULE_ACTION_BLOCK);
     assert(check_process_rule_v6(ip6,0,ip6,443,TRUE,NULL,NULL)==RULE_ACTION_BLOCK);
     assert(ProxyBridge_SetStrictGuard(FALSE));
-    check_webview_owner();
-    puts("PASS: native IPv4/IPv6 TCP/UDP routing, independent system DNS, unknown-owner DNS, priority isolation, reset and process rules.");
+    check_process_family(cfg, secondary);
+    assert(ProxyBridge_DisableRule(5));
+    assert(ProxyBridge_AddRule("*","*","*","*",RULE_PROTOCOL_BOTH,RULE_ACTION_PROXY,cfg,FALSE));
+    ProxyBridge_SetAllApps(TRUE);
+    UINT8 unrelated6[16] = {0x20,1,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,2};
+    assert(match_rule("new-app.exe",unknown,443,FALSE,&winner)==RULE_ACTION_PROXY && winner==cfg);
+    assert(match_rule_v6("new-app.exe",unrelated6,443,TRUE,&winner)==RULE_ACTION_PROXY && winner==cfg);
+    assert(match_rule_v6("new-app.exe",ip6,443,TRUE,&winner)==RULE_ACTION_DIRECT);
+    assert(match_rule("client.exe",unknown,443,FALSE,&winner)==RULE_ACTION_DIRECT);
+    assert(check_process_rule(0,0,known,443,TRUE,NULL,NULL)==RULE_ACTION_BLOCK);
+    assert(check_process_rule_v6(ip6,0,ip6,443,TRUE,NULL,NULL)==RULE_ACTION_BLOCK);
+    ProxyBridge_SetAllApps(FALSE);
+    puts("PASS: native TCP/UDP and DNS routing, new child after rule activation, and all-app fallback.");
     return 0;
 }

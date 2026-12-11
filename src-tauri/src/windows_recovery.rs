@@ -179,7 +179,12 @@ fn path_changed(
 }
 
 fn best_route(peer: SocketAddr) -> Option<Route> {
-    let address = match peer {
+    let (route, source) = best_route_row(peer)?;
+    Some(Route { interface: route.InterfaceIndex, gateway: address_ip(&route.NextHop), source: address_ip(&source) })
+}
+
+pub(crate) fn socket_address(peer: SocketAddr) -> SOCKADDR_INET {
+    match peer {
         SocketAddr::V4(peer) => SOCKADDR_INET {
             Ipv4: SOCKADDR_IN {
                 sin_family: AF_INET,
@@ -195,7 +200,11 @@ fn best_route(peer: SocketAddr) -> Option<Route> {
                 ..SOCKADDR_IN6::default()
             },
         },
-    };
+    }
+}
+
+pub(crate) fn best_route_row(peer: SocketAddr) -> Option<(MIB_IPFORWARD_ROW2, SOCKADDR_INET)> {
+    let address = socket_address(peer);
     let mut interface = 0;
     let mut route = MIB_IPFORWARD_ROW2::default();
     let mut source = SOCKADDR_INET::default();
@@ -208,7 +217,7 @@ fn best_route(peer: SocketAddr) -> Option<Route> {
             return None;
         }
     }
-    Some(Route { interface: route.InterfaceIndex, gateway: address_ip(&route.NextHop), source: address_ip(&source) })
+    Some((route, source))
 }
 
 fn address_ip(address: &SOCKADDR_INET) -> Option<IpAddr> {

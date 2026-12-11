@@ -411,6 +411,7 @@ legend { padding: 0 6px; font-weight: 680; font-size: 13px; }
 
 /* Applications */
 .appsPanel { min-height: 100%; grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+.appRoutingMode { max-width: 24rem; }
 .appsControl { display: flex; align-items: center; gap: 10px; }
 .appToolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .search { flex: 1 1 220px; display: flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: var(--radius-small); padding: 0 10px; background: var(--field); color: var(--muted); }

@@ -1,0 +1,15 @@
+# Платформы и охват функций
+
+| Среда | В 0.3.50 | Следующий release gate |
+| --- | --- | --- |
+| Windows 10/11 x64 | Desktop Rust/React, WinDivert и Guard, новые all-apps и Wintun. Второй UDP SSH по режиму | Проверить оба новых режима через реальные серверы, завершение процесса, sleep, два физические маршрута, TCP/UDP/DNS и v4/v6, конфликты с другим VPN. Проблемы устаревшей ОС учитывать отдельно |
+| Windows ARM64 | Нативная сборка и полнофункциональный перехват вне релиза | Полный подписанный драйвер и QA с нативной сборкой. Запуск x64 приложения в эмуляции не показывает функциональность драйвера |
+| macOS Intel/Apple Silicon | Универсальный desktop, ProxyBridge extension, family/helpers зависят от реализации | Обычная и чистая установка, approval, восстановление правил, ранние соединения помощника, stop/restart/reboot. Для полного TUN своя Network Extension требует отдельной разработки |
+| Linux desktop | Режимы SSH и SOCKS в исходниках, публичного десктопного пакета 0.3.50 нет | Сначала сборка и smoke на двух дистрибутивах, дальше привилегированный адаптер системного маршрута по отдельному решению |
+| Android mobile и TV | VpnService/TUN, фильтр пакетов, физический transport socket, два официальных APK | Сон, switch network, captive portal, ограничение фона, TV D-pad, import/SAF, reinstallation и PIN/biometric recovery |
+| iOS/iPadOS | Экспериментальный Packet Tunnel, нативная сборка и общий Rust; вне публичного релиза | Реальное устройство с entitlement, работа после screen lock, background transfer, Files picker и отдельный preflight App Review. MDM per-app отдельно |
+| Сервер | Linux x86_64 агент, зафиксирован в 0.3.50 | Дистрибутивы и libc, unattended rollback, arm64 лаборатория, требования к отдельным worker |
+
+[Артефакты 0.3.50](https://github.com/openm1ke/Secret-Tunnel/releases/tag/v0.3.50), [Network Extension entitlement](https://developer.apple.com/documentation/xcode/configuring-network-extensions), [Apple Per App VPN](https://support.apple.com/guide/deployment/vpn-overview-depae3d361d0/web), [Android VpnService](https://developer.android.com/develop/connectivity/vpn)
+
+Мобильный фон спроектировать как возобновимые задачи и короткие wake windows. Android держит VPN через отдельный foreground lifecycle и разрешённые системные опции. Поведение always-on/lockdown с выбранными пакетами проверять реальным трафиком. Android использует Storage Access Framework и пользовательский URI-grant. iOS file importer и background HTTPS через системные API; продолжительность SSH-процесса и Packet Tunnel нельзя считать гарантией фонового download. LAN discovery/clipboard требует отдельных разрешений и видимого действия. TV использует файлы накопителя через picker и pairing с телефона при доступности камеры на другом устройстве. [Android SAF](https://developer.android.com/guide/topics/providers/document-provider), [Android Clipboard](https://developer.android.com/privacy-and-security/risks/secure-clipboard-handling), [Apple Background Tasks](https://developer.apple.com/documentation/backgroundtasks)

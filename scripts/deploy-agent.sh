@@ -18,7 +18,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 triple=x86_64-unknown-linux-musl
 
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER:-rust-lld} \
-    cargo build --manifest-path "$root/udp-agent/Cargo.toml" --release --target "$triple" --locked
+    cargo build --manifest-path "$root/udp-agent/Cargo.toml" --features download --release --target "$triple" --locked
 binary="$root/udp-agent/target/$triple/release/secret-tunnel-agent"
 
 stage=$(mktemp -d)

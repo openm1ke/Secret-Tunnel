@@ -1879,6 +1879,32 @@ pub async fn run_on_server(
     }).await.map_err(|_| "Сервер не ответил вовремя".to_string())?
 }
 
+/// Execute a streaming command on a dedicated authenticated SSH route.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) async fn with_command_stream<T, F, Fut>(
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    command: &str,
+    use_stream: F,
+) -> Result<T, String>
+where
+    F: FnOnce(russh::ChannelStream<client::Msg>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let limit = route_connect_timeout(&options);
+    let route = connect_route_with_limit(&server, options, limit, None).await?;
+    let result = async {
+        let channel = tokio::time::timeout(Duration::from_secs(8), async {
+            let channel = route.destination.channel_open_session().await.map_err(|e| e.to_string())?;
+            channel.exec(true, command).await.map_err(|e| e.to_string())?;
+            Ok::<_, String>(channel)
+        }).await.map_err(|_| "Сервер не открыл файловый канал SSH вовремя".to_string())??;
+        use_stream(channel.into_stream()).await
+    }.await;
+    route.disconnect().await;
+    result
+}
+
 /// Android calls this from a worker thread outside the tunnel runtime.
 pub fn run_on_server_blocking(
     server: EmbeddedServer,

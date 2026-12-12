@@ -91,7 +91,7 @@ run_current_build() {
   local tauri_args
   tauri_args=(build)
   if [[ "$EMBEDDED_SSH" == "1" ]]; then
-    tauri_args+=(--features embedded-ssh)
+    tauri_args+=(--features desktop-files)
     echo "==> Building Secret Tunnel with embedded Rust SSH"
   else
     echo "==> Building Secret Tunnel"

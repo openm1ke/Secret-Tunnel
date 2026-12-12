@@ -14,6 +14,7 @@ import StatsPanel, { SessionRecord, knownAppMatcher } from "./StatsPanel";
 import SpeedPanel, { SpeedLive, SpeedRun, emptyLive } from "./SpeedPanel";
 import AboutPanel, { Release, UpdateDownload } from "./AboutPanel";
 import PrivacyPanel from "./PrivacyPanel";
+import FilesPanel from "./FilesPanel";
 import ConnectionHealth from "./ConnectionHealth";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
@@ -153,6 +154,11 @@ function App() {
     invoke("set_ui_language", { language }).catch(() => undefined);
   }, [language]);
   const [activeTab, setActiveTab] = useState<Tab>("connect");
+  const [filesAvailable, setFilesAvailable] = useState(false);
+  useEffect(() => {
+    invoke<boolean>("desktop_files_available").then(setFilesAvailable).catch(() => undefined);
+  }, []);
+
   const [appearance, setAppearance] = useState<Appearance>(readAppearance);
 
   useLayoutEffect(() => {
@@ -640,6 +646,7 @@ function App() {
     { tab: "privacy", label: t("Приватность"), icon: <ShieldCheck size={17} /> },
     { tab: "servers", label: t("Серверы"), icon: <Server size={17} />, badge: String(config.servers.length || "") },
     { tab: "catalog", label: t("Каталог серверов"), icon: <Globe size={17} /> },
+    ...(filesAvailable ? [{ tab: "files" as const, label: t("Файлы"), icon: <FolderOpen size={17} /> }] : []),
     { tab: "proxies", label: t("Локальный прокси"), icon: <Network size={17} /> },
     { tab: "applications", label: t("Приложения"), icon: <LayoutGrid size={17} />, badge: redirect.running ? t("вкл") : undefined },
     { tab: "domains", label: t("Домены"), icon: <Globe size={17} /> },
@@ -821,6 +828,7 @@ function App() {
             </section>
           )}
 
+          {activeTab === "files" && filesAvailable && <FilesPanel servers={config.servers} defaultServer={currentServer.id}/>}
           {activeTab === "catalog" && <HostingCatalog tunnelActive={sessionActive} onPurchased={() => { setSetupPurchased(true); setSetupOpen(true); }}/>}
           {activeTab === "servers" && <ServerProfilesPanel config={config} editor={profiles} busy={busy}
             sessionActive={sessionActive} showSensitive={showSensitive} copiedField={copiedField}

@@ -99,6 +99,13 @@ mod key_unlock;
 #[cfg(feature="embedded-ssh")]
 mod key_store;
 mod profile_transfer;
+#[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+mod desktop_files;
+
+#[tauri::command]
+fn desktop_files_available() -> bool {
+    cfg!(all(feature = "desktop-files", any(target_os = "macos", windows)))
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct ServerProfile {
@@ -694,6 +701,10 @@ fn macos_guard_test_build() -> bool {
     cfg!(debug_assertions) && option_env!("SECRET_TUNNEL_TEST_VARIANT") == Some("macos-guard")
 }
 
+fn files_test_build() -> bool {
+    cfg!(debug_assertions) && option_env!("SECRET_TUNNEL_TEST_VARIANT") == Some("files")
+}
+
 fn config_app_name(app_name: &str) -> &str {
     if windows_dns_test_build() && app_name == "secret-tunnel" {
         "secret-tunnel-windows-dns-test"
@@ -701,12 +712,17 @@ fn config_app_name(app_name: &str) -> &str {
         "secret-tunnel-macos-guard-test"
     } else if privacy_test_build() && app_name == "secret-tunnel" {
         "secret-tunnel-privacy-test"
+    } else if files_test_build() && app_name == "secret-tunnel" {
+        "secret-tunnel-files-test"
     } else {
         app_name
     }
 }
 
 fn ensure_app_update_allowed() -> Result<(), String> {
+    if files_test_build() {
+        return Err("Тестовая сборка файлов обновляется вручную".into());
+    }
     if macos_guard_test_build() {return Err("Тестовая сборка macOS обновляется вручную".into());}
     if privacy_test_build() {
         return Err("Тестовая сборка приватности обновляется вручную".into());
@@ -3149,6 +3165,27 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             setup_wizard::wizard_probe,
+            desktop_files_available,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::files_key,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::files_key_backup,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::download_jobs,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::drive_page,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::drive_edit,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::upload::drive_upload,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::upload::drive_upload_state,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::upload::drive_pause,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::drive_save,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::drive_remove,
             profile_transfer::transfer_export,
             profile_transfer::transfer_preview,
             profile_transfer::transfer_import,

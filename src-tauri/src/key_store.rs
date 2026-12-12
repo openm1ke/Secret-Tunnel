@@ -40,7 +40,7 @@ fn write_index(ids: &BTreeSet<String>) -> Result<(), String> {
     .map_err(|_| "Не удалось сохранить список фраз.".into())
 }
 #[cfg(any(target_os = "macos", windows))]
-fn native_entry(service: &str, id: &str) -> Result<keyring_core::Entry, String> {
+pub(crate) fn native_entry(service: &str, id: &str) -> Result<keyring_core::Entry, String> {
     use std::sync::{Arc, OnceLock};
     // Select only the shipped OS backend, with no Linux/file fallback or global
     // default-store mutation. The generic wrapper also enabled unused D-Bus deps.

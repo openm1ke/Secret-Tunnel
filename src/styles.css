@@ -853,3 +853,114 @@ input.switch:checked::after { transform: translateX(14px); }
   .privacyGrid { grid-template-columns: minmax(0, 1fr); }
   .privacyProbes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.filesPanel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.filesHeader { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.filesHeader h2 { font-size: 19px; margin: 0; }
+.filesPanel label { display: grid; gap: 4px; color: var(--ink-soft); font-size: 13px; }
+.filesServer { display: flex; align-items: center; gap: 10px; }
+.filesServer select { width: 215px; }
+.filesToolbar, .filesViews, .filesActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.filesToolbar { justify-content: space-between; }
+.filesViews button[aria-pressed="true"] { background: var(--teal-wash); border-color: var(--positive-line); color: var(--teal-strong); }
+.filesKey > p { margin: 0; }
+.filesForm, .filesBackup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(105px, 132px) auto; align-items: end; gap: 10px; }
+.filesBackup { display: flex; flex-wrap: wrap; align-items: end; }
+.filesBackup > label { flex: 1 1 180px; }
+.filesList { display: grid; gap: 0; padding: 0; margin: 0; list-style: none; }
+.filesRow { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.filesMeta { display: grid; gap: 3px; min-width: 0; }
+.filesMeta > strong { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.filesMeta > strong > svg { flex: 0 0 auto; }
+.filesMeta > span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.filesMeta > progress { width: min(160px, 100%); height: 6px; accent-color: var(--teal); }
+.filesHealthy { color: var(--teal-strong); }
+.filesCaution, .filesMeta > .filesCaution { color: var(--amber); }
+.filesError, .filesFeedback { margin: 0; padding: 10px 12px; border-radius: var(--radius-small); overflow-wrap: anywhere; }
+.filesError { background: var(--red-wash); color: var(--red); }
+.filesFeedback, .filesEmpty { color: var(--muted); }
+.driveExplorer { grid-template-columns: minmax(0, 1fr); }
+.driveBar, .driveBar nav, .driveBar nav > span, .driveActions, .driveItem { display: flex; align-items: center; }
+.driveBar { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.driveBar nav { flex-wrap: wrap; gap: 4px; min-width: 0; }
+.driveBar nav > span { gap: 4px; min-width: 0; color: var(--muted); }
+.driveBar nav button, .driveTable button, .driveIcon {
+  border: none; background: transparent; padding: 0; color: inherit; min-height: 0;
+}
+.driveBar nav button { color: var(--teal-strong); min-width: 0; font-size: 15px; }
+.driveBar nav button[aria-current] { color: var(--ink); font-weight: 650; }
+.driveBar nav svg { flex: none; }
+.driveBar nav button span, .driveName, .drivePath { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.driveBar nav button span { max-width: 240px; }
+.driveTools { color: var(--ink-soft); font-size: 13px; }
+.driveSearch { position: relative; flex: 1 1 180px; max-width: 320px; }
+.driveSearch svg { position: absolute; top: 9px; left: 10px; color: var(--muted); pointer-events: none; }
+.driveSearch input { padding-left: 34px; font-size: 14px; }
+.driveUsage { display: grid; gap: 5px; font-variant-numeric: tabular-nums; min-width: 175px; }
+.driveUsage progress { accent-color: var(--teal); width: 100%; height: 6px; }
+.driveTable { table-layout: fixed; border-collapse: collapse; width: 100%; text-align: left; font-size: 13px; }
+.driveTable th { background: var(--panel-sunk); font-weight: 550; color: var(--ink-soft); padding: 0 7px; }
+.driveTable th:first-child { border-radius: var(--radius-small) 0 0 var(--radius-small); }
+.driveTable th:last-child { border-radius: 0 var(--radius-small) var(--radius-small) 0; }
+.driveTable th button { min-height: 36px; gap: 4px; }
+.driveTable th[aria-sort], .driveTable th button:hover { color: var(--teal-strong); }
+.driveTable td { border-bottom: 1px solid var(--line-soft); padding: 9px 7px; color: var(--ink-soft); }
+.driveTable tr:last-child td { border: none; }
+.driveTable tbody tr:hover { background: var(--selection); }
+.driveTable tbody tr.isMarked { background: var(--teal-wash); }
+.driveTable .driveCheck { width: 34px; text-align: center; }
+.driveCheck input { width: 15px; height: 15px; vertical-align: middle; margin: 0; cursor: pointer; accent-color: var(--teal); }
+.driveTable .driveCol-type { width: 116px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.driveTable .driveCol-size { width: 102px; text-align: right; white-space: nowrap; }
+.driveTable .driveCol-date { width: 156px; padding-left: 20px; }
+.driveCol-date, .driveCol-size { font-variant-numeric: tabular-nums; }
+.driveCol-date time span, .driveExplorer > small { color: var(--muted); }
+.driveCommands { width: 78px; }
+.driveItem { gap: 10px; color: var(--ink); font-size: 14px; }
+.driveItem > div { min-width: 0; }
+.driveItem .driveName, .driveItem .drivePath { display: block; text-align: left; }
+.driveItem .driveName { font-weight: 530; }
+.driveItem .drivePath { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.driveBar nav button:hover, .driveItem button:hover { color: var(--teal-strong); text-decoration: underline; }
+.driveGlyph { flex: none; }
+.driveGlyph.folder { color: var(--amber); fill: color-mix(in srgb, currentColor 20%, transparent); }
+.driveGlyph.amber { color: var(--amber); }
+.driveGlyph.red { color: var(--red); }
+.driveGlyph.blue { color: var(--ping); }
+.driveGlyph.teal { color: var(--teal); }
+.driveGlyph.green { color: var(--rx); }
+.driveGlyph.purple { color: var(--tx); }
+.driveGlyph.pink { color: color-mix(in srgb, var(--red), var(--tx)); }
+.driveGlyph.muted { color: var(--muted); }
+.driveActions { justify-content: flex-end; gap: 4px; }
+.driveActions .driveIcon, .driveTools .driveIcon { width: 30px; min-height: 30px; color: var(--ink-soft); }
+.driveIcon:hover:not(:disabled), .driveIcon[aria-expanded="true"] { color: var(--teal-strong); background: var(--teal-wash); }
+.driveEmpty { text-align: center; color: var(--muted); padding: 40px 10px; border-top: 1px solid var(--line-soft); }
+.driveDialog { width: min(420px, 90vw); border-radius: var(--radius); padding: 20px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
+.driveDialog::backdrop { background: rgba(5, 15, 23, .42); }
+.driveDialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.driveDialog h2, .driveDialog p { margin: 0; overflow-wrap: anywhere; }
+.driveDialog label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.driveDialog .filesActions { justify-content: flex-end; }
+.driveCount, .driveItem .driveVersionCount {
+  display: inline-flex; gap: 4px; padding: 2px 6px; border-radius: 6px; background: var(--teal-wash);
+  color: var(--teal-strong); font-size: 12px; font-weight: 600; flex: none;
+}
+.driveVersions { width: min(540px, 92vw); max-height: 85vh; }
+.driveVersions p { overflow-wrap: anywhere; color: var(--ink-soft); margin: 4px 0 14px; }
+.filesError .filesActions { margin-top: 8px; overflow-wrap: anywhere; }
+.driveVersions .filesList { max-height: 48vh; overflow-y: auto; }
+.driveVersions small, .driveItem small.drivePath { color: var(--muted); }
+.driveVersions .filesActions button { padding: 0 9px; }
+.driveVersions small { display: block; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+@media (max-width: 1070px) {
+  .driveTable .driveCol-type { display: none; }
+  .driveTable .driveCol-date { width: 108px; padding-left: 14px; }
+  .driveCol-date time span { display: block; font-size: 12px; }
+  .filesToolbar button, .driveBar .filesActions > button:not(.driveIcon) { padding: 0 9px; font-size: 13px; }
+}
+@media (max-width: 940px) {
+  .filesForm { grid-template-columns: minmax(0, 1fr) 120px; }
+  .filesForm button { justify-self: start; grid-column: 1 / -1; }
+  .filesRow { align-items: flex-start; flex-direction: column; gap: 8px; }
+}

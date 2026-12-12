@@ -159,16 +159,22 @@ impl EgressPolicy {
         if !self.public_only {
             return true;
         }
-        // Check the effective IPv4 address before considering CIDR exceptions.
-        let address = match address {
-            IpAddr::V6(ip) => ip.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(address),
-            _ => address,
-        };
-        self.allowed.iter().any(|range| range.contains(&address))
-            || match address {
-                IpAddr::V4(ip) => public_v4(ip),
-                IpAddr::V6(ip) => public_v6(ip),
-            }
+        let address = canonical_address(address);
+        self.allowed.iter().any(|range| range.contains(&address)) || public_address(address)
+    }
+}
+
+fn canonical_address(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V6(ip) => ip.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(address),
+        _ => address,
+    }
+}
+
+pub(crate) fn public_address(address: IpAddr) -> bool {
+    match canonical_address(address) {
+        IpAddr::V4(ip) => public_v4(ip),
+        IpAddr::V6(ip) => public_v6(ip),
     }
 }
 

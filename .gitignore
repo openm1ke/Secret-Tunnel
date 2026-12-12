@@ -68,3 +68,5 @@ ios/native/target/
 ios/*.xcodeproj/
 
 hosting-catalog/target/
+
+file-core/target/

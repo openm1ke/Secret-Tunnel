@@ -1,6 +1,6 @@
 {
   "name": "secret-tunnel",
-  "version": "0.3.50",
+  "version": "0.3.51",
   "private": true,
   "type": "module",
   "scripts": {

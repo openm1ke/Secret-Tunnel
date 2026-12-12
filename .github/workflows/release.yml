@@ -79,8 +79,14 @@ jobs:
           musl-gcc --version
       - run: cargo test --manifest-path session-control/Cargo.toml --locked
       - run: cargo test --manifest-path stream-mux/Cargo.toml --locked
-      - run: cargo test --manifest-path udp-agent/Cargo.toml --locked
-      - run: cargo build --manifest-path udp-agent/Cargo.toml --release --target x86_64-unknown-linux-musl --locked
+      - run: cargo test --manifest-path file-core/Cargo.toml --features crypto --locked
+      - run: cargo test --manifest-path udp-agent/Cargo.toml --features download --locked
+      - run: cargo build --manifest-path udp-agent/Cargo.toml --features download --release --target x86_64-unknown-linux-musl --locked
+      - name: Check packaged file commands
+        run: |
+          agent=udp-agent/target/x86_64-unknown-linux-musl/release/secret-tunnel-agent
+          "$agent" --help | grep -F -- '--file-stdio-v1'
+          "$agent" --help | grep -F -- '--download-worker-v1'
       - run: python3 udp-agent/test_echo.py udp-agent/target/x86_64-unknown-linux-musl/release/secret-tunnel-agent
       - name: Package server agent
         env:
@@ -93,6 +99,7 @@ jobs:
           sha256sum artifacts/server/secret-tunnel-agent-linux-x86_64 | cut -d ' ' -f 1 > artifacts/server/secret-tunnel-agent.sha256
           cp LICENSE artifacts/server/LICENSE.txt
           cp docs/SERVER-UDP-SETUP.md artifacts/server/README.md
+          cp docs/FILES-SETUP.md artifacts/server/FILES-SETUP.md
           tar -czf "artifacts/release/SecretTunnel-$VERSION-server-linux-x86_64.tar.gz" -C artifacts/server .
       - uses: actions/upload-artifact@v4
         with:
@@ -222,18 +229,18 @@ jobs:
           npm ci
           if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
           ./scripts/prepare-windows-component.ps1 -WorkDirectory "$env:RUNNER_TEMP/secret-tunnel-components"
-          cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked
+          cargo test --manifest-path src-tauri/Cargo.toml --features desktop-files --lib --locked
           if($LASTEXITCODE -ne 0){throw 'Windows tests failed'}
-          python scripts/collect-android-licenses.py src-tauri/resources/licenses --manifest src-tauri/Cargo.toml --platform x86_64-pc-windows-msvc --features embedded-ssh
+          python scripts/collect-android-licenses.py src-tauri/resources/licenses --manifest src-tauri/Cargo.toml --platform x86_64-pc-windows-msvc --features desktop-files
           if($LASTEXITCODE -ne 0){throw 'License collection failed'}
           python scripts/prepare-windows-bundler.py
           if($LASTEXITCODE -ne 0){throw 'Verified NSIS preparation failed'}
           python -m unittest discover -s scripts/tests -p test_windows_installer.py -v
           if($LASTEXITCODE -ne 0){throw 'Windows installer regression tests failed'}
-          npm run tauri -- build --features embedded-ssh --config src-tauri/tauri.release.conf.json --no-bundle --ci
+          npm run tauri -- build --features desktop-files --config src-tauri/tauri.release.conf.json --no-bundle --ci
           if($LASTEXITCODE -ne 0){throw 'Windows compilation failed'}
           for($attempt=1;$attempt -le 3;$attempt++){
-            npm run tauri -- bundle --features embedded-ssh --config src-tauri/tauri.release.conf.json --bundles nsis --ci
+            npm run tauri -- bundle --features desktop-files --config src-tauri/tauri.release.conf.json --bundles nsis --ci
             if($LASTEXITCODE -eq 0){break}
             if($attempt -eq 3){throw 'Windows packaging failed after 3 attempts'}
             Write-Warning "Packaging attempt $attempt failed; retrying in 10 seconds."
@@ -277,10 +284,10 @@ jobs:
           VERSION: ${{ needs.metadata.outputs.version }}
         run: |
           npm ci
-          cargo test --manifest-path src-tauri/Cargo.toml --features embedded-ssh --lib --locked
-          python3 scripts/collect-android-licenses.py src-tauri/resources/licenses/aarch64-apple-darwin --manifest src-tauri/Cargo.toml --platform aarch64-apple-darwin --features embedded-ssh
-          python3 scripts/collect-android-licenses.py src-tauri/resources/licenses/x86_64-apple-darwin --manifest src-tauri/Cargo.toml --platform x86_64-apple-darwin --features embedded-ssh
-          npm run tauri -- build --features embedded-ssh --target universal-apple-darwin --config src-tauri/tauri.macos.release.conf.json --bundles app --ci
+          cargo test --manifest-path src-tauri/Cargo.toml --features desktop-files --lib --locked
+          python3 scripts/collect-android-licenses.py src-tauri/resources/licenses/aarch64-apple-darwin --manifest src-tauri/Cargo.toml --platform aarch64-apple-darwin --features desktop-files
+          python3 scripts/collect-android-licenses.py src-tauri/resources/licenses/x86_64-apple-darwin --manifest src-tauri/Cargo.toml --platform x86_64-apple-darwin --features desktop-files
+          npm run tauri -- build --features desktop-files --target universal-apple-darwin --config src-tauri/tauri.macos.release.conf.json --bundles app --ci
           python3 scripts/check-macos-redirect.py 'src-tauri/target/universal-apple-darwin/release/bundle/macos/Secret Tunnel.app/Contents/MacOS/secret-tunnel'
           bash scripts/package-macos.sh "$VERSION"
       - uses: actions/upload-artifact@v4

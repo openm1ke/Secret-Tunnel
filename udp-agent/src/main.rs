@@ -1,6 +1,10 @@
 mod diagnostic_log;
 mod dns;
+#[cfg(all(unix, feature = "download"))]
+mod download;
 mod dot;
+#[cfg(unix)]
+mod files;
 mod multiplex;
 mod policy;
 #[path = "../../src-tauri/src/udp_protocol.rs"]
@@ -9,6 +13,8 @@ mod udp_protocol;
 use multiplex::Mode;
 
 const USAGE: &str = "Usage: secret-tunnel-agent (--stdio-v3 | --stdio-v3-diagnostics | --stdio-v3-flow-control | --stdio-v3-udp-config | --stdio-v3-qos) [--dns-config] [--elastic-tcp] [--syslog-diagnostics] | --capabilities | --version";
+#[cfg(unix)]
+const FILE_USAGE: &str = "File transfer with an explicit storage policy: secret-tunnel-agent --file-stdio-v1";
 
 fn main() -> std::io::Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
@@ -62,8 +68,18 @@ fn main() -> std::io::Result<()> {
             multiplex::run(Mode::UdpConfig, elastic_tcp, syslog, dns_config)
         }
         [arg] if arg == "--stdio-v3-qos" => multiplex::run(Mode::Qos, elastic_tcp, syslog, dns_config),
+        #[cfg(unix)]
+        [arg] if arg == "--file-stdio-v1" => files::serve(),
+        #[cfg(all(unix, feature = "download"))]
+        [arg] if arg == "--download-stdio-v1" => download::control(),
+        #[cfg(all(unix, feature = "download"))]
+        [arg] if arg == "--download-worker-v1" => download::worker(),
         [arg] if arg == "--help" => {
             println!("{USAGE}");
+            #[cfg(unix)]
+            println!("{FILE_USAGE}");
+            #[cfg(all(unix, feature = "download"))]
+            println!("HTTPS downloads: --download-stdio-v1 | --download-worker-v1");
             Ok(())
         }
         _ => Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, USAGE)),

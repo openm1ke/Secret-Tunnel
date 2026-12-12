@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.51 — 2026-12-12
+
+- Add Files on macOS and Windows. Drive encrypts uploads locally, resumes interrupted transfers and keeps folders, file versions and trash. Back up the file key with a password before moving to another device.
+- Add an optional HTTPS download queue to the Linux x86_64 agent. The worker fetches files on the server and encrypts the results for Drive. Both storage and the worker require explicit [server setup](docs/FILES-SETUP.md).
+- Keep public Share links in the local test program. This release adds no public file endpoint.
+
 ## 0.3.50 — 2026-12-11
 
 - Windows x64 can route new TCP and UDP connections from all applications through WinDivert with system DNS interception and an exception for the embedded SSH transport.

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Получить файл · Secret Tunnel</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/viewer.js"></script>
+</head>
+<body>
+  <main>
+    <header><img src="/logo.svg" width="36" height="36" alt="">Secret Tunnel</header>
+    <section aria-labelledby="title" data-state="initial">
+      <svg class="art" width="114" height="104" viewBox="0 0 114 104" aria-hidden="true">
+        <path class="halo" d="M3 52a52 48 0 1 0 104 0a52 48 0 1 0-104 0"/>
+        <g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+          <path class="paper" d="M29 22q0-7 7-7h27l18 18v48q0 7-7 7H36q-7 0-7-7z"/>
+          <path d="M62 15v14q0 5 5 5h14M42 45h23M42 55h17M42 65h10"/>
+          <g class="stamp"><circle cx="82" cy="73" r="21"/>
+            <g stroke="var(--on-button)" fill="none">
+              <path class="lock" d="M76 71v-5a6 6 0 1 1 12 0v5m-13 0h14q2 0 2 2v9H73v-9q0-2 2-2Z"/>
+              <path class="tick" d="m72 73 7 7 13-14"/>
+              <path class="cross" d="m75 66 14 14m0-14L75 80"/>
+            </g>
+          </g>
+        </g>
+      </svg>
+      <div role="status" aria-live="polite">
+        <h1 id="title">Проверяем ссылку</h1>
+        <p id="message"></p>
+      </div>
+      <dl hidden>
+        <div><dt id="size-label">К загрузке</dt><dd id="size"></dd></div>
+        <div><dt>Доступ до</dt><dd id="expiry"></dd></div>
+      </dl>
+      <progress hidden max="1" aria-label="Получено"></progress>
+      <button hidden type="button">Скачать и расшифровать</button>
+      <a hidden id="save">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+        </svg>Сохранить файл
+      </a>
+      <noscript>Для расшифровки в браузере включите JavaScript и откройте исходную ссылку.</noscript>
+    </section>
+    <footer>Полная ссылка содержит ключ. Пересылайте её только тем, кому доверяете файл.</footer>
+  </main>
+</body>
+</html>

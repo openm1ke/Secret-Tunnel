@@ -1,0 +1,23 @@
+[package]
+name = "secret-tunnel-files"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[features]
+crypto = ["dep:age", "dep:zeroize"]
+share = ["crypto", "dep:getrandom"]
+
+[dependencies]
+age = { version = "=0.13.0", default-features = false, optional = true }
+getrandom = { version = "0.4", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+uuid = { version = "1", features = ["serde", "v4"] }
+zeroize = { version = "1", optional = true }
+
+[[example]]
+name = "share_fixture"
+required-features = ["share"]

@@ -26,6 +26,16 @@
     "@tauri-apps/plugin-dialog": "2.8.4", "dompurify": "3.5.1"
   },
   "allowed_warnings": {
+    "RUSTSEC-2025-0069": {
+      "package": "daemonize", "version": "0.5.0", "kind": "unmaintained",
+      "desktop_lock_only": true,
+      "reason": "tun2proxy is enabled only on Windows. Its Unix daemonize dependency is absent from both Windows and macOS release graphs."
+    },
+    "RUSTSEC-2024-0436": {
+      "package": "paste", "version": "1.0.15", "kind": "unmaintained",
+      "desktop_lock_only": true,
+      "reason": "The Linux netlink-packet-core dependency of the Windows-only TUN stack is absent from Windows and macOS release graphs."
+    },
     "RUSTSEC-2026-0374": {
       "package": "basic-toml", "version": "0.1.10", "kind": "unmaintained",
       "reason": "Build-time TOML parser used by the age localization proc macros when building the optional file crypto or Download feature. It reads dependency-owned configuration and is absent from runtime parsing. Recheck when age updates its localization stack."

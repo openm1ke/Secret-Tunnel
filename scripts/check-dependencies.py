@@ -20,7 +20,24 @@ def version_errors(packages, approved, label):
     return errors
 
 
-def audit_errors(report, policy, label):
+def desktop_release_crates():
+    # Cargo.lock also resolves Unix dependencies of Windows-only crates.
+    # Verify the actual release graphs before accepting a lockfile-only warning.
+    result = set()
+    for target in ("x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"):
+        graph = subprocess.check_output([
+            "cargo", "tree", "--manifest-path", str(ROOT / "src-tauri/Cargo.toml"),
+            "--target", target, "--features", "desktop-files", "--locked",
+            "--edges", "normal,build", "--prefix", "none", "--format", "{p}",
+        ], text=True, timeout=180)
+        names = {line.split()[0] for line in graph.splitlines() if line.strip()}
+        if not {"secret-tunnel", "secret-tunnel-files"} <= names:
+            raise RuntimeError(f"Missing desktop release graph for {target}")
+        result.update(names)
+    return result
+
+
+def audit_errors(report, policy, label, release_crates=None):
     errors = []
     # Exemptions apply only to advisory warnings, never vulnerabilities.
     for item in report.get("vulnerabilities", {}).get("list", []):
@@ -30,6 +47,11 @@ def audit_errors(report, policy, label):
             advisory = item.get("advisory") or {}
             package = item.get("package") or {}
             allowed = policy.get("allowed_warnings", {}).get(advisory.get("id"), {})
+            if allowed.get("desktop_lock_only") and (
+                label != "src-tauri/Cargo.lock" or release_crates is None
+                or package.get("name") in release_crates
+            ):
+                allowed = {}
             if not (allowed.get("package") == package.get("name")
                     and allowed.get("version") == package.get("version")
                     and allowed.get("kind") == kind and allowed.get("reason")):
@@ -86,6 +108,7 @@ def main():
     policy = json.loads((ROOT / "scripts/dependency-policy.json").read_text())
     errors = check_pins(ROOT, policy)
     if args.audit:
+        release_crates = desktop_release_crates()
         for index, lockfile in enumerate(policy["lockfiles"]):
             command = [args.audit_command, "audit", "--file", str(ROOT / lockfile), "--json"]
             if args.db:
@@ -101,7 +124,7 @@ def main():
             if "vulnerabilities" not in report:
                 errors.append(f"{lockfile}: invalid audit result")
                 continue
-            failures = audit_errors(report, policy, lockfile)
+            failures = audit_errors(report, policy, lockfile, release_crates)
             if result.returncode != 0 and not report.get("vulnerabilities", {}).get("list"):
                 failures.append(f"{lockfile}: audit exited with {result.returncode}")
             errors.extend(failures)

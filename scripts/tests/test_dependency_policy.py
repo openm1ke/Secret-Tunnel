@@ -31,6 +31,15 @@ class DependencyPolicyTests(unittest.TestCase):
         self.item["advisory"] = None
         self.assertEqual(len(module.audit_errors({"warnings": {"yanked": [self.item]}}, self.policy, "fixture")), 1)
 
+    def test_lock_only_warning_requires_verified_absence_from_every_desktop_target(self):
+        self.policy["allowed_warnings"]["FIXTURE-1"]["desktop_lock_only"] = True
+        report = {"warnings": {"unmaintained": [self.item]}}
+        label = "src-tauri/Cargo.lock"
+        self.assertEqual(module.audit_errors(report, self.policy, label, {"other"}), [])
+        self.assertTrue(module.audit_errors(report, self.policy, label))
+        self.assertTrue(module.audit_errors(report, self.policy, label, {"fixture"}))
+        self.assertTrue(module.audit_errors(report, self.policy, "udp-agent/Cargo.lock", set()))
+
     def test_a_second_crypto_version_cannot_hide_behind_the_approved_version(self):
         packages = [{"name": "rsa", "version": "0.10.0"}, {"name": "rsa", "version": "0.10.0-rc.18"}]
         self.assertEqual(len(module.version_errors(packages, {"rsa": "0.10.0"}, "fixture")), 1)

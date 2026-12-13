@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.55 — 2026-12-14
+
+- Add an interactive SSH terminal on desktop, Android and iOS, using saved pinned direct/jump profiles without a server agent. Support PTY resize, UTF-8/ANSI, terminal keys and interactive programs.
+- Bound terminal queues, acknowledge rendered output, preserve input ordering and cancel abandoned sessions. Bundle xterm offline in an isolated renderer, confirm multiline paste and disable remote clipboard access. Mobile backgrounding closes the shell; commands are never replayed automatically.
+- Add read-only server monitoring across desktop and mobile: CPU, memory, swap, disk/inodes, network and service status, plus an explicit package-cache check without installing updates.
+- Verify real Ubuntu shells on direct/jump routes, macOS GUI commands, Android WebView/JNI and iOS C/WKWebView. Physical Windows 10 and mobile-device runtime checks remain separate. See [terminal QA](docs/SSH-TERMINAL-QA-2026-12-14.md) and [monitor QA](docs/SERVER-MONITOR-QA-2026-12-13.md).
+
 ## 0.3.54 — 2026-12-13
 
 - Upload multiple files or complete folders to Drive on Windows and macOS. Drop files and folders from the system file manager into the open Drive. A sequential encrypted queue preserves nested and empty folders, checkpoints completed objects and resumes interrupted transfers without re-uploading completed files.

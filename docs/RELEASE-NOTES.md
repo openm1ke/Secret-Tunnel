@@ -1,25 +1,25 @@
-## Secret Tunnel 0.3.54
+## Secret Tunnel 0.3.55
 
-Добавлены **пачки файлов, загрузка папок и очередь Drive** на Windows и macOS. Нажмите **«Отправить файлы»**, выберите несколько документов или используйте **«Загрузить папку»**. Можно перетащить файлы и папки из проводника прямо в открытый Drive. Папки сохраняют вложенную структуру, включая пустые каталоги.
+Добавлены **SSH-терминал и монитор сервера** на компьютере и в мобильных исходниках приложения. На Android оба экрана находятся в разделе **«Ещё»**.
 
-Файлы отправляются последовательно. Очередь показывает прогресс и текущий файл, сохраняет завершённые объекты и позволяет продолжить прерванную передачу. **«Удалить очередь»** отменяет незавершённую отправку; уже загруженные файлы остаются. Ограничения места и числа объектов на сервере продолжают действовать.
+**Терминал** открывает отдельное SSH-соединение по сохранённому профилю, в том числе через промежуточный сервер. Работают интерактивная оболочка, стрелки, Tab, Ctrl+C, top, UTF-8 и изменение размера. Агент Secret Tunnel для терминала не нужен. Сначала проверьте и сохраните ключ SSH-хоста каждого узла и при необходимости разблокируйте приватный ключ.
 
-На **Android** появился экран **«Ещё → Файлы»**: выбор сервера, загрузка нескольких документов и папки, системное сохранение файлов, папки, переименование, перемещение, версии, корзина и резервная копия ключа.
+Ввод и вывод не сохраняются в журнал приложения. Многострочная вставка требует подтверждения. При обрыве команды не повторяются автоматически. На мобильных уход в фон закрывает терминал: для длительных задач используйте tmux на сервере. Сама серверная оболочка может сохранять history.
 
-### Как проверить на компьютере и телефоне
+**Монитор сервера** показывает CPU, RAM/swap, место и inode, сетевую нагрузку, состояние SSH, агента и fail2ban. Проверка доступных обновлений запускается отдельно и использует локальный кэш пакетов. Монитор не устанавливает пакеты и не меняет службы; недоступные проверки отмечены явно.
 
-1. Обновите клиент и агент на конечном сервере до **0.3.54**. Резервную копию ключа файлов сохраните отдельно от пароля.
-2. Для прежнего Drive на исходном компьютере включите **«Ключ файлов → Доступ с других устройств → Включить доступ по SSH»**, если это ещё не сделано. Используйте на другом устройстве те же адрес, порт, пользователя и приватный SSH-ключ конечного узла. Промежуточный сервер может отличаться. Загружать старые файлы заново не нужно.
-3. Откройте Drive, выберите несколько файлов и папку. После паузы нажмите **«Продолжить очередь»**. На компьютере не перемещайте исходники до завершения; мобильный клиент хранит временные копии в закрытой области приложения.
+Проверено на отдельной Ubuntu напрямую и через промежуточный SSH-узел, в настоящем macOS GUI, Android Emulator и iPad Simulator. Пройдены 163 desktop-теста, 94 теста общего ядра, браузерные регрессии, Android JNI/WebView и два iOS XCTest. Реальный Windows 10 GUI и физические мобильные устройства требуют дополнительного пользовательского прогона. iOS остаётся в исходниках и не входит в публичные релизные активы.
 
-Во время мобильной передачи держите экран приложения открытым. Длительные фоновые передачи, сон и смена сети на физических телефонах ещё требуют проверки. Перетаскивание из настоящего Windows Explorer также нуждается в ручном прогоне. На Android системный множественный выбор и папка проверены на эмуляторе; передача и совместимость со старым Drive проверены через реальный SSH. iOS Drive реализован в исходниках и проверен в Simulator; IPA в этом релизе нет.
-
-[Настройка Drive](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.54/docs/FILES-SETUP.md) · [Результаты QA и границы проверки](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.54/docs/architecture/privacy-hub/MOBILE-DRIVE-QA-2026-12-13.md)
+[Терминал: настройка и ограничения](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.55/docs/SSH-TERMINAL.md) · [Результаты QA](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.55/docs/SSH-TERMINAL-QA-2026-12-14.md)
 
 ## English
 
-**Drive batch uploads, folder uploads and a resumable queue** are now available on Windows and macOS. Select multiple files, choose a folder or drop files and folders from the system file manager into the open Drive. Nested and empty folders are preserved. Files upload sequentially, completed objects are checkpointed, and interrupted uploads can resume. Clearing the queue preserves files already uploaded. Existing server storage and object limits still apply.
+**Interactive SSH terminal and read-only server monitoring** are available on desktop and in the mobile clients. Android: **More → SSH terminal / Server monitor**.
 
-**Android** now has **More → Files** with multi-document and folder selection, system file export, folders, rename and move, versions, trash and file-key backups. To open an existing Drive on another device, enable SSH key access on the original computer first, then use the same final server address, port, username and private SSH key. Back up your file key and update clients and the exit agent to 0.3.54.
+The terminal opens a separate pinned SSH connection using a saved profile, including jump hosts. It supports a real PTY shell, UTF-8, ANSI, resize, arrows, Tab, Ctrl+C and interactive programs such as top. No Secret Tunnel server agent is required. Verify every SSH host key and unlock the private key first when needed.
 
-Keep the mobile app open during transfers. Long background transfers and physical-device sleep/network changes still need validation. Windows Explorer drag-and-drop also needs a manual smoke test. iOS support is included in source and tested in Simulator; no IPA is published.
+Terminal input and output are not stored in app logs. Multiline paste requires confirmation; commands are never replayed automatically after disconnects. Mobile backgrounding closes the shell; use server-side tmux for persistent work. The server shell may maintain its own history.
+
+The monitor reports CPU, memory, swap, disk/inodes, network activity and service status. Package checks are separate and only read the existing local cache. No automatic package installation or service changes.
+
+Validated against disposable Ubuntu over direct and jump routes, native macOS, Android Emulator and iPad Simulator. Physical Windows 10 GUI and mobile-device checks remain recommended. No public iOS IPA is included.

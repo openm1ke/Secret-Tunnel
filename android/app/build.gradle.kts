@@ -101,3 +101,13 @@ tasks.register("checkReleaseSigning") {
 }
 tasks.matching { it.name == "preMobileReleaseBuild" || it.name == "preTvReleaseBuild" }
     .configureEach { dependsOn("checkReleaseSigning") }
+
+val buildTerminalViewer by tasks.registering(Exec::class) {
+    workingDir(rootProject.file(".."))
+    commandLine("node", "scripts/build-terminal.mjs")
+    inputs.files(rootProject.file("../package-lock.json"),rootProject.file("../scripts/build-terminal.mjs"),rootProject.file("../terminal-viewer/index.html"))
+    inputs.dir(rootProject.file("../src/terminal"))
+    outputs.dir(rootProject.file("../terminal-viewer/dist"))
+}
+android.sourceSets.getByName("main").assets.directories.add(rootProject.file("../terminal-viewer/dist").path)
+tasks.named("preBuild").configure { dependsOn(buildTerminalViewer) }

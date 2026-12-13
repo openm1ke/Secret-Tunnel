@@ -65,6 +65,8 @@ pub struct EmbeddedJump {
 /// in the Android adapter; an empty pin observes the host key but rejects it.
 #[derive(Clone, Default)]
 pub struct EmbeddedOptions {
+    /// Interactive shells use SSH keepalive failure detection without a short idle timeout.
+    pub terminal_session: bool,
     #[doc(hidden)]
     pub security_observer: Option<Arc<ssh_security::HopObserver>>,
     pub dns: DnsPolicy,
@@ -1845,7 +1847,7 @@ async fn handshake_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let mut config = client::Config {
         nodelay: true,
         channel_buffer_size: 32,
-        inactivity_timeout: Some(Duration::from_secs(30)),
+        inactivity_timeout: if options.terminal_session {None}else{Some(Duration::from_secs(30))},
         keepalive_interval: Some(Duration::from_secs(15)),
         keepalive_max: 3,
         ..Default::default()
@@ -2007,6 +2009,40 @@ where
         }).await.map_err(|_| "Сервер не открыл файловый канал SSH вовремя".to_string())??;
         use_stream(channel.into_stream()).await
     }.await;
+    route.disconnect().await;
+    result
+}
+
+/// Android calls this from a worker thread outside the tunnel runtime.
+pub(crate) async fn with_terminal_channel<F,Fut>(
+    server: EmbeddedServer, mut options: EmbeddedOptions,
+    mut cancel: tokio::sync::watch::Receiver<bool>, action:F,
+) -> Result<(),String>
+where F:FnOnce(russh::Channel<client::Msg>)->Fut,
+      Fut:std::future::Future<Output=Result<(),String>>,
+{
+    options.terminal_session=true;
+    let first=options.jumps.first().map_or(&server,|hop| &hop.server);
+    // A loopback SSH endpoint belongs to this machine, never a physical NIC.
+    if first.host.eq_ignore_ascii_case("localhost") || first.host.parse::<std::net::IpAddr>().is_ok_and(|ip|ip.is_loopback()) {
+        options.bind_physical_interface=false;
+    }
+    if *cancel.borrow(){return Ok(())}
+    let limit=route_connect_timeout(&options);
+    let route=tokio::select!{
+        biased;
+        _=cancel.changed()=>return Ok(()),
+        value=connect_route_with_limit(&server,options,limit,None)=>value?,
+    };
+    let result=tokio::select!{
+        biased;
+        _=cancel.changed()=>Ok(()),
+        value=async{
+            let channel=tokio::time::timeout(Duration::from_secs(8),route.destination.channel_open_session())
+                .await.map_err(|_|"Сервер не открыл терминал вовремя.")?.map_err(|_|"Сервер отклонил терминал.")?;
+            action(channel).await
+        }=>value,
+    };
     route.disconnect().await;
     result
 }

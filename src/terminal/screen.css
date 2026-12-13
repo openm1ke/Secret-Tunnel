@@ -1,0 +1,87 @@
+.terminalScreen {
+  min-height: 240px;
+  height: 100%;
+  padding: 8px;
+  background: #102027;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.terminalScreen .xterm {
+  height: 100%;
+}
+.terminalScreen .xterm-viewport {
+  overscroll-behavior: contain;
+}
+.terminalPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 540px;
+  height: calc(100vh - 100px);
+}
+.terminalPanel .terminalScreen {
+  flex: 1;
+}
+.terminalTools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.terminalTools select {
+  max-width: 320px;
+}
+.terminalHint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.terminalMobile {
+  margin: 0;
+  background: #102027;
+  color: #e0f0ef;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  font: 14px system-ui;
+}
+.terminalMobile .terminalScreen {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0;
+}
+.terminalKeys {
+  display: flex;
+  overflow-x: auto;
+  gap: 4px;
+  padding: 4px;
+  flex-shrink: 0;
+}
+.terminalKeys button {
+  background: #203c42;
+  color: #e0f0ef;
+  border: 1px solid #42706f;
+  border-radius: 8px;
+  min-width: 48px;
+  min-height: 48px;
+  flex-shrink: 0;
+  font: inherit;
+}
+.terminalStatus {
+  padding: 4px 10px;
+  min-height: 18px;
+  font-size: 12px;
+}
+
+.terminalFrame {
+  flex: 1;
+  min-height: 300px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #102027;
+}
+
+.terminalWorkspace:not([hidden]) {display:flex;flex-direction:column;flex:1;min-height:0;}
+.terminalWorkspace .terminalPanel {flex:1;min-height:0;height:100%;overflow:hidden;}
+.terminalWorkspace .terminalFrame {min-height:160px;height:100%;}

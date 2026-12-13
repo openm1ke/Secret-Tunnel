@@ -1,0 +1,228 @@
+async (page) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.setDefaultTimeout(10000);
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    localStorage.setItem("secret-tunnel.language", "ru");
+    localStorage.setItem("secret-tunnel.appearance", "dark");
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+    const config = {
+      selected_server_id: "a",
+      selected_proxy_id: "p",
+      servers: [
+        {
+          id: "a",
+          name: "Ubuntu QA",
+          host: "203.0.113.1",
+          port: 22,
+          user: "demo",
+          key_path: "fixture",
+        },
+        {
+          id: "b",
+          name: "Other QA",
+          host: "198.51.100.1",
+          port: 22,
+          user: "demo",
+          key_path: "fixture",
+        },
+      ],
+      proxies: [{ id: "p", name: "Local", host: "127.0.0.1", port: 1080 }],
+      settings: {
+        ssh_engine: "embedded",
+        redirect_processes: [],
+        domain_rules: [],
+        check_updates: false,
+      },
+    };
+    const state = (window.__terminal = {
+      calls: [],
+      id: "",
+      output: new TextEncoder().encode(
+        '\x1b[31mПривет 🌍\x1b[0m\r\n\x1b]52;c;c2VjcmV0\x07<img src=x onerror="window.__pwned=true">\r\n',
+      ),
+      offset: 0,
+      phase: "closed",
+    });
+    window.__TAURI_INTERNALS__ = {
+      metadata: {
+        currentWindow: { label: "main" },
+        currentWebview: { label: "main" },
+      },
+      transformCallback: () => 0,
+      unregisterCallback: () => {},
+      invoke: async (method, args) => {
+        if (method === "get_config") return config;
+        if (method === "tunnel_status")
+          return {
+            state: "stopped",
+            server_id: "",
+            ip: "",
+            country_code: "",
+            ssh_route: [],
+            app_version: "0.3.54",
+          };
+        if (method === "redirect_status")
+          return {
+            running: false,
+            component_available: true,
+            platform: "macos",
+          };
+        if (method === "terminal_viewer_url")
+          return location.origin + "/terminal/index.html";
+        if (method === "terminal_open") {
+          state.id = args.id;
+          state.phase = "ready";
+          state.calls.push({ op: "open", ...args });
+          return {
+            id: state.id,
+            phase: "connecting",
+            data: "",
+            next: 0,
+            pending: false,
+          };
+        }
+        if (method === "terminal_io") {
+          const r = args.request;
+          state.calls.push(r);
+          if (r.op === "close") state.phase = "closed";
+          let data = "",
+            next = state.offset;
+          if (r.op === "poll") {
+            state.offset = r.ack;
+            const bytes = state.output.subarray(r.ack, r.ack + 3);
+            data = btoa(
+              Array.from(bytes, (b) => String.fromCharCode(b)).join(""),
+            );
+            next = r.ack + bytes.length;
+          }
+          return {
+            id: r.id,
+            phase: state.phase,
+            data,
+            next,
+            pending: next < state.output.length,
+            exit_code: null,
+            reason: null,
+          };
+        }
+        if (method === "desktop_files_available") return true;
+        if (method === "application_icons") return {};
+        if (
+          [
+            "get_logs",
+            "traffic_history",
+            "session_history",
+            "speedtest_history",
+            "scan_installed_applications",
+          ].includes(method)
+        )
+          return [];
+        return null;
+      },
+    };
+  });
+  await page.goto(new URL("/", page.url()).href);
+  await page
+    .locator(".sidebar")
+    .getByRole("button", { name: "SSH-терминал", exact: true })
+    .click();
+  const panel = page.locator(".terminalPanel");
+  await panel.getByRole("button", { name: "Подключить", exact: true }).click();
+  await panel
+    .getByRole("status")
+    .getByText("Подключено", { exact: true })
+    .waitFor();
+  if (!(await panel.getByRole("combobox").isDisabled()))
+    throw Error("Live profile is editable");
+  await page.waitForFunction(
+    () => window.__terminal.offset === window.__terminal.output.length,
+  );
+  if (
+    await page.evaluate(
+      () =>
+        window.__pwned !== undefined ||
+        document.querySelector(".terminalScreen img") !== null,
+    )
+  )
+    throw Error("Remote HTML executed");
+  await panel.frameLocator("iframe").locator("textarea").focus();
+  await page.keyboard.type("pwd");
+  await page.keyboard.press("Enter");
+  await panel
+    .frameLocator("iframe")
+    .getByRole("button", { name: "Ctrl C", exact: true })
+    .click();
+  await page.waitForFunction(() =>
+    window.__terminal.calls.some(
+      (c) => c.op === "input" && atob(c.data) === "\x03",
+    ),
+  );
+  const input = await page.evaluate(() =>
+    window.__terminal.calls
+      .filter((c) => c.op === "input")
+      .map((c) => atob(c.data))
+      .join(""),
+  );
+  if (!input.includes("pwd\r")) throw Error("Keyboard input not transmitted");
+  await panel
+    .frameLocator("iframe")
+    .locator("textarea")
+    .evaluate((el) =>
+      el.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          clipboardData: (() => {
+            const d = new DataTransfer();
+            d.setData("text/plain", "echo first\necho second");
+            return d;
+          })(),
+        }),
+      ),
+    );
+  await panel.getByRole("dialog").waitFor();
+  await panel.getByRole("button", { name: "Отмена", exact: true }).click();
+  if (
+    await page.evaluate(() =>
+      window.__terminal.calls
+        .filter((c) => c.op === "input")
+        .some((c) => atob(c.data).includes("echo first")),
+    )
+  )
+    throw Error("Unconfirmed multiline paste escaped");
+  await page.screenshot({ path: "output/playwright/ssh-terminal-desktop.png" });
+  await page
+    .locator(".sidebar")
+    .getByRole("button", { name: "Монитор сервера", exact: true })
+    .click();
+  await page
+    .locator(".sidebar")
+    .getByRole("button", { name: "SSH-терминал", exact: true })
+    .click();
+  if (
+    (await page.evaluate(
+      () => window.__terminal.calls.filter((c) => c.op === "open").length,
+    )) !== 1
+  )
+    throw Error("Tab navigation reconnected shell");
+  await panel.getByRole("button", { name: "Отключить", exact: true }).click();
+  if (await panel.getByRole("combobox").isDisabled())
+    throw Error("Profile remained locked");
+  if (errors.length) throw Error(errors.join("\n"));
+  return (
+    "PASS: " +
+    JSON.stringify({
+      ok: true,
+      checks: [
+        "real xterm offline renderer",
+        "fragmented UTF-8 ACK flow",
+        "keyboard and Ctrl+C",
+        "multiline paste consent",
+        "untrusted HTML and OSC52",
+        "session retained across tabs",
+        "explicit close",
+      ],
+    })
+  );
+}

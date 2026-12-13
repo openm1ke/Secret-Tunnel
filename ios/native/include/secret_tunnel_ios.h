@@ -21,6 +21,8 @@ char *st_ios_check(const char *config_json);
 char *st_ios_transfer_export(const char *document_json);
 char *st_ios_transfer_unlock(const char *payload, const char *code, int preview);
 char *st_ios_drive(const char *config, const char *request, const char *root);
+char *st_ios_terminal_open(const char *config, const char *request);
+char *st_ios_terminal_action(const char *request);
 char *st_ios_server_monitor(const char *config, int include_updates);
 void st_ios_drive_tunnel_active(int active);
 char *st_ios_drive_progress(int cancel);

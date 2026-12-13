@@ -29,6 +29,8 @@ fn background_command(program: &str) -> Command {
 mod embedded_ssh;
 #[cfg(feature = "embedded-ssh")]
 mod server_monitor;
+#[cfg(feature = "embedded-ssh")]
+mod ssh_terminal;
 mod connection_checks;
 #[cfg(any(windows, test))]
 mod startup_trace;
@@ -2659,6 +2661,34 @@ fn server_by_id(config: &AppConfig, id: &str) -> Result<ServerProfile, String> {
     config.servers.iter().find(|server| server.id == id).cloned().ok_or_else(|| "Сервер не найден".to_string())
 }
 
+#[tauri::command]
+fn terminal_viewer_url()->&'static str {
+    if cfg!(windows){"http://terminal.localhost/index.html"}else{"terminal://localhost/index.html"}
+}
+/// A separate PTY connection using the explicitly selected saved SSH route.
+#[tauri::command]
+async fn terminal_open(server_id:String,id:String,size:serde_json::Value)->Result<serde_json::Value,String>{
+    #[cfg(feature="embedded-ssh")]
+    {
+        let config=load_config()?;let server=server_by_id(&config,&server_id)?;
+        let size=serde_json::from_value(size).map_err(|_|"Размер терминала вне допустимого диапазона.")?;
+        let frame=ssh_terminal::start(id,embedded_server(&server),embedded_route(&config,&server)?,size)?;
+        return serde_json::to_value(frame).map_err(|_|"Не удалось запустить терминал.".into());
+    }
+    #[cfg(not(feature="embedded-ssh"))]
+    {let _=(server_id,id,size);Err("Встроенный SSH недоступен в этой сборке".into())}
+}
+#[tauri::command]
+fn terminal_io(request:serde_json::Value)->Result<serde_json::Value,String>{
+    #[cfg(feature="embedded-ssh")]
+    {
+        let request=serde_json::from_value(request).map_err(|_|"Некорректный запрос терминала.")?;
+        return serde_json::to_value(ssh_terminal::action(request)?).map_err(|_|"Не удалось прочитать терминал.".into());
+    }
+    #[cfg(not(feature="embedded-ssh"))]
+    {let _=request;Err("Встроенный SSH недоступен в этой сборке".into())}
+}
+
 /// A separate read-only snapshot of the explicitly selected saved SSH route.
 #[tauri::command]
 async fn server_health(server_id: String, include_updates: Option<bool>) -> Result<serde_json::Value, String> {
@@ -3126,6 +3156,31 @@ pub fn run() {
     #[cfg(feature="embedded-ssh")]
     embedded_ssh::identity::set_saved_phrase_loader(key_store::load);
     tauri::Builder::default()
+        .register_uri_scheme_protocol("terminal",|context,request| {
+            let path=request.uri().path().trim_start_matches('/');
+            if !matches!(path,"index.html"|"terminal.js"|"terminal.css") {
+                return tauri::http::Response::builder().status(404).body(Vec::new()).unwrap();
+            }
+            match context.app_handle().asset_resolver().get(format!("terminal/{path}")) {
+                Some(asset)=>{
+                    // WebKit treats a sandboxed custom scheme as an opaque origin.
+                    // Explicit scheme sources let the offline renderer load without same-origin access.
+                    let sources="terminal: http://terminal.localhost https://terminal.localhost";
+                    let body=if path=="index.html" {
+                        String::from_utf8_lossy(&asset.bytes)
+                            .replace("script-src 'self'",&format!("script-src {sources}"))
+                            .replace("style-src 'self'",&format!("style-src {sources}"))
+                            .into_bytes()
+                    }else{asset.bytes};
+                    tauri::http::Response::builder()
+                        .header("Content-Type",asset.mime_type)
+                        .header("Access-Control-Allow-Origin","*")
+                        .header("Content-Security-Policy",format!("default-src 'none'; script-src {sources}; style-src {sources} 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'"))
+                        .header("X-Content-Type-Options","nosniff").body(body).unwrap()
+                },
+                None=>tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .setup(|app| {
@@ -3250,6 +3305,9 @@ pub fn run() {
             install_update,
             agent_version,
             server_health,
+            terminal_viewer_url,
+            terminal_open,
+            terminal_io,
             update_agent,
             session_history,
             clear_session_history,
@@ -3290,6 +3348,8 @@ pub fn run() {
         .run(|app, event| {
             // Quitting from the menu or with Cmd+Q closes no window first.
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(feature="embedded-ssh")]
+                ssh_terminal::close_all();
                 shutdown(&app.state::<AppState>());
             }
             // macOS: clicking the Dock icon brings a hidden window back.

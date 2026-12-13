@@ -15,6 +15,9 @@ import SpeedPanel, { SpeedLive, SpeedRun, emptyLive } from "./SpeedPanel";
 import AboutPanel, { Release, UpdateDownload } from "./AboutPanel";
 import PrivacyPanel from "./PrivacyPanel";
 import FilesPanel from "./FilesPanel";
+import {SquareTerminal} from "lucide-react";
+import {lazy, Suspense} from "react";
+const TerminalPanel=lazy(()=>import("./TerminalPanel"));
 import ServerMonitorPanel from "./ServerMonitorPanel";
 import ConnectionHealth from "./ConnectionHealth";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -154,7 +157,9 @@ function App() {
     document.documentElement.lang = language;
     invoke("set_ui_language", { language }).catch(() => undefined);
   }, [language]);
+  const [terminalVisited,setTerminalVisited]=useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("connect");
+  useEffect(()=>{if(activeTab==="terminal")setTerminalVisited(true);},[activeTab]);
   const [filesAvailable, setFilesAvailable] = useState(false);
   useEffect(() => {
     invoke<boolean>("desktop_files_available").then(setFilesAvailable).catch(() => undefined);
@@ -646,6 +651,7 @@ function App() {
     { tab: "connect", label: t("Подключение"), icon: <Power size={17} /> },
     { tab: "privacy", label: t("Приватность"), icon: <ShieldCheck size={17} /> },
     { tab: "servers", label: t("Серверы"), icon: <Server size={17} />, badge: String(config.servers.length || "") },
+    { tab: "terminal", label: t("SSH-терминал"), icon: <SquareTerminal size={17} /> },
     { tab: "monitor", label: t("Монитор сервера"), icon: <Gauge size={17} /> },
     { tab: "catalog", label: t("Каталог серверов"), icon: <Globe size={17} /> },
     ...(filesAvailable ? [{ tab: "files" as const, label: t("Файлы"), icon: <FolderOpen size={17} /> }] : []),
@@ -692,7 +698,7 @@ function App() {
       </aside>
 
       <section className="workspace">
-        <div className={activeTab === "connect" ? "workspaceContent fill" : "workspaceContent"}>
+        <div className={(activeTab === "connect" || activeTab === "terminal") ? "workspaceContent fill" : "workspaceContent"}>
           {activeTab === "privacy" && <PrivacyPanel status={status} redirect={redirect} sampledAt={sampledAt} rxBps={latest?.rx_bps} txBps={latest?.tx_bps}
             onCheck={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}
             onApplications={() => setActiveTab("applications")} onSettings={() => setActiveTab("settings")}/>}
@@ -831,6 +837,7 @@ function App() {
           )}
 
           {activeTab === "files" && filesAvailable && <FilesPanel servers={config.servers} defaultServer={currentServer.id}/>}
+          {terminalVisited && <div className="terminalWorkspace" hidden={activeTab!=="terminal"}><Suspense fallback={<p>SSH Terminal…</p>}><TerminalPanel servers={config.servers} defaultServer={currentServer.id} active={activeTab==="terminal"}/></Suspense></div>}
           {activeTab === "monitor" && <ServerMonitorPanel servers={config.servers} defaultServer={currentServer.id}/>}
           {activeTab === "catalog" && <HostingCatalog tunnelActive={sessionActive} onPurchased={() => { setSetupPurchased(true); setSetupOpen(true); }}/>}
           {activeTab === "servers" && <ServerProfilesPanel config={config} editor={profiles} busy={busy}

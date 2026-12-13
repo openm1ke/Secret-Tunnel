@@ -107,7 +107,7 @@ export type TunnelStatus = {
 export type Leak = { app: string; process: string; path: string; rule: string; flows: number };
 /** A program a selected application started that was given a rule while running. */
 export type Followed = { app: string; process: string; rule: string };
-export type Tab = "connect" | "privacy" | "servers" | "monitor" | "catalog" | "files" | "proxies" | "applications" | "domains" | "stats" | "speed" | "settings" | "about";
+export type Tab = "connect" | "privacy" | "servers" | "monitor" | "terminal" | "catalog" | "files" | "proxies" | "applications" | "domains" | "stats" | "speed" | "settings" | "about";
 export type DomainRule = { id: string; pattern: string; enabled: boolean; action: "tunnel" | "direct" };
 export type DomainStats = { events: number; unknown: number; rules: { id: string; observed: number; tunnel: number; direct: number }[] };
 export type RedirectStatus = { running: boolean; starting: boolean; platform: string; requires_administrator: boolean; supports_system_ssh: boolean; supports_domains: boolean; setup_message: string; pid: number | null; administrator: boolean; component_available: boolean; tun_available?: boolean; last_error: string; domain_stats?: DomainStats; system_dns_protected?: boolean; system_dns_blocking?: boolean; application_guard?: { active: boolean; ready: boolean; error: string; restarts?: number } | null };

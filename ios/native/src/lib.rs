@@ -515,3 +515,15 @@ pub extern "C" fn st_ios_drive_progress(cancel:i32)->*mut c_char {
 
 #[no_mangle]
 pub extern "C" fn st_ios_drive_tunnel_active(active:i32){secret_tunnel_core::drive::tunnel_active(active!=0);}
+
+#[no_mangle]
+pub extern "C" fn st_ios_terminal_open(config:*const c_char,request:*const c_char)->*mut c_char {
+ guarded(||match(input(config),input(request)){
+  (Ok(c),Ok(r))=>secret_tunnel_core::terminal::open_json(&c,&r),
+  _=>json!({"error":"Терминал недоступен."}).to_string()
+ })
+}
+#[no_mangle]
+pub extern "C" fn st_ios_terminal_action(request:*const c_char)->*mut c_char {
+ guarded(||match input(request){Ok(r)=>secret_tunnel_core::terminal::action_json(&r),_=>json!({"error":"Терминал недоступен."}).to_string()})
+}

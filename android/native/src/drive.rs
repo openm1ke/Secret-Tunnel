@@ -4,6 +4,17 @@ use jni::{
     JNIEnv,
 };
 #[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_serverMonitor(
+    mut env: JNIEnv, _: JObject, config: JString, include_updates: jni::sys::jboolean,
+) -> jstring {
+    let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let config:String=env.get_string(&config).map_err(|_|())?.into();
+        Ok::<_,()>(secret_tunnel_core::monitor::inspect_json(&config,include_updates!=0))
+    }));
+    let out=match result {Ok(Ok(s))=>s,_=>r#"{"error":"Не удалось получить состояние сервера."}"#.into()};
+    env.new_string(out).map(|s|s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+#[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_drive(
     mut env: JNIEnv,
     _: JObject,

@@ -4,6 +4,9 @@ pub use secret_tunnel_release_trust as release_trust;
 pub mod profile_exchange;
 #[path = "../../src-tauri/src/embedded_ssh.rs"]
 pub mod embedded_ssh;
+#[path = "../../src-tauri/src/server_monitor.rs"]
+pub mod server_monitor;
+pub mod monitor;
 #[path = "../../src-tauri/src/udp_protocol.rs"]
 pub mod udp_protocol;
 #[path = "../../src-tauri/src/agent_update.rs"]

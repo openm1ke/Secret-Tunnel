@@ -502,6 +502,13 @@ pub extern "C" fn st_ios_drive(config:*const c_char,request:*const c_char,root:*
  })
 }
 #[no_mangle]
+pub extern "C" fn st_ios_server_monitor(config:*const c_char,include_updates:i32)->*mut c_char {
+    guarded(||match input(config) {
+        Ok(config)=>secret_tunnel_core::monitor::inspect_json(&config,include_updates!=0),
+        Err(_)=>json!({"error":"Не удалось получить состояние сервера."}).to_string()
+    })
+}
+#[no_mangle]
 pub extern "C" fn st_ios_drive_progress(cancel:i32)->*mut c_char {
  guarded(||{if cancel!=0{secret_tunnel_core::drive::cancel();} secret_tunnel_core::drive::progress()})
 }

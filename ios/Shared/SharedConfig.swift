@@ -113,6 +113,7 @@ enum Shared {
 
 /// Swift wrappers for the Rust C API (`secret_tunnel_ios.h`).
 enum RustCore {
+    static func serverMonitor(_ config:String,includeUpdates:Bool=false)->String {take(config.withCString {st_ios_server_monitor($0,includeUpdates ? 1:0)})}
     static func drive(_ config:String, request:String, root:String) -> String {
         take(config.withCString { c in request.withCString { r in root.withCString { st_ios_drive(c,r,$0) } } })
     }

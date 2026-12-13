@@ -64,7 +64,7 @@ impl Endpoint {
             strict_host_key_checking: "yes".into(),
         })
     }
-    fn target(&self) -> Result<Target, String> {
+    pub(crate) fn target(&self) -> Result<Target, String> {
         if self.ssh_jumps.len() > ssh::MAX_SSH_JUMPS {
             return Err(ERROR.into());
         }

@@ -27,6 +27,8 @@ fn background_command(program: &str) -> Command {
 
 #[cfg(feature = "embedded-ssh")]
 mod embedded_ssh;
+#[cfg(feature = "embedded-ssh")]
+mod server_monitor;
 mod connection_checks;
 #[cfg(any(windows, test))]
 mod startup_trace;
@@ -2657,6 +2659,20 @@ fn server_by_id(config: &AppConfig, id: &str) -> Result<ServerProfile, String> {
     config.servers.iter().find(|server| server.id == id).cloned().ok_or_else(|| "Сервер не найден".to_string())
 }
 
+/// A separate read-only snapshot of the explicitly selected saved SSH route.
+#[tauri::command]
+async fn server_health(server_id: String, include_updates: Option<bool>) -> Result<serde_json::Value, String> {
+    #[cfg(feature = "embedded-ssh")]
+    {
+        let config = load_config()?;
+        let server = server_by_id(&config, &server_id)?;
+        let snapshot = server_monitor::inspect(embedded_server(&server), embedded_route(&config, &server)?,include_updates.unwrap_or(false)).await?;
+        return serde_json::to_value(snapshot).map_err(|_| "Не удалось прочитать состояние сервера.".into());
+    }
+    #[cfg(not(feature = "embedded-ssh"))]
+    {let _ = (server_id,include_updates); Err("Встроенный SSH недоступен в этой сборке".into())}
+}
+
 /// The agent version on a server, read over SSH.
 #[tauri::command]
 async fn agent_version(server_id: String, state: State<'_, AppState>) -> Result<String, String> {
@@ -3233,6 +3249,7 @@ pub fn run() {
             update_status,
             install_update,
             agent_version,
+            server_health,
             update_agent,
             session_history,
             clear_session_history,

@@ -15,6 +15,7 @@ import SpeedPanel, { SpeedLive, SpeedRun, emptyLive } from "./SpeedPanel";
 import AboutPanel, { Release, UpdateDownload } from "./AboutPanel";
 import PrivacyPanel from "./PrivacyPanel";
 import FilesPanel from "./FilesPanel";
+import ServerMonitorPanel from "./ServerMonitorPanel";
 import ConnectionHealth from "./ConnectionHealth";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
@@ -645,6 +646,7 @@ function App() {
     { tab: "connect", label: t("Подключение"), icon: <Power size={17} /> },
     { tab: "privacy", label: t("Приватность"), icon: <ShieldCheck size={17} /> },
     { tab: "servers", label: t("Серверы"), icon: <Server size={17} />, badge: String(config.servers.length || "") },
+    { tab: "monitor", label: t("Монитор сервера"), icon: <Gauge size={17} /> },
     { tab: "catalog", label: t("Каталог серверов"), icon: <Globe size={17} /> },
     ...(filesAvailable ? [{ tab: "files" as const, label: t("Файлы"), icon: <FolderOpen size={17} /> }] : []),
     { tab: "proxies", label: t("Локальный прокси"), icon: <Network size={17} /> },
@@ -829,6 +831,7 @@ function App() {
           )}
 
           {activeTab === "files" && filesAvailable && <FilesPanel servers={config.servers} defaultServer={currentServer.id}/>}
+          {activeTab === "monitor" && <ServerMonitorPanel servers={config.servers} defaultServer={currentServer.id}/>}
           {activeTab === "catalog" && <HostingCatalog tunnelActive={sessionActive} onPurchased={() => { setSetupPurchased(true); setSetupOpen(true); }}/>}
           {activeTab === "servers" && <ServerProfilesPanel config={config} editor={profiles} busy={busy}
             sessionActive={sessionActive} showSensitive={showSensitive} copiedField={copiedField}

@@ -240,12 +240,74 @@ struct TrafficCounters {
     tx_total: AtomicU64,
 }
 
+// A monotonic timestamp shared by both SSH transports. File-only SSH
+// sessions and heartbeat frames never pass these payload counters.
+#[cfg(any(target_os = "macos", windows))]
+static PAYLOAD_MS: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(target_os = "macos", windows))]
+static BACKOFF_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(target_os = "macos", windows))]
+fn payload_clock() -> u64 {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn mark_payload() {
+    PAYLOAD_MS.store(payload_clock(), Ordering::Relaxed);
+}
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn recent_payload(hold: Duration) -> bool {
+    let last = PAYLOAD_MS.load(Ordering::Relaxed);
+    last != 0 && payload_clock().saturating_sub(last) < hold.as_millis() as u64
+}
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn tunnel_delayed() -> bool {
+    payload_clock() < BACKOFF_UNTIL_MS.load(Ordering::Relaxed)
+}
+
+// Use the RTT of the actual SSH route, relative to its own rolling floor.
+// A quiet second SSH connection must not clear a busy route's backoff.
+#[cfg(any(target_os = "macos", windows))]
+fn delay_backoff(h: &secret_tunnel_mux::HeartbeatSnapshot) -> u64 {
+    let Some(base) = h.min_rtt_ms else { return 0 };
+    let threshold = base.saturating_add((base / 2).max(60));
+    if h.pending_ms.is_some_and(|age| age >= threshold) {
+        return 6000;
+    }
+    if h.last_rtt_ms.is_some_and(|rtt| rtt >= threshold) {
+        return 6000u64.saturating_sub(h.last_ack_age_ms.unwrap_or(u64::MAX));
+    }
+    0
+}
+
+#[cfg(all(test, any(target_os = "macos", windows)))]
+#[test]
+fn slower_routes_need_fresh_relative_delay_to_reduce_file_speed() {
+    let mut h = secret_tunnel_mux::HeartbeatSnapshot {
+        min_rtt_ms: Some(200), last_rtt_ms: Some(270), last_ack_age_ms: Some(500),
+        ..Default::default()
+    };
+    assert_eq!(delay_backoff(&h), 0);
+    h.last_rtt_ms = Some(310);
+    assert_eq!(delay_backoff(&h), 5500);
+    h.last_ack_age_ms = Some(7000);
+    assert_eq!(delay_backoff(&h), 0);
+    h.pending_ms = Some(315);
+    assert_eq!(delay_backoff(&h), 6000);
+    h.min_rtt_ms = None;
+    assert_eq!(delay_backoff(&h), 0);
+}
+
 impl TrafficCounters {
     fn add_rx(&self, bytes: u64) {
+        #[cfg(any(target_os = "macos", windows))]
+        if bytes != 0 { mark_payload(); }
         self.rx_total.fetch_add(bytes, Ordering::Relaxed);
     }
 
     fn add_tx(&self, bytes: u64) {
+        #[cfg(any(target_os = "macos", windows))]
+        if bytes != 0 { mark_payload(); }
         self.tx_total.fetch_add(bytes, Ordering::Relaxed);
     }
 
@@ -1252,7 +1314,15 @@ async fn run_embedded_tunnel(
                 if let Ok(snapshot) = serde_json::to_string(&route.outer_tcp.snapshot()) {
                     super::log_line(&logs, format!("SSH TCP {snapshot}"));
                 }
-                if let Ok(snapshot) = serde_json::to_string(&transport.snapshot().diagnostics.heartbeat) {
+                let heartbeat = transport.snapshot().diagnostics.heartbeat;
+                #[cfg(any(target_os = "macos", windows))]
+                {
+                    let delay = delay_backoff(&heartbeat);
+                    if delay > 0 {
+                        BACKOFF_UNTIL_MS.fetch_max(payload_clock() + delay, Ordering::Relaxed);
+                    }
+                }
+                if let Ok(snapshot) = serde_json::to_string(&heartbeat) {
                     super::log_line(&logs, format!("SSH heartbeat {snapshot}"));
                 }
             }
@@ -1351,15 +1421,27 @@ impl CapacityRejections {
 }
 
 async fn discover_agent(session: &client::Handle<SshClient>) -> Result<AgentCapabilities, String> {
-    let mut channel = tokio::time::timeout(Duration::from_secs(4), session.channel_open_session())
+    discover_command(session, agent::QUERY_COMMAND).await
+}
+
+async fn discover_command(session: &client::Handle<SshClient>, query: &str) -> Result<AgentCapabilities, String> {
+    let channel = tokio::time::timeout(Duration::from_secs(4), session.channel_open_session())
         .await
         .map_err(|_| {
             "AGENT_CHECK_TIMEOUT: SSH и ключ проверены; канал диагностики не ответил".to_string()
         })?
         .map_err(|e| format!("SSH agent channel: {e}"))?;
+    let (exit, stdout, stderr) = probe_command(channel, query).await?;
+    agent::parse(exit, &stdout, &stderr)
+}
+
+async fn probe_command(
+    mut channel: russh::Channel<client::Msg>,
+    command: &str,
+) -> Result<(Option<u32>, Vec<u8>, Vec<u8>), String> {
     let result = tokio::time::timeout(Duration::from_secs(4), async {
         channel
-            .exec(true, agent::QUERY_COMMAND)
+            .exec(true, command)
             .await
             .map_err(|e| e.to_string())?;
         // Noninteractive even with pre-metadata agents; no stdin is required.
@@ -1389,7 +1471,7 @@ async fn discover_agent(session: &client::Handle<SshClient>) -> Result<AgentCapa
                 _ => {}
             }
         }
-        agent::parse(exit, &stdout, &stderr)
+        Ok((exit, stdout, stderr))
     })
     .await
     .map_err(|_| {
@@ -1397,6 +1479,41 @@ async fn discover_agent(session: &client::Handle<SshClient>) -> Result<AgentCapa
     });
     let _ = channel.close().await;
     result?
+}
+
+/// Probe an optional module over the same authenticated route as discovery.
+/// Only explicit requests use this path. Tunnel startup never waits for a worker.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) async fn probe_share(
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    protocol: u16,
+    query: &'static str,
+    command: &'static str,
+) -> Result<(Option<u16>, Option<Vec<u8>>), String> {
+    let limit = route_connect_timeout(&options);
+    let route = connect_route_with_limit(&server, options, limit, None).await?;
+    let result = async {
+        let version = discover_command(&route.destination, query).await?.share_protocol;
+        if version != Some(protocol) {
+            return Ok((version, None));
+        }
+        let channel = tokio::time::timeout(
+            Duration::from_secs(4),
+            open_agent_session(&route.destination),
+        )
+        .await
+        .map_err(|_| "Сервер не ответил вовремя".to_string())?
+        .map_err(|e| e.to_string())?;
+        let (exit, stdout, stderr) = probe_command(channel, command).await?;
+        Ok((
+            version,
+            (exit == Some(0) && stderr.is_empty()).then_some(stdout),
+        ))
+    }
+    .await;
+    route.disconnect().await;
+    result
 }
 
 async fn open_agent_session(

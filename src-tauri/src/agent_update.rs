@@ -10,6 +10,9 @@ pub fn valid_version(version: &str) -> bool {
         })
 }
 
+// 0.3.51 includes the protocols but shipped before automatic provisioning.
+pub const FILES_BOOTSTRAP: &str = include_str!("../../scripts/setup-file-services.py");
+
 /// Installs the verified archive arriving on stdin in an isolated workspace.
 pub fn agent_install_command(version: &str) -> String {
     assert!(valid_version(version));
@@ -25,6 +28,13 @@ case "$(uname -s):$(uname -m)" in Linux:x86_64|Linux:amd64) ;; *) echo 'This ser
 tar xzf agent.tar.gz
 [ "$(./secret-tunnel-agent-linux-x86_64 --version)" = 'secret-tunnel-agent {version}' ] || {{ echo 'Agent archive has an unexpected version.' >&2; exit 1; }}
 ST_AGENT_INSTALL_DIR="$HOME/.local/bin" sh install-server-agent.sh >install.log 2>&1 || {{ tail -n 20 install.log >&2; exit 1; }}
+if [ -f setup-file-services.py ]; then
+sed -n '/^{{"drive":/p' install.log
+elif [ "${{ST_AGENT_SETUP_FILES:-1}}" = 1 ]; then
+python3 -I - setup <<'ST_FILES_SETUP' || echo 'File services need attention.' >&2
+{FILES_BOOTSTRAP}
+ST_FILES_SETUP
+fi
 "$HOME/.local/bin/secret-tunnel-agent" --version"#
     )
 }

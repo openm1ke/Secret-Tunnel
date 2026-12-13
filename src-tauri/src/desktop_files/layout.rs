@@ -422,6 +422,7 @@ mod tests {
     fn archived_versions_stay_attached_after_restore_and_folder_deletion() {
         let owner = pq::Identity::generate();
         let mut files = ["report.pdf", "second.pdf", "third.pdf"].map(|name| DriveEntry {
+            authenticated: None,
             id: ObjectId::new_v4(),
             bytes: 42,
             original_bytes: Some(12),
@@ -509,6 +510,7 @@ mod tests {
     fn bulk_move_survives_reopen_and_never_partially_commits() {
         let owner = pq::Identity::generate();
         let mut files = ["image.jpg", "slides.pdf"].map(|name| DriveEntry {
+            authenticated: None,
             id: ObjectId::new_v4(),
             bytes: 42,
             original_bytes: None,

@@ -676,15 +676,13 @@ mod dns_tests {
             assert_eq!(server.snapshot().udp_drops, 0);
             let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             let destination = echo.local_addr().unwrap();
-            let (opened, worker) = tokio::join!(client.open(FlowKind::Udp, vec![]), async {
-                let flow = server.accept().await.unwrap().flow;
-                tokio::spawn(udp_with(
-                    flow,
-                    DatagramBuffers::default(),
-                    system_resolver(),
-                ))
+            // client.open waits for the acknowledgement sent inside udp_with.
+            let receiver = server.clone();
+            let worker = tokio::spawn(async move {
+                let flow = receiver.accept().await.unwrap().flow;
+                udp_with(flow, DatagramBuffers::default(), system_resolver()).await
             });
-            let mut flow = opened.unwrap();
+            let mut flow = client.open(FlowKind::Udp, vec![]).await.unwrap();
             flow.sender()
                 .send(udp_protocol::encode_packet(destination, b"recovered").unwrap())
                 .await

@@ -76,10 +76,28 @@ impl Download {
     }
 
     fn max_sealed(&self) -> Option<u64> {
+        Self::sealed_size(self.max_bytes)
+    }
+
+    fn sealed_size(bytes: u64) -> Option<u64> {
         // One age PQ recipient, plus authenticated 64 KiB chunks and the
         // final chunk. Leave headroom for the header and payload nonce.
-        let overhead = (self.max_bytes.div_ceil(65_536) + 1).checked_mul(16)?;
-        self.max_bytes.checked_add(overhead)?.checked_add(16_384)
+        let overhead = (bytes.div_ceil(65_536) + 1).checked_mul(16)?;
+        bytes.checked_add(overhead)?.checked_add(16_384)
+    }
+
+    fn max_input(room: u64) -> u64 {
+        // Find the exact bound including chunk tags and the age header.
+        let (mut lo, mut hi) = (0, room / 2);
+        while lo < hi {
+            let mid = lo + (hi - lo).div_ceil(2);
+            if Self::sealed_size(mid).is_some_and(|size| size <= room - mid) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        lo
     }
 
     fn reserve(&self) -> Option<u64> {
@@ -137,13 +155,15 @@ pub(super) fn worker() -> io::Result<()> {
     let home = crate::files::home()?;
     let queue = Queue::for_home(&home)?;
     let _worker_lock = queue.acquire_worker()?;
-    let store = crate::files::open_store(&home)?;
+    crate::files::open_store(&home)?;
     let client = https::client()?;
     loop {
         if let Some(job) = queue
             .next()
             .map_err(|_| io::Error::other("Cannot read download queue"))?
         {
+            // A user can change the Drive limit while this worker is idle.
+            let store = crate::files::open_store(&home)?;
             execute(&queue, &store, &client, job)
                 .map_err(|_| io::Error::other("Cannot persist download result"))?;
         } else {
@@ -214,14 +234,20 @@ fn run(
         let recipient =
             crypto::pq::Recipient::from_str(&job.download.recipient).map_err(|_| Fault::Invalid)?;
         let mut file = File::open(&input)?;
+        let mut disk_full = false;
         let input = CheckedReader {
             file: &mut file,
             queue,
             id,
             next_check: 0,
             offset: 0,
+            disk_full: &mut disk_full,
         };
-        crypto::encrypt(input, &recipient, &sealed)?
+        let encrypted = crypto::encrypt(input, &recipient, &sealed);
+        if disk_full {
+            return Err(Fault::Limit);
+        }
+        encrypted?
     };
     if spec.bytes > job.download.max_sealed().ok_or(Fault::Limit)? {
         return Err(Fault::Limit);
@@ -251,7 +277,7 @@ fn run(
                 None,
             )?
             .seal(&recipient)?;
-            store.begin_with_metadata(job.object, spec, &metadata)?
+            store.import_sealed(job.object, spec, &metadata, &sealed)?
         }
         Err(error) => return Err(error.into()),
     };
@@ -283,6 +309,7 @@ struct CheckedReader<'a> {
     id: ObjectId,
     next_check: u64,
     offset: u64,
+    disk_full: &'a mut bool,
 }
 
 impl Read for CheckedReader<'_> {
@@ -292,6 +319,16 @@ impl Read for CheckedReader<'_> {
                 .status(self.id)
                 .and_then(|job| job.ensure_active())
                 .map_err(|_| io::Error::other("Download cancelled"))?;
+            let remaining = self.file.metadata()?.len().saturating_sub(self.offset);
+            if remaining > 0
+                && self
+                    .queue
+                    .check_space(remaining.min(CHUNK as u64) + 65536)
+                    .is_err()
+            {
+                *self.disk_full = true;
+                return Err(io::Error::other("Disk reserve reached"));
+            }
             self.next_check = self.offset + CHUNK as u64;
         }
         let read = self.file.read(data)?;
@@ -323,7 +360,10 @@ fn fetch(queue: &Queue, client: &Client, job: Job, input: &Path) -> Result<Job, 
     })?;
     file.set_len(written)?;
     file.seek(SeekFrom::Start(written))?;
-    let mut bytes = vec![0; 128 * 1024];
+    let mut bytes = vec![0; 64 * 1024];
+    // The per-account worker fetches one job at a time. Backpressure
+    // the HTTPS reader before the next disk write and network read.
+    let mut budget = secret_tunnel_files::bandwidth::RateClock::default();
     let mut durable = written;
     let deadline = Instant::now() + Duration::from_secs(3600);
     loop {
@@ -339,6 +379,11 @@ fn fetch(queue: &Queue, client: &Client, job: Job, input: &Path) -> Result<Job, 
         if written > cap || body.length.is_some_and(|expected| written > expected) {
             return Err(Fault::Limit);
         }
+        let delay = budget.reserve(Instant::now(), read, crate::BACKGROUND_KIB_S);
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        queue.check_space(read as u64)?;
         file.write_all(&bytes[..read])?;
         if written - durable >= CHUNK as u64 {
             file.sync_all()?;

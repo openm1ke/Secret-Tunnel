@@ -98,7 +98,7 @@ fn spool(server_id: &str, target: &Target) -> Result<PathBuf, String> {
     Ok(base.join("drive-uploads-v1").join(folder))
 }
 
-fn sync_dir(path: &Path) -> Result<(), String> {
+pub(super) fn sync_dir(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     File::open(path)
         .and_then(|dir| dir.sync_all())
@@ -748,6 +748,19 @@ mod tests {
         assert!(cleared.folders.is_empty());
         // Fill the quota by reserving an unfinished transfer, without writing
         // a huge file. An unsuccessful trash request must preserve the blob.
+        // The free space on the fixture can fluctuate between info and begin.
+        // Use the fixed cap for this exact-boundary assertion, then restore it.
+        let switch = cleared.capacity.filter(|cap| cap.adaptive);
+        if let Some(cap) = switch {
+            super::super::setup::files_capacity(
+                server_id.clone(),
+                false,
+                cap.fixed_bytes,
+                cap.max_objects,
+            )
+            .await
+            .unwrap();
+        }
         let single = ObjectId::new_v4();
         let reserved = ObjectId::new_v4();
         let content = b"encrypted fixture blob";
@@ -787,6 +800,16 @@ mod tests {
         })
         .await
         .unwrap();
+        if let Some(cap) = switch {
+            super::super::setup::files_capacity(
+                server_id.clone(),
+                true,
+                cap.fixed_bytes,
+                cap.max_objects,
+            )
+            .await
+            .unwrap();
+        }
         println!(
             "Drive: {} bytes, resume offset {first}, encrypted name and body verified, reserved=0",
             data.len()

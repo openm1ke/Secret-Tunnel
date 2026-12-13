@@ -862,8 +862,38 @@ input.switch:checked::after { transform: translateX(14px); }
 .filesServer select { width: 215px; }
 .filesToolbar, .filesViews, .filesActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .filesToolbar { justify-content: space-between; }
+.filesTraffic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; font-size: 13px; color: var(--ink-soft); }
+.filesTraffic label { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+.filesTraffic select { width: auto; min-height: 32px; font-size: 13px; }
+.filesTraffic input { width: 16px; height: 16px; margin: 0; accent-color: var(--teal); }
+.filesTraffic strong, .filesTraffic summary { color: var(--teal-strong); }
+.filesTraffic summary { cursor: pointer; }
+.filesTraffic details[open] { flex-basis: 100%; }
+.filesTraffic p { line-height: 1.5; margin: 6px 0; }
 .filesViews button[aria-pressed="true"] { background: var(--teal-wash); border-color: var(--positive-line); color: var(--teal-strong); }
 .filesKey > p { margin: 0; }
+.filesSetup { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.filesSetup > div { flex: 1 1 350px; }
+.filesSetup h3 { margin: 0; font-size: 16px; }
+.filesSetup p { max-width: 72ch; margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-soft); }
+.shareStack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.shareCard { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.shareCard h3 { margin: 0; display: flex; gap: 8px; align-items: center; font-size: 16px; }
+.shareCard h3 svg { color: var(--teal-strong); }
+.shareCard p, .shareHealth { margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.shareCard p:not([class]) { max-width: 80ch; color: var(--ink-soft); }
+.shareHealth { display: flex; gap: 6px 16px; flex-wrap: wrap; color: var(--muted); }
+.shareName { overflow-wrap: anywhere; }
+.shareName span { font-weight: 400; color: var(--muted); }
+.filesPanel .shareConsent { display: flex; align-items: flex-start; line-height: 1.45; gap: 9px; cursor: pointer; }
+.filesPanel .shareConsent input { flex: 0 0 16px; height: 16px; width: 16px; margin: 2px 0 0; }
+.shareCard .filesActions { align-items: end; }
+.shareCard .filesRow { flex-wrap: wrap; }
+.shareCard .filesMeta { flex: 1 1 200px; }
+.shareCard .filesMeta strong { display: block; }
+.shareRemove { border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.shareRemove summary { color: var(--muted); font-size: 13px; cursor: pointer; }
+.shareRemove > :not(summary) { margin-top: 10px; }
 .filesForm, .filesBackup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(105px, 132px) auto; align-items: end; gap: 10px; }
 .filesBackup { display: flex; flex-wrap: wrap; align-items: end; }
 .filesBackup > label { flex: 1 1 180px; }
@@ -898,6 +928,15 @@ input.switch:checked::after { transform: translateX(14px); }
 .driveSearch input { padding-left: 34px; font-size: 14px; }
 .driveUsage { display: grid; gap: 5px; font-variant-numeric: tabular-nums; min-width: 175px; }
 .driveUsage progress { accent-color: var(--teal); width: 100%; height: 6px; }
+.driveCapacity { color: var(--ink-soft); font-size: 13px; border-block: 1px solid var(--line-soft); }
+.driveCapacity summary { padding: 10px 0; cursor: pointer; }
+.driveCapacity summary::marker { color: var(--muted); }
+.driveCapacity summary strong { color: var(--teal-strong); margin-inline-start: 16px; font-weight: 600; }
+.driveCapacity > div { padding: 6px 0 14px; display: grid; justify-items: start; gap: 12px; }
+.driveCapacity p { line-height: 1.5; margin: 0; }
+.driveSpaceFacts { width: 100%; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
+.driveSpaceFacts span { display: grid; gap: 4px; }
+.driveSpaceFacts b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .driveTable { table-layout: fixed; border-collapse: collapse; width: 100%; text-align: left; font-size: 13px; }
 .driveTable th { background: var(--panel-sunk); font-weight: 550; color: var(--ink-soft); padding: 0 7px; }
 .driveTable th:first-child { border-radius: var(--radius-small) 0 0 var(--radius-small); }
@@ -960,6 +999,7 @@ input.switch:checked::after { transform: translateX(14px); }
   .filesToolbar button, .driveBar .filesActions > button:not(.driveIcon) { padding: 0 9px; font-size: 13px; }
 }
 @media (max-width: 940px) {
+  .driveSpaceFacts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filesForm { grid-template-columns: minmax(0, 1fr) 120px; }
   .filesForm button { justify-self: start; grid-column: 1 / -1; }
   .filesRow { align-items: flex-start; flex-direction: column; gap: 8px; }

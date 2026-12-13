@@ -65,6 +65,17 @@ jobs:
         with:
           toolchain: 1.100.1
           targets: x86_64-unknown-linux-musl
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: share-viewer/package-lock.json
+      - name: Build the isolated Share viewer
+        working-directory: share-viewer
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          node tests/server.mjs
       - name: Test encrypted server transfer
         run: cargo test --manifest-path profile-transfer/Cargo.toml --locked
       - name: Install the musl C compiler for DNS TLS
@@ -79,8 +90,9 @@ jobs:
           musl-gcc --version
       - run: cargo test --manifest-path session-control/Cargo.toml --locked
       - run: cargo test --manifest-path stream-mux/Cargo.toml --locked
-      - run: cargo test --manifest-path file-core/Cargo.toml --features crypto --locked
-      - run: cargo test --manifest-path udp-agent/Cargo.toml --features download --locked
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_file_*.py' -v
+      - run: cargo test --manifest-path file-core/Cargo.toml --features share --locked
+      - run: cargo test --manifest-path udp-agent/Cargo.toml --features download,share-https --locked
       - run: cargo build --manifest-path udp-agent/Cargo.toml --features download --release --target x86_64-unknown-linux-musl --locked
       - name: Check packaged file commands
         run: |
@@ -88,19 +100,30 @@ jobs:
           "$agent" --help | grep -F -- '--file-stdio-v1'
           "$agent" --help | grep -F -- '--download-worker-v1'
       - run: python3 udp-agent/test_echo.py udp-agent/target/x86_64-unknown-linux-musl/release/secret-tunnel-agent
-      - name: Package server agent
-        env:
-          VERSION: ${{ needs.metadata.outputs.version }}
+      - name: Stage the normal SSH agent before building the separate HTTPS service
         run: |
           mkdir -p artifacts/server artifacts/release
           cp udp-agent/target/x86_64-unknown-linux-musl/release/secret-tunnel-agent artifacts/server/secret-tunnel-agent-linux-x86_64
           cp scripts/install-server-agent.sh artifacts/server/install-server-agent.sh
+          cp scripts/setup-file-services.py artifacts/server/setup-file-services.py
           cp udp-agent/test_echo.py artifacts/server/test_echo.py
           sha256sum artifacts/server/secret-tunnel-agent-linux-x86_64 | cut -d ' ' -f 1 > artifacts/server/secret-tunnel-agent.sha256
           cp LICENSE artifacts/server/LICENSE.txt
           cp docs/SERVER-UDP-SETUP.md artifacts/server/README.md
           cp docs/FILES-SETUP.md artifacts/server/FILES-SETUP.md
-          tar -czf "artifacts/release/SecretTunnel-$VERSION-server-linux-x86_64.tar.gz" -C artifacts/server .
+      - name: Package Share only in the signed server archive
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          cargo build --manifest-path udp-agent/Cargo.toml --features share-https --release --target x86_64-unknown-linux-musl --locked
+          mkdir -p artifacts/share/dist
+          cp udp-agent/target/x86_64-unknown-linux-musl/release/secret-tunnel-agent artifacts/share/secret-tunnel-share
+          artifacts/share/secret-tunnel-share --help | grep -F -- '--share-https-v1'
+          cp share-viewer/dist/{index.html,logo.svg,styles.css,viewer.js,receive.js,licenses.txt} artifacts/share/dist/
+          archive="artifacts/release/SecretTunnel-$VERSION-server-linux-x86_64.tar.gz"
+          tar -czf "$archive" -C "$PWD/artifacts/server" . -C "$PWD/artifacts" share
+          test "$(stat -c %s "$archive")" -le 33554432
+          python3 scripts/tests/check-file-package.py "$archive" "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: server-agent-runtime

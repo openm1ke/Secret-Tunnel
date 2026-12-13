@@ -8,6 +8,72 @@ use std::sync::Barrier;
 use tempfile::tempdir;
 
 #[test]
+fn local_sealed_publication_reuses_blocks_and_honors_the_fixed_limit() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("store");
+    let src = dir.path().join("sealed");
+    let data = b"immutable ciphertext";
+    let spec = inspect(data.as_slice()).unwrap();
+    let store = Store::open(
+        root.clone(),
+        Limits {
+            bytes: spec.bytes + 1,
+            objects: 4,
+        },
+    )
+    .unwrap();
+    let id = ObjectId::new_v4();
+    fs::write(&src, b"wrong").unwrap();
+    assert!(matches!(
+        store.import_sealed(id, spec, b"m", &src),
+        Err(Error::Rejected(Failure::Integrity))
+    ));
+    fs::write(&src, data).unwrap();
+    for _ in 0..2 {
+        assert!(store.import_sealed(id, spec, b"m", &src).unwrap().ready);
+    }
+    let dst = root.join(id.to_string()).join("object");
+    assert_eq!(
+        fs::metadata(&src).unwrap().ino(),
+        fs::metadata(dst).unwrap().ino()
+    );
+    assert!(matches!(
+        store.import_sealed(ObjectId::new_v4(), spec, b"", &src),
+        Err(Error::Rejected(Failure::QuotaExceeded))
+    ));
+    fs::remove_file(src).unwrap();
+    assert_eq!(store.read(id, 0, data.len() as u32).unwrap(), data);
+    assert_eq!(store.info().unwrap().usage.reserved_bytes, spec.bytes + 1);
+}
+
+#[test]
+fn oversized_reservations_cannot_wrap_or_consume_the_host_floor() {
+    let dir = tempdir().unwrap();
+    let store = Store::open(
+        dir.path().join("store"),
+        Limits {
+            bytes: 42,
+            objects: 4,
+        },
+    )
+    .unwrap()
+    .with_host_reserve(true);
+    let info = store.info().unwrap();
+    let cap = info.capacity.unwrap();
+    assert!(cap.adaptive);
+    assert_eq!(cap.fixed_bytes, 42);
+    assert!(cap.available_bytes <= cap.free_bytes.saturating_sub(cap.reserve_bytes));
+    let mut spec = inspect(&b"x"[..]).unwrap();
+    spec.bytes = cap.free_bytes.saturating_add(1 << 40);
+    assert!(matches!(
+        store.begin(ObjectId::new_v4(), spec),
+        Err(Error::Rejected(Failure::QuotaExceeded))
+    ));
+    assert_eq!(store.info().unwrap().usage.objects, 0);
+}
+
+#[test]
 fn crash_tail_is_discarded_and_an_identical_retry_is_idempotent() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("store");
@@ -159,7 +225,15 @@ fn client_transfers_multiple_chunks_and_preserves_a_preexisting_file() {
     let worker = std::thread::spawn(move || {
         store.serve(server.try_clone().unwrap(), server).unwrap();
     });
-    let mut client = Client::new(client.try_clone().unwrap(), client);
+    use secret_tunnel_files::bandwidth::Direction;
+    let mut client =
+        Client::new(client.try_clone().unwrap(), client).with_pacing(|direction, remaining| {
+            remaining.min(if direction == Direction::Upload {
+                4096
+            } else {
+                32768
+            })
+        });
     client.upload(id, spec, Cursor::new(&data)).unwrap();
     client.download(id, spec, &destination).unwrap();
     assert_eq!(fs::read(&destination).unwrap(), data);

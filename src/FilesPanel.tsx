@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Download, FolderOpen, KeyRound, Pause, Play, RefreshCcw } from "lucide-react";
+import { Download, FolderOpen, KeyRound, Link2, Pause, Play, RefreshCcw } from "lucide-react";
 import DriveExplorer, { type Catalog, type DriveChange, type StoredFile } from "./DriveExplorer";
-import { formatBytes } from "./components";
+import SharePanel, { type ShareSource } from "./SharePanel";
+import FileTraffic from "./FileTraffic";
+import { formatFileBytes as formatBytes } from "./components";
 import { t, translateMessage } from "./i18n";
 
 type Server = { id: string; name: string };
@@ -20,6 +22,7 @@ type Snapshot = {
   worker_running: boolean;
   staging_reserved_bytes: number;
   staging_limit_bytes: number;
+  max_input_bytes?: number | null;
 };
 
 type UploadState = {
@@ -32,6 +35,7 @@ type UploadState = {
 type UploadAction = { op: "pick"; title: string; folder: string | null;
   version?: { id: string; revision: NonNullable<Catalog["revision"]> } } | { op: "resume" | "cancel"; id: string };
 type Labels = Record<string, string>;
+type View = "drive" | "download" | "share";
 
 function fileName(source: string) {
   try {
@@ -84,7 +88,8 @@ export default function FilesPanel({ servers, defaultServer }: { servers: Server
 }
 
 function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperating: (value: boolean) => void }) {
-  const [view, setView] = useState<"download" | "drive">("download");
+  const [view, setView] = useState<View>("drive");
+  const [toShare, setToShare] = useState<ShareSource | null>(null);
   const [revision, setRevision] = useState(0);
   const [jobs, setJobs] = useState<Snapshot | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -102,6 +107,8 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
   const activeOperation = useRef(false);
   const [source, setSource] = useState("");
   const [maxMiB, setMaxMiB] = useState("100");
+  const maxInputMiB = jobs?.max_input_bytes == null ? null : Math.floor(jobs.max_input_bytes / 1024 ** 2);
+  const insufficientRoom = maxInputMiB != null && (maxInputMiB < 1 || Number(maxMiB) > maxInputMiB);
   const submissionId = useRef<string | null>(null);
   const [labels, setLabels] = useState<Labels>({});
   const [backup, setBackup] = useState<"export" | "restore" | null>(null);
@@ -206,8 +213,11 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
     }
   }
 
-  function switchView(next: "download" | "drive") {
+  function switchView(next: View) {
+    if (next === view) return;
     setView(next);
+    setRefreshing(false);
+    setToShare(null);
     setLoadError("");
     setOperationError("");
     setMessage("");
@@ -215,6 +225,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
 
   function requestDownload(event: React.FormEvent) {
     event.preventDefault();
+    if (insufficientRoom) return;
     const maxBytes = Number(maxMiB) * 1024 ** 2;
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) return setOperationError(t("Укажите положительный лимит размера."));
     void act(t("Добавляем загрузку…"), async () => {
@@ -318,25 +329,50 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
   }
 
   const busy = operation !== null;
+  const needsSetup = loadError === "FILES_SETUP_REQUIRED";
+  const offerSetup = view !== "share" && (needsSetup || (!loadError && (view === "drive"
+    ? catalog?.can_upload === false : jobs?.worker_running === false)));
+  function prepareStorage() {
+    void act(t("Настраиваем файлы на сервере…"), async () => {
+      const downloads = await invoke<boolean>("files_setup", { serverId });
+      setMessage(downloads ? t("Drive и Download готовы.") :
+        t("Хранилище Drive готово. Для загрузок по ссылке проверьте пользовательскую службу systemd на сервере."));
+      setRevision(value => value + 1);
+    });
+  }
   const titleFor = (id: string) => labels[id] || t("Файл {0}", id.slice(0, 8));
   return <>
     <div className="filesToolbar">
       <div className="filesViews" role="group" aria-label={t("Раздел файлов")}>
-        <button aria-pressed={view === "download"} disabled={busy} onClick={() => switchView("download")}><Download size={16}/>Download</button>
         <button aria-pressed={view === "drive"} disabled={busy} onClick={() => switchView("drive")}><FolderOpen size={16}/>Drive</button>
+        <button aria-pressed={view === "download"} disabled={busy} onClick={() => switchView("download")}><Download size={16}/>Download</button>
+        <button aria-pressed={view === "share"} disabled={busy} onClick={() => switchView("share")}><Link2 size={16}/>Share</button>
       </div>
       <div className="filesActions">
         <button disabled={busy || keyPresent !== true} aria-expanded={showKey || keyPresent === false || !!keyError}
           onClick={() => { setShowKey(!showKey); setBackup(null); setPassword(""); setPasswordRepeat(""); }}>
           <KeyRound size={16}/>{t("Ключ файлов")}
         </button>
-        <button disabled={busy || (view === "drive" && refreshing)} onClick={() => {
+        {view !== "share" && <button disabled={busy || (view === "drive" && refreshing)} onClick={() => {
           setOperationError(""); setMessage(""); setRevision(value => value + 1);
-        }}><RefreshCcw size={16}/>{t("Обновить список")}</button>
+        }}><RefreshCcw size={16}/>{t("Обновить список")}</button>}
       </div>
     </div>
 
-    {(showKey || keyPresent === false || keyError) && <section className="panel filesKey">
+    <FileTraffic/>
+    {offerSetup && <section className="panel filesSetup">
+      <div>
+        <h3>{needsSetup ? t("Подготовьте хранилище на сервере") :
+          view === "drive" ? t("Для отправки файлов нужен новый агент") : t("Фоновая загрузка остановлена")}</h3>
+        <p>{t("При необходимости установим подписанный агент и запустим службу загрузки через SSH. Ваши файлы и лимиты сохранятся.")}</p>
+        {needsSetup && <p>{t("Новый агент оставит запас для системы и логов. Существующие лимиты сохранятся. Публичный доступ останется закрытым.")}</p>}
+      </div>
+      <button className="primary" disabled={busy || refreshing || !!upload} onClick={prepareStorage}>
+        {t("Настроить файлы")}
+      </button>
+    </section>}
+
+    {(showKey || (keyPresent === false && !needsSetup) || keyError) && <section className="panel filesKey">
       {keyError ? <p role="alert">{translateMessage(keyError)}</p> : keyPresent === null ? <p>{t("Проверяем ключ…")}</p> :
         <p className="panelIntro">{keyPresent ? t("Ключ хранится в системной связке ключей.")
           : t("Создайте ключ файлов или восстановите его из резервной копии.")}</p>}
@@ -362,7 +398,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
       </form>}
     </section>}
 
-    {loadError && <p className="filesError" role="alert">{translateMessage(loadError)}</p>}
+    {loadError && !needsSetup && <p className="filesError" role="alert">{translateMessage(loadError)}</p>}
     {operationError && <div className="filesError" role="alert">{translateMessage(operationError)}
       {fullTrash && fullTrash.catalog === catalog && view === "drive" && <div className="filesActions">
         <button className="danger" disabled={busy || refreshing} onClick={() => removeFile(fullTrash.file, true)}>
@@ -372,7 +408,9 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
     </div>}
     {(operation || message) && !(sending && upload) && <p className="filesFeedback" role="status">{operation || message}</p>}
 
-    {view === "download" ? <section className="panel">
+    {view === "share" ? <SharePanel serverId={serverId} source={toShare} hasKey={keyPresent === true} busy={busy}
+      run={act} notify={setMessage} openDrive={() => switchView("drive")} clear={() => setToShare(null)} />
+    : view === "download" ? <section className="panel">
       <header className="panelHead">
         <h2>{t("Загрузки")}</h2>
         {jobs && <span className={jobs.worker_running ? "filesHealthy" : "filesCaution"}>
@@ -382,6 +420,10 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
       {jobs && <>
         {!jobs.worker_running && <p className="panelIntro">{t("Задания начнут выполняться после запуска воркера на сервере.")}</p>}
         <p className="panelIntro">{t("Временное место {0} из {1}", formatBytes(jobs.staging_reserved_bytes), formatBytes(jobs.staging_limit_bytes))}</p>
+        {maxInputMiB != null && <p className={insufficientRoom ? "filesCaution" : "panelIntro"}>
+          {maxInputMiB < 1 ? t("Нет места для нового задания. Проверьте очередь и свободное место на диске.")
+            : t("Для нового задания выберите лимит до {0} МиБ. В очереди хранятся исходник и зашифрованная копия.", maxInputMiB)}
+        </p>}
       </>}
       <form className="filesForm" onSubmit={requestDownload}>
         <label>{t("HTTPS-ссылка")}
@@ -389,10 +431,10 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
             onChange={event => { setSource(event.target.value); submissionId.current = null; }}/>
         </label>
         <label>{t("Лимит файла, МиБ")}
-          <input type="number" min={1} required value={maxMiB}
+          <input type="number" min={1} max={maxInputMiB ?? undefined} required value={maxMiB}
             onChange={event => { setMaxMiB(event.target.value); submissionId.current = null; }}/>
         </label>
-        <button className="primary" disabled={busy || !keyPresent || !jobs || !!loadError}><Download size={16}/>{t("Добавить загрузку")}</button>
+        <button className="primary" disabled={busy || !keyPresent || !jobs || insufficientRoom || !!loadError}><Download size={16}/>{t("Добавить загрузку")}</button>
       </form>
       {jobs?.jobs.length === 0 && <p className="filesEmpty">{t("Загрузок пока нет.")}</p>}
       {jobs?.jobs.length ? <ul className="filesList">
@@ -414,12 +456,24 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
       </ul> : null}
     </section> : !catalog ? (!loadError && <p role="status">{t("Читаем каталог…")}</p>) :
       <DriveExplorer catalog={catalog} busy={busy || refreshing || !!loadError} canRead={!!keyPresent} uploading={!!upload}
+        onCapacity={capacity => void act(t("Меняем лимит Drive…"), async () => {
+          try {
+            await invoke("files_capacity", { serverId, adaptive: !capacity.adaptive,
+              bytes: capacity.fixed_bytes, objects: capacity.max_objects });
+          } finally {
+            setRevision(value => value + 1);
+          }
+        })}
         label={titleFor} onUpload={(folder, id) => {
           if (id && !catalog.revision) return;
           sendFile({ op: "pick", folder, title: id ? t("Выберите новую версию файла") : t("Выбрать файл для Drive"),
             version: id && catalog.revision ? { id, revision: catalog.revision } : undefined });
         }}
-        onChange={changeDrive} onSave={saveFile} onDelete={removeFile}>
+        onChange={changeDrive} onSave={saveFile} onDelete={removeFile} onShare={file => {
+          if (!catalog.revision || !file.name || !file.expected) return;
+          switchView("share");
+          setToShare({ id: file.id, name: file.name, size: file.original_bytes, expected: file.expected, revision: catalog.revision });
+        }}>
       {catalog.folder_error && <p role="alert" className="filesError">{translateMessage(catalog.folder_error)}</p>}
       {!catalog.can_upload ? <p className="filesCaution">{t("Обновите агент для отправки файлов в Drive.")}</p> :
         keyPresent && !catalog.folder_error && (!catalog.revision ? <p className="filesCaution">{t("Обновите агент для работы с папками.")}</p> :

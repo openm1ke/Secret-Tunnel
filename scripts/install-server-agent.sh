@@ -11,6 +11,17 @@ valid_digest() {
 case $(uname -m) in x86_64|amd64) :;; *) fail 'This server archive requires x86_64.';; esac
 dest=${ST_AGENT_INSTALL_DIR:-"$HOME/.local/bin"}
 target="$dest/secret-tunnel-agent"
+setup_files() {
+    # Custom paths are often build/test staging directories. Never touch the
+    # login account's policies or service in that case.
+    [ "$dest" = "$HOME/.local/bin" ] && [ "${ST_AGENT_SETUP_FILES:-1}" = 1 ] || return 0
+    action=setup
+    [ "$mode" != rollback ] || action=rollback
+    if [ -f "$base/setup-file-services.py" ]; then
+        # A host without a user systemd instance can still run Drive and SSH.
+        python3 -I "$base/setup-file-services.py" "$action" || echo 'File services need attention.' >&2
+    fi
+}
 pointer="$dest/.secret-tunnel-agent.previous-sha256"
 mode=install
 case "${1:-}" in
@@ -68,7 +79,7 @@ PY
     HOME="$self_test_home" python3 "$base/test_echo.py" "$staged"
     if [ -f "$target" ]; then
         old=$(digest "$target")
-        [ "$old" != "$expected" ] || { echo 'Agent already matches this build.'; exit 0; }
+        [ "$old" != "$expected" ] || { echo 'Agent already matches this build.'; setup_files; exit 0; }
         valid_digest "$old" || fail 'Cannot hash installed agent.'
         backup="$target.backup-$old"
         [ ! -L "$backup" ] || fail 'Rollback path is a symbolic link.'
@@ -85,4 +96,5 @@ PY
     fi
 fi
 mv -fT -- "$staged" "$target"
+setup_files
 printf 'Agent %s complete. Existing sessions retain their running process.\n' "$mode"

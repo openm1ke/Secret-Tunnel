@@ -22,7 +22,13 @@ async page => {
     const catalog = () => structuredClone({
       trash, versions, can_recycle: true,
       files: window.__files.objects, folders, revision: { bytes: 580, sha256: Array(32).fill(window.__files.revision) },
-      reserved_bytes: 420000000, limit_bytes: 1073741824, can_upload: true,
+      reserved_bytes: 420000000, limit_bytes: window.__files.adaptive ? 5368709120 : 1073741824, can_upload: true,
+      capacity: window.__files.prepared ? undefined : {
+        adaptive: !!window.__files.adaptive, fixed_bytes: 1073741824, free_bytes: 7110000000,
+        reserve_bytes: 2147483648, pending_bytes: 8388608, low_inodes: false,
+        objects: window.__files.objectLimit ? 128 : 14, max_objects: 128,
+        available_bytes: window.__files.objectLimit ? 0 : window.__files.adaptive ? 4948709120 : 653741824,
+      },
     });
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 0, unregisterCallback: () => {},
@@ -40,6 +46,52 @@ async page => {
           case "scan_installed_applications":
           case "traffic_history": return [];
           case "desktop_files_available": return true;
+          case "share_service": {
+            const op = args.action.op;
+            fixture.calls.push([args.serverId, "share", op]);
+            if (op === "install") {
+              if (!args.action.accept_terms || args.action.expected !== "plan") throw new Error("Missing consent");
+              fixture.installed = true;
+            }
+            if (op === "remove") fixture.installed = false;
+            return {phase: fixture.installed ? "active" : op === "remove" ? "removed" : "available", webroot: true, admin: true, expected: "plan",
+              version: fixture.installed ? "0.3.51" : "", worker: !!fixture.installed,
+              https: !!fixture.installed && !fixture.outage, ready: !!fixture.installed && !fixture.outage, update:false};
+          }
+          case "share_links": {
+            const { op, file, service } = args.action;
+            fixture.calls.push([args.serverId, "links", op]);
+            if (op === "create") {
+              if (args.serverId !== "origin-a" || service !== "plan" || file.ttl !== 900 || file.id !== fixture.objects[2].id
+                || file.revision.sha256[0] !== fixture.revision) throw new Error("Wrong share target");
+              fixture.link = { id: crypto.randomUUID(), name: fixture.objects[2].name, expires: Math.floor(Date.now()/1000) + 900, state: "active" };
+            }
+            if (op === "revoke") fixture.link = {...fixture.link, state: "revoked"};
+            if (op === "forget") fixture.link = null;
+            return {items: fixture.link ? [fixture.link] : [], unreadable: 0,
+              url: op === "copy" ? "https://203.0.113.10:8443/#fixture-private-key" : null};
+          }
+          case "files_traffic": {
+            if (fixture.damaged && !args.policy) throw new Error("Unreadable file speed policy");
+            fixture.damaged = false;
+            if (args.policy) fixture.traffic = args.policy;
+            const policy = fixture.traffic ?? {limit_kib_s: 0, prioritize_tunnel: true};
+            const effective = policy.prioritize_tunnel && !fixture.idle
+              ? Math.min(policy.limit_kib_s || 512, fixture.slow ? 128 : 512) : policy.limit_kib_s;
+            return {policy, priority_kib_s: 512, delayed_kib_s: 128, tunnel_active: !fixture.idle, effective_kib_s: effective};
+          }
+          case "files_capacity": {
+            if (args.serverId !== "origin-a" || args.bytes !== 1073741824 || args.objects !== 128 ||
+              args.adaptive === !!fixture.adaptive) throw new Error("Stale or incorrect Drive capacity");
+            fixture.adaptive = args.adaptive;
+            return;
+          }
+          case "files_setup": {
+            if (args.serverId !== "origin-b") throw new Error("Setup targeted the wrong server");
+            fixture.calls.push([args.serverId, "setup"]);
+            fixture.prepared = true;
+            return false;
+          }
           case "files_key":
             if (args.create) fixture.key = true;
             return fixture.key;
@@ -48,7 +100,8 @@ async page => {
             fixture.calls.push([args.serverId, command.op, command.id ?? null]);
             if (command.op === "snapshot") return {
               version: 1, jobs: fixture.jobs, worker_running: args.serverId === "origin-a",
-              staging_reserved_bytes: fixture.jobs.length * 100, staging_limit_bytes: 5000,
+              staging_reserved_bytes: fixture.jobs.length * 210000000, staging_limit_bytes: 268435456,
+              max_input_bytes: (fixture.jobs.length ? 27 : 127) * 1024 ** 2,
             };
             if (command.op === "enqueue") fixture.jobs.push({
               id: command.id, state: "queued", received_bytes: 0, max_bytes: command.max_bytes,
@@ -59,6 +112,7 @@ async page => {
           }
           case "drive_page": {
             fixture.calls.push([args.serverId, "page"]);
+            if (args.serverId === "origin-b" && !fixture.prepared) throw "FILES_SETUP_REQUIRED";
             return catalog();
           }
           case "drive_edit": {
@@ -154,12 +208,47 @@ async page => {
     throw new Error(JSON.stringify({ error: String(error), errors, body: (await page.locator("body").innerText()).slice(0, 1000) }));
   }
   const panel = page.getByRole("article", {name: "Файлы"});
+  const firstView = panel.locator(".filesViews button").first();
+  const speed = panel.getByRole("combobox", {name: "Скорость файлов"});
+  const priority = panel.getByRole("checkbox", {name: "Приоритет туннеля"});
+  const activeCap = panel.getByText("Действует лимит 512 КиБ/с", {exact: true});
+  await activeCap.waitFor();
+  await speed.selectOption("2048");
+  await priority.uncheck();
+  await activeCap.waitFor({state: "hidden"});
+  await priority.check();
+  await activeCap.waitFor();
+  await speed.selectOption("256");
+  await activeCap.waitFor({state: "hidden"});
+  if (await speed.inputValue() !== "256") throw new Error("Priority must respect a lower manual limit");
+  await speed.selectOption("0");
+  await activeCap.waitFor();
+  await page.evaluate(() => { window.__files.slow = true; });
+  const delayed = panel.getByText("Высокая задержка · лимит 128 КиБ/с", {exact: true});
+  await delayed.waitFor();
+  await page.evaluate(() => { window.__files.idle = true; });
+  await delayed.waitFor({state: "hidden"});
+  await page.evaluate(() => { window.__files.slow = false; window.__files.idle = false; });
+  await activeCap.waitFor();
+  await panel.getByRole("button", {name: "Создать ключ файлов"}).waitFor();
+  if ((await firstView.innerText()).trim() !== "Drive" || await firstView.getAttribute("aria-pressed") !== "true") {
+    throw new Error("Drive is not first and selected");
+  }
+  if (await page.evaluate(() => window.__files.calls.some(call => call[1] === "snapshot" || call[1] === "setup"))) {
+    throw new Error("Opening Drive should not poll downloads or provision a server");
+  }
+  await panel.getByRole("button", {name: "Download", exact: true}).click();
   const add = panel.getByRole("button", { name: "Добавить загрузку" });
   if (await add.isEnabled()) throw new Error("Download allowed without the file key");
   await panel.getByRole("button", { name: "Создать ключ файлов" }).click();
   await panel.getByLabel("HTTPS-ссылка").fill("https://files.example/manual.pdf?token=fixture-only");
+  await panel.getByText(/лимит до 127 МиБ/).waitFor();
+  await panel.getByLabel("Лимит файла, МиБ").fill("128");
+  if (await add.isEnabled()) throw new Error("Download allowed above staging budget");
+  await panel.getByLabel("Лимит файла, МиБ").fill("100");
   await add.click();
-  await panel.getByText("В очереди", { exact: false }).waitFor();
+  await panel.locator(".filesList").getByText("В очереди", { exact: false }).waitFor();
+  await panel.getByText(/лимит до 27 МиБ/).waitFor();
   await page.evaluate(() => {
     const state = window.__files;
     state.jobs[0] = { ...state.jobs[0], state: "ready", received_bytes: 149, object_id: state.first };
@@ -168,6 +257,7 @@ async page => {
         ["Обзор.mp4", "mp4", 251876041], ["Презентация.pptx", "zip", 5438025], ["Проект.zip", "zip", 59822547],
         ["Руководство.bin", "pdf", 14577]].map(([name, signature, bytes], index) => ({
           id: crypto.randomUUID(), name, signature, bytes: bytes + 4000, original_bytes: bytes, uploaded_at: 1797030000 - 7200 * index,
+          expected: { bytes: bytes + 4000, sha256: Array(32).fill(1) },
         })),
     ];
   });
@@ -179,6 +269,20 @@ async page => {
   await panel.getByText("manual.pdf", { exact: true }).waitFor();
   const row = name => panel.getByRole("row").filter({ hasText: name });
   const button = name => panel.getByRole("button", {name, exact: true});
+  const capacity = panel.locator(".driveCapacity summary");
+  await capacity.click();
+  await button("Включить автоматический лимит").click();
+  await capacity.filter({hasText: "Автоматический лимит"}).waitFor();
+  await panel.getByText("Резерв для системы", {exact: false}).first().waitFor();
+  await page.screenshot({path: "output/playwright/files-capacity.png"});
+  await page.evaluate(() => { window.__files.objectLimit = true; });
+  await panel.getByRole("button", {name: /Вернуть лимит/}).click();
+  await panel.getByText(/Достигнут лимит объектов/).waitFor();
+  if (await button("Отправить файл").isEnabled()) throw new Error("Drive admitted an upload at the object limit");
+  await page.evaluate(() => { window.__files.objectLimit = false; });
+  await button("Включить автоматический лимит").click();
+  await capacity.filter({hasText: "Автоматический лимит"}).waitFor();
+  await capacity.click();
   const dialog = panel.getByRole("dialog");
   const action = async (item, name) => {
     await button("Действия с " + item).click();
@@ -196,6 +300,38 @@ async page => {
   await row("Руководство.bin").getByText("PDF").waitFor();
   await row("Данные.xlsx").getByText("Таблица").waitFor();
   await row("Берег.jpg").locator("time").waitFor();
+  await action("Берег.jpg", "Поделиться по ссылке");
+  await button("Установить Share").waitFor();
+  if (await button("Установить Share").isEnabled() || await button("Создать ссылку").isEnabled()) throw new Error("Share should require explicit setup");
+  await page.screenshot({path:"output/playwright/files-share-setup.png"});
+  await panel.getByRole("checkbox", { name: /Управляю сервером/ }).check();
+  await button("Установить Share").click();
+  await panel.getByText("Служба Share и HTTPS готовы.").waitFor();
+  await panel.getByLabel("Срок действия").selectOption("900");
+  await button("Создать ссылку").click();
+  await button("Копировать ссылку").waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {value: {writeText: async text => {window.__files.copied = text.endsWith("#fixture-private-key")}}});
+  });
+  await button("Копировать ссылку").click();
+  await panel.getByText(/Ссылка скопирована/).waitFor();
+  if (!await page.evaluate(() => window.__files.copied && !document.body.innerText.includes("fixture-private-key") &&
+    !Object.values(localStorage).some(value => value.includes("fixture-private-key")))) throw new Error("Link handling");
+  await page.screenshot({path:"output/playwright/files-share-active.png"});
+  await page.evaluate(() => {window.__files.outage = true;});
+  await button("Проверить службу").click();
+  await panel.getByText("HTTPS на порту 8443 недоступен").waitFor();
+  if (await button("Копировать ссылку").isEnabled()) throw new Error("Share requires working external TLS");
+  await button("Отозвать").click();
+  await button("Подтвердить отзыв").click();
+  await panel.getByText("Доступ закрыт").waitFor();
+  await button("Убрать из истории").click();
+  await panel.locator(".shareRemove summary").click();
+  if (await button("Удалить службы Share").isEnabled()) throw new Error("Removal needs separate confirmation");
+  await panel.getByRole("checkbox", {name:/Остановить выдачу/}).check();
+  await button("Удалить службы Share").click();
+  await panel.getByText("Службы Share удалены. Drive и Download продолжают работать.").waitFor();
+  await button("Drive").click();
   await row("manual.pdf").getByRole("button", { name: "Сохранить", exact: true }).click();
   await panel.getByText("Файл сохранён.").waitFor();
   if (!await page.evaluate(() => window.__files.calls.some(call =>
@@ -289,6 +425,10 @@ async page => {
   await upload.click();
   await panel.getByRole("button", { name: "Пауза" }).click();
   await panel.getByText("Отправка приостановлена", { exact: false }).waitFor();
+  await capacity.click();
+  await panel.getByRole("button", {name: /Вернуть лимит/}).click();
+  await capacity.filter({hasText: "Фиксированный лимит"}).waitFor();
+  await capacity.click();
   await panel.getByRole("button", { name: "Продолжить" }).click();
   await panel.getByText("Файл сохранён в Drive.").waitFor();
   await row("Резюме.txt").getByRole("button", { name: "Сохранить", exact: true }).click();
@@ -340,7 +480,17 @@ async page => {
   await button("Версии файла Резюме.txt").waitFor({state: "detached"});
   await row("Резюме.txt").waitFor();
   await panel.getByLabel("Сервер", { exact: true }).selectOption("origin-b");
+  await button("Настроить файлы").click();
+  await panel.getByText("Хранилище Drive готово.", { exact: false }).waitFor();
+  await button("Настроить файлы").waitFor({state: "detached"});
+  await panel.locator(".driveUsage").waitFor();
+  if (await capacity.count()) throw new Error("Old agent offered a capacity toggle");
+  if (await page.evaluate(() => window.__files.calls.filter(call => call[1] === "setup").length) !== 1) {
+    throw new Error("Wrong setup count");
+  }
+  await button("Download").click();
   await panel.getByText("Воркер остановлен").waitFor();
+  await button("Настроить файлы").waitFor();
   await page.evaluate(() => {
     localStorage.setItem("secret-tunnel.appearance", "dark");
     localStorage.setItem("secret-tunnel.language", "en");
@@ -350,6 +500,7 @@ async page => {
     const state = window.__files;
     state.key = true;
     state.folders.documents.name = "Documents";
+    state.damaged = true;
     state.objects = [
       { id: state.first, name: "Резюме.txt", bytes: 4096, original_bytes: 2572, uploaded_at: 1797028900 },
       { id: state.second, name: "Image with a very long file name for compact windows.png", bytes: 2848103, original_bytes: 2847000, uploaded_at: 1797028100 },
@@ -360,6 +511,10 @@ async page => {
   await page.setViewportSize({ width: 860, height: 820 });
   await page.getByRole("button", { name: "Files", exact: true }).click();
   const english = page.getByRole("article", { name: "Files" });
+  await english.getByRole("button", {name: "Reset file speed settings"}).click();
+  await english.getByRole("checkbox", { name: "Prioritize tunnel traffic" }).waitFor();
+  await english.getByText("Current limit · 512 KiB/s", {exact: true}).waitFor();
+  await english.getByRole("button", {name: "Download", exact: true}).click();
   await english.getByRole("heading", { name: "Downloads" }).waitFor();
   const overflow = await english.evaluate(element => element.scrollWidth > element.clientWidth + 1);
   if (overflow || errors.length) throw new Error(JSON.stringify({ overflow, errors }));
@@ -368,10 +523,16 @@ async page => {
   await english.getByRole("button", {name: "Drive", exact: true}).click();
   await english.getByRole("button", {name: "Upload file"}).waitFor();
   await english.locator(".driveTable").waitFor();
+  await english.locator(".driveCapacity summary").click();
+  await english.getByRole("button", { name: "Enable automatic limit" }).waitFor();
   if (await english.evaluate(element => element.scrollWidth > element.clientWidth + 1)) throw new Error("Drive overflow");
   await page.screenshot({ path: "output/playwright/files-drive-dark.png" });
   await english.getByRole("button", {name: "Show more"}).click();
   await english.getByText("Резюме.txt", {exact: true}).waitFor();
+  await english.getByRole("button", {name: "Share", exact: true}).click();
+  await english.getByRole("button", {name: "Install Share", exact: true}).waitFor();
+  if (await english.evaluate(element => element.scrollWidth > element.clientWidth + 1)) throw new Error("Share overflow");
+  await page.screenshot({path:"output/playwright/files-share-dark.png"});
   if (errors.length) throw new Error(JSON.stringify(errors));
-  return "PASS: Drive trash, restore, purge, version history, save old version, folders, search, moves, rename, types, sorting, upload, download, keys, server selection, pagination and themes";
+  return "PASS: Drive first, provisioning, Share setup, TTL, copy, offline revoke, removal, trash, restore, purge, versions, folders, search, moves, sorting, file transfer, keys, servers, pagination and themes";
 }

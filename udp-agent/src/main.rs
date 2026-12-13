@@ -7,6 +7,10 @@ mod dot;
 mod files;
 mod multiplex;
 mod policy;
+#[cfg(all(unix, feature = "share-control"))]
+mod share;
+#[cfg(all(unix, feature = "share-https"))]
+mod share_https;
 #[path = "../../src-tauri/src/udp_protocol.rs"]
 mod udp_protocol;
 
@@ -15,6 +19,11 @@ use multiplex::Mode;
 const USAGE: &str = "Usage: secret-tunnel-agent (--stdio-v3 | --stdio-v3-diagnostics | --stdio-v3-flow-control | --stdio-v3-udp-config | --stdio-v3-qos) [--dns-config] [--elastic-tcp] [--syslog-diagnostics] | --capabilities | --version";
 #[cfg(unix)]
 const FILE_USAGE: &str = "File transfer with an explicit storage policy: secret-tunnel-agent --file-stdio-v1";
+
+// Separate services, each with a single shared ceiling. Neither the tunnel
+// nor small control messages wait for background transfers.
+#[cfg(all(unix, any(feature = "download", feature = "share-https")))]
+const BACKGROUND_KIB_S: u32 = 2048;
 
 fn main() -> std::io::Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
@@ -31,6 +40,15 @@ fn main() -> std::io::Result<()> {
         };
         if *target {return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,USAGE));}
         *target=true;args.pop();
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(args.as_slice(), [arg] if matches!(arg.as_str(),
+        "--file-stdio-v1" | "--download-worker-v1" | "--share-upload-v1" |
+        "--share-worker-v1" | "--share-https-v1"))
+    {
+        // Best effort, before worker threads start. Leave SSH/STMUX,
+        // installer and management processes at normal priority.
+        unsafe { libc::nice(8); }
     }
     match args.as_slice() {
         [arg] if (elastic_tcp || syslog || dns_config) && !arg.starts_with("--stdio-v3") => {
@@ -50,6 +68,10 @@ fn main() -> std::io::Result<()> {
             caps.elastic_tcp = true;
             caps.domain_dns = true;
             caps.dns_tls = true;
+            #[cfg(all(unix, feature = "share-control"))]
+            {
+                caps.share_protocol = Some(secret_tunnel_files::share_control::PROTOCOL);
+            }
             println!("{}", serde_json::to_string(&caps)?);
             Ok(())
         }
@@ -74,12 +96,28 @@ fn main() -> std::io::Result<()> {
         [arg] if arg == "--download-stdio-v1" => download::control(),
         #[cfg(all(unix, feature = "download"))]
         [arg] if arg == "--download-worker-v1" => download::worker(),
+        #[cfg(all(unix, feature = "share-control"))]
+        [arg] if arg == "--share-status-v1" => share::status(),
+        #[cfg(all(unix, feature = "share-control"))]
+        [arg] if arg == "--share-upload-v1" => share::upload(),
+        #[cfg(all(unix, feature = "share-control"))]
+        [arg] if arg == "--share-link-v1" => share::manage(),
+        #[cfg(all(unix, feature = "share-control"))]
+        [arg] if arg == "--share-worker-v1" => share::worker(),
+        #[cfg(all(unix, feature = "share-https"))]
+        [arg] if arg == "--share-https-v1" => share_https::run(false),
+        #[cfg(all(unix, feature = "share-https"))]
+        [arg] if arg == "--share-cert-v1" => share_https::run(true),
         [arg] if arg == "--help" => {
             println!("{USAGE}");
             #[cfg(unix)]
             println!("{FILE_USAGE}");
             #[cfg(all(unix, feature = "download"))]
             println!("HTTPS downloads: --download-stdio-v1 | --download-worker-v1");
+            #[cfg(all(unix, feature = "share-control"))]
+            println!("Private Share control: --share-status-v1 | --share-worker-v1 | --share-upload-v1 | --share-link-v1");
+            #[cfg(all(unix, feature = "share-https"))]
+            println!("Isolated IP HTTPS: --share-https-v1 | --share-cert-v1");
             Ok(())
         }
         _ => Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, USAGE)),

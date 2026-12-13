@@ -18,6 +18,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use zeroize::Zeroizing;
 
 mod layout;
+#[cfg(test)]
+mod live;
+#[cfg(test)]
+mod live_load;
+pub(crate) mod setup;
+pub(crate) mod share;
+pub(crate) mod traffic;
 pub(crate) mod upload;
 pub(crate) use layout::Edit;
 
@@ -130,6 +137,27 @@ fn credentials(
     Ok((embedded_server(&server), route))
 }
 
+#[tauri::command]
+pub(crate) async fn share_status(
+    server_id: String,
+) -> Result<secret_tunnel_files::share_control::Status, String> {
+    status_on(credentials(&server_id)?).await
+}
+
+async fn status_on(
+    (server, route): Target,
+) -> Result<secret_tunnel_files::share_control::Status, String> {
+    use secret_tunnel_files::share_control::{Status, PROTOCOL, QUERY_COMMAND, STATUS_COMMAND};
+    let reply =
+        embedded_ssh::probe_share(server, route, PROTOCOL, QUERY_COMMAND, STATUS_COMMAND).await?;
+    Ok(match reply {
+        (None, _) => Status::Unsupported,
+        (Some(PROTOCOL), Some(bytes)) => Status::parse(&bytes),
+        (Some(PROTOCOL), None) => Status::Unavailable,
+        _ => Status::Incompatible,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum DownloadCommand {
@@ -157,6 +185,8 @@ struct QueueSnapshot {
     worker_running: bool,
     staging_reserved_bytes: u64,
     staging_limit_bytes: u64,
+    #[serde(default)]
+    max_input_bytes: Option<u64>,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -210,6 +240,9 @@ pub(crate) async fn download_jobs(
         embedded_ssh::run_on_server(server, route, JOB_COMMAND, input, Duration::from_secs(12))
             .await?;
     if exit != 0 {
+        if snapshot {
+            return Err("FILES_SETUP_REQUIRED".into());
+        }
         return Err("Download недоступен. Проверьте сборку и настройки агента.".into());
     }
     let mut response: Value = serde_json::from_str(&output)
@@ -280,10 +313,19 @@ async fn file_command<T: Send + 'static>(
 }
 
 async fn file_command_on<T: Send + 'static>(
-    (server, route): Target,
+    target: Target,
     action: impl FnOnce(&mut FileClient) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    embedded_ssh::with_command_stream(server, route, FILE_COMMAND, |stream| async move {
+    file_protocol_on(target, FILE_COMMAND, action).await
+}
+
+async fn file_protocol_on<T: Send + 'static>(
+    (server, route): Target,
+    command: &'static str,
+    action: impl FnOnce(&mut FileClient) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    traffic::init()?;
+    embedded_ssh::with_command_stream(server, route, command, |stream| async move {
         let handle = tokio::runtime::Handle::current();
         let (reader, writer) = tokio::io::split(stream);
         tauri::async_runtime::spawn_blocking(move || {
@@ -293,7 +335,8 @@ async fn file_command_on<T: Send + 'static>(
                     handle: handle.clone(),
                 },
                 BlockingIo { io: writer, handle },
-            );
+            )
+            .with_pacing(traffic::pace);
             action(&mut client)
         })
         .await
@@ -332,11 +375,14 @@ pub(crate) struct DriveCatalog {
     folder_error: Option<&'static str>,
     reserved_bytes: u64,
     limit_bytes: u64,
+    capacity: Option<secret_tunnel_files::Capacity>,
     can_upload: bool,
 }
 
 #[derive(Serialize)]
 struct DriveEntry {
+    #[serde(skip)]
+    authenticated: Option<crypto::DriveMetadata>,
     id: ObjectId,
     bytes: u64,
     original_bytes: Option<u64>,
@@ -393,7 +439,8 @@ fn read_entries(
                 name: decoded
                     .as_ref()
                     .map(|value| safe_name(&value.name, file.id)),
-                expected: decoded.map(|value| value.spec),
+                expected: decoded.as_ref().map(|value| value.spec),
+                authenticated: decoded,
             });
         }
         after = page.next;
@@ -416,11 +463,12 @@ fn catalog_on(
     edit: Option<Edit>,
     read_key: impl FnOnce() -> Result<Option<pq::Identity>, String>,
 ) -> Result<DriveCatalog, String> {
-    let info = client
-        .info()
-        .map_err(|_| "Drive недоступен. Проверьте сборку и настройки агента.")?;
+    let info = client.info().map_err(|error| match &error {
+        Error::Io(e) if e.kind() == io::ErrorKind::TimedOut => transfer_error(error),
+        _ => "FILES_SETUP_REQUIRED".into(),
+    })?;
     if !info.catalog {
-        return Err("Обновите агент с поддержкой каталога Drive.".into());
+        return Err("FILES_SETUP_REQUIRED".into());
     }
     let key = if info.drive && (info.usage.reserved_bytes > 0 || edit.is_some()) {
         read_key()?
@@ -451,7 +499,7 @@ fn catalog_on(
         read_entries(client, info.drive, key.as_ref())?
     };
     tree.apply(&mut files);
-    let mut reserved_bytes = info.usage.reserved_bytes;
+    let mut info = info;
     if let Some(edit) = edit {
         if !info.recycle
             && matches!(
@@ -478,9 +526,7 @@ fn catalog_on(
                 Error::Rejected(Failure::QuotaExceeded) if trash => "DRIVE_TRASH_FULL".to_owned(),
                 other => transfer_error(other),
             })?;
-        reserved_bytes = reserved_bytes
-            .saturating_sub(revision.bytes)
-            .saturating_add(updated.len() as u64);
+        info = client.info().map_err(transfer_error)?;
         revision = secret_tunnel_files::inspect(updated.as_slice()).map_err(|_| layout::STALE)?;
         tree.apply(&mut files);
     }
@@ -492,8 +538,9 @@ fn catalog_on(
         can_recycle: info.folders && info.recycle,
         revision: (info.folders && folder_error.is_none()).then_some(revision),
         folder_error,
-        reserved_bytes,
+        reserved_bytes: info.usage.reserved_bytes,
         limit_bytes: info.limits.bytes,
+        capacity: info.capacity,
         can_upload: info.drive,
     })
 }
@@ -614,7 +661,11 @@ async fn remove_entry(
             tree.apply(&mut files);
             tree = tree.changed(layout::Change::Trash { ids: vec![id] }, &files)?;
             let extra = tree.seal(&owner)?.len().saturating_sub(encrypted.len()) as u64;
-            if extra <= info.limits.bytes.saturating_sub(info.usage.reserved_bytes) {
+            let room = info
+                .capacity
+                .map(|c| c.layout_available_bytes)
+                .unwrap_or_else(|| info.limits.bytes.saturating_sub(info.usage.reserved_bytes));
+            if extra <= room {
                 return Err("Место для корзины доступно. Повторите перемещение в корзину.".into());
             }
         }
@@ -687,6 +738,70 @@ mod tests {
         config.selected_server_id = server_id.clone();
         crate::save_config(config).unwrap();
         (fixture, server_id)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated SSH profile and an expected SH-02 status"]
+    async fn private_share_over_embedded_ssh() {
+        use secret_tunnel_files::share_control::Status;
+        let (_, server_id) = configure_fixture();
+        let expected: Status =
+            serde_json::from_str(&std::env::var("ST_SHARE_EXPECTED").unwrap()).unwrap();
+        assert_eq!(share_status(server_id).await.unwrap(), expected);
+    }
+
+    #[tokio::test]
+    #[ignore = "isolated SSH and Share worker, one encrypted fixture, run before/after restart"]
+    async fn private_share_upload_over_embedded_ssh() {
+        use secret_tunnel_files::{inspect, share_control, MAX_CHUNK};
+        let (fixture, server_id) = configure_fixture();
+        let target = credentials(&server_id).unwrap();
+        let share_control::Status::Online {
+            upload: Some(limits),
+            ..
+        } = share_status(server_id).await.unwrap()
+        else {
+            panic!("expected an isolated Share worker with staging enabled");
+        };
+        let phase = std::env::var("ST_SHARE_PHASE").unwrap();
+        let id = ObjectId::parse_str(&std::env::var("ST_SHARE_ID").unwrap()).unwrap();
+        file_protocol_on(target, share_control::UPLOAD_COMMAND, move |client| {
+            let path = fixture.join("snapshot.age");
+            let spec = inspect(File::open(&path).unwrap()).unwrap();
+            let info = client.info().unwrap();
+            assert!(!info.catalog && !info.drive);
+            assert_eq!(info.limits, limits);
+            let offset = u64::from(MAX_CHUNK);
+            assert!(spec.bytes > offset);
+            match phase.as_str() {
+                "pause" => {
+                    assert_eq!(info.usage.objects, 0);
+                    client.begin(id, spec).unwrap();
+                    let mut first = vec![0; MAX_CHUNK as usize];
+                    File::open(path).unwrap().read_exact(&mut first).unwrap();
+                    let ack = client.append(id, 0, &first).unwrap();
+                    assert_eq!(ack.offset, offset);
+                    assert!(!ack.ready);
+                    assert!(matches!(
+                        client.begin(ObjectId::new_v4(), spec),
+                        Err(Error::Rejected(Failure::QuotaExceeded))
+                    ));
+                }
+                "resume" => {
+                    assert_eq!(info.usage.objects, 1);
+                    assert_eq!(info.usage.reserved_bytes, spec.bytes);
+                    assert_eq!(client.status(id).unwrap().offset, offset);
+                    client.upload(id, spec, File::open(path).unwrap()).unwrap();
+                    let ack = client.commit(id).unwrap();
+                    assert!(ack.ready);
+                    assert_eq!(client.abort(id, spec).unwrap(), Some(ack));
+                }
+                _ => panic!("unexpected lab phase"),
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

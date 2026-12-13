@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown, ArrowUp, ChevronRight, Database, Download, Ellipsis, File, FileArchive,
   FileAudio, FileCode, FileImage, FileLock2, FileSpreadsheet, FileText, FileVideo,
-  Folder, FolderInput, FolderPlus, HardDrive, History, Pencil, Presentation, RotateCcw, Search, Trash2, Upload, X,
+  Folder, FolderInput, FolderPlus, HardDrive, History, Link2, Pencil, Presentation, RotateCcw, Search, Trash2, Upload, X,
 } from "lucide-react";
-import { formatBytes } from "./components";
+import { formatFileBytes as formatBytes } from "./components";
 import { formatLocale, t } from "./i18n";
 
 type Id = string | null;
@@ -31,6 +31,17 @@ export type Catalog = {
   folder_error: string | null;
   reserved_bytes: number;
   limit_bytes: number;
+  capacity?: {
+    adaptive: boolean;
+    fixed_bytes: number;
+    free_bytes: number;
+    reserve_bytes: number;
+    pending_bytes: number;
+    available_bytes: number;
+    objects: number;
+    max_objects: number;
+    low_inodes: boolean;
+  } | null;
   can_upload: boolean;
 };
 export type DriveChange =
@@ -55,7 +66,9 @@ type Props = {
   uploading: boolean;
   label: (id: string) => string;
   onUpload: (folder: Id, id?: string) => void;
+  onCapacity: (capacity: NonNullable<Catalog["capacity"]>) => void;
   onSave: (file: StoredFile) => void;
+  onShare: (file: StoredFile) => void;
   onDelete: (file: StoredFile) => void;
   onChange: (change: DriveChange) => void;
   children: React.ReactNode;
@@ -212,7 +225,9 @@ function VersionDialog({ file, versions, close, save, change, editable, deleted 
   </dialog>;
 }
 
-export default function DriveExplorer({ catalog, busy, canRead, uploading, label, onUpload, onSave, onDelete, onChange, children }: Props) {
+export default function DriveExplorer({ catalog, busy, canRead, uploading, label, onUpload, onCapacity, onSave, onDelete, onShare, onChange, children }: Props) {
+  const capacity = catalog.capacity;
+  const full = capacity?.available_bytes === 0;
   const { folders } = catalog;
   const [folder, setFolder] = useState<Id>(null);
   const [trashOpen, setTrashOpen] = useState(false);
@@ -342,7 +357,7 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
         {catalog.can_recycle && <button className="ghost" onClick={() => navigate(null, true)}>
           <Trash2 size={16}/>{t("Корзина")}{trashCount > 0 && <span className="driveCount">{trashCount}</span>}</button>}
         <button disabled={!editable} onClick={() => edit({ kind: "create" })}><FolderPlus size={16}/>{t("Новая папка")}</button>
-        {!uploading && <button className="primary" disabled={busy || !canRead || !catalog.can_upload || !!catalog.folder_error}
+        {!uploading && <button className="primary" disabled={busy || !canRead || full || !catalog.can_upload || !!catalog.folder_error}
           onClick={() => onUpload(current)}><Upload size={16}/>{t("Отправить файл")}</button>}
       </div>}
     </header>
@@ -362,9 +377,35 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
         <button className="driveIcon" aria-label={t("Снять выделение")} onClick={() => setMarked([])}><X size={16}/></button>
       </div> : <div className="driveUsage">
         <span>{t("Занято {0} из {1}", formatBytes(catalog.reserved_bytes), formatBytes(catalog.limit_bytes))}</span>
-        <progress aria-label={t("Занято места")} max={catalog.limit_bytes} value={catalog.reserved_bytes}/>
+        <progress aria-label={t("Занято места")} max={Math.max(1, catalog.limit_bytes)} value={catalog.reserved_bytes}/>
       </div>}
     </div>
+    {capacity && <details className="driveCapacity">
+      <summary>
+        {capacity.adaptive ? t("Автоматический лимит") : t("Фиксированный лимит")}
+        <strong>{t("Доступно для загрузки · {0}", formatBytes(capacity.available_bytes))}</strong>
+      </summary>
+      <div>
+        <div className="driveSpaceFacts">
+          <span>{t("Свободно на диске")}<b>{formatBytes(capacity.free_bytes)}</b></span>
+          <span>{t("Резерв для системы")}<b>{formatBytes(capacity.reserve_bytes)}</b></span>
+          <span>{t("Осталось записать")}<b>{formatBytes(capacity.pending_bytes)}</b></span>
+          <span>{t("Объекты Drive")}<b>{capacity.objects} / {capacity.max_objects}</b></span>
+        </div>
+        <p>{t("Для системы остаётся 10% диска, минимум 2 ГиБ и максимум 16 ГиБ. Ещё 16 МиБ остаются для служебных записей. Версии и корзина занимают место.")}</p>
+        {capacity.adaptive && catalog.reserved_bytes > capacity.fixed_bytes && <p className="filesCaution">
+          {t("Файлы сохранятся. После возврата к фиксированному лимиту новые загрузки потребуют освободить место.")}</p>}
+        <button disabled={busy} onClick={() => onCapacity(capacity)}>
+          {capacity.adaptive ? t("Вернуть лимит {0}", formatBytes(capacity.fixed_bytes)) : t("Включить автоматический лимит")}
+        </button>
+      </div>
+    </details>}
+    {capacity && full && <p className="filesCaution" role="status">
+      {capacity.low_inodes ? t("На диске заканчиваются свободные записи для файлов. Освободите место на сервере.")
+        : capacity.objects >= capacity.max_objects ? t("Достигнут лимит объектов. Удалите ненужные версии и очистите корзину.")
+        : !capacity.adaptive && catalog.reserved_bytes >= capacity.fixed_bytes ? t("Квота Drive заполнена. Освободите место или включите автоматический лимит.")
+        : t("Место для новых файлов закончилось. Резерв системы защищён. Освободите место и обновите список.")}
+    </p>}
     {listed.length ? <table className="driveTable">
       <thead><tr>
         <th className="driveCheck"><input type="checkbox" aria-label={t("Выбрать все файлы")}
@@ -427,8 +468,11 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
           setMenu(null); if (menu.item.file) onDelete(menu.item.file);
         }}><Trash2 size={15}/>{t("Удалить навсегда")}</button>
       </> : <>
+      {menu.item.file && <button disabled={!editable || !menu.item.file.name || !menu.item.file.expected}
+        onClick={() => { setMenu(null); if (menu.item.file) onShare(menu.item.file); }}>
+        <Link2 size={15}/>{t("Поделиться по ссылке")}</button>}
       {menu.item.file && catalog.can_recycle && <>
-        <button disabled={!canRecycle || uploading || menu.item.file.metadata_unreadable} onClick={() => {
+        <button disabled={!canRecycle || uploading || full || menu.item.file.metadata_unreadable} onClick={() => {
           setMenu(null); onUpload(menu.item.parent, menu.item.id);
         }}><Upload size={15}/>{t("Загрузить новую версию")}</button>
         <button disabled={!canRecycle || !catalog.versions[menu.item.id]?.length} onClick={() => {

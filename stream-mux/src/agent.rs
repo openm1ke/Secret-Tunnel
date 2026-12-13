@@ -43,6 +43,16 @@ pub struct Capabilities {
     pub domain_dns: bool,
     #[serde(default)]
     pub dns_tls: bool,
+    /// SSH control support only. Worker health requires a separate status request.
+    #[serde(default, deserialize_with = "optional_share_protocol", skip_serializing_if = "Option::is_none")]
+    pub share_protocol: Option<u16>,
+}
+
+// A malformed optional extension must not make a working TCP/UDP agent
+// incompatible. Zero is reserved for an unusable advertisement.
+fn optional_share_protocol<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u16>, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(Some(value.as_u64().and_then(|v| u16::try_from(v).ok()).unwrap_or(0)))
 }
 
 /// Appended to a stdio command by a client that also sends elastically. Without
@@ -83,6 +93,7 @@ impl Capabilities {
             elastic_tcp: false,
             domain_dns: false,
             dns_tls: false,
+            share_protocol: None,
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -290,6 +301,21 @@ mod tests {
             assert!(parse(Some(0), &serde_json::to_vec(&value).unwrap(), &[]).is_err());
         }
     }
+    #[test]
+    fn optional_share_negotiation_is_independent_of_the_tunnel() {
+        let caps = Capabilities::current("0.3.51", 256);
+        let mut value = serde_json::to_value(&caps).unwrap();
+        assert!(value.get("share_protocol").is_none());
+        for (field, expected) in [(serde_json::json!(1), 1), (serde_json::json!(2), 2),
+            (serde_json::json!("old"), 0), (serde_json::json!(65537), 0)] {
+            value["share_protocol"] = field;
+            let parsed = parse(Some(0), &serde_json::to_vec(&value).unwrap(), &[]).unwrap();
+            assert_eq!(parsed.share_protocol, Some(expected));
+            assert_eq!(parsed.protocols, vec![3]);
+            assert!(parsed.tcp && parsed.udp);
+        }
+    }
+
     #[test]
     fn missing_permissions_malformed_and_bounded_output_are_distinct() {
         assert!(parse(Some(200), &[], &[])

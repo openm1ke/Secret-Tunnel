@@ -163,7 +163,10 @@ fn check_download(changed: bool) {
             .unwrap();
         assert!(job.view().get("url").is_none());
         object = job.object;
+        let started = Instant::now();
         execute(&queue, &store, &client(), job).unwrap();
+        // Even a fast localhost source must not bypass the worker budget.
+        assert!(started.elapsed() >= Duration::from_millis(475));
         let interrupted = queue.status(id).unwrap();
         assert_eq!(interrupted.received, CHUNK as u64);
         assert_eq!(interrupted.fault, Some(Fault::Network));
@@ -201,6 +204,18 @@ fn check_download(changed: bool) {
 }
 
 #[test]
+fn download_input_limit_includes_ciphertext_and_scales_to_large_disks() {
+    for room in [0, 100, 16384, 16418, 147504, 1 << 20, 256 << 20, u64::MAX] {
+        let input = Download::max_input(room);
+        if input > 0 {
+            assert!(Download::sealed_size(input).unwrap() <= room - input);
+            assert!(Download::sealed_size(input + 1).unwrap() > room - (input + 1));
+        }
+    }
+    assert_eq!(Download::max_input(256 << 20) >> 20, 127);
+}
+
+#[test]
 fn queued_cancel_releases_staging_reservation_and_never_opens_the_source() {
     let temp = tempdir().unwrap();
     let config = temp.path().join(".config/secret-tunnel");
@@ -229,7 +244,17 @@ fn queued_cancel_releases_staging_reservation_and_never_opens_the_source() {
         .unwrap()
     };
     let id = ObjectId::new_v4();
+    let initial = queue.snapshot().unwrap()["max_input_bytes"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(initial, Download::max_input(1048576));
     queue.enqueue(id, make()).unwrap();
+    assert!(
+        queue.snapshot().unwrap()["max_input_bytes"]
+            .as_u64()
+            .unwrap()
+            < initial
+    );
     assert!(matches!(
         queue.enqueue(ObjectId::new_v4(), make()),
         Err(Fault::Limit)
@@ -238,6 +263,7 @@ fn queued_cancel_releases_staging_reservation_and_never_opens_the_source() {
     execute(&queue, &store, &https::client().unwrap(), cancelled).unwrap();
     assert_eq!(queue.info().unwrap()["staging_reserved_bytes"], 0);
     queue.forget(id).unwrap();
+    assert_eq!(queue.snapshot().unwrap()["max_input_bytes"], initial);
     queue.enqueue(ObjectId::new_v4(), make()).unwrap();
 }
 

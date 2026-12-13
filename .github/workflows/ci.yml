@@ -32,6 +32,12 @@ jobs:
             npx --yes --package @playwright/cli@0.1.25 playwright-cli install-browser chrome --with-deps
           fi
       - run: npm run test:editors
+      - name: Check the isolated HTTPS reader and its Unix socket protocol
+        working-directory: share-viewer
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          node tests/server.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -135,8 +141,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.100.1
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_file_*.py' -v
       - run: cargo test --manifest-path file-core/Cargo.toml --features share --locked
-      - run: cargo test --manifest-path udp-agent/Cargo.toml --features download --locked
+      - run: cargo test --manifest-path udp-agent/Cargo.toml --features download,share-https --locked
       - run: cargo build --manifest-path udp-agent/Cargo.toml --release --features download --locked
       - uses: actions/upload-artifact@v4
         with:

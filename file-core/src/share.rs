@@ -1,15 +1,16 @@
-//! SH-01. Prepare one immutable Drive snapshot locally. No server API or plaintext spool.
+//! Prepare one immutable Drive snapshot locally. Stage only its encrypted bytes.
 
 use crate::crypto::{self, DriveMetadata};
 use crate::{inspect, Failure, ObjectSpec, Result};
 use age::pq;
 use age::secrecy::{ExposeSecret, SecretString};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::Path;
 use zeroize::Zeroizing;
 
-pub const MAX_FILE: u64 = 16 * 1024 * 1024;
+pub use crate::share_control::MAX_FILE;
 const MAX_DRIVE: u64 = MAX_FILE + 64 * 1024;
 const MAGIC: &[u8] = b"STSHARE1";
 
@@ -17,11 +18,97 @@ const MAGIC: &[u8] = b"STSHARE1";
 pub struct Snapshot {
     pub spec: ObjectSpec,
     pub token_hash: [u8; 32],
+    original_bytes: u64,
     token: SecretString,
     key: SecretString,
 }
 
+// Borrow secret strings directly from a zeroizing plaintext buffer instead
+// of deriving Serialize/Debug for Snapshot or cloning its bearer and key.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recovery<'a, T> {
+    format: u8,
+    spec: ObjectSpec,
+    original_bytes: u64,
+    token: &'a str,
+    key: &'a str,
+    context: T,
+}
+
 impl Snapshot {
+    /// Local-only record. Persist this before the first SSH upload, so a
+    /// lost publish acknowledgement does not strand a live link.
+    pub fn protect<T: Serialize>(&self, recipient: &pq::Recipient, context: &T) -> Result<Vec<u8>> {
+        let record = Recovery {
+            format: 1,
+            spec: self.spec,
+            original_bytes: self.original_bytes,
+            token: self.token.expose_secret(),
+            key: self.key.expose_secret(),
+            context,
+        };
+        let bytes = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| Failure::Storage)?);
+        crypto::seal_layout(&bytes, recipient)
+    }
+
+    pub fn recover<T: DeserializeOwned>(record: &[u8], owner: &pq::Identity) -> Result<(Self, T)> {
+        let bytes = Zeroizing::new(crypto::open_layout(record, owner)?);
+        let saved: Recovery<'_, T> = serde_json::from_slice(&bytes).map_err(|_| Failure::Integrity)?;
+        if saved.format != 1
+            || saved.original_bytes > MAX_FILE
+            || !(1..=MAX_FILE + crate::share_control::ENVELOPE_ALLOWANCE).contains(&saved.spec.bytes)
+            || saved.token.len() != 64
+            || !saved.token.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        {
+            return Err(Failure::Integrity.into());
+        }
+        let key = saved.key.parse::<pq::Identity>().map_err(|_| Failure::Integrity)?;
+        Ok((Self {
+            spec: saved.spec,
+            token_hash: Sha256::digest(saved.token.as_bytes()).into(),
+            original_bytes: saved.original_bytes,
+            token: SecretString::from(saved.token),
+            key: key.to_string(),
+        }, saved.context))
+    }
+
+    /// Retry with the same operation ID, snapshot and encrypted spool. Never
+    /// send a replaced local file, the read token or the decryption key.
+    pub fn stage<R: Read, W: std::io::Write>(
+        &self,
+        client: &mut crate::Client<R, W>,
+        id: crate::ObjectId,
+        source: impl Read,
+        status: &crate::share_control::Status,
+        progress: impl FnMut(u64) -> std::io::Result<()>,
+    ) -> Result<()> {
+        let crate::share_control::Status::Online {
+            max_file_bytes,
+            upload: Some(limits),
+            ..
+        } = status
+        else {
+            return Err(Failure::Incompatible.into());
+        };
+        if self.original_bytes > (*max_file_bytes).min(MAX_FILE)
+            || self.spec.bytes > MAX_FILE + crate::share_control::ENVELOPE_ALLOWANCE
+            || self.spec.bytes > limits.bytes
+        {
+            return Err(Failure::QuotaExceeded.into());
+        }
+        let info = client.info()?;
+        if info.limits != *limits || info.catalog || info.drive || info.folders || info.recycle {
+            return Err(Failure::Incompatible.into());
+        }
+        let mut cipher = Vec::with_capacity(self.spec.bytes as usize + 1);
+        source.take(self.spec.bytes + 1).read_to_end(&mut cipher)?;
+        if inspect(&cipher[..])? != self.spec {
+            return Err(Failure::Integrity.into());
+        }
+        client.upload_with_progress(id, self.spec, std::io::Cursor::new(cipher), &[], progress)
+    }
+
     /// Pass the server's absolute expiration time after successful publication.
     pub fn fragment(&self, expires_unix: u64) -> SecretString {
         format!(
@@ -128,6 +215,7 @@ pub fn prepare(
     Ok(Snapshot {
         spec,
         token_hash,
+        original_bytes: plain.len() as u64,
         token,
         key: key.to_string(),
     })
@@ -159,6 +247,25 @@ mod tests {
         .unwrap();
         let sealed = meta.seal(&recipient).unwrap();
         (DriveMetadata::open(id, &sealed, owner).unwrap(), cipher)
+    }
+
+    #[test]
+    fn encrypted_resume_record_keeps_the_same_capability_and_rejects_another_owner() {
+        let dir = tempdir().unwrap();
+        let owner = pq::Identity::generate();
+        let (metadata, source) = drive(&owner);
+        let snapshot = prepare(&source[..], &metadata, &owner, &dir.path().join("sealed")).unwrap();
+        let mut record = snapshot.protect(&owner.to_public(), &"fixture").unwrap();
+        for value in [snapshot.key.expose_secret(), snapshot.token.expose_secret(), "fixture"] {
+            assert!(!record.windows(value.len()).any(|s| s == value.as_bytes()));
+        }
+        let (restored, name) = Snapshot::recover::<String>(&record, &owner).unwrap();
+        assert_eq!(name, "fixture");
+        assert_eq!(restored.spec, snapshot.spec);
+        assert!(restored.fragment(777).expose_secret() == snapshot.fragment(777).expose_secret());
+        assert!(Snapshot::recover::<String>(&record, &pq::Identity::generate()).is_err());
+        *record.last_mut().unwrap() ^= 1;
+        assert!(Snapshot::recover::<String>(&record, &owner).is_err());
     }
 
     #[test]

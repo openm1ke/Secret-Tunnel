@@ -24,7 +24,7 @@ binary="$root/udp-agent/target/$triple/release/secret-tunnel-agent"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$binary" "$stage/secret-tunnel-agent-linux-x86_64"
-cp "$root/scripts/install-server-agent.sh" "$root/udp-agent/test_echo.py" "$stage/"
+cp "$root/scripts/install-server-agent.sh" "$root/scripts/setup-file-services.py" "$root/udp-agent/test_echo.py" "$stage/"
 shasum -a 256 "$stage/secret-tunnel-agent-linux-x86_64" | cut -d ' ' -f 1 > "$stage/secret-tunnel-agent.sha256"
 # macOS tar would add extended attributes that GNU tar warns about.
 if tar --version 2>/dev/null | grep -q bsdtar; then

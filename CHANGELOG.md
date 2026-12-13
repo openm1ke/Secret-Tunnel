@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.52 — 2026-12-13
+
+- Open Files in Drive on macOS and Windows. Prepare storage when installing the agent, support setup from the app and preserve existing limits. Automatic capacity reserves space for the host, pending transfers and logs.
+- Add opt-in Secret Share with an isolated HTTPS service for public IPv4, expiring encrypted snapshots and link revocation. Include the service and viewer in the signed Linux server archive.
+- Give tunnel traffic priority over desktop file transfers. Apply a shared speed limit, reduce it when SSH latency rises and pace background downloads and public Share responses separately.
+
 ## 0.3.51 — 2026-12-12
 
 - Add Files on macOS and Windows. Drive encrypts uploads locally, resumes interrupted transfers and keeps folders, file versions and trash. Back up the file key with a password before moving to another device.

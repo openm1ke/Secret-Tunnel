@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 
 export const digest = data => createHash("sha256").update(data).digest();
 
-function certificate() {
+export function certificate() {
   const tmp = mkdtempSync(join(tmpdir(), "st-cert-"));
   try {
     const key = join(tmp, "key.pem"), cert = join(tmp, "cert.pem");

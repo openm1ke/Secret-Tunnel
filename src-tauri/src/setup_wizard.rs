@@ -135,11 +135,15 @@ pub async fn wizard_finish(server_id: String, install: bool, progress: Channel<S
             let asset = release.agent.as_ref().ok_or("В релизе нет агента для Linux x86_64")?;
             let archive = updater::fetch_verified(&release, asset, None, |_| {})?;
             notify("Устанавливаем агент в домашнюю папку пользователя…");
-            let (status, _, _) = embedded_ssh::run_on_server_blocking(
+            let (status, stdout, _) = embedded_ssh::run_on_server_blocking(
                 embedded_server(&server), route.clone(), &agent_update::agent_install_command(&release.version),
                 fs::read(archive.path()).map_err(|e| e.to_string())?, Duration::from_secs(90),
             )?;
-            if status != 0 { return Err("Не удалось установить агент. Требуется Linux x86_64 и доступ на запись в домашнюю папку.".into()); }
+            if status != 0 || agent_update::agent_version_from_output(&stdout)? != Some(release.version.as_str()) {
+                return Err("Не удалось установить агент. Требуется Linux x86_64 и доступ на запись в домашнюю папку.".into());
+            }
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            notify(desktop_files::setup::installation_notice(&stdout));
         }
         notify("Проверяем подключение к агенту и поддержку TCP/UDP…");
         let summary = embedded_ssh::diagnose_server_with_options(embedded_server(&server), route, true)?;

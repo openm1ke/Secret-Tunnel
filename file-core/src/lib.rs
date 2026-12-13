@@ -1,15 +1,21 @@
 //! Versioned SSH file transfer. The storage side only sees opaque bytes.
 
+pub mod bandwidth;
 mod client;
 #[cfg(feature = "crypto")]
 pub mod crypto;
 mod protocol;
 #[cfg(feature = "share")]
 pub mod share;
+pub mod share_control;
+#[cfg(unix)]
+pub mod space;
 #[cfg(unix)]
 mod store;
 
 pub use client::Client;
+#[cfg(all(unix, feature = "share-storage"))]
+pub use store::links::ShareStorage;
 #[cfg(unix)]
 pub use store::Store;
 pub use uuid::Uuid as ObjectId;
@@ -56,11 +62,27 @@ pub struct Usage {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Capacity {
+    pub adaptive: bool,
+    pub fixed_bytes: u64,
+    pub free_bytes: u64,
+    pub reserve_bytes: u64,
+    pub pending_bytes: u64,
+    pub available_bytes: u64,
+    pub layout_available_bytes: u64,
+    pub objects: u32,
+    pub max_objects: u32,
+    pub low_inodes: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Info {
     pub version: u16,
     pub max_chunk: u32,
     pub limits: Limits,
     pub usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<Capacity>,
     #[serde(default)]
     pub catalog: bool,
     #[serde(default)]

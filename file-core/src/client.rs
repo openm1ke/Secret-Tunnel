@@ -1,3 +1,4 @@
+use crate::bandwidth::Direction;
 use crate::protocol::{self, Reply, Request};
 use crate::{
     CatalogPage, DrivePage, Failure, Info, ObjectId, ObjectSpec, Result, Status, CATALOG_PAGE_SIZE,
@@ -12,16 +13,43 @@ use std::path::Path;
 pub struct Client<R, W> {
     reader: R,
     writer: W,
+    pace: Option<fn(Direction, usize) -> usize>,
 }
 
 impl<R: Read, W: Write> Client<R, W> {
     pub fn new(reader: R, writer: W) -> Self {
-        Self { reader, writer }
+        Self {
+            reader,
+            writer,
+            pace: None,
+        }
+    }
+
+    /// Only file bodies consume the budget. The protocol stays compatible
+    /// with v1 servers, including 1 MiB durable upload checkpoints.
+    pub fn with_pacing(mut self, pace: fn(Direction, usize) -> usize) -> Self {
+        self.pace = Some(pace);
+        self
+    }
+
+    fn allowance(&self, direction: Direction, remaining: usize) -> usize {
+        self.pace.map_or(remaining, |pace| {
+            pace(direction, remaining).clamp(1, remaining)
+        })
     }
 
     fn exchange(&mut self, request: Request, bytes: &[u8]) -> Result<Reply> {
         protocol::write(&mut self.writer, &request)?;
-        self.writer.write_all(bytes)?;
+        if matches!(request, Request::Append { .. }) {
+            let mut rest = bytes;
+            while !rest.is_empty() {
+                let count = self.allowance(Direction::Upload, rest.len());
+                self.writer.write_all(&rest[..count])?;
+                rest = &rest[count..];
+            }
+        } else {
+            self.writer.write_all(bytes)?;
+        }
         self.writer.flush()?;
         match protocol::read(&mut self.reader)? {
             Some(Reply::Error(code)) => Err(code.into()),
@@ -188,9 +216,12 @@ impl<R: Read, W: Write> Client<R, W> {
         if buffer.is_empty() || buffer.len() > MAX_CHUNK as usize {
             return Err(Failure::InvalidRequest.into());
         }
-        let len = buffer.len() as u32;
+        // Meter the request before the server sends bytes. Slowing reads
+        // from the local SSH buffer alone still lets a whole window burst.
+        let len = self.allowance(Direction::Download, buffer.len()) as u32;
         match self.exchange(Request::Read { id, offset, len }, &[])? {
-            Reply::Chunk(len) if len as usize <= buffer.len() => {
+            Reply::Chunk(received) if received <= len => {
+                let len = received;
                 self.reader.read_exact(&mut buffer[..len as usize])?;
                 Ok(len as usize)
             }

@@ -263,7 +263,7 @@ impl Default for AppSettings {
             udp_receive_window: None,
             agent_udp_receive_window: None,
             app_added_at: Default::default(),
-            check_updates: !windows_dns_test_build() && !privacy_test_build() && !macos_guard_test_build(),
+            check_updates: !windows_dns_test_build() && !privacy_test_build() && !macos_guard_test_build() && !files_test_build(),
         }
     }
 }
@@ -2714,6 +2714,8 @@ async fn update_agent(server_id: String, state: State<'_, AppState>) -> Result<S
             .ok_or_else(|| format!("Сервер не подтвердил установку агента {version}"))?
             .to_owned();
         log_line(&state.logs, format!("Агент {installed} установлен на «{}». Новые подключения используют его", server.name));
+        #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+        log_line(&state.logs, desktop_files::setup::installation_notice(&stdout).to_owned());
         return Ok(installed);
     }
     #[cfg(not(feature = "embedded-ssh"))]
@@ -3167,6 +3169,18 @@ pub fn run() {
             setup_wizard::wizard_probe,
             desktop_files_available,
             #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::share_status,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::setup::files_setup,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::setup::files_capacity,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::traffic::files_traffic,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::share::share_service,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            desktop_files::share::links::share_links,
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
             desktop_files::files_key,
             #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
             desktop_files::files_key_backup,
@@ -3428,6 +3442,11 @@ mod recovery_storage_tests {
             assert!(!super::AppSettings::default().check_updates);
             assert!(super::ensure_app_update_allowed().is_err());
             assert!(super::config_path().unwrap().ends_with("secret-tunnel-macos-guard-test/config.json"));
+        } else if super::files_test_build() {
+            assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel-files-test");
+            assert!(!super::AppSettings::default().check_updates);
+            assert!(super::ensure_app_update_allowed().is_err());
+            assert!(super::config_path().unwrap().ends_with("secret-tunnel-files-test/config.json"));
         } else {
             assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel");
             assert!(super::AppSettings::default().check_updates);

@@ -27,6 +27,41 @@ fn file_mode_requires_an_explicit_policy() {
 }
 
 #[test]
+fn adaptive_mode_requires_the_same_private_policy_and_works_across_processes() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/secret-tunnel");
+    fs::create_dir_all(&config).unwrap();
+    let policy = config.join("file-store.json");
+    let marker = config.join("file-store-auto.json");
+    fs::write(&policy, br#"{"bytes":1048576,"objects":5}"#).unwrap();
+    let capacity = || {
+        let mut child = start(home.path());
+        let mut client = Client::new(child.stdout.take().unwrap(), child.stdin.take().unwrap());
+        let result = client.info().unwrap().capacity.unwrap();
+        drop(client);
+        assert!(child.wait().unwrap().success());
+        result
+    };
+    assert!(!capacity().adaptive);
+    fs::write(&marker, b"broken").unwrap();
+    assert!(!capacity().adaptive);
+    fs::copy(&policy, &marker).unwrap();
+    assert!(capacity().adaptive);
+    let disabled = config.join("files.disabled");
+    fs::write(&disabled, b"").unwrap();
+    assert!(!capacity().adaptive);
+    fs::remove_file(disabled).unwrap();
+    fs::write(&policy, br#"{"bytes":524288,"objects":5}"#).unwrap();
+    let cap = capacity();
+    assert!(!cap.adaptive);
+    assert_eq!(cap.fixed_bytes, 524288);
+    assert!(cap.available_bytes <= 524288);
+    fs::remove_file(&marker).unwrap();
+    std::os::unix::fs::symlink(&policy, &marker).unwrap();
+    assert!(!capacity().adaptive);
+}
+
+#[test]
 fn separate_agent_processes_resume_and_verify_a_transfer() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/secret-tunnel");
@@ -62,7 +97,12 @@ fn separate_agent_processes_resume_and_verify_a_transfer() {
         );
         assert_eq!(client.status(id).unwrap().offset, 45_123);
         assert_eq!(client.info().unwrap().usage.reserved_bytes, spec.bytes);
+        assert_eq!(
+            client.info().unwrap().capacity.unwrap().pending_bytes,
+            spec.bytes - 45_123
+        );
         client.upload(id, spec, Cursor::new(&data)).unwrap();
+        assert_eq!(client.info().unwrap().capacity.unwrap().pending_bytes, 0);
         let output = home.path().join("received");
         client.download(id, spec, &output).unwrap();
         assert_eq!(fs::read(output).unwrap(), data);

@@ -222,6 +222,7 @@ impl Queue {
         Ok(serde_json::json!({
             "version": VERSION,
             "worker_running": worker_running,
+            "max_input_bytes": Download::max_input(self.staging_room(&jobs)?),
             "staging_reserved_bytes": Self::reserved(&jobs)?,
             "staging_limit_bytes": self.policy.staging_bytes,
             "jobs": jobs.iter().map(Job::view).collect::<Vec<_>>(),
@@ -241,6 +242,28 @@ impl Queue {
         }))
     }
 
+    pub(super) fn check_space(&self, bytes: u64) -> Result<(), Fault> {
+        secret_tunnel_files::space::Space::probe(&self.root)?.check(bytes)?;
+        Ok(())
+    }
+
+    fn staging_room(&self, jobs: &[Job]) -> Result<u64, Fault> {
+        if jobs.len() >= self.policy.jobs as usize {
+            return Ok(0);
+        }
+        let available = self
+            .policy
+            .staging_bytes
+            .saturating_sub(Self::reserved(jobs)?);
+        // The input and its encrypted output coexist until publication.
+        let pending = jobs.iter().try_fold(0u64, |sum, job| {
+            Ok::<_, Fault>(sum.saturating_add(job.reserve()?.saturating_sub(job.received)))
+        })?;
+        // Keep queue inspection and cancellation available if the probe fails.
+        let disk = secret_tunnel_files::space::Space::probe(&self.root).unwrap_or_default();
+        Ok(available.min(disk.writable().saturating_sub(pending)))
+    }
+
     pub(super) fn enqueue(&self, id: ObjectId, download: Download) -> Result<Job, Fault> {
         if id.is_nil() {
             return Err(Fault::Invalid);
@@ -255,13 +278,7 @@ impl Queue {
             return Err(Fault::Conflict);
         }
         let jobs = self.scan()?;
-        let available = self
-            .policy
-            .staging_bytes
-            .saturating_sub(Self::reserved(&jobs)?);
-        if jobs.len() >= self.policy.jobs as usize
-            || download.reserve().ok_or(Fault::Limit)? > available
-        {
+        if download.reserve().ok_or(Fault::Limit)? > self.staging_room(&jobs)? {
             return Err(Fault::Limit);
         }
         let job = Job {

@@ -73,6 +73,13 @@ export function formatBitRate(bytesPerSecond: number) {
   return t("{0} бит/с", Math.round(bits));
 }
 
+export function formatFileBytes(value: number) {
+  if (value >= 1024 ** 3) return t("{0} ГиБ", (value / 1024 ** 3).toFixed(2));
+  if (value >= 1024 ** 2) return t("{0} МиБ", (value / 1024 ** 2).toFixed(1));
+  if (value >= 1024) return t("{0} КиБ", (value / 1024).toFixed(0));
+  return t("{0} Б", value);
+}
+
 export function formatBytes(value: number) {
   if (value >= 1024 ** 3) return t("{0} ГБ", (value / 1024 ** 3).toFixed(2));
   if (value >= 1024 ** 2) return t("{0} МБ", (value / 1024 ** 2).toFixed(1));

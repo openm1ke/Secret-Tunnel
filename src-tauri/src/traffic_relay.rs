@@ -150,6 +150,8 @@ fn copy_counted(
                 return Err(io::ErrorKind::WriteZero.into());
             }
             total.fetch_add(written as u64, Ordering::Relaxed);
+            #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
+            crate::embedded_ssh::mark_payload();
             offset += written;
         }
     }

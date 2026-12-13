@@ -1,4 +1,5 @@
 use crate::protocol::{self, Reply, Request};
+use crate::space::Space;
 use crate::{
     inspect, CatalogPage, DrivePage, Error, Failure, FileEntry, Info, Limits, ObjectId, ObjectSpec,
     Result, Status, Usage, CATALOG_PAGE_SIZE, MAX_CHUNK, MAX_LAYOUT, MAX_METADATA, MAX_OBJECTS,
@@ -12,6 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::Builder;
 
+#[cfg(feature = "share-storage")]
+pub(crate) mod links;
+
 const STORE_VERSION: u16 = 1;
 const CREATE_PREFIX: &str = ".creating-";
 const REMOVE_PREFIX: &str = ".removed-";
@@ -21,6 +25,8 @@ const PURGE: &str = ".purge";
 pub struct Store {
     root: PathBuf,
     limits: Limits,
+    guard: bool,
+    adaptive: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -107,10 +113,23 @@ impl Store {
         if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
             return Err(Failure::Storage.into());
         }
-        let store = Self { root, limits };
+        let store = Self {
+            root,
+            limits,
+            guard: false,
+            adaptive: false,
+        };
         let _lock = store.lock(true)?;
         store.clean_interrupted_changes()?;
         Ok(store)
+    }
+
+    /// Enable host-space admission for server stores. Embedded scratch
+    /// stores used by clients have only their explicitly supplied limits.
+    pub fn with_host_reserve(mut self, adaptive: bool) -> Self {
+        self.guard = true;
+        self.adaptive = adaptive;
+        self
     }
 
     fn lock(&self, exclusive: bool) -> io::Result<File> {
@@ -149,7 +168,8 @@ impl Store {
         sync_directory(&self.root)
     }
 
-    fn measure(&self) -> Result<Usage> {
+    fn measure(&self) -> Result<(Usage, u64)> {
+        let mut pending = 0u64;
         let mut usage = Usage {
             reserved_bytes: 0,
             objects: 0,
@@ -172,6 +192,9 @@ impl Store {
                 return Err(Failure::Storage.into());
             }
             let record = Record::load(&entry.path())?;
+            pending = pending
+                .checked_add(record.spec.bytes - record.offset)
+                .ok_or(Failure::Storage)?;
             usage.reserved_bytes = usage
                 .reserved_bytes
                 .checked_add(record.spec.bytes)
@@ -179,16 +202,31 @@ impl Store {
                 .ok_or(Failure::Storage)?;
             usage.objects = usage.objects.checked_add(1).ok_or(Failure::Storage)?;
         }
-        Ok(usage)
+        Ok((usage, pending))
     }
 
     pub fn info(&self) -> Result<Info> {
         let _lock = self.lock(false)?;
+        let (usage, pending) = self.measure()?;
+        let mut limits = self.limits;
+        let capacity = if self.guard {
+            // A failed probe stops writes without blocking reads and cleanup.
+            let disk = Space::probe(&self.root).unwrap_or_default();
+            if self.adaptive {
+                limits.bytes = usage
+                    .reserved_bytes
+                    .saturating_add(disk.writable().saturating_sub(pending));
+            }
+            Some(disk.capacity(self.adaptive, self.limits, usage, pending))
+        } else {
+            None
+        };
         Ok(Info {
             version: PROTOCOL_VERSION,
             max_chunk: MAX_CHUNK,
-            limits: self.limits,
-            usage: self.measure()?,
+            limits,
+            usage,
+            capacity,
             catalog: true,
             drive: true,
             folders: true,
@@ -221,13 +259,12 @@ impl Store {
         }
         if !bytes.is_empty() {
             let growth = bytes.len().saturating_sub(current.len()) as u64;
-            if growth
-                > self
-                    .limits
-                    .bytes
-                    .saturating_sub(self.measure()?.reserved_bytes)
-            {
+            let (usage, pending) = self.measure()?;
+            if !self.adaptive && growth > self.limits.bytes.saturating_sub(usage.reserved_bytes) {
                 return Err(Failure::QuotaExceeded.into());
+            }
+            if self.guard && growth != 0 {
+                Space::probe(&self.root)?.check(pending.saturating_add(growth))?;
             }
         }
         self.install_layout(bytes)?;
@@ -269,12 +306,13 @@ impl Store {
                 .and_then(|n| n.checked_add(u64::from(record.metadata_bytes.unwrap_or(0))))
                 .ok_or(Failure::Storage)?;
         }
-        if layout.len() as u64
-            > released.saturating_add(
-                self.limits
-                    .bytes
-                    .saturating_sub(self.measure()?.reserved_bytes),
-            )
+        if !self.adaptive
+            && layout.len() as u64
+                > released.saturating_add(
+                    self.limits
+                        .bytes
+                        .saturating_sub(self.measure()?.0.reserved_bytes),
+                )
         {
             return Err(Failure::QuotaExceeded.into());
         }
@@ -384,6 +422,32 @@ impl Store {
         spec: ObjectSpec,
         metadata: &[u8],
     ) -> Result<Status> {
+        self.begin_inner(id, spec, metadata, None)
+    }
+
+    /// Only for the local worker's immutable ciphertext. The worker must
+    /// unlink the staging file after publication and never modify it.
+    /// No client-provided filesystem paths are accepted by the wire protocol.
+    pub fn import_sealed(
+        &self,
+        id: ObjectId,
+        spec: ObjectSpec,
+        metadata: &[u8],
+        source: &Path,
+    ) -> Result<Status> {
+        if !fs::symlink_metadata(source)?.is_file() || inspect(File::open(source)?)? != spec {
+            return Err(Failure::Integrity.into());
+        }
+        self.begin_inner(id, spec, metadata, Some(source))
+    }
+
+    fn begin_inner(
+        &self,
+        id: ObjectId,
+        spec: ObjectSpec,
+        metadata: &[u8],
+        sealed: Option<&Path>,
+    ) -> Result<Status> {
         if id.is_nil() || spec.bytes == 0 || metadata.len() > MAX_METADATA {
             return Err(Failure::InvalidRequest.into());
         }
@@ -397,20 +461,36 @@ impl Store {
             return record.status(&dir);
         }
         self.clean_interrupted_changes()?;
-        let usage = self.measure()?;
+        let (usage, pending) = self.measure()?;
         let required = spec
             .bytes
             .checked_add(metadata.len() as u64)
             .ok_or(Failure::QuotaExceeded)?;
         if usage.objects >= self.limits.objects
-            || required > self.limits.bytes.saturating_sub(usage.reserved_bytes)
+            || (!self.adaptive && required > self.limits.bytes.saturating_sub(usage.reserved_bytes))
         {
             return Err(Failure::QuotaExceeded.into());
         }
         let stage = Builder::new()
             .prefix(CREATE_PREFIX)
             .tempdir_in(&self.root)?;
-        File::create(stage.path().join("pending"))?.sync_all()?;
+        // A link publishes the same blocks. If the stores are on different
+        // mounts, fall back to the normal resumable, quota-checked copy.
+        let object = stage.path().join("object");
+        let linked = sealed.is_some_and(|path| fs::hard_link(path, &object).is_ok());
+        if self.guard {
+            let allocation = if linked {
+                metadata.len() as u64
+            } else {
+                required
+            };
+            Space::probe(&self.root)?.check(allocation.saturating_add(pending))?;
+        }
+        if linked {
+            File::open(object)?.sync_all()?;
+        } else {
+            File::create(stage.path().join("pending"))?.sync_all()?;
+        }
         if !metadata.is_empty() {
             let mut file = File::create(stage.path().join("metadata.age"))?;
             file.write_all(metadata)?;
@@ -419,7 +499,7 @@ impl Store {
         let record = Record {
             version: STORE_VERSION,
             spec,
-            offset: 0,
+            offset: if linked { spec.bytes } else { 0 },
             metadata_bytes: (!metadata.is_empty()).then_some(metadata.len() as u32),
         };
         record.save(stage.path())?;
@@ -486,7 +566,17 @@ impl Store {
             // unacknowledged tail even when it happens to contain full chunks.
             file.set_len(offset)?;
             file.seek(SeekFrom::Start(offset))?;
-            file.write_all(bytes)?;
+            // Restrict only allocation, not fsync or the entire SSH stream.
+            // A new log or a second transfer can consume the space visible
+            // at begin. Never advance the checkpoint after a refusal.
+            if self.guard {
+                let gate = open_lock(&self.root.join("space.lock"))?;
+                gate.lock()?;
+                Space::probe(dir)?.check(bytes.len() as u64)?;
+                file.write_all(bytes)?;
+            } else {
+                file.write_all(bytes)?;
+            }
             file.sync_all()?;
             record.offset = end;
             record.save(dir)?;
@@ -575,11 +665,62 @@ impl Store {
         Ok(())
     }
 
-    pub fn serve(&self, mut input: impl Read, mut output: impl Write) -> io::Result<()> {
+    pub fn serve(&self, input: impl Read, output: impl Write) -> io::Result<()> {
+        self.serve_protocol(input, output, None)
+    }
+
+    /// Dedicated Share store. The SSH uploader can only stage opaque snapshots.
+    /// It has no read, listing, Drive metadata or committed-object removal API.
+    pub fn serve_share_upload(
+        &self,
+        input: impl Read,
+        output: impl Write,
+        max_file_bytes: u64,
+    ) -> io::Result<()> {
+        use crate::share_control::{ENVELOPE_ALLOWANCE, MAX_FILE};
+        if !(1..=MAX_FILE).contains(&max_file_bytes) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.serve_protocol(input, output, Some(max_file_bytes + ENVELOPE_ALLOWANCE))
+    }
+
+    fn serve_protocol(
+        &self,
+        mut input: impl Read,
+        mut output: impl Write,
+        share_limit: Option<u64>,
+    ) -> io::Result<()> {
         while let Some(request) = protocol::read(&mut input)? {
+            if let Some(max_bytes) = share_limit {
+                match &request {
+                    Request::Begin { spec, .. } if spec.bytes > max_bytes => {
+                        protocol::write(&mut output, &Reply::Error(Failure::QuotaExceeded))?;
+                        output.flush()?;
+                        continue;
+                    }
+                    Request::Info
+                    | Request::Begin { .. }
+                    | Request::Append { .. }
+                    | Request::Status { .. }
+                    | Request::Commit { .. }
+                    | Request::Abort { .. } => {}
+                    // Fail closed on new commands. Don't interpret a denied
+                    // command's binary payload as the header of another request.
+                    _ => return Err(io::ErrorKind::PermissionDenied.into()),
+                }
+            }
             let mut payload = Vec::new();
             let reply = match request {
-                Request::Info => self.info().map(Reply::Info),
+                Request::Info => self.info().map(|mut info| {
+                    if share_limit.is_some() {
+                        info.capacity = None;
+                        info.catalog = false;
+                        info.drive = false;
+                        info.folders = false;
+                        info.recycle = false;
+                    }
+                    Reply::Info(info)
+                }),
                 Request::Layout => {
                     let _lock = self.lock(false)?;
                     self.layout_locked().map(|bytes| {

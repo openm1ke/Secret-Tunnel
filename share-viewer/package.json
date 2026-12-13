@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "npm run build && node tests/interop.mjs"
+    "test": "npm run build && node tests/server.mjs && node tests/interop.mjs"
   },
   "dependencies": {
     "age-encryption": "0.3.1"

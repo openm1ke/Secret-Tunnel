@@ -5152,7 +5152,7 @@ dependencies = [
 
 [[package]]
 name = "secret-tunnel"
-version = "0.3.51"
+version = "0.3.52"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.22.1",
@@ -5190,6 +5190,8 @@ name = "secret-tunnel-files"
 version = "0.1.0"
 dependencies = [
  "age",
+ "getrandom 0.4.3",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.3",

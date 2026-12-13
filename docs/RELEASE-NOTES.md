@@ -1,19 +1,19 @@
-## Secret Tunnel 0.3.51
+## Secret Tunnel 0.3.52
 
-На Windows x64 и macOS появился раздел **Файлы**.
+На Windows x64 и macOS раздел **«Файлы»** открывается сразу в Drive.
 
-- **Drive** шифрует файлы на компьютере перед отправкой на ваш VPS. Можно создавать папки, переносить файлы, продолжать прерванную отправку, восстанавливать версии и пользоваться корзиной.
-- **Download** загружает файлы по HTTPS прямо на VPS. Фоновый процесс шифрует результат и помещает его в Drive. До шифрования сервер видит адрес источника и содержимое.
-- **Ключ файлов** хранится в системном хранилище. Сохраните резервную копию с паролем до переноса на другое устройство.
+- **Хранилище.** При установке или обновлении агента на Linux x86_64 клиент подготавливает Drive и при наличии пользовательского systemd запускает Download. Для уже установленного агента используйте «Настроить файлы». Автоматический лимит оставляет запас для системы и журналов. Существующие квоты сохраняются.
+- **Скорость файлов.** Приоритет туннеля включён по умолчанию. Во время активного трафика клиент ограничивает передачи файлов до 512 КиБ/с. Когда задержка встроенного SSH заметно растёт, предел временно снижается до 128 КиБ/с. Ручной лимит можно изменить прямо во время передачи.
+- **Share.** На собственном сервере с публичным IPv4 можно отдельно включить HTTPS без домена и делиться зашифрованными копиями файлов до 16 МиБ. Ссылка действует от 15 минут до 7 дней. Её можно отозвать. Полная ссылка содержит ключ и даёт доступ к копии любому получателю.
 
-Обновите агент на конечном сервере Linux x86_64 и [включите хранилище и очередь](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.51/docs/FILES-SETUP.md). Эти возможности включаются отдельно по выбору владельца VPS. Публичные ссылки Share остаются в разработке. На Android интерфейс файлов пока недоступен.
+Обновите агент на конечном сервере. Перед установкой публичной службы изучите [требования к портам и сертификату](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.52/docs/FILES-SETUP.md). Выпуск сертификата публикует IP сервера в открытых журналах. Share пока экспериментальный. Получение публичного сертификата и скачивание из внешней сети требуют дополнительной проверки. На Android интерфейс файлов пока недоступен.
 
 ## English
 
-**Files** is available on Windows x64 and macOS.
+**Files** now opens in Drive on Windows x64 and macOS.
 
-- **Drive** encrypts uploads locally. Organize folders, move files, resume interrupted uploads and restore versions or deleted files.
-- **Download** fetches HTTPS files directly on your VPS. A background worker encrypts each result for Drive. The VPS can see the source URL and plaintext before encryption.
-- Back up your file key with a password before moving to another device.
+- Installing or updating the Linux x86_64 agent prepares Drive and starts Download when user systemd is available. Existing quotas are preserved. Automatic capacity keeps disk space available for the OS and logs.
+- Tunnel priority is on by default. File transfers share a 512 KiB/s limit while the tunnel carries data. A sharp rise in built-in SSH latency temporarily lowers the limit to 128 KiB/s. You can adjust the manual limit during a transfer.
+- Enable Share separately on a VPS with a public IPv4 address to share encrypted snapshots up to 16 MiB over HTTPS without a domain. Links expire in 15 minutes to 7 days and can be revoked. Anyone with the full link has the key to the shared copy.
 
-Update the Linux x86_64 agent on the exit server and [enable storage and the optional download worker](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.51/docs/FILES-SETUP.md). Public Share links and the Android file manager are not included in this release.
+Update the agent on the exit server. Review [the ports and certificate requirements](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.52/docs/FILES-SETUP.md) before enabling Share. Certificate issuance puts the server IP in public logs. Share is experimental. Public certificate issuance and external downloads still need end-to-end verification. The file manager is not yet available on Android.

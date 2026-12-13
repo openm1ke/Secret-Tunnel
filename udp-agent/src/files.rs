@@ -12,8 +12,19 @@ pub(crate) fn home() -> io::Result<PathBuf> {
 }
 
 pub(crate) fn open_store(home: &Path) -> io::Result<Store> {
-    let limits: Limits = read_policy(home, "file-store.json")?;
-    Store::open(home.join(".local/share/secret-tunnel/files-v1"), limits).map_err(io::Error::other)
+    let (limits, owner) = policy_with_owner::<Limits>(home, "file-store.json")?;
+    // Keep the original cap usable by older binaries. Replacing the policy,
+    // especially with one owned by an administrator, invalidates the opt-in.
+    let adaptive = owner == unsafe { libc::geteuid() }
+        && !home
+            .join(".config/secret-tunnel/files.disabled")
+            .try_exists()
+            .unwrap_or(true)
+        && policy_with_owner::<Limits>(home, "file-store-auto.json")
+            .is_ok_and(|pair| pair == (limits, owner));
+    Store::open(home.join(".local/share/secret-tunnel/files-v1"), limits)
+        .map(|store| store.with_host_reserve(adaptive))
+        .map_err(io::Error::other)
 }
 
 pub(crate) fn serve() -> io::Result<()> {
@@ -24,6 +35,13 @@ pub(crate) fn read_policy<T: serde::de::DeserializeOwned>(
     home: &Path,
     config: &str,
 ) -> io::Result<T> {
+    policy_with_owner(home, config).map(|(value, _)| value)
+}
+
+fn policy_with_owner<T: serde::de::DeserializeOwned>(
+    home: &Path,
+    config: &str,
+) -> io::Result<(T, u32)> {
     let config = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -44,5 +62,8 @@ pub(crate) fn read_policy<T: serde::de::DeserializeOwned>(
     if policy.len() > 4096 {
         return Err(io::Error::other("Storage policy exceeds 4 KiB"));
     }
-    serde_json::from_slice(&policy).map_err(io::Error::other)
+    Ok((
+        serde_json::from_slice(&policy).map_err(io::Error::other)?,
+        metadata.uid(),
+    ))
 }

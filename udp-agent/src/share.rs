@@ -364,10 +364,22 @@ mod tests {
             let (mut client, peer) = UnixStream::pair().unwrap();
             client.write_all(request).await.unwrap();
             client.shutdown().await.unwrap();
-            assert_eq!(answer(peer, uid(), b"reply", None).await.is_ok(), allowed);
+            let result = answer(peer, uid(), b"reply", None).await;
             let mut received = Vec::new();
-            client.read_to_end(&mut received).await.unwrap();
-            assert_eq!(received == b"reply", allowed);
+            let read = client.read_to_end(&mut received).await;
+            if allowed {
+                result.unwrap();
+                read.unwrap();
+                assert_eq!(received, b"reply");
+            } else {
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+                // Linux can reset a Unix socket closed with unread input.
+                // Neither a clean EOF nor a reset may deliver a partial reply.
+                if let Err(error) = read {
+                    assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+                }
+                assert!(received.is_empty());
+            }
         }
         let (_client, peer) = UnixStream::pair().unwrap();
         assert_eq!(

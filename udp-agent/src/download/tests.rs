@@ -6,6 +6,21 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use tempfile::tempdir;
 
+fn write_worker_policy(home: &Path, policy: &[u8]) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let config = home.join(".config/secret-tunnel");
+    fs::create_dir_all(&config).unwrap();
+    // Match the installer even on Ubuntu accounts with a group-writable umask.
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(config.join("download.json"))
+        .unwrap()
+        .write_all(policy)
+        .unwrap();
+}
+
 fn serve(
     listener: TcpListener,
     certified: rcgen::CertifiedKey<rcgen::KeyPair>,
@@ -80,13 +95,7 @@ fn changed_https_object_restarts_without_joining_versions() {
 fn check_download(changed: bool) {
     let temp = tempdir().unwrap();
     let home = temp.path();
-    let config = home.join(".config/secret-tunnel");
-    fs::create_dir_all(&config).unwrap();
-    fs::write(
-        config.join("download.json"),
-        br#"{"staging_bytes":8388608,"jobs":4}"#,
-    )
-    .unwrap();
+    write_worker_policy(home, br#"{"staging_bytes":8388608,"jobs":4}"#);
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -218,13 +227,7 @@ fn download_input_limit_includes_ciphertext_and_scales_to_large_disks() {
 #[test]
 fn queued_cancel_releases_staging_reservation_and_never_opens_the_source() {
     let temp = tempdir().unwrap();
-    let config = temp.path().join(".config/secret-tunnel");
-    fs::create_dir_all(&config).unwrap();
-    fs::write(
-        config.join("download.json"),
-        br#"{"staging_bytes":1048576,"jobs":2}"#,
-    )
-    .unwrap();
+    write_worker_policy(temp.path(), br#"{"staging_bytes":1048576,"jobs":2}"#);
     let queue = Queue::for_home(temp.path()).unwrap();
     let store = Store::open(
         temp.path().join("store"),

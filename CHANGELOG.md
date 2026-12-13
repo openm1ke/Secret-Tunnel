@@ -2,6 +2,8 @@
 
 ## 0.3.55 — 2026-12-14
 
+- Fix desktop batch uploads for existing SSH profiles verified through known_hosts without an explicit stored pin. Pass the validated native route directly to the shared queue instead of serializing its missing pin as null. Preserve host verification, route tuning and socket binding. Reproduce the old failure, verify single/multiple uploads byte-for-byte, and reject a changed SSH host key.
+
 - Add an interactive SSH terminal on desktop, Android and iOS, using saved pinned direct/jump profiles without a server agent. Support PTY resize, UTF-8/ANSI, terminal keys and interactive programs.
 - Bound terminal queues, acknowledge rendered output, preserve input ordering and cancel abandoned sessions. Bundle xterm offline in an isolated renderer, confirm multiline paste and disable remote clipboard access. Mobile backgrounding closes the shell; commands are never replayed automatically.
 - Add read-only server monitoring across desktop and mobile: CPU, memory, swap, disk/inodes, network and service status, plus an explicit package-cache check without installing updates.

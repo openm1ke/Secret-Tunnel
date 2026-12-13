@@ -26,19 +26,6 @@ pub(super) fn present(target: &Target) -> Result<bool, String> {
     let dir = root()?.join(key_scope(&target.0));
     Ok(dir.join("batch.age").exists() || dir.join("pending.json").exists())
 }
-fn encode((server, options): &Target) -> Value {
-    let jumps: Vec<_> = options
-        .jumps
-        .iter()
-        .map(|j| {
-            json!({
-                "name":j.server.name,"host":j.server.host,"port":j.server.port,"user":j.server.user,
-                "key_path":j.server.key_path,"host_key_sha256":j.host_key_sha256
-            })
-        })
-        .collect();
-    json!({"name":server.name,"host":server.host,"port":server.port,"user":server.user,"key_path":server.key_path,"host_key_sha256":options.host_key_sha256,"ssh_jumps":jumps})
-}
 #[tauri::command]
 pub(crate) async fn drive_batch(
     app: AppHandle,
@@ -53,7 +40,6 @@ pub(crate) async fn drive_batch(
     }
     let access = ssh_drive::access(&target).await?;
     let owner = access.key()?;
-    let config = encode(&target).to_string();
     let root = root()?.to_string_lossy().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let request = match action {
@@ -89,8 +75,8 @@ pub(crate) async fn drive_batch(
             Action::Discard => json!({"op":"discard"}),
         };
         let request_string = request.to_string();
-        let value: Value = serde_json::from_str(&crate::mobile_drive::execute_with_identity(
-            &config,
+        let value: Value = serde_json::from_str(&crate::mobile_drive::execute_on_route(
+            target.clone(),
             &request_string,
             &root,
             Some(owner.clone()),
@@ -100,8 +86,8 @@ pub(crate) async fn drive_batch(
             return Err(error.to_owned());
         }
         if request["op"] == "discard" {
-            let value: Value = serde_json::from_str(&crate::mobile_drive::execute_with_identity(
-                &config,
+            let value: Value = serde_json::from_str(&crate::mobile_drive::execute_on_route(
+                target,
                 r#"{"op":"discard_queue"}"#,
                 &root,
                 Some(owner),

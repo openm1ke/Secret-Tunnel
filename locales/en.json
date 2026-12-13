@@ -2293,5 +2293,8 @@
   "Вставка содержит переносы строк или управляющие символы и может выполнить команды. Продолжить?": "The paste contains line breaks or control characters and may execute commands. Continue?",
   "SSH-терминал отключён. Проверьте сеть и ключи доступа.": "SSH terminal disconnected. Check the network and access keys.",
   "Очередь ввода заполнена. Дождитесь обработки команды.": "The input queue is full. Wait for the command to be processed.",
-  "Для вставки используйте Ctrl+V или Cmd+V.": "Use Ctrl+V or Cmd+V to paste."
+  "Для вставки используйте Ctrl+V или Cmd+V.": "Use Ctrl+V or Cmd+V to paste.",
+  "Не удалось прочитать SSH-профиль файлового хранилища.": "Could not read the file storage SSH profile.",
+  "Не удалось прочитать параметры файловой операции.": "Could not read the file operation parameters.",
+  "Проверьте SSH-профиль и включите проверку ключа хоста для всех узлов.": "Check the SSH profile and enable host key verification for every hop."
 }

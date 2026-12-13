@@ -8,7 +8,9 @@
 
 **Монитор сервера** показывает CPU, RAM/swap, место и inode, сетевую нагрузку, состояние SSH, агента и fail2ban. Проверка доступных обновлений запускается отдельно и использует локальный кэш пакетов. Монитор не устанавливает пакеты и не меняет службы; недоступные проверки отмечены явно.
 
-Проверено на отдельной Ubuntu напрямую и через промежуточный SSH-узел, в настоящем macOS GUI, Android Emulator и iPad Simulator. Пройдены 163 desktop-теста, 94 теста общего ядра, браузерные регрессии, Android JNI/WebView и два iOS XCTest. Реальный Windows 10 GUI и физические мобильные устройства требуют дополнительного пользовательского прогона. iOS остаётся в исходниках и не входит в публичные релизные активы.
+**Исправлена загрузка файлов на desktop** для профилей, которые проверяют SSH-хост через known_hosts без отдельного сохранённого отпечатка. Ранее после выбора одного или нескольких файлов новая очередь могла сразу показать общую ошибку. Теперь очередь сохраняет ту же проверенную SSH-маршрутизацию, что и обычный Drive; проверка ключа хоста не отключается.
+
+Проверено на отдельной Ubuntu напрямую и через промежуточный SSH-узел, в настоящем macOS GUI, Android Emulator и iPad Simulator. Пройдены 165 desktop-тестов, 96 тестов общего ядра, браузерные регрессии, Android JNI/WebView и два iOS XCTest. Реальный Windows 10 GUI и физические мобильные устройства требуют дополнительного пользовательского прогона. iOS остаётся в исходниках и не входит в публичные релизные активы.
 
 [Терминал: настройка и ограничения](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.55/docs/SSH-TERMINAL.md) · [Результаты QA](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.55/docs/SSH-TERMINAL-QA-2026-12-14.md)
 
@@ -23,3 +25,5 @@ Terminal input and output are not stored in app logs. Multiline paste requires c
 The monitor reports CPU, memory, swap, disk/inodes, network activity and service status. Package checks are separate and only read the existing local cache. No automatic package installation or service changes.
 
 Validated against disposable Ubuntu over direct and jump routes, native macOS, Android Emulator and iPad Simulator. Physical Windows 10 GUI and mobile-device checks remain recommended. No public iOS IPA is included.
+
+Desktop uploads also retain known_hosts trust for profiles without a separately stored host pin. This fixes the generic error after selecting one or several files without disabling host verification. Verified by uploading and downloading exact file bytes and rejecting a changed server key.

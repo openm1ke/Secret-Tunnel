@@ -210,10 +210,28 @@ pub fn execute_with_identity(
     root: &str,
     local: Option<pq::Identity>,
 ) -> String {
+    let target = serde_json::from_str::<Endpoint>(config)
+        .map_err(|_| "Не удалось прочитать SSH-профиль файлового хранилища.".to_owned())
+        .and_then(|endpoint| endpoint.target());
+    match target {
+        Ok(target) => execute_on_route(target, request, root, local),
+        Err(error) => json!({"error":error}).to_string(),
+    }
+}
+
+/// Desktop already has a validated route with its known_hosts/pin trust policy.
+/// Keep that policy, tuning and socket binding instead of round-tripping it
+/// through the pin-only mobile JSON format. Native mobile JSON stays pin-only.
+pub fn execute_on_route(
+    target: Target,
+    request: &str,
+    root: &str,
+    local: Option<pq::Identity>,
+) -> String {
     let result = (|| -> Result<Value, String> {
-        let endpoint: Endpoint = serde_json::from_str(config).map_err(|_| ERROR)?;
-        let target = endpoint.target()?;
-        let req: Request = serde_json::from_str(request).map_err(|_| ERROR)?;
+        validate_route(&target)?;
+        let req: Request = serde_json::from_str(request)
+            .map_err(|_| "Не удалось прочитать параметры файловой операции.")?;
         let root = PathBuf::from(root);
         if !root.is_absolute() {
             return Err(ERROR.into());
@@ -249,6 +267,23 @@ pub fn execute_with_identity(
         Err(error) => json!({"error":error}).to_string(),
     }
 }
+fn validate_route(target: &Target) -> Result<(), String> {
+    let safe = |s: &ssh::EmbeddedServer| {
+        !s.host.trim().is_empty()
+            && !s.user.trim().is_empty()
+            && s.port != 0
+            && !s.key_path.is_empty()
+            && matches!(s.strict_host_key_checking.as_str(), "yes" | "accept-new")
+    };
+    if !safe(&target.0)
+        || target.1.jumps.len() > ssh::MAX_SSH_JUMPS
+        || target.1.jumps.iter().any(|hop| !safe(&hop.server))
+    {
+        return Err("Проверьте SSH-профиль и включите проверку ключа хоста для всех узлов.".into());
+    }
+    Ok(())
+}
+
 async fn remote(target: &Target, data: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let cmd=format!("python3 -I -c 'import sys; exec(compile(sys.stdin.buffer.read({}),\"drive-key\",\"exec\"))'",SCRIPT.len());
     let (exit, out, _) = ssh::run_on_server(
@@ -722,4 +757,51 @@ fn pace(direction: secret_tunnel_files::bandwidth::Direction, size: usize) -> us
         .reserve(std::time::Instant::now(), size, rate);
     std::thread::sleep(delay);
     size
+}
+
+#[cfg(test)]
+mod route_adapter_tests {
+    use super::*;
+    fn target() -> Target {
+        (
+            ssh::EmbeddedServer {
+                name: "Fixture".into(),
+                host: "203.0.113.1".into(),
+                port: 2222,
+                user: "demo".into(),
+                key_path: "fixture".into(),
+                strict_host_key_checking: "yes".into(),
+            },
+            ssh::EmbeddedOptions::default(),
+        )
+    }
+    #[test]
+    fn desktop_known_hosts_route_keeps_optional_pins_without_mobile_serialization() {
+        let route = target();
+        assert!(route.1.host_key_sha256.is_none());
+        assert!(validate_route(&route).is_ok());
+        let mut chain = route.clone();
+        chain.1.jumps.push(ssh::EmbeddedJump {
+            server: route.0.clone(),
+            host_key_sha256: None,
+        });
+        assert!(validate_route(&chain).is_ok());
+        chain.1.jumps[0].server.strict_host_key_checking = "no".into();
+        assert!(validate_route(&chain).is_err());
+        let mut unsafe_route = route;
+        unsafe_route.0.strict_host_key_checking = "no".into();
+        assert!(validate_route(&unsafe_route).is_err());
+    }
+    #[test]
+    fn native_mobile_boundary_still_requires_a_confirmed_host_pin() {
+        let mut config = json!({"host":"203.0.113.1","port":22,"user":"demo","key_path":"fixture","host_key_sha256":null});
+        let response = execute(&config.to_string(), r#"{"op":"page"}"#, "/unused");
+        assert!(serde_json::from_str::<Value>(&response)
+            .unwrap()
+            .get("error")
+            .is_some());
+        config["host_key_sha256"] = "".into();
+        let endpoint: Endpoint = serde_json::from_value(config).unwrap();
+        assert!(endpoint.target().is_err());
+    }
 }

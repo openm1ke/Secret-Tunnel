@@ -73,3 +73,8 @@ file-core/target/
 
 # Disposable SSH data for local XCTest runs
 ios/Tests/DriveFixture.local.json
+/terminal-viewer/dist/
+
+ios/Tests/TerminalFixture.local.json
+
+/public/terminal/

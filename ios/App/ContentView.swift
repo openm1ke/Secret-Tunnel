@@ -36,6 +36,8 @@ private enum Page: String, CaseIterable {
 }
 
 private enum MorePage: String {
+    case terminal = "SSH-терминал"
+    case monitor = "Монитор сервера"
     case files = "Файлы"
     case stats = "Статистика"
     case servers = "Серверы"
@@ -72,6 +74,8 @@ struct ContentView: View {
             header
             if page == .catalog {
                 HostingCatalogView(palette: palette, showsBack: false, onPurchased: { setupPurchased = true; setupOpen = true }).environmentObject(c)
+            } else if page == .more && morePage == .terminal {
+                TerminalView(palette:palette)
             } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -182,6 +186,8 @@ struct ContentView: View {
                 heading(tr(morePage.rawValue))
                 switch morePage {
                 case .files: DriveView(palette: palette)
+                case .terminal: EmptyView()
+                case .monitor: ServerMonitorView(palette: palette)
                 case .stats: stats
                 case .servers: servers
                 case .proxies: proxies
@@ -331,6 +337,8 @@ struct ContentView: View {
             heading(tr("Ещё"))
             detail(tr("Подключения, настройки и журнал"))
             rowLink(tr("Файлы"), tr("Drive · папки, версии и корзина"), icon: "folder") { go(.files) }
+            rowLink(tr("SSH-терминал"),tr("Интерактивная консоль через SSH"),icon:"terminal"){go(.terminal)}
+            rowLink(tr("Монитор сервера"), tr("Ресурсы и службы через SSH"), icon: "waveform.path.ecg") { go(.monitor) }
             rowLink(tr("Статистика"), tr("Трафик текущего сеанса"), icon: "chart.bar") { go(.stats) }
             rowLink(tr("Серверы"), tr("SSH, ключ доступа и проверка агента"), icon: "server.rack") { go(.servers) }
             rowLink(tr("Прокси"), tr("Основной прокси и локальный порт SOCKS5"), icon: "arrow.left.arrow.right") { go(.proxies) }

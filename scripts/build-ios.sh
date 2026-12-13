@@ -69,6 +69,8 @@ done
 cp "$IOS_DIR/native/target/aarch64-apple-ios/release/libsecret_tunnel_ios.a" "$BUILD_DIR/lib/iphoneos/"
 cp "$IOS_DIR/native/target/aarch64-apple-ios-sim/release/libsecret_tunnel_ios.a" "$BUILD_DIR/lib/iphonesimulator/"
 
+node "$ROOT_DIR/scripts/build-terminal.mjs"
+
 # --- Xcode project -------------------------------------------------------------
 echo "==> Xcode project"
 (cd "$IOS_DIR" && xcodegen generate --spec project.yml --quiet)

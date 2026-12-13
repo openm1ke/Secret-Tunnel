@@ -17,6 +17,9 @@ object NativeBridge {
 
     external fun start(config: String, service: TunnelVpnService): String
     external fun drive(config: String, request: String, root: String): String
+    external fun terminalOpen(config:String, request:String):String
+    external fun terminalAction(request:String):String
+    external fun serverMonitor(config: String, includeUpdates: Boolean): String
     external fun driveProgress(cancel: Boolean): String
     external fun hosting(request: String, cacheDir: String, vpnActive: Boolean): String
     external fun probe(config: String): String

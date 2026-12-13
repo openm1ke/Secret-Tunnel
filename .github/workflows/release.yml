@@ -154,6 +154,11 @@ jobs:
         with:
           path: ~/.cache/secret-tunnel-android
           key: android-release-ndk27-${{ hashFiles('android/native/Cargo.lock', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973'
       - run: cargo test --manifest-path tunnel-core/Cargo.toml --locked
       - name: Fetch verified Gradle distribution with retries

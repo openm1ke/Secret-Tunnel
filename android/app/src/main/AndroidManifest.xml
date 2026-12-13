@@ -23,6 +23,8 @@
         <activity android:name=".AppUnlockActivity" android:exported="false" />
         <activity android:name=".SetupActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".DriveActivity" android:exported="false" />
+        <activity android:name=".TerminalActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize" />
+        <activity android:name=".ServerMonitorActivity" android:exported="false" />
         <activity android:name=".HostingCatalogActivity" android:exported="false" />
         <activity android:name=".ProfileTransferActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>

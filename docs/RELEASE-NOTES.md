@@ -1,19 +1,25 @@
-## Secret Tunnel 0.3.52
+## Secret Tunnel 0.3.53
 
-На Windows x64 и macOS раздел **«Файлы»** открывается сразу в Drive.
+На Windows x64 и macOS можно открыть **Drive на нескольких компьютерах** с одним приватным SSH-ключом конечного сервера. Это опция. Приложение сохраняет на сервере зашифрованную копию ключа Drive только после вашего подтверждения. Загружать файлы заново, открывать публичные порты или выпускать сертификат не нужно.
 
-- **Хранилище.** При установке или обновлении агента на Linux x86_64 клиент подготавливает Drive и при наличии пользовательского systemd запускает Download. Для уже установленного агента используйте «Настроить файлы». Автоматический лимит оставляет запас для системы и журналов. Существующие квоты сохраняются.
-- **Скорость файлов.** Приоритет туннеля включён по умолчанию. Во время активного трафика клиент ограничивает передачи файлов до 512 КиБ/с. Когда задержка встроенного SSH заметно растёт, предел временно снижается до 128 КиБ/с. Ручной лимит можно изменить прямо во время передачи.
-- **Share.** На собственном сервере с публичным IPv4 можно отдельно включить HTTPS без домена и делиться зашифрованными копиями файлов до 16 МиБ. Ссылка действует от 15 минут до 7 дней. Её можно отозвать. Полная ссылка содержит ключ и даёт доступ к копии любому получателю.
+### Если вы уже пользуетесь Drive
 
-Обновите агент на конечном сервере. Перед установкой публичной службы изучите [требования к портам и сертификату](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.52/docs/FILES-SETUP.md). Выпуск сертификата публикует IP сервера в открытых журналах. Share пока экспериментальный. Получение публичного сертификата и скачивание из внешней сети требуют дополнительной проверки. На Android интерфейс файлов пока недоступен.
+1. На компьютере, где открываются файлы, выберите **Файлы → Ключ файлов → Резервная копия ключа**. Храните файл `.age` отдельно от пароля.
+2. Обновите оба клиента и агент на конечном сервере. На первом компьютере проверьте, что ваши папки открываются. Выберите **Ключ файлов → Доступ с других устройств → Включить доступ по SSH**.
+3. На втором компьютере выберите профиль с теми же адресом, портом, пользователем и приватным SSH-ключом конечного сервера. В Drive нажмите **Обновить список**. Промежуточный сервер может отличаться.
+
+Доступ получит каждый, у кого есть этот приватный ключ и доступ к учётной записи сервера. Сохраните исходные реквизиты подключения. Автоматической смены привязки пока нет. Если старый ключ файлов потерян вместе со всеми резервными копиями, SSH-ключ сам по себе не восстановит старые файлы.
+
+Клиент проверяет импортированный ключ по зашифрованным данным и сохраняет ключи для других серверов. При ошибке прав доступа установщик указывает проблемный каталог. [Инструкция по настройке и переносу Drive](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.53/docs/FILES-SETUP.md). На Android файловый менеджер пока недоступен.
 
 ## English
 
-**Files** now opens in Drive on Windows x64 and macOS.
+Windows x64 and macOS can now open **Drive on multiple computers** with the same private SSH key for the final server. This is optional. Only after you confirm does the app store an encrypted copy of the Drive key on your server. Existing files stay in place. Drive requires no public web ports or TLS certificate.
 
-- Installing or updating the Linux x86_64 agent prepares Drive and starts Download when user systemd is available. Existing quotas are preserved. Automatic capacity keeps disk space available for the OS and logs.
-- Tunnel priority is on by default. File transfers share a 512 KiB/s limit while the tunnel carries data. A sharp rise in built-in SSH latency temporarily lowers the limit to 128 KiB/s. You can adjust the manual limit during a transfer.
-- Enable Share separately on a VPS with a public IPv4 address to share encrypted snapshots up to 16 MiB over HTTPS without a domain. Links expire in 15 minutes to 7 days and can be revoked. Anyone with the full link has the key to the shared copy.
+1. On the computer that can read the files, back up your file key under **Files → File key**. Store the `.age` backup separately from its password.
+2. Update both clients and the agent on the final server. On the first computer, check that your folders open, then choose **File key → Access from other devices → Enable SSH key access**.
+3. On the second computer, use the same final server address, port, username and private SSH key. Refresh the Drive list. The jump server can differ.
 
-Update the agent on the exit server. Review [the ports and certificate requirements](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.52/docs/FILES-SETUP.md) before enabling Share. Certificate issuance puts the server IP in public logs. Share is experimental. Public certificate issuance and external downloads still need end-to-end verification. The file manager is not yet available on Android.
+Anyone with the same private key and access to that server account can unlock the Drive key. Keep your original connection details. Automatic key rotation is not available yet. An SSH key alone cannot recover older files if you lost the original file key and all backups.
+
+The app checks imported keys against encrypted Drive data and preserves keys for other servers. Storage setup now identifies directories with unsafe write permissions. The file manager is not yet available on Android.

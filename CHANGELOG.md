@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.53 — 2026-12-13
+
+- On Windows and macOS, open Drive on another computer with the same final SSH server address, port, user and private key. Enable access once under **Files → File key → Access from other devices** on the computer that can already read the files. Keep a password-protected backup before changing the SSH key or server address.
+- Verify an imported file key against existing Drive data before assigning it to that server. Preserve the device key used by other servers and clear the displayed catalog when access fails. See the [transfer instructions](docs/FILES-SETUP.md).
+- Identify which server directory has unsafe write permissions when storage setup fails. Keep existing files and storage limits during an agent update.
+
 ## 0.3.52 — 2026-12-13
 
 - Open Files in Drive on macOS and Windows. Prepare storage when installing the agent, support setup from the app and preserve existing limits. Automatic capacity reserves space for the host, pending transfers and logs.

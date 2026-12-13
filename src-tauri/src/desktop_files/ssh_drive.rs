@@ -1,100 +1,14 @@
 //! Wrap the random Drive identity, never the SSH file or its passphrase.
 //! Only the final hop participates. One immutable envelope per SSH account.
 use super::*;
-use ring::{
-    aead, hkdf,
-    rand::{SecureRandom, SystemRandom},
-};
-use russh::keys::ssh_key::PrivateKey;
+use crate::drive_key_crypto::{seal,open,BAD,INVALID};
 use std::path::Path;
 
 const SCRIPT: &[u8] = include_bytes!("../../../scripts/drive-key.py");
-const DOMAIN: &[u8] = b"secret-tunnel/drive/ssh-wrap/v1";
-const BAD: &str = "Ключ SSH не открывает этот Drive. Проверьте ключ конечного сервера, адрес, порт и пользователя.";
-const INVALID: &str = "Не удалось прочитать защищённый ключ Drive. Проверьте права на ~/.config/secret-tunnel/drive-key-v1.json и целостность файла.";
-const UNSUPPORTED: &str =
-    "Для доступа к Drive по SSH нужен файловый ключ Ed25519, ECDSA или RSA от 2048 бит.";
 const CONFLICT: &str = "Доступ по SSH уже настроен. Обновите список. Существующий ключ не заменён.";
 const CHANGED: &str =
     "Защищённый ключ Drive на сервере изменился или удалён. Проверьте сервер и резервную копию.";
 const BUSY: &str = "Завершите отправку или отмените её перед подключением ключа SSH.";
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope {
-    version: u8,
-    salt: [u8; 32],
-    nonce: [u8; 12],
-    ciphertext: Vec<u8>,
-}
-
-fn wrapping_key(
-    private: &PrivateKey,
-    salt: &[u8; 32],
-    scope: &str,
-) -> Result<aead::LessSafeKey, String> {
-    let extract = hkdf::Salt::new(hkdf::HKDF_SHA256, salt);
-    let data = private.key_data();
-    let secret = if let Some(pair) = data.ed25519() {
-        extract.extract(&*Zeroizing::new(pair.private.to_bytes()))
-    } else if let Some(pair) = data.ecdsa() {
-        extract.extract(pair.private_key_bytes())
-    } else if let Some(pair) = data.rsa().filter(|k| k.key_size() >= 2048) {
-        extract.extract(pair.private().d().as_bytes())
-    } else {
-        return Err(UNSUPPORTED.into());
-    };
-    let public = private.public_key().to_bytes().map_err(|_| BAD)?;
-    let info = [DOMAIN, scope.as_bytes(), public.as_slice()];
-    let key = secret.expand(&info, &aead::AES_256_GCM).map_err(|_| BAD)?;
-    Ok(aead::LessSafeKey::new(key.into()))
-}
-
-fn seal(ssh: &PrivateKey, scope: &str, owner: &pq::Identity) -> Result<Vec<u8>, String> {
-    let rng = SystemRandom::new();
-    let mut salt = [0; 32];
-    let mut nonce = [0; 12];
-    rng.fill(&mut salt).map_err(|_| INVALID)?;
-    rng.fill(&mut nonce).map_err(|_| INVALID)?;
-    let key = wrapping_key(ssh, &salt, scope)?;
-    let mut bytes = Zeroizing::new(owner.to_string().expose_secret().as_bytes().to_vec());
-    key.seal_in_place_append_tag(
-        aead::Nonce::assume_unique_for_key(nonce),
-        aead::Aad::from(DOMAIN),
-        &mut *bytes,
-    )
-    .map_err(|_| INVALID)?;
-    serde_json::to_vec(&Envelope {
-        version: 1,
-        salt,
-        nonce,
-        ciphertext: bytes.to_vec(),
-    })
-    .map_err(|_| INVALID.into())
-}
-
-fn open(ssh: &PrivateKey, scope: &str, blob: &[u8]) -> Result<pq::Identity, String> {
-    if blob.len() > 2048 {
-        return Err(INVALID.into());
-    }
-    let envelope: Envelope = serde_json::from_slice(blob).map_err(|_| INVALID)?;
-    if envelope.version != 1 || envelope.ciphertext.len() > 256 {
-        return Err(INVALID.into());
-    }
-    let key = wrapping_key(ssh, &envelope.salt, scope)?;
-    let mut bytes = Zeroizing::new(envelope.ciphertext);
-    let plain = key
-        .open_in_place(
-            aead::Nonce::assume_unique_for_key(envelope.nonce),
-            aead::Aad::from(DOMAIN),
-            &mut bytes,
-        )
-        .map_err(|_| BAD)?;
-    std::str::from_utf8(plain)
-        .map_err(|_| BAD)?
-        .parse()
-        .map_err(|_| BAD.into())
-}
 
 async fn remote(target: &Target, blob: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let cmd = format!("python3 -I -c 'import sys; exec(compile(sys.stdin.buffer.read({}),\"drive-key\",\"exec\"))'",SCRIPT.len());

@@ -152,7 +152,7 @@ fn quantum(rate: u32, direction: Direction, size: usize) -> usize {
     size.min(block)
 }
 
-pub(super) fn pace(direction: Direction, size: usize) -> usize {
+pub(crate) fn pace(direction: Direction, size: usize) -> usize {
     let (len, delay) = {
         let mut state = TRAFFIC
             .get()

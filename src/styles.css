@@ -1004,3 +1004,10 @@ input.switch:checked::after { transform: translateX(14px); }
   .filesForm button { justify-self: start; grid-column: 1 / -1; }
   .filesRow { align-items: flex-start; flex-direction: column; gap: 8px; }
 }
+
+.driveDropActive { outline: 3px dashed var(--accent); outline-offset: -6px; }
+.driveQueue { padding: 16px 0; border-top: 1px solid var(--border); }
+.driveQueue progress { display:block; width:100%; margin:8px 0; }
+.driveQueueRows { max-height:240px; overflow:auto; list-style:none; padding:0; }
+.driveQueueRows li { display:flex; gap:16px; justify-content:space-between; padding:6px 0; }
+.driveQueueRows li span { overflow-wrap:anywhere; }

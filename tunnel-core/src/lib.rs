@@ -28,3 +28,9 @@ pub mod connection_observations;
 
 #[path = "../../session-control/src/failover.rs"]
 pub mod failover;
+
+#[path="../../src-tauri/src/drive_catalog.rs"]
+pub mod drive_catalog;
+#[path="../../src-tauri/src/drive_key_crypto.rs"]
+mod drive_key_crypto;
+pub mod drive;

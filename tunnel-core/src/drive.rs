@@ -1,0 +1,725 @@
+//! Mobile file operations use the desktop crypto and catalog, over verified SSH.
+//! The caller supplies sandbox paths and runs this API off its UI thread.
+use crate::{
+    drive_catalog::{self as catalog, layout, DriveCatalog, KeyInfo},
+    drive_key_crypto as binding, embedded_ssh as ssh,
+};
+use secret_tunnel_files::{
+    crypto::{
+        self, pq,
+        secrecy::{ExposeSecret, SecretString},
+    },
+    Client, ObjectId, ObjectSpec,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+    time::Duration,
+};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+type Target = (ssh::EmbeddedServer, ssh::EmbeddedOptions);
+#[path = "drive/batch.rs"]
+mod batch;
+const COMMAND: &str = "\"$HOME/.local/bin/secret-tunnel-agent\" --file-stdio-v1";
+const SCRIPT: &[u8] = include_bytes!("../../scripts/drive-key.py");
+const MISSING:&str="На компьютере, где открываются файлы, включите «Доступ с других устройств». Затем обновите Drive. Для пустого хранилища настройте доступ здесь.";
+const ERROR: &str = "Не удалось выполнить файловую операцию.";
+#[derive(Deserialize)]
+pub struct Endpoint {
+    #[serde(default)]
+    name: String,
+    host: String,
+    port: u16,
+    user: String,
+    key_path: String,
+    host_key_sha256: String,
+    #[serde(default)]
+    ssh_jumps: Vec<Endpoint>,
+}
+impl Endpoint {
+    fn server(&self) -> Result<ssh::EmbeddedServer, String> {
+        if self.host.trim().is_empty()
+            || self.user.trim().is_empty()
+            || self.port == 0
+            || self.key_path.is_empty()
+            || !self.host_key_sha256.starts_with("SHA256:")
+        {
+            return Err("Укажите сервер, ключ и подтверждённый отпечаток".into());
+        }
+        Ok(ssh::EmbeddedServer {
+            name: self.name.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            user: self.user.clone(),
+            key_path: self.key_path.clone(),
+            strict_host_key_checking: "yes".into(),
+        })
+    }
+    fn target(&self) -> Result<Target, String> {
+        if self.ssh_jumps.len() > ssh::MAX_SSH_JUMPS {
+            return Err(ERROR.into());
+        }
+        let mut jumps = vec![];
+        for hop in &self.ssh_jumps {
+            if !hop.ssh_jumps.is_empty() {
+                return Err(ERROR.into());
+            }
+            jumps.push(ssh::EmbeddedJump {
+                server: hop.server()?,
+                host_key_sha256: Some(hop.host_key_sha256.clone()),
+            });
+        }
+        Ok((
+            self.server()?,
+            ssh::EmbeddedOptions {
+                host_key_sha256: Some(self.host_key_sha256.clone()),
+                jumps,
+                ..Default::default()
+            },
+        ))
+    }
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Enqueue {
+        sources: Vec<PathBuf>,
+        folder: Option<ObjectId>,
+    },
+    RunQueue,
+    DiscardQueue,
+    Page,
+    Setup,
+    Bind,
+    Edit {
+        edit: layout::Edit,
+    },
+    Upload {
+        source: PathBuf,
+        name: String,
+        folder: Option<ObjectId>,
+        #[serde(default)]
+        version: Option<ObjectId>,
+        revision: ObjectSpec,
+    },
+    Resume,
+    Discard,
+    Save {
+        id: ObjectId,
+        expected: ObjectSpec,
+        destination: PathBuf,
+    },
+    Purge {
+        id: ObjectId,
+        revision: ObjectSpec,
+    },
+    Export {
+        destination: PathBuf,
+        #[serde(deserialize_with = "secret")]
+        passphrase: SecretString,
+    },
+    Import {
+        source: PathBuf,
+        #[serde(deserialize_with = "secret")]
+        passphrase: SecretString,
+    },
+}
+fn secret<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SecretString, D::Error> {
+    String::deserialize(d).map(SecretString::from)
+}
+struct Cancellable<'a> {
+    input: &'a mut File,
+    job: &'a Job,
+}
+impl Read for Cancellable<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        stopped(self.job)?;
+        self.input.read(bytes)
+    }
+}
+struct Job {
+    scope: String,
+    cancel: AtomicBool,
+    done: AtomicU64,
+    total: AtomicU64,
+    queue: Mutex<Value>,
+}
+static JOB: OnceLock<Mutex<Option<Arc<Job>>>> = OnceLock::new();
+static EXTERNAL_TRAFFIC: AtomicBool = AtomicBool::new(false);
+static PACE_OVERRIDE: OnceLock<fn(secret_tunnel_files::bandwidth::Direction, usize) -> usize> =
+    OnceLock::new();
+pub fn tunnel_active(active: bool) {
+    EXTERNAL_TRAFFIC.store(active, Ordering::Relaxed);
+}
+pub fn pacing_override(pace: fn(secret_tunnel_files::bandwidth::Direction, usize) -> usize) {
+    let _ = PACE_OVERRIDE.set(pace);
+}
+pub fn progress() -> String {
+    let job = JOB
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match job.as_ref(){Some(j)=>json!({"busy":true,"done":j.done.load(Ordering::Relaxed),"total":j.total.load(Ordering::Relaxed),"queue":j.queue.lock().unwrap_or_else(|e|e.into_inner()).clone()}).to_string(),None=>json!({"busy":false}).to_string()}
+}
+pub fn cancel() {
+    if let Some(j) = JOB
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        j.cancel.store(true, Ordering::Relaxed);
+    }
+}
+struct Guard;
+impl Drop for Guard {
+    fn drop(&mut self) {
+        *JOB.get().unwrap().lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+fn scope(target: &Target) -> String {
+    Sha256::digest(serde_json::to_vec(&(&target.0.user, &target.0.host, target.0.port)).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn private_dir(path: &Path) -> Result<(), String> {
+    fs::create_dir_all(path).map_err(|_| ERROR)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|_| ERROR)?;
+    }
+    Ok(())
+}
+pub fn execute(config: &str, request: &str, root: &str) -> String {
+    execute_with_identity(config, request, root, None)
+}
+pub fn execute_with_identity(
+    config: &str,
+    request: &str,
+    root: &str,
+    local: Option<pq::Identity>,
+) -> String {
+    let result = (|| -> Result<Value, String> {
+        let endpoint: Endpoint = serde_json::from_str(config).map_err(|_| ERROR)?;
+        let target = endpoint.target()?;
+        let req: Request = serde_json::from_str(request).map_err(|_| ERROR)?;
+        let root = PathBuf::from(root);
+        if !root.is_absolute() {
+            return Err(ERROR.into());
+        }
+        private_dir(&root)?;
+        let job = Arc::new(Job {
+            scope: scope(&target),
+            cancel: AtomicBool::new(false),
+            done: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+            queue: Mutex::new(Value::Null),
+        });
+        {
+            let mut active = JOB
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .map_err(|_| ERROR)?;
+            if active.is_some() {
+                return Err("Дождитесь завершения файловой операции.".into());
+            }
+            *active = Some(job.clone());
+        }
+        let _guard = Guard;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|_| ERROR)?;
+        runtime.block_on(run(target, req, root, job, local))
+    })();
+    match result {
+        Ok(value) => value.to_string(),
+        Err(error) => json!({"error":error}).to_string(),
+    }
+}
+async fn remote(target: &Target, data: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let cmd=format!("python3 -I -c 'import sys; exec(compile(sys.stdin.buffer.read({}),\"drive-key\",\"exec\"))'",SCRIPT.len());
+    let (exit, out, _) = ssh::run_on_server(
+        target.0.clone(),
+        target.1.clone(),
+        &cmd,
+        [SCRIPT, data].concat(),
+        Duration::from_secs(20),
+    )
+    .await?;
+    if exit != 0 || out.is_empty() || out.len() > 2048 {
+        return Err(binding::INVALID.into());
+    }
+    if data.is_empty() && out == "none" {
+        return Ok(None);
+    }
+    if !data.is_empty() && out.as_bytes() != data {
+        return Err(
+            "Доступ по SSH уже настроен. Обновите список. Существующий ключ не заменён.".into(),
+        );
+    }
+    Ok(Some(out.into_bytes()))
+}
+async fn identity(target: &Target, dir: &Path) -> Result<Option<pq::Identity>, String> {
+    let blob = remote(target, &[]).await?;
+    let pin = dir.join("pin");
+    let Some(blob) = blob else {
+        if pin.exists() {
+            return Err("Защищённый ключ Drive на сервере изменился или удалён. Проверьте сервер и резервную копию.".into());
+        }
+        return Ok(None);
+    };
+    let identity = binding::open(
+        &ssh::identity::load(Path::new(&target.0.key_path))?,
+        &scope(target),
+        &blob,
+    )?;
+    let hash = Sha256::digest(&blob);
+    if pin.exists() {
+        if fs::read(&pin).map_err(|_| ERROR)? != hash[..] {
+            return Err(binding::INVALID.into());
+        }
+    } else {
+        let mut f = File::options()
+            .write(true)
+            .create_new(true)
+            .open(pin)
+            .map_err(|_| ERROR)?;
+        f.write_all(&hash).map_err(|_| ERROR)?;
+        f.sync_all().map_err(|_| ERROR)?;
+    }
+    Ok(Some(identity))
+}
+struct Io<T> {
+    io: T,
+    handle: tokio::runtime::Handle,
+    job: Arc<Job>,
+}
+fn stopped(job: &Job) -> io::Result<()> {
+    if job.cancel.load(Ordering::Relaxed) {
+        Err(io::Error::new(
+            io::ErrorKind::ConnectionAborted,
+            "Передача остановлена",
+        ))
+    } else {
+        Ok(())
+    }
+}
+impl<T: AsyncRead + Unpin> Read for Io<T> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        stopped(&self.job)?;
+        self.handle.block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), self.io.read(b))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, ERROR))?
+        })
+    }
+}
+impl<T: AsyncWrite + Unpin> Write for Io<T> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        stopped(&self.job)?;
+        self.handle.block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), self.io.write(b))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, ERROR))?
+        })
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        stopped(&self.job)?;
+        self.handle.block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), self.io.flush())
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, ERROR))?
+        })
+    }
+}
+type Channel = russh::ChannelStream<russh::client::Msg>;
+type Files = Client<Io<tokio::io::ReadHalf<Channel>>, Io<tokio::io::WriteHalf<Channel>>>;
+async fn connected<T: Send + 'static>(
+    target: Target,
+    job: Arc<Job>,
+    f: impl FnOnce(&mut Files) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    ssh::with_command_stream(target.0, target.1, COMMAND, |stream| async move {
+        let handle = tokio::runtime::Handle::current();
+        let (r, w) = tokio::io::split(stream);
+        tokio::task::spawn_blocking(move || {
+            let mut client = Client::new(
+                Io {
+                    io: r,
+                    handle: handle.clone(),
+                    job: job.clone(),
+                },
+                Io {
+                    io: w,
+                    handle,
+                    job: job.clone(),
+                },
+            )
+            .with_pacing(pace);
+            f(&mut client)
+        })
+        .await
+        .map_err(|_| ERROR)?
+    })
+    .await
+}
+fn info(owner: &pq::Identity) -> KeyInfo {
+    let hash = Sha256::digest(owner.to_public().to_string().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<String>();
+    KeyInfo {
+        fingerprint: format!(
+            "{}-{}-{}-{}",
+            &hash[..4],
+            &hash[4..8],
+            &hash[8..12],
+            &hash[12..16]
+        ),
+        server_only: true,
+        ssh: true,
+    }
+}
+fn page(client: &mut Files, owner: Option<&pq::Identity>) -> Result<DriveCatalog, String> {
+    let mut result = catalog::catalog_on(client, None, || Ok(owner.cloned()))?;
+    result.key_info = owner.map(info);
+    Ok(result)
+}
+#[derive(serde::Serialize, Deserialize)]
+struct Pending {
+    id: ObjectId,
+    spec: ObjectSpec,
+    metadata: Vec<u8>,
+    revision: ObjectSpec,
+    version: Option<ObjectId>,
+}
+async fn run(
+    target: Target,
+    request: Request,
+    root: PathBuf,
+    job: Arc<Job>,
+    local: Option<pq::Identity>,
+) -> Result<Value, String> {
+    let dir = root.join(&job.scope);
+    private_dir(&dir)?;
+    if matches!(request, Request::Setup) {
+        let (exit, out, _) = ssh::run_on_server(
+            target.0,
+            target.1,
+            "python3 -I - setup",
+            crate::agent_update::FILES_BOOTSTRAP.as_bytes().to_vec(),
+            Duration::from_secs(45),
+        )
+        .await?;
+        if exit != 0 {
+            return Err("Не удалось настроить файлы на сервере.".into());
+        }
+        let report: Value = serde_json::from_str(&out).map_err(|_| ERROR)?;
+        if report["drive"] != true {
+            return Err(format!(
+                "Не удалось настроить Drive ({})",
+                report["detail"].as_str().unwrap_or("ошибка")
+            ));
+        }
+        return Ok(report);
+    }
+    let owner = identity(&target, &dir).await?.or(local);
+    if matches!(request, Request::Bind | Request::Import { .. }) {
+        if owner.is_some() {
+            return Err("Доступ по SSH уже настроен. Обновите список.".into());
+        }
+        if dir.join("pending.json").exists() {
+            return Err("Завершите или отмените отправку.".into());
+        }
+        let candidate = match request {
+            Request::Import { source, passphrase } => {
+                crypto::restore_identity(File::open(source).map_err(|_| ERROR)?, passphrase)
+                    .map_err(|_| "Проверьте пароль и файл резервной копии.")?
+            }
+            _ => pq::Identity::generate(),
+        };
+        let copy = candidate.clone();
+        connected(target.clone(), job.clone(), move |client| {
+            let info = client.info().map_err(catalog::transfer_error)?;
+            if !info.drive || !info.folders {
+                return Err("FILES_SETUP_REQUIRED".into());
+            }
+            let layout = client.layout().map_err(catalog::transfer_error)?;
+            let entries = catalog::read_entries(client, true, Some(&copy))?;
+            if !layout.is_empty() {
+                layout::Layout::open(&layout, Some(&copy))
+                    .map_err(|_| "Копия не открывает этот Drive.")?;
+            } else if !entries.is_empty() && !entries.iter().any(|e| e.authenticated.is_some()) {
+                return Err(MISSING.into());
+            }
+            Ok(())
+        })
+        .await?;
+        let blob = binding::seal(
+            &ssh::identity::load(Path::new(&target.0.key_path))?,
+            &scope(&target),
+            &candidate,
+        )?;
+        remote(&target, &blob).await?;
+        identity(&target, &dir).await?;
+        return Ok(json!({"key_info":info(&candidate)}));
+    }
+    if let Request::Page = request {
+        let dir2 = dir.clone();
+        return connected(target, job, move |client| {
+            let page = page(client, owner.as_ref())?;
+            let mut result = serde_json::to_value(page).map_err(|_| ERROR)?;
+            result["needs_key"] = json!(owner.is_none());
+            result["queue"] = match owner.as_ref() {
+                Some(owner) => batch::Batch::load(&dir2, owner)?
+                    .map(|b| b.status())
+                    .unwrap_or(Value::Null),
+                None => Value::Null,
+            };
+            result["pending"] = if dir2.join("pending.json").exists() {
+                serde_json::from_reader(File::open(dir2.join("pending.json")).map_err(|_| ERROR)?)
+                    .map_err(|_| ERROR)?
+            } else {
+                Value::Null
+            };
+            Ok(result)
+        })
+        .await;
+    }
+    let owner = owner.ok_or(MISSING)?;
+    match request {
+        Request::Enqueue { sources, folder } => {
+            batch::enqueue(target, job, dir, owner, sources, folder).await
+        }
+        Request::RunQueue => batch::run(target, job, dir, owner).await,
+        Request::DiscardQueue => {
+            if dir.join("pending.json").exists() {
+                return Err("Сначала отмените текущую отправку.".into());
+            }
+            match fs::remove_file(dir.join("batch.age")) {
+                Ok(()) => (),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(_) => return Err(ERROR.into()),
+            }
+            Ok(json!({"ok":true}))
+        }
+        Request::Export {
+            destination,
+            passphrase,
+        } => {
+            if passphrase.expose_secret().chars().count() < 12
+                || passphrase.expose_secret().len() > 1024
+            {
+                return Err("Введите пароль резервной копии длиной не менее 12 символов.".into());
+            }
+            crypto::backup_identity(&owner, passphrase, &destination)
+                .map_err(catalog::transfer_error)?;
+            Ok(json!({"ok":true}))
+        }
+        Request::Edit { edit } => {
+            connected(target, job, move |client| {
+                serde_json::to_value(catalog::catalog_on(client, Some(edit), || Ok(Some(owner)))?)
+                    .map_err(|_| ERROR.into())
+            })
+            .await
+        }
+        Request::Save {
+            id,
+            expected,
+            destination,
+        } => {
+            connected(target, job, move |client| {
+                let temp =
+                    tempfile::tempdir_in(destination.parent().ok_or(ERROR)?).map_err(|_| ERROR)?;
+                let path = temp.path().join("received.age");
+                client
+                    .download(id, expected, &path)
+                    .map_err(catalog::transfer_error)?;
+                crypto::decrypt(File::open(path).map_err(|_| ERROR)?, &owner, &destination)
+                    .map_err(catalog::transfer_error)?;
+                Ok(json!({"ok":true}))
+            })
+            .await
+        }
+        Request::Purge { id, revision } => {
+            connected(target, job, move |client| {
+                let bytes = client.layout().map_err(catalog::transfer_error)?;
+                if secret_tunnel_files::inspect(&bytes[..]).map_err(|_| ERROR)? != revision {
+                    return Err(layout::STALE.into());
+                }
+                let mut tree = layout::Layout::open(&bytes, Some(&owner))?;
+                let ids = tree.purge(id)?;
+                client
+                    .purge(revision, &ids, &tree.seal(&owner)?)
+                    .map_err(catalog::transfer_error)?;
+                Ok(json!({"ok":true}))
+            })
+            .await
+        }
+        Request::Discard => {
+            if let Ok(f) = File::open(dir.join("pending.json")) {
+                let p: Pending = serde_json::from_reader(f).map_err(|_| ERROR)?;
+                connected(target, job, move |client| {
+                    client
+                        .abort(p.id, p.spec)
+                        .map_err(catalog::transfer_error)?;
+                    Ok(())
+                })
+                .await?;
+            }
+            for name in ["pending.json", "pending.age", "batch.age"] {
+                match fs::remove_file(dir.join(name)) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                    Err(_) => return Err(ERROR.into()),
+                }
+            }
+            Ok(json!({"ok":true}))
+        }
+        Request::Upload {
+            source,
+            name,
+            folder,
+            version,
+            revision,
+        } => {
+            if dir.join("pending.json").exists() {
+                return Err("Сначала продолжите или отмените прежнюю отправку.".into());
+            }
+            let id = ObjectId::new_v4();
+            let mut input = File::open(&source).map_err(|_| ERROR)?;
+            // An encryption completed just before a crash may lack its record.
+            // Only remove this fixed sandbox file when no pending record exists.
+            match fs::remove_file(dir.join("pending.age")) {
+                Ok(()) => (),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(_) => return Err(ERROR.into()),
+            }
+            let spec = crypto::encrypt(
+                Cancellable {
+                    input: &mut input,
+                    job: &job,
+                },
+                &owner.to_public(),
+                &dir.join("pending.age"),
+            )
+            .map_err(catalog::transfer_error)?;
+            let metadata = crypto::DriveMetadata::from_file(
+                id,
+                spec,
+                catalog::safe_name(&name, id),
+                &mut input,
+                folder,
+            )
+            .map_err(catalog::transfer_error)?
+            .seal(&owner.to_public())
+            .map_err(catalog::transfer_error)?;
+            let pending = Pending {
+                id,
+                spec,
+                metadata,
+                revision,
+                version,
+            };
+            let mut f = tempfile::NamedTempFile::new_in(&dir).map_err(|_| ERROR)?;
+            serde_json::to_writer(&mut f, &pending).map_err(|_| ERROR)?;
+            f.as_file().sync_all().map_err(|_| ERROR)?;
+            f.persist_noclobber(dir.join("pending.json"))
+                .map_err(|_| ERROR)?;
+            send(target, job, dir, owner, pending).await
+        }
+        Request::Resume => {
+            let pending: Pending = serde_json::from_reader(
+                File::open(dir.join("pending.json"))
+                    .map_err(|_| "Нет приостановленной отправки.")?,
+            )
+            .map_err(|_| ERROR)?;
+            crypto::DriveMetadata::open(pending.id, &pending.metadata, &owner)
+                .map_err(catalog::transfer_error)?;
+            send(target, job, dir, owner, pending).await
+        }
+        _ => Err(ERROR.into()),
+    }
+}
+async fn send(
+    target: Target,
+    job: Arc<Job>,
+    dir: PathBuf,
+    owner: pq::Identity,
+    p: Pending,
+) -> Result<Value, String> {
+    connected(target, job.clone(), move |client| {
+        // Folder and version targets must still refer to the revision selected before upload.
+        let page = page(client, Some(&owner))?;
+        if page.revision != Some(p.revision) {
+            return Err(layout::STALE.into());
+        }
+        job.total.store(p.spec.bytes, Ordering::Relaxed);
+        client
+            .upload_with_progress(
+                p.id,
+                p.spec,
+                File::open(dir.join("pending.age")).map_err(|_| ERROR)?,
+                &p.metadata,
+                |n| {
+                    stopped(&job)?;
+                    job.done.store(n, Ordering::Relaxed);
+                    Ok(())
+                },
+            )
+            .map_err(catalog::transfer_error)?;
+        if let Some(id) = p.version {
+            catalog::catalog_on(
+                client,
+                Some(layout::Edit {
+                    revision: p.revision,
+                    change: layout::Change::NewVersion { id, source: p.id },
+                }),
+                || Ok(Some(owner)),
+            )?;
+        }
+        fs::remove_file(dir.join("pending.json")).map_err(|_| ERROR)?;
+        fs::remove_file(dir.join("pending.age")).map_err(|_| ERROR)?;
+        Ok(json!({"ok":true}))
+    })
+    .await
+}
+
+fn pace(direction: secret_tunnel_files::bandwidth::Direction, size: usize) -> usize {
+    if let Some(override_fn) = PACE_OVERRIDE.get() {
+        return override_fn(direction, size);
+    }
+    let rate = if EXTERNAL_TRAFFIC.load(Ordering::Relaxed)
+        || ssh::recent_payload(Duration::from_secs(2))
+    {
+        if ssh::tunnel_delayed() {
+            128
+        } else {
+            512
+        }
+    } else {
+        2048
+    };
+    static CLOCK: OnceLock<Mutex<secret_tunnel_files::bandwidth::RateClock>> = OnceLock::new();
+    let size = size.min(65536);
+    let delay = CLOCK
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .reserve(std::time::Instant::now(), size, rate);
+    std::thread::sleep(delay);
+    size
+}

@@ -369,6 +369,7 @@ pub(crate) async fn drive_upload(
     action: Action,
 ) -> Result<Option<Outcome>, String> {
     let target = credentials(&server_id)?;
+    if super::batch::present(&target)? { return Err("Сначала завершите очередь загрузки.".into()); }
     let root = spool(&server_id, &target)?;
     let access = ssh_drive::access(&target).await?;
     let prepared = tauri::async_runtime::spawn_blocking(move || {

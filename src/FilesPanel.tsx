@@ -4,6 +4,7 @@ import { Download, FolderOpen, KeyRound, Link2, Pause, Play, RefreshCcw } from "
 import DriveExplorer, { type Catalog, type DriveChange, type StoredFile } from "./DriveExplorer";
 import SharePanel, { type ShareSource } from "./SharePanel";
 import FileTraffic from "./FileTraffic";
+import { useDriveQueue } from "./DriveUploadQueue";
 import { formatFileBytes as formatBytes } from "./components";
 import { t, translateMessage } from "./i18n";
 
@@ -359,6 +360,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
     });
   }
 
+  const queue = useDriveQueue(serverId, keyPresent === true, act, () => setRevision(value => value + 1), setMessage);
   const busy = operation !== null;
   const needsSetup = loadError === "FILES_SETUP_REQUIRED";
   const showRecovery = locked && !keyError && !needsSetup;
@@ -521,7 +523,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
         </li>)}
       </ul> : null}
     </section> : !catalog ? (!loadError && <p role="status">{t("Читаем каталог…")}</p>) :
-      <DriveExplorer catalog={catalog} busy={busy || refreshing || !!loadError} canRead={!!keyPresent && !locked} uploading={!!upload}
+      <DriveExplorer catalog={catalog} busy={busy || refreshing || !!loadError} canRead={!!keyPresent && !locked} uploading={!!upload || queue.pending || queue.sending}
         onCapacity={capacity => void act(t("Меняем лимит Drive…"), async () => {
           try {
             await invoke("files_capacity", { serverId, adaptive: !capacity.adaptive,
@@ -530,6 +532,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
             setRevision(value => value + 1);
           }
         })}
+        onBatch={(op, folder, paths) => queue.enqueue(op, folder, paths)}
         label={titleFor} onUpload={(folder, id) => {
           if (id && !catalog.revision) return;
           sendFile({ op: "pick", folder, title: id ? t("Выберите новую версию файла") : t("Выбрать файл для Drive"),
@@ -540,6 +543,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
           switchView("share");
           setToShare({ id: file.id, name: file.name, size: file.original_bytes, expected: file.expected, revision: catalog.revision });
         }}>
+      {queue.panel}
       {catalog.folder_error && !showRecovery && <p role="alert" className="filesError">{translateMessage(catalog.folder_error)}</p>}
       {!catalog.can_upload ? <p className="filesCaution">{t("Обновите агент для отправки файлов в Drive.")}</p> :
         keyPresent && !catalog.folder_error && (!catalog.revision ? <p className="filesCaution">{t("Обновите агент для работы с папками.")}</p> :

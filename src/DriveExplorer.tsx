@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown, ArrowUp, ChevronRight, Database, Download, Ellipsis, File, FileArchive,
@@ -66,6 +67,7 @@ type Props = {
   uploading: boolean;
   label: (id: string) => string;
   onUpload: (folder: Id, id?: string) => void;
+  onBatch?: (op:"files"|"folder"|"paths", folder:Id, paths?:string[])=>void;
   onCapacity: (capacity: NonNullable<Catalog["capacity"]>) => void;
   onSave: (file: StoredFile) => void;
   onShare: (file: StoredFile) => void;
@@ -225,7 +227,18 @@ function VersionDialog({ file, versions, close, save, change, editable, deleted 
   </dialog>;
 }
 
-export default function DriveExplorer({ catalog, busy, canRead, uploading, label, onUpload, onCapacity, onSave, onDelete, onShare, onChange, children }: Props) {
+export default function DriveExplorer({ catalog, busy, canRead, uploading, label, onUpload, onBatch, onCapacity, onSave, onDelete, onShare, onChange, children }: Props) {
+  const [dragging,setDragging]=useState(false);
+  const dropAction=useRef<(paths:string[])=>void>(()=>{});
+  useEffect(()=>{
+    let current=true;let stop:(()=>void)|undefined;
+    try{void getCurrentWebview().onDragDropEvent(event=>{
+      if(!current)return;
+      if(event.payload.type==="enter"||event.payload.type==="over")setDragging(true);
+      else{setDragging(false);if(event.payload.type==="drop")dropAction.current(event.payload.paths);}
+    }).then(fn=>{if(current)stop=fn;else fn()}).catch(()=>{});}catch{}
+    return()=>{current=false;stop?.()};
+  },[]);
   const capacity = catalog.capacity;
   const full = capacity?.available_bytes === 0;
   const { folders } = catalog;
@@ -242,6 +255,9 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
   const menuRef = useRef<HTMLDivElement>(null);
   const editable = !!catalog.revision && canRead && !busy;
   const canRecycle = editable && catalog.can_recycle;
+  dropAction.current=paths=>{
+    if(onBatch && editable && !uploading && !trashOpen && !full && catalog.can_upload)onBatch("paths",current,paths);
+  };
   const search = query.trim().toLowerCase();
   const byId = new Map(catalog.files.map(file => [file.id, file]));
   const history = historyId ? byId.get(historyId) : null;
@@ -340,7 +356,7 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
     onChange({ op: trashOpen ? "restore" : "trash", ids });
   }
 
-  return <section className="panel driveExplorer" aria-label="Drive">
+  return <section className={"panel driveExplorer"+(dragging?" driveDropActive":"")} aria-label="Drive">
     <header className="driveBar">
       <nav aria-label={t("Путь к папке")}>
         {trashOpen ? <>
@@ -358,9 +374,13 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
           <Trash2 size={16}/>{t("Корзина")}{trashCount > 0 && <span className="driveCount">{trashCount}</span>}</button>}
         <button disabled={!editable} onClick={() => edit({ kind: "create" })}><FolderPlus size={16}/>{t("Новая папка")}</button>
         {!uploading && <button className="primary" disabled={busy || !canRead || full || !catalog.can_upload || !!catalog.folder_error}
-          onClick={() => onUpload(current)}><Upload size={16}/>{t("Отправить файл")}</button>}
+          onClick={() => onBatch ? onBatch("files",current) : onUpload(current)}><Upload size={16}/>{onBatch ? t("Отправить файлы") : t("Отправить файл")}</button>}
       </div>}
     </header>
+    {onBatch&&!trashOpen&&!uploading&&<div className="filesActions">
+      <button disabled={!editable||full||!catalog.can_upload} onClick={()=>onBatch("folder",current)}><FolderInput size={16}/>{t("Загрузить папку")}</button>
+      <small>{t("Перетащите сюда файлы или папку. Структура папок сохранится.")}</small>
+    </div>}
     {children}
     {trashOpen && trashCount > 0 && <p className="panelIntro">{t("Файлы и их версии занимают место до удаления навсегда. Если исходная папка удалена, файл вернётся в «Мои файлы».")}</p>}
     <div className="driveBar driveTools">

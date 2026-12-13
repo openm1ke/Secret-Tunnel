@@ -36,6 +36,7 @@ private enum Page: String, CaseIterable {
 }
 
 private enum MorePage: String {
+    case files = "Файлы"
     case stats = "Статистика"
     case servers = "Серверы"
     case proxies = "Прокси"
@@ -180,6 +181,7 @@ struct ContentView: View {
                 .foregroundColor(palette.accent)
                 heading(tr(morePage.rawValue))
                 switch morePage {
+                case .files: DriveView(palette: palette)
                 case .stats: stats
                 case .servers: servers
                 case .proxies: proxies
@@ -328,6 +330,7 @@ struct ContentView: View {
         Group {
             heading(tr("Ещё"))
             detail(tr("Подключения, настройки и журнал"))
+            rowLink(tr("Файлы"), tr("Drive · папки, версии и корзина"), icon: "folder") { go(.files) }
             rowLink(tr("Статистика"), tr("Трафик текущего сеанса"), icon: "chart.bar") { go(.stats) }
             rowLink(tr("Серверы"), tr("SSH, ключ доступа и проверка агента"), icon: "server.rack") { go(.servers) }
             rowLink(tr("Прокси"), tr("Основной прокси и локальный порт SOCKS5"), icon: "arrow.left.arrow.right") { go(.proxies) }

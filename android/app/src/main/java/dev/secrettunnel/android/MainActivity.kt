@@ -319,7 +319,7 @@ class MainActivity:LocalizedActivity() {
     )
     private val tvDestinations=listOf(
         "home" to tr("Главная"), "privacy" to tr("Приватность"), "apps" to tr("Приложения"), "servers" to tr("Серверы"), "proxies" to tr("Прокси"),
-        "catalog" to tr("Каталог серверов"),
+        "files" to tr("Файлы"), "catalog" to tr("Каталог серверов"),
         "speed" to tr("Скорость"), "stats" to tr("Статистика"), "logs" to tr("Журнал"), "connections" to tr("Наблюдаемые соединения"),
         "settings" to tr("Настройки"), "about" to tr("О программе"), "help" to tr("Справка"),
     )
@@ -330,6 +330,7 @@ class MainActivity:LocalizedActivity() {
         else navigate(destination)
     }
     private fun navigate(destination:String){
+        if (destination == "files") { startActivity(Intent(this, DriveActivity::class.java)); return }
         if (destination == "catalog") { startActivity(Intent(this, HostingCatalogActivity::class.java)); return }
         val enteringApps = destination == "apps" && page != destination
         page=destination;formDraft=null;render()
@@ -914,6 +915,7 @@ class MainActivity:LocalizedActivity() {
             val card=card();card.addView(label("$title  ›",17,true,palette.accent));card.addView(label(detail,13,false,palette.muted),spaced(6))
             card.setOnClickListener{go(id)};tvCardFocus(card);card.contentDescription=title;body.addView(card,spaced(12))
         }
+        item("files",tr("Файлы"),tr("Drive · папки, версии и корзина"))
         item("privacy",tr("Приватность"),tr("Состояние компонентов"))
         item("servers",tr("Серверы"),tr("SSH-серверы, ключи доступа, цепочки и проверка агента · {0}", store.servers().size))
         item("stats",tr("Статистика"),tr("Трафик текущего сеанса"))

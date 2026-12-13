@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(super) const STALE: &str =
+pub const STALE: &str =
     "Каталог изменился на другом устройстве. Обновите список и повторите действие.";
 const INVALID: &str =
     "Не удалось открыть папки Drive. Проверьте ключ файлов и целостность каталога.";
@@ -16,10 +16,10 @@ const NOT_EMPTY: &str = "Сначала переместите содержим�
 const LIMIT: &str = "В Drive можно создать до 1024 папок.";
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Folder {
-    parent: Option<ObjectId>,
-    name: String,
-    created_at: u64,
+pub struct Folder {
+    pub parent: Option<ObjectId>,
+    pub name: String,
+    pub created_at: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -29,25 +29,25 @@ struct Placement {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Layout {
+pub struct Layout {
     version: u16,
-    pub(super) folders: BTreeMap<ObjectId, Folder>,
+    pub folders: BTreeMap<ObjectId, Folder>,
     files: BTreeMap<ObjectId, Placement>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) trash: BTreeMap<ObjectId, u64>,
+    pub trash: BTreeMap<ObjectId, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) versions: BTreeMap<ObjectId, Vec<ObjectId>>,
+    pub versions: BTreeMap<ObjectId, Vec<ObjectId>>,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Edit {
-    pub(super) revision: ObjectSpec,
-    pub(super) change: Change,
+pub struct Edit {
+    pub revision: ObjectSpec,
+    pub change: Change,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Change {
+pub enum Change {
     Create {
         parent: Option<ObjectId>,
         name: String,
@@ -108,7 +108,7 @@ fn checked_name(name: &str) -> Result<(), &'static str> {
 }
 
 impl Layout {
-    pub(super) fn empty() -> Self {
+    pub fn empty() -> Self {
         Self {
             version: 1,
             folders: BTreeMap::new(),
@@ -118,7 +118,7 @@ impl Layout {
         }
     }
 
-    pub(super) fn open(bytes: &[u8], key: Option<&pq::Identity>) -> Result<Self, &'static str> {
+    pub fn open(bytes: &[u8], key: Option<&pq::Identity>) -> Result<Self, &'static str> {
         if bytes.is_empty() {
             return Ok(Self::empty());
         }
@@ -128,7 +128,7 @@ impl Layout {
         Ok(layout)
     }
 
-    pub(super) fn seal(&self, identity: &pq::Identity) -> Result<Vec<u8>, String> {
+    pub fn seal(&self, identity: &pq::Identity) -> Result<Vec<u8>, String> {
         if self.folders.is_empty()
             && self.files.is_empty()
             && self.trash.is_empty()
@@ -199,7 +199,7 @@ impl Layout {
         Ok(())
     }
 
-    pub(super) fn apply(&self, files: &mut [DriveEntry]) {
+    pub fn apply(&self, files: &mut [DriveEntry]) {
         for file in files {
             if let Some(placement) = self.files.get(&file.id) {
                 file.folder = placement.parent;
@@ -212,7 +212,7 @@ impl Layout {
         }
     }
 
-    pub(super) fn purge(&mut self, id: ObjectId) -> Result<Vec<ObjectId>, &'static str> {
+    pub fn purge(&mut self, id: ObjectId) -> Result<Vec<ObjectId>, &'static str> {
         self.trash.remove(&id).ok_or(STALE)?;
         self.files.remove(&id);
         let mut ids = self.versions.remove(&id).unwrap_or_default();
@@ -246,11 +246,7 @@ impl Layout {
     }
 
     // Consume the working copy so a rejected edit cannot be published partially.
-    pub(super) fn changed(
-        mut self,
-        change: Change,
-        files: &[DriveEntry],
-    ) -> Result<Self, &'static str> {
+    pub fn changed(mut self, change: Change, files: &[DriveEntry]) -> Result<Self, &'static str> {
         let current: BTreeMap<_, _> = files.iter().map(|file| (file.id, file)).collect();
         let history: BTreeSet<_> = self.versions.values().flatten().copied().collect();
         let visible = |id: &ObjectId| {

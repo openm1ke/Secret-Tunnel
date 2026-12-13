@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.54 — 2026-12-13
+
+- Upload multiple files or complete folders to Drive on Windows and macOS. Drop files and folders from the system file manager into the open Drive. A sequential encrypted queue preserves nested and empty folders, checkpoints completed objects and resumes interrupted transfers without re-uploading completed files.
+- Add native Drive screens on Android and iOS, sharing the desktop catalog and encryption. Browse folders, upload and save documents, manage versions and trash, and back up the file key. Existing Drive data opens with the same final SSH server address, port, user and private key after SSH key access has been enabled.
+- Keep tunnel traffic ahead of file transfers. Mobile document preparation runs outside the UI thread, retains private staged sources for resuming and supports cancellation. Long-running mobile background transfers remain outside this release's guarantees. iOS remains a source/simulator build rather than a published IPA.
+- Verify desktop-to-mobile compatibility and resumable folder uploads against an isolated Ubuntu SSH server, plus native Android JNI and iOS C-bridge transfers. Real Windows Explorer drag-and-drop and physical-device sleep/network changes still need manual QA. See the [Drive QA report](docs/architecture/privacy-hub/MOBILE-DRIVE-QA-2026-12-13.md).
+
 ## 0.3.53 — 2026-12-13
 
 - On Windows and macOS, open Drive on another computer with the same final SSH server address, port, user and private key. Enable access once under **Files → File key → Access from other devices** on the computer that can already read the files. Keep a password-protected backup before changing the SSH key or server address.

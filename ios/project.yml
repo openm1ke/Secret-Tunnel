@@ -8,7 +8,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: 0.3.53
+    MARKETING_VERSION: 0.3.54
     CURRENT_PROJECT_VERSION: 1
     DEVELOPMENT_TEAM: ${ST_DEVELOPMENT_TEAM}
     CODE_SIGN_STYLE: Automatic
@@ -130,6 +130,7 @@ schemes:
     test:
       targets: [SecretTunnelTests]
       environmentVariables:
+        MOBILE_DRIVE_FIXTURE: $(MOBILE_DRIVE_FIXTURE)
         WIZARD_TEST_FIXTURE: $(WIZARD_TEST_FIXTURE)
         PROFILE_TRANSFER_FIXTURE: $(PROFILE_TRANSFER_FIXTURE)
         SSH_KEY_TEST_FIXTURE: $(SSH_KEY_TEST_FIXTURE)

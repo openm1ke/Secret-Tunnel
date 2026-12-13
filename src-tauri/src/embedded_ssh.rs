@@ -242,32 +242,25 @@ struct TrafficCounters {
 
 // A monotonic timestamp shared by both SSH transports. File-only SSH
 // sessions and heartbeat frames never pass these payload counters.
-#[cfg(any(target_os = "macos", windows))]
 static PAYLOAD_MS: AtomicU64 = AtomicU64::new(0);
-#[cfg(any(target_os = "macos", windows))]
 static BACKOFF_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
-#[cfg(any(target_os = "macos", windows))]
 fn payload_clock() -> u64 {
     static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
 }
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn mark_payload() {
     PAYLOAD_MS.store(payload_clock(), Ordering::Relaxed);
 }
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn recent_payload(hold: Duration) -> bool {
     let last = PAYLOAD_MS.load(Ordering::Relaxed);
     last != 0 && payload_clock().saturating_sub(last) < hold.as_millis() as u64
 }
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn tunnel_delayed() -> bool {
     payload_clock() < BACKOFF_UNTIL_MS.load(Ordering::Relaxed)
 }
 
 // Use the RTT of the actual SSH route, relative to its own rolling floor.
 // A quiet second SSH connection must not clear a busy route's backoff.
-#[cfg(any(target_os = "macos", windows))]
 fn delay_backoff(h: &secret_tunnel_mux::HeartbeatSnapshot) -> u64 {
     let Some(base) = h.min_rtt_ms else { return 0 };
     let threshold = base.saturating_add((base / 2).max(60));
@@ -280,7 +273,7 @@ fn delay_backoff(h: &secret_tunnel_mux::HeartbeatSnapshot) -> u64 {
     0
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 #[test]
 fn slower_routes_need_fresh_relative_delay_to_reduce_file_speed() {
     let mut h = secret_tunnel_mux::HeartbeatSnapshot {
@@ -300,13 +293,11 @@ fn slower_routes_need_fresh_relative_delay_to_reduce_file_speed() {
 
 impl TrafficCounters {
     fn add_rx(&self, bytes: u64) {
-        #[cfg(any(target_os = "macos", windows))]
         if bytes != 0 { mark_payload(); }
         self.rx_total.fetch_add(bytes, Ordering::Relaxed);
     }
 
     fn add_tx(&self, bytes: u64) {
-        #[cfg(any(target_os = "macos", windows))]
         if bytes != 0 { mark_payload(); }
         self.tx_total.fetch_add(bytes, Ordering::Relaxed);
     }
@@ -1315,7 +1306,6 @@ async fn run_embedded_tunnel(
                     super::log_line(&logs, format!("SSH TCP {snapshot}"));
                 }
                 let heartbeat = transport.snapshot().diagnostics.heartbeat;
-                #[cfg(any(target_os = "macos", windows))]
                 {
                     let delay = delay_backoff(&heartbeat);
                     if delay > 0 {
@@ -1997,7 +1987,6 @@ pub async fn run_on_server(
 }
 
 /// Execute a streaming command on a dedicated authenticated SSH route.
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) async fn with_command_stream<T, F, Fut>(
     server: EmbeddedServer,
     options: EmbeddedOptions,

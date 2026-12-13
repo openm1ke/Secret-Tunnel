@@ -70,3 +70,6 @@ ios/*.xcodeproj/
 hosting-catalog/target/
 
 file-core/target/
+
+# Disposable SSH data for local XCTest runs
+ios/Tests/DriveFixture.local.json

@@ -6,7 +6,7 @@ use secret_tunnel_files::crypto::{
     secrecy::{ExposeSecret, SecretString},
 };
 use secret_tunnel_files::{Client, Error, Failure, ObjectId, ObjectSpec};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -18,7 +18,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use zeroize::Zeroizing;
 
-mod layout;
+use crate::drive_catalog::{layout, catalog_on, read_entries, safe_name, transfer_error, DriveCatalog};
 #[cfg(test)]
 mod live;
 #[cfg(test)]
@@ -28,6 +28,7 @@ pub(crate) mod share;
 pub(crate) mod ssh_drive;
 pub(crate) mod traffic;
 pub(crate) mod upload;
+pub(crate) mod batch;
 pub(crate) use layout::Edit;
 
 const JOB_COMMAND: &str = "\"$HOME/.local/bin/secret-tunnel-agent\" --download-stdio-v1";
@@ -80,13 +81,7 @@ fn active_key(scope: &str) -> Result<Option<pq::Identity>, String> {
     }
 }
 
-#[derive(Serialize)]
-pub(crate) struct KeyInfo {
-    fingerprint: String,
-    server_only: bool,
-    ssh: bool,
-}
-
+pub(crate) use crate::drive_catalog::KeyInfo;
 fn describe(identity: &pq::Identity, server_only: bool) -> KeyInfo {
     let hash = format!(
         "{:X}",
@@ -490,57 +485,6 @@ async fn file_protocol_on<T: Send + 'static>(
     .await
 }
 
-fn transfer_error(error: Error) -> String {
-    match error {
-        Error::Rejected(Failure::NotFound) => "Файл не найден на сервере.",
-        Error::Rejected(Failure::Integrity) => "Контрольная сумма файла не совпала.",
-        Error::Rejected(Failure::Incomplete) => "Файл ещё загружается на сервер.",
-        Error::Rejected(Failure::QuotaExceeded) => "На сервере недостаточно квоты для загрузки.",
-        Error::Rejected(Failure::Conflict) => "Данные отправки изменились. Обновите Drive.",
-        Error::Rejected(Failure::Storage) => "Сервер не записал файл. Проверьте место и права.",
-        Error::Io(ref error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            "Файл с таким именем уже существует. Выберите новое имя."
-        }
-        Error::Io(ref error) if error.kind() == io::ErrorKind::TimedOut => {
-            "Сервер не ответил вовремя."
-        }
-        _ => "Не удалось выполнить файловую операцию.",
-    }
-    .into()
-}
-
-#[derive(Serialize)]
-pub(crate) struct DriveCatalog {
-    key_info: Option<KeyInfo>,
-    pending_label: Option<(ObjectId, String)>,
-    files: Vec<DriveEntry>,
-    folders: std::collections::BTreeMap<ObjectId, layout::Folder>,
-    versions: std::collections::BTreeMap<ObjectId, Vec<ObjectId>>,
-    trash: std::collections::BTreeMap<ObjectId, u64>,
-    can_recycle: bool,
-    revision: Option<ObjectSpec>,
-    folder_error: Option<&'static str>,
-    reserved_bytes: u64,
-    limit_bytes: u64,
-    capacity: Option<secret_tunnel_files::Capacity>,
-    can_upload: bool,
-}
-
-#[derive(Serialize)]
-struct DriveEntry {
-    #[serde(skip)]
-    authenticated: Option<crypto::DriveMetadata>,
-    id: ObjectId,
-    bytes: u64,
-    original_bytes: Option<u64>,
-    signature: Option<String>,
-    uploaded_at: Option<u64>,
-    folder: Option<ObjectId>,
-    name: Option<String>,
-    expected: Option<ObjectSpec>,
-    metadata_unreadable: bool,
-}
-
 #[tauri::command]
 pub(crate) async fn drive_page(server_id: String) -> Result<DriveCatalog, String> {
     let target = credentials(&server_id)?;
@@ -571,50 +515,6 @@ pub(crate) async fn drive_edit(server_id: String, edit: Edit) -> Result<DriveCat
 
 // Sorting, folder contents and empty-folder checks require the whole catalog.
 // Fetch all bounded pages over one SSH connection and load the OS identity once.
-fn read_entries(
-    client: &mut FileClient,
-    drive: bool,
-    key: Option<&pq::Identity>,
-) -> Result<Vec<DriveEntry>, String> {
-    let mut files = Vec::new();
-    let mut after = None;
-    loop {
-        let (page, metadata) = if drive {
-            let result = client.drive_page(after).map_err(transfer_error)?;
-            (result.catalog, result.metadata)
-        } else {
-            (client.list(after).map_err(transfer_error)?, Vec::new())
-        };
-        if files.len() + page.files.len() > secret_tunnel_files::MAX_OBJECTS as usize {
-            return Err("Агент вернул несовместимый ответ файлового сервиса.".into());
-        }
-        for (index, file) in page.files.into_iter().enumerate() {
-            let blob = metadata.get(index).filter(|blob| !blob.is_empty());
-            let decoded = blob
-                .and_then(|blob| crypto::DriveMetadata::open(file.id, blob, key?).ok())
-                .filter(|value| value.spec.bytes == file.bytes);
-            files.push(DriveEntry {
-                id: file.id,
-                bytes: file.bytes,
-                uploaded_at: file.uploaded_at,
-                original_bytes: decoded.as_ref().and_then(|value| value.original_bytes),
-                folder: decoded.as_ref().and_then(|value| value.folder),
-                signature: decoded.as_ref().and_then(|value| value.signature.clone()),
-                metadata_unreadable: blob.is_some() && decoded.is_none(),
-                name: decoded
-                    .as_ref()
-                    .map(|value| safe_name(&value.name, file.id)),
-                expected: decoded.as_ref().map(|value| value.spec),
-                authenticated: decoded,
-            });
-        }
-        after = page.next;
-        if after.is_none() {
-            return Ok(files);
-        }
-    }
-}
-
 #[cfg(test)]
 async fn read_catalog(
     server_id: &str,
@@ -622,97 +522,6 @@ async fn read_catalog(
     read_key: impl FnOnce() -> Result<Option<pq::Identity>, String> + Send + 'static,
 ) -> Result<DriveCatalog, String> {
     file_command(server_id, move |client| catalog_on(client, edit, read_key)).await
-}
-
-fn catalog_on(
-    client: &mut FileClient,
-    edit: Option<Edit>,
-    read_key: impl FnOnce() -> Result<Option<pq::Identity>, String>,
-) -> Result<DriveCatalog, String> {
-    let info = client.info().map_err(|error| match &error {
-        Error::Io(e) if e.kind() == io::ErrorKind::TimedOut => transfer_error(error),
-        _ => "FILES_SETUP_REQUIRED".into(),
-    })?;
-    if !info.catalog {
-        return Err("FILES_SETUP_REQUIRED".into());
-    }
-    let encrypted = if info.folders {
-        client.layout().map_err(transfer_error)?
-    } else {
-        Vec::new()
-    };
-    let key = if info.drive
-        && (!encrypted.is_empty() || info.usage.reserved_bytes > 0 || edit.is_some())
-    {
-        read_key()?
-    } else {
-        None
-    };
-    let mut revision =
-        secret_tunnel_files::inspect(encrypted.as_slice()).map_err(|_| layout::STALE)?;
-    let (mut tree, folder_error) = match layout::Layout::open(&encrypted, key.as_ref()) {
-        Ok(tree) => (tree, None),
-        Err(error) => {
-            if edit.is_some() {
-                return Err(error.into());
-            }
-            // Never expose deleted or archived objects as live files
-            // when the index cannot be decrypted.
-            (layout::Layout::empty(), Some(error))
-        }
-    };
-    let mut files = if folder_error.is_some() {
-        Vec::new()
-    } else {
-        read_entries(client, info.drive, key.as_ref())?
-    };
-    tree.apply(&mut files);
-    let mut info = info;
-    if let Some(edit) = edit {
-        if !info.recycle
-            && matches!(
-                &edit.change,
-                layout::Change::Trash { .. }
-                    | layout::Change::Restore { .. }
-                    | layout::Change::RestoreVersion { .. }
-                    | layout::Change::TrashVersion { .. }
-                    | layout::Change::NewVersion { .. }
-            )
-        {
-            return Err("Обновите агент для работы с корзиной и версиями.".into());
-        }
-        if !info.folders || edit.revision != revision {
-            return Err(layout::STALE.into());
-        }
-        let trash = matches!(&edit.change, layout::Change::Trash { .. });
-        tree = tree.changed(edit.change, &files)?;
-        let updated = tree.seal(key.as_ref().ok_or(KEY_MISSING)?)?;
-        client
-            .save_layout(revision, &updated)
-            .map_err(|error| match error {
-                Error::Rejected(Failure::Conflict) => layout::STALE.to_owned(),
-                Error::Rejected(Failure::QuotaExceeded) if trash => "DRIVE_TRASH_FULL".to_owned(),
-                other => transfer_error(other),
-            })?;
-        info = client.info().map_err(transfer_error)?;
-        revision = secret_tunnel_files::inspect(updated.as_slice()).map_err(|_| layout::STALE)?;
-        tree.apply(&mut files);
-    }
-    Ok(DriveCatalog {
-        key_info: None,
-        pending_label: None,
-        files,
-        folders: tree.folders,
-        trash: tree.trash,
-        versions: tree.versions,
-        can_recycle: info.folders && info.recycle,
-        revision: (info.folders && folder_error.is_none()).then_some(revision),
-        folder_error,
-        reserved_bytes: info.usage.reserved_bytes,
-        limit_bytes: info.limits.bytes,
-        capacity: info.capacity,
-        can_upload: info.drive,
-    })
 }
 
 #[tauri::command]
@@ -850,20 +659,6 @@ async fn remove_entry(
             })
     })
     .await
-}
-
-fn safe_name(value: &str, id: ObjectId) -> String {
-    let cleaned: String = value
-        .chars()
-        .take(120)
-        .filter(|c| !c.is_control() && !"/\\:<>\"|?*".contains(*c))
-        .collect();
-    let clean = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
-    if clean.is_empty() {
-        format!("secret-tunnel-{}", &id.to_string()[..8])
-    } else {
-        clean.to_owned()
-    }
 }
 
 #[cfg(test)]

@@ -30,12 +30,19 @@ async page => {
         available_bytes: window.__files.objectLimit ? 0 : window.__files.adaptive ? 4948709120 : 653741824,
       },
     });
+    window.__callbacks={};
+    window.__listeners={};
+    let nextCallback=1;
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
     window.__TAURI_INTERNALS__ = {
-      transformCallback: () => 0, unregisterCallback: () => {},
+      transformCallback: callback => {const id=nextCallback++;window.__callbacks[id]=callback;return id;}, unregisterCallback: id => {delete window.__callbacks[id];},
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       invoke: async (method, args) => {
         const fixture = window.__files;
         switch (method) {
+          case "plugin:event|listen": window.__listeners[args.event]=args.handler;return args.handler;
+          case "plugin:event|unlisten": return;
+
           case "get_config": return config;
           case "tunnel_status": return {state:"stopped",server_id:"",ip:"",country_code:"",ssh_route:[],rx_total:0,tx_total:0,app_version:"0.3.50"};
           case "redirect_status": return {running:false,component_available:true,platform:"macos"};
@@ -165,6 +172,29 @@ async page => {
             }
             return catalog();
           }
+          case "drive_batch_progress": {
+            if(args.cancel && fixture.batchResolve){fixture.batchPaused=true;const resolve=fixture.batchResolve;fixture.batchResolve=null;resolve({});}
+            return {busy:!!fixture.batchResolve,done:1024,total:4096,queue:{completed:0,count:2,name:"Резюме.txt",completed_bytes:0,total_bytes:8192}};
+          }
+          case "drive_batch": {
+            const action=args.action;
+            if(action.op==="status")return fixture.batch ?? null;
+            if(action.op==="files"||action.op==="folder"||action.op==="paths"){
+              fixture.calls.push([args.serverId,"batch",action.op,action.folder,action.paths]);
+              fixture.destination=action.folder;
+              fixture.batch={entries:[{name:"Резюме.txt",bytes:4096,state:"queued"},{name:"Второй.txt",bytes:4096,state:"queued"}],completed:0,count:2,total_bytes:8192,completed_bytes:0};
+              fixture.batchPaused=false;
+              return fixture.batch;
+            }
+            if(action.op==="discard"){fixture.batch=null;return {};}
+            if(action.op==="run"){
+              if(!fixture.batchPaused)return new Promise(resolve=>{fixture.batchResolve=resolve});
+              fixture.objects.unshift({id:first,name:"Резюме.txt",bytes:4096,folder:fixture.destination,original_bytes:2324,uploaded_at:1797010000,expected:{bytes:4096,sha256:Array(32).fill(17)}});
+              fixture.objects.push({id:crypto.randomUUID(),name:"Второй.txt",bytes:4096,folder:fixture.destination,original_bytes:2324,uploaded_at:1797010000,expected:{bytes:4096,sha256:Array(32).fill(18)}});
+              fixture.batch=null;return {};
+            }
+            throw new Error("Unexpected batch action");
+          }
           case "drive_upload_state": return fixture.upload ? { ...fixture.upload } : null;
           case "drive_pause": {
             if (args.id !== fixture.upload.id) throw new Error("Wrong paused upload");
@@ -288,7 +318,7 @@ async page => {
   await page.evaluate(() => { window.__files.locked = true; });
   await button("Обновить список").click();
   await panel.getByText("Не удалось расшифровать Drive", {exact: true}).waitFor();
-  if (await button("Отправить файл").isEnabled() || await button("Создать ключ файлов").count()) {
+  if (await button("Отправить файлы").isEnabled() || await button("Создать ключ файлов").count()) {
     throw new Error("Locked Drive must prevent new writes");
   }
   await button("Подключить ключ с другого ПК").click();
@@ -315,7 +345,7 @@ async page => {
   await page.evaluate(() => { window.__files.badKey = true; });
   await button("Обновить список").click();
   await panel.getByText("Ключ SSH не открывает этот Drive.").waitFor();
-  if (await panel.getByText("manual.pdf", {exact: true}).count() || await button("Отправить файл").count()) {
+  if (await panel.getByText("manual.pdf", {exact: true}).count() || await button("Отправить файлы").count()) {
     throw new Error("Stale catalog after key error");
   }
   await page.evaluate(() => { window.__files.badKey = false; });
@@ -330,7 +360,7 @@ async page => {
   await page.evaluate(() => { window.__files.objectLimit = true; });
   await panel.getByRole("button", {name: /Вернуть лимит/}).click();
   await panel.getByText(/Достигнут лимит объектов/).waitFor();
-  if (await button("Отправить файл").isEnabled()) throw new Error("Drive admitted an upload at the object limit");
+  if (await button("Отправить файлы").isEnabled()) throw new Error("Drive admitted an upload at the object limit");
   await page.evaluate(() => { window.__files.objectLimit = false; });
   await button("Включить автоматический лимит").click();
   await capacity.filter({hasText: "Автоматический лимит"}).waitFor();
@@ -472,17 +502,22 @@ async page => {
   await panel.getByText("Файл удалён навсегда.").waitFor();
   await panel.getByText("Корзина пуста.").waitFor();
   await button("Мои файлы").click();
-  const upload = panel.getByRole("button", { name: "Отправить файл" });
+  const upload = panel.getByRole("button", { name: "Отправить файлы" });
   await button("Медиа").click();
-  await upload.click();
+  await page.evaluate(()=>{
+    const id=window.__listeners["tauri://drag-drop"];
+    if(!id)throw new Error("Native drop listener not installed");
+    window.__callbacks[id]({event:"tauri://drag-drop",id:1,payload:{paths:["/fixture/Folder"],position:{x:300,y:300}}});
+  });
   await panel.getByRole("button", { name: "Пауза" }).click();
-  await panel.getByText("Отправка приостановлена", { exact: false }).waitFor();
+  if(!await page.evaluate(()=>window.__files.calls.some(call=>call[1]==="batch"&&call[2]==="paths"&&call[4][0]==="/fixture/Folder")))throw new Error("Drop did not enqueue native paths");
+  await panel.getByRole("button", {name:"Продолжить очередь"}).waitFor();
   await capacity.click();
   await panel.getByRole("button", {name: /Вернуть лимит/}).click();
   await capacity.filter({hasText: "Фиксированный лимит"}).waitFor();
   await capacity.click();
-  await panel.getByRole("button", { name: "Продолжить" }).click();
-  await panel.getByText("Файл сохранён в Drive.").waitFor();
+  await panel.getByRole("button", {name:"Продолжить очередь"}).click();
+  await row("Второй.txt").waitFor();
   await row("Резюме.txt").getByRole("button", { name: "Сохранить", exact: true }).click();
   await panel.getByText("Файл сохранён.").waitFor();
   if (!await page.evaluate(() => window.__files.calls.some(call =>
@@ -494,8 +529,9 @@ async page => {
   }
   await upload.click();
   await panel.getByRole("button", { name: "Пауза" }).click();
-  await panel.getByRole("button", { name: "Отменить отправку" }).click();
-  await panel.getByText("Отправка отменена.").waitFor();
+  await panel.getByRole("button", {name:"Удалить очередь"}).click();
+  await panel.getByRole("button", {name:"Подтвердить удаление очереди"}).click();
+  await panel.getByRole("region", {name:"Очередь загрузки"}).waitFor({state:"detached"});
   await action("Резюме.txt", "Загрузить новую версию");
   await button("Версии файла Резюме.txt").click();
   await dialog.getByText("Текущая версия", {exact: true}).waitFor();
@@ -573,7 +609,7 @@ async page => {
   await page.screenshot({ path: "output/playwright/files-download-dark.png" });
   await page.locator(".logTitle").click();
   await english.getByRole("button", {name: "Drive", exact: true}).click();
-  await english.getByRole("button", {name: "Upload file"}).waitFor();
+  await english.getByRole("button", {name: "Upload files"}).waitFor();
   await english.locator(".driveTable").waitFor();
   await english.locator(".driveCapacity summary").click();
   await english.getByRole("button", { name: "Enable automatic limit" }).waitFor();

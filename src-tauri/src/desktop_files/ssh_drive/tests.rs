@@ -1,31 +1,5 @@
 use super::*;
-use russh::keys::ssh_key::{self, private::Ed25519Keypair};
 
-#[test]
-fn same_key_reencoded_opens_original_files() {
-    let identity = pq::Identity::generate();
-    let mut first: PrivateKey = Ed25519Keypair::from_seed(&[21; 32]).into();
-    let sealed = seal(&first, "one", &identity).unwrap();
-    assert!(!String::from_utf8_lossy(&sealed).contains("AGE-SECRET"));
-    assert_ne!(sealed, seal(&first, "one", &identity).unwrap());
-    first.set_comment("different machine");
-    let new_encoding = first.to_openssh(ssh_key::LineEnding::CRLF).unwrap();
-    let second = PrivateKey::from_openssh(&*new_encoding).unwrap();
-    let same = open(&second, "one", &sealed).unwrap();
-    let bytes = crypto::seal_layout(b"existing folders", &identity.to_public()).unwrap();
-    assert_eq!(
-        crypto::open_layout(&bytes, &same).unwrap(),
-        b"existing folders"
-    );
-    let other: PrivateKey = Ed25519Keypair::from_seed(&[22; 32]).into();
-    assert!(open(&other, "one", &sealed).is_err());
-    assert!(open(&second, "two", &sealed).is_err());
-    let mut forged: Envelope = serde_json::from_slice(&sealed).unwrap();
-    forged.ciphertext[0] ^= 1;
-    assert!(open(&second, "one", &serde_json::to_vec(&forged).unwrap()).is_err());
-    assert!(open(&second, "one", &sealed[..sealed.len() - 1]).is_err());
-    assert!(open(&second, "one", &[0; 2049]).is_err());
-}
 
 #[test]
 fn pin_does_not_allow_downgrade_or_replacement() {

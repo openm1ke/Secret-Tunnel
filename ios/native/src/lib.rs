@@ -493,3 +493,18 @@ pub extern "C" fn st_ios_key_forget(fingerprint:*const c_char)->*mut c_char {
         Ok(())=>"{}".into(),Err(error)=>json!({"error":error}).to_string()
     })
 }
+
+#[no_mangle]
+pub extern "C" fn st_ios_drive(config:*const c_char,request:*const c_char,root:*const c_char)->*mut c_char {
+ guarded(|| match (input(config),input(request),input(root)) {
+   (Ok(config),Ok(request),Ok(root))=>secret_tunnel_core::drive::execute(&config,&request,&root),
+   _=>json!({"error":"Не удалось выполнить файловую операцию."}).to_string()
+ })
+}
+#[no_mangle]
+pub extern "C" fn st_ios_drive_progress(cancel:i32)->*mut c_char {
+ guarded(||{if cancel!=0{secret_tunnel_core::drive::cancel();} secret_tunnel_core::drive::progress()})
+}
+
+#[no_mangle]
+pub extern "C" fn st_ios_drive_tunnel_active(active:i32){secret_tunnel_core::drive::tunnel_active(active!=0);}

@@ -5152,7 +5152,7 @@ dependencies = [
 
 [[package]]
 name = "secret-tunnel"
-version = "0.3.53"
+version = "0.3.54"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.22.1",

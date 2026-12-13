@@ -3184,6 +3184,10 @@ pub fn run() {
             desktop_files::files_key,
             #[cfg(all(feature = "desktop-files", any(windows, target_os = "macos")))]
             desktop_files::ssh_drive::drive_bind_ssh,
+            #[cfg(all(feature="desktop-files",any(windows,target_os="macos")))]
+            desktop_files::batch::drive_batch,
+            #[cfg(all(feature="desktop-files",any(windows,target_os="macos")))]
+            desktop_files::batch::drive_batch_progress,
             #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
             desktop_files::files_key_backup,
             #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
@@ -3580,3 +3584,12 @@ mod recovery_storage_tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(feature="desktop-files")]
+mod drive_catalog;
+#[cfg(feature="desktop-files")]
+mod drive_key_crypto;
+
+#[cfg(feature="desktop-files")]
+#[path="../../tunnel-core/src/drive.rs"]
+mod mobile_drive;

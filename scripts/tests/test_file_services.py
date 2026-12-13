@@ -23,7 +23,8 @@ class FileServices(unittest.TestCase):
         self.setup = mod = importlib.util.module_from_spec(spec)
         with patch.dict(os.environ, HOME=temp.name):
             spec.loader.exec_module(mod)
-        mod.AGENT.parent.mkdir(parents=True, mode=0o700)
+        mod.AGENT.parent.parent.mkdir(mode=0o700)
+        mod.AGENT.parent.mkdir(mode=0o700)
         mod.AGENT.write_bytes(b"fixture")
         mod.AGENT.chmod(0o700)
         self.capabilities = b"--file-stdio-v1 --download-worker-v1"
@@ -113,7 +114,8 @@ class FileServices(unittest.TestCase):
         self.assertFalse(self.setup.UNIT_FILE.exists())
 
     def test_admin_opt_out(self):
-        self.setup.CONFIG.mkdir(parents=True)
+        self.setup.CONFIG.parent.mkdir(mode=0o700)
+        self.setup.CONFIG.mkdir(mode=0o700)
         (self.setup.CONFIG / "files.disabled").touch()
         self.assertEqual(self.setup.setup("setup")["detail"], "disabled")
         self.runner.assert_not_called()
@@ -149,6 +151,22 @@ class FileServices(unittest.TestCase):
             self.assertFalse(report["worker"])
             self.assertEqual(report["detail"], "worker")
 
+    def test_group_writable_directories_are_reported_without_repair_or_disclosure(self):
+        config = self.root / ".config"
+        config.mkdir(mode=0o700)
+        for path, detail in [(self.root, "writable_home"), (config, "writable_config"),
+                             (self.root / ".local", "writable_local")]:
+            with self.subTest(path=path):
+                path.chmod(0o775)
+                try:
+                    report = self.setup.setup("setup")
+                    self.assertEqual(report["detail"], detail)
+                    self.assertFalse(report["drive"])
+                    self.assertFalse(self.setup.CONFIG.exists())
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o775)
+                finally:
+                    path.chmod(0o700)
+
     def test_refuses_symlinked_config_and_storage_ancestors(self):
         for parent in [self.root / ".config", self.root / ".local/share"]:
             with self.subTest(path=parent):
@@ -160,7 +178,8 @@ class FileServices(unittest.TestCase):
                 parent.unlink()
 
     def test_never_replaces_invalid_or_writable_policy(self):
-        self.setup.CONFIG.mkdir(parents=True)
+        self.setup.CONFIG.parent.mkdir(mode=0o700)
+        self.setup.CONFIG.mkdir(mode=0o700)
         policy = self.setup.CONFIG / "file-store.json"
         policy.write_bytes(b"preserve")
         policy.chmod(0o666)

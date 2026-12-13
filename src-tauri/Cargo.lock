@@ -5160,6 +5160,7 @@ dependencies = [
  "libc",
  "plist",
  "rand 0.10.4",
+ "ring",
  "russh",
  "secret-tunnel-files",
  "secret-tunnel-hosting-catalog",

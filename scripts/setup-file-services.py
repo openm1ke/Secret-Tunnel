@@ -37,9 +37,20 @@ DRIVE = b'{"bytes":1073741824,"objects":128}\n'
 DOWNLOAD = b'{"staging_bytes":268435456,"jobs":16}\n'
 
 
+class WritableDirectory(ValueError):
+    """Only coarse public location codes may leave the server."""
+
+
 def safe(path, directory=False):
     st = path.lstat()
     kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if directory and kind(st.st_mode) and st.st_mode & 0o022:
+        if path == HOME:
+            raise WritableDirectory("writable_home")
+        if path in (HOME / ".config", CONFIG):
+            raise WritableDirectory("writable_config")
+        if path == HOME / ".local" or HOME / ".local" in path.parents:
+            raise WritableDirectory("writable_local")
     if not kind(st.st_mode) or st.st_uid not in (0, os.geteuid()) or st.st_mode & 0o022:
         raise ValueError("unsafe path")
 
@@ -268,6 +279,9 @@ def setup(mode):
             reconcile(status)
         if status["worker"]:
             status["detail"] = "ready"
+    except WritableDirectory as exc:
+        if not status["drive"]:
+            status["detail"] = exc.args[0]
     except failed:
         # Never log user policy contents, keys, job URLs or output from the remote binary.
         pass

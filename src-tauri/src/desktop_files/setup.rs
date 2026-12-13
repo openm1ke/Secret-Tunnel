@@ -30,7 +30,19 @@ struct Report {
 }
 
 impl Report {
+    fn directory_error(&self) -> Option<&'static str> {
+        match self.detail.as_str() {
+            "writable_home" => Some("Другим пользователям разрешена запись в домашнюю папку на сервере. Попросите администратора проверить права и повторите настройку Drive."),
+            "writable_config" => Some("Другим пользователям разрешена запись в ~/.config или ~/.config/secret-tunnel на сервере. Проверьте права на эти папки и повторите настройку Drive."),
+            "writable_local" => Some("Другим пользователям разрешена запись в ~/.local или вложенную папку агента на сервере. Проверьте права и повторите настройку Drive."),
+            _ => None,
+        }
+    }
+
     fn verify(&self) -> Result<bool, String> {
+        if let Some(message) = self.directory_error() {
+            return Err(message.into());
+        }
         if self.detail == "disabled" {
             return Err("Администратор отключил настройку файлов на сервере.".into());
         }
@@ -49,6 +61,9 @@ pub(crate) fn installation_notice(stdout: &str) -> &'static str {
     let report = stdout
         .lines()
         .find_map(|line| serde_json::from_str::<Report>(line).ok());
+    if let Some(message) = report.as_ref().and_then(Report::directory_error) {
+        return message;
+    }
     match report {
         Some(r) if r.detail == "disabled" => "Администратор отключил настройку файлов на сервере.",
         Some(r) if r.verify() == Ok(true) => "Drive и Download готовы.",
@@ -157,6 +172,22 @@ pub(crate) async fn files_capacity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_access_has_actionable_diagnostics_without_replacing_the_agent() {
+        for (detail, location) in [
+            ("writable_home", "домашнюю папку"),
+            ("writable_config", "~/.config"),
+            ("writable_local", "~/.local"),
+        ] {
+            let raw = serde_json::json!({"drive":false,"download":false,"worker":false,"detail":detail}).to_string();
+            let r: Report = serde_json::from_str(&raw).unwrap();
+            assert!(!r.needs_package());
+            let err = r.verify().unwrap_err();
+            assert!(err.contains(location));
+            assert_eq!(installation_notice(&raw), err);
+        }
+    }
 
     #[test]
     fn provision_reports_partial_success_without_claiming_a_worker() {

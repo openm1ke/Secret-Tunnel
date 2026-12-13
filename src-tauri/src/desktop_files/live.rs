@@ -146,14 +146,8 @@ async fn live_worker_roundtrip() {
     result.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "isolated temporary storage with a real installed agent, never the owner's layout"]
-async fn live_isolated_drive_folders() {
-    use layout::Change;
-    let (_, server) = tests::configure_fixture();
-    let target = credentials(&server).unwrap();
-    // Same installed binary and policy, a fresh HOME for this single command.
-    const ISOLATED: &str = r#"set -eu
+// Same installed binary and policy, a fresh HOME for this single command.
+pub(super) const ISOLATED: &str = r#"set -eu
 umask 077
 agent="$HOME/.local/bin/secret-tunnel-agent"
 conf="$HOME/.config/secret-tunnel"
@@ -165,6 +159,13 @@ for file in file-store.json agent-policy.json; do
   if [ -f "$conf/$file" ]; then cp "$conf/$file" "$dir/.config/secret-tunnel/"; fi
 done
 HOME="$dir" "$agent" --file-stdio-v1"#;
+
+#[tokio::test]
+#[ignore = "isolated temporary storage with a real installed agent, never the owner's layout"]
+async fn live_isolated_drive_folders() {
+    use layout::Change;
+    let (_, server) = tests::configure_fixture();
+    let target = credentials(&server).unwrap();
     file_protocol_on(target, ISOLATED, move |client| {
         let owner = pq::Identity::generate();
         let recipient = owner.to_public();
@@ -173,6 +174,7 @@ HOME="$dir" "$agent" --file-stdio-v1"#;
         let original = temp.path().join("input");
         let sealed = temp.path().join("sealed");
         let content = b"Secret Tunnel folder test";
+        assert!(!verify_restore(client, &owner)?);
         fs::write(&original, content).unwrap();
         let spec = crypto::encrypt(content.as_slice(), &recipient, &sealed).unwrap();
         let metadata = crypto::DriveMetadata::from_file(
@@ -191,7 +193,11 @@ HOME="$dir" "$agent" --file-stdio-v1"#;
         let read = || Ok(Some(owner.to_string().expose_secret().parse().unwrap()));
         let mut page = catalog_on(client, None, read)?;
         assert_eq!(page.files.len(), 1);
-        let mut change = |page: &DriveCatalog, change| {
+        // With no folders the only proof is the encrypted file metadata.
+        let other_pc = pq::Identity::generate();
+        assert!(verify_restore(client, &owner)?);
+        assert_eq!(verify_restore(client, &other_pc), Err(OTHER_KEY.into()));
+        let change = |client: &mut FileClient, page: &DriveCatalog, change| {
             catalog_on(
                 client,
                 Some(Edit {
@@ -202,6 +208,7 @@ HOME="$dir" "$agent" --file-stdio-v1"#;
             )
         };
         page = change(
+            client,
             &page,
             Change::Create {
                 parent: None,
@@ -210,6 +217,7 @@ HOME="$dir" "$agent" --file-stdio-v1"#;
         )?;
         let folder = *page.folders.keys().next().unwrap();
         page = change(
+            client,
             &page,
             Change::MoveFiles {
                 ids: vec![id],
@@ -217,15 +225,36 @@ HOME="$dir" "$agent" --file-stdio-v1"#;
             },
         )?;
         page = change(
+            client,
             &page,
             Change::RenameFile {
                 id,
                 name: "Пример.txt".into(),
             },
         )?;
-        page = change(&page, Change::Trash { ids: vec![id] })?;
+        let locked = catalog_on(client, None, || Ok(Some(other_pc)))?;
+        assert!(
+            locked.folder_error.is_some() && locked.files.is_empty() && locked.revision.is_none()
+        );
+        assert_eq!(
+            verify_restore(client, &pq::Identity::generate()),
+            Err(OTHER_KEY.into())
+        );
+        let backup = temp.path().join("backup.age");
+        let password = || SecretString::from("fixture-only-recovery".to_string());
+        crypto::backup_identity(&owner, password(), &backup).map_err(transfer_error)?;
+        let restored = crypto::restore_identity(File::open(backup).unwrap(), password())
+            .map_err(transfer_error)?;
+        assert!(verify_restore(client, &restored)?);
+        let restored_reader = restored.to_string().expose_secret().parse().unwrap();
+        let reopened = catalog_on(client, None, || Ok(Some(restored_reader)))?;
+        assert_eq!(reopened.revision, page.revision);
+        assert_eq!(reopened.files[0].name.as_deref(), Some("Пример.txt"));
+        assert_eq!(reopened.files[0].folder, Some(folder));
+        println!("Drive verified flat metadata, wrong key rejection and folder recovery");
+        page = change(client, &page, Change::Trash { ids: vec![id] })?;
         assert!(page.trash.contains_key(&id));
-        change(&page, Change::Restore { ids: vec![id] })?;
+        change(client, &page, Change::Restore { ids: vec![id] })?;
         page = catalog_on(client, None, read)?;
         assert!(page.trash.is_empty());
         assert_eq!(page.files[0].folder, Some(folder));
@@ -233,7 +262,7 @@ HOME="$dir" "$agent" --file-stdio-v1"#;
         let target = temp.path().join("copy.age");
         client.download(id, spec, &target).map_err(transfer_error)?;
         let saved = temp.path().join("output");
-        crypto::decrypt(File::open(target).unwrap(), &owner, &saved).map_err(transfer_error)?;
+        crypto::decrypt(File::open(target).unwrap(), &restored, &saved).map_err(transfer_error)?;
         assert_eq!(fs::read(saved).unwrap(), content);
         Ok(())
     })

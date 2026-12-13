@@ -5,7 +5,7 @@ use super::{
     endpoint, fingerprint, health, remote, Operation, Target, CHANGED, INSTALLER, OFFLINE, VERSION,
 };
 use crate::desktop_files::{
-    catalog_on, credentials, embedded_ssh, file_command_on, file_protocol_on, key, layout,
+    catalog_on, credentials, embedded_ssh, file_command_on, file_protocol_on, layout, ssh_drive,
     transfer_error,
 };
 use secret_tunnel_files::{
@@ -346,9 +346,11 @@ async fn act(target: &Target, journal: &Journal, action: Action) -> Result<Optio
 pub(crate) async fn share_links(server_id: String, action: Action) -> Result<ResultView, String> {
     let target = credentials(&server_id)?;
     let endpoint = target.clone();
-    let journal = tauri::async_runtime::spawn_blocking(move || Journal::open(&endpoint, key()?))
-        .await
-        .map_err(|_| LOCAL_FILE)??;
+    let access = ssh_drive::access(&target).await?;
+    let journal =
+        tauri::async_runtime::spawn_blocking(move || Journal::open(&endpoint, access.key()?))
+            .await
+            .map_err(|_| LOCAL_FILE)??;
     let url = act(&target, &journal, action).await?;
     let (items, unreadable) = tauri::async_runtime::spawn_blocking(move || journal.list())
         .await

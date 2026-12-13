@@ -94,7 +94,20 @@ async page => {
           }
           case "files_key":
             if (args.create) fixture.key = true;
-            return fixture.key;
+            if (args.serverId === "origin-a" && fixture.bound) return { fingerprint: "1122-3344-5566-7788", server_only: true, ssh: true };
+            if (args.serverId === "origin-a" && fixture.recovered) return { fingerprint: "1122-3344-5566-7788", server_only: true };
+            return fixture.key ? { fingerprint: "0000-1111-2222-3333", server_only: false } : null;
+          case "drive_bind_ssh":
+            if (args.serverId !== "origin-a" || args.expected !== "1122-3344-5566-7788" || fixture.bound) {
+              throw new Error("Unconfirmed Drive identity");
+            }
+            fixture.bound = true;
+            return { fingerprint: args.expected, server_only: true, ssh: true };
+          case "files_key_backup":
+            if (args.serverId !== "origin-a" || !args.restore) throw new Error("Wrong target for recovery");
+            if (args.passphrase !== "example-backup-phrase") throw "Проверьте пароль и файл резервной копии.";
+            fixture.recovered = true;
+            return true;
           case "download_jobs": {
             const command = args.command;
             fixture.calls.push([args.serverId, command.op, command.id ?? null]);
@@ -113,7 +126,10 @@ async page => {
           case "drive_page": {
             fixture.calls.push([args.serverId, "page"]);
             if (args.serverId === "origin-b" && !fixture.prepared) throw "FILES_SETUP_REQUIRED";
-            return catalog();
+            if (fixture.badKey) throw "Ключ SSH не открывает этот Drive.";
+            const key_info = await window.__TAURI_INTERNALS__.invoke("files_key", args);
+            if (fixture.locked && !fixture.recovered) return { ...catalog(), key_info, files: [], folders: {}, revision: null, folder_error: "Locked" };
+            return { ...catalog(), key_info };
           }
           case "drive_edit": {
             const change = args.edit.change;
@@ -269,6 +285,42 @@ async page => {
   await panel.getByText("manual.pdf", { exact: true }).waitFor();
   const row = name => panel.getByRole("row").filter({ hasText: name });
   const button = name => panel.getByRole("button", {name, exact: true});
+  await page.evaluate(() => { window.__files.locked = true; });
+  await button("Обновить список").click();
+  await panel.getByText("Не удалось расшифровать Drive", {exact: true}).waitFor();
+  if (await button("Отправить файл").isEnabled() || await button("Создать ключ файлов").count()) {
+    throw new Error("Locked Drive must prevent new writes");
+  }
+  await button("Подключить ключ с другого ПК").click();
+  const phrase = panel.getByLabel("Пароль резервной копии");
+  await phrase.fill("wrong-password-example");
+  await button("Выбрать резервную копию").click();
+  await panel.getByText("Проверьте пароль и файл резервной копии.", {exact: true}).waitFor();
+  if (await phrase.inputValue()) throw new Error("Backup password retained");
+  await phrase.fill("example-backup-phrase");
+  await button("Выбрать резервную копию").click();
+  await panel.getByText("manual.pdf", {exact: true}).waitFor();
+  await button("Ключ файлов").click();
+  await panel.getByText("1122-3344-5566-7788").waitFor();
+  if (await button("Подключить ключ с другого ПК").count()) throw new Error("Scoped key can be overwritten");
+  await button("Доступ с других устройств").click();
+  await button("Отмена").click();
+  if (await page.evaluate(() => !!window.__files.bound)) throw new Error("SSH key bound without consent");
+  await button("Доступ с других устройств").click();
+  await button("Включить доступ по SSH").click();
+  await panel.getByText(/Доступ по SSH включён/).waitFor();
+  await panel.getByText("manual.pdf", {exact: true}).waitFor();
+  if (await button("Доступ с других устройств").count()) throw new Error("SSH binding can be replaced");
+  await button("Ключ файлов").click();
+  await page.evaluate(() => { window.__files.badKey = true; });
+  await button("Обновить список").click();
+  await panel.getByText("Ключ SSH не открывает этот Drive.").waitFor();
+  if (await panel.getByText("manual.pdf", {exact: true}).count() || await button("Отправить файл").count()) {
+    throw new Error("Stale catalog after key error");
+  }
+  await page.evaluate(() => { window.__files.badKey = false; });
+  await button("Обновить список").click();
+  await panel.getByText("manual.pdf", {exact: true}).waitFor();
   const capacity = panel.locator(".driveCapacity summary");
   await capacity.click();
   await button("Включить автоматический лимит").click();

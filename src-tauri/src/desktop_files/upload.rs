@@ -1,5 +1,5 @@
 use super::{
-    catalog_on, credentials, file_command_on, key, layout, safe_name, transfer_error, Target,
+    catalog_on, credentials, file_command_on, layout, safe_name, ssh_drive, transfer_error, Target,
 };
 use secret_tunnel_files::{
     crypto::{self, pq, DriveMetadata},
@@ -370,6 +370,7 @@ pub(crate) async fn drive_upload(
 ) -> Result<Option<Outcome>, String> {
     let target = credentials(&server_id)?;
     let root = spool(&server_id, &target)?;
+    let access = ssh_drive::access(&target).await?;
     let prepared = tauri::async_runtime::spawn_blocking(move || {
         let upload = Upload::claim(root)?;
         match action {
@@ -378,7 +379,7 @@ pub(crate) async fn drive_upload(
                 folder,
                 version,
             } => {
-                let identity = key()?;
+                let identity = access.key()?;
                 let Some(path) = app.dialog().file().set_title(title).blocking_pick_file() else {
                     return Ok::<_, String>(None);
                 };
@@ -399,7 +400,7 @@ pub(crate) async fn drive_upload(
                 let (name, identity) = if cancel {
                     (None, None)
                 } else {
-                    let owner = key()?;
+                    let owner = access.key()?;
                     (Some(upload.verify_resume(&pending, &owner)?), Some(owner))
                 };
                 Ok(Some((upload, pending, name, identity)))
@@ -417,20 +418,32 @@ pub(crate) async fn drive_upload(
         .map(Some)
 }
 
+// Read the pending name with the same identity as the catalog. Polling progress
+// must never start another SSH connection or persist a plaintext filename.
+pub(super) fn pending_label(
+    server_id: &str,
+    target: &Target,
+    identity: &pq::Identity,
+) -> Option<(ObjectId, String)> {
+    let root = spool(server_id, target).ok()?;
+    let pending = Pending::load(&root).ok()??;
+    Some((pending.id, pending.name(identity).ok()?))
+}
+
 #[tauri::command]
 pub(crate) async fn drive_upload_state(server_id: String) -> Result<Option<Progress>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = spool(&server_id, &credentials(&server_id)?)?;
+        let target = credentials(&server_id)?;
+        let root = spool(&server_id, &target)?;
         if let Some(state) = ACTIVE.lock().map_err(|_| BUSY)?.get(&root).cloned() {
             return Ok(Some(state));
         }
         let Some(pending) = Pending::load(&root)? else {
             return Ok(None);
         };
-        let name = key().ok().and_then(|owner| pending.name(&owner).ok());
         Ok(Some(Progress {
             id: pending.id,
-            name,
+            name: None,
             stage: Stage::Paused,
             bytes: pending.spec.bytes,
             offset: 0,

@@ -3182,6 +3182,8 @@ pub fn run() {
             desktop_files::share::links::share_links,
             #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
             desktop_files::files_key,
+            #[cfg(all(feature = "desktop-files", any(windows, target_os = "macos")))]
+            desktop_files::ssh_drive::drive_bind_ssh,
             #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
             desktop_files::files_key_backup,
             #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]

@@ -36,6 +36,7 @@ type UploadAction = { op: "pick"; title: string; folder: string | null;
   version?: { id: string; revision: NonNullable<Catalog["revision"]> } } | { op: "resume" | "cancel"; id: string };
 type Labels = Record<string, string>;
 type View = "drive" | "download" | "share";
+type FileKey = { fingerprint: string; server_only: boolean; ssh: boolean };
 
 function fileName(source: string) {
   try {
@@ -95,8 +96,13 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [upload, setUpload] = useState<UploadState | null>(null);
   const [sending, setSending] = useState(false);
-  const [keyPresent, setKeyPresent] = useState<boolean | null>(null);
+  const [fileKey, setFileKey] = useState<FileKey | null>();
+  const keyPresent = fileKey === undefined ? null : fileKey !== null;
+  const locked = !!catalog?.folder_error || (!!catalog?.files.some(file => file.metadata_unreadable)
+    && !catalog.files.some(file => file.expected));
   const [showKey, setShowKey] = useState(false);
+  const [confirmSsh, setConfirmSsh] = useState(false);
+  const [keyRevision, setKeyRevision] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [keyError, setKeyError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -116,14 +122,17 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
   const [passwordRepeat, setPasswordRepeat] = useState("");
 
   useEffect(() => {
+    if (view === "drive") return;
     let current = true;
-    invoke<boolean>("files_key", { create: false }).then(value => {
-      if (current) setKeyPresent(value);
+    invoke<FileKey | null>("files_key", { serverId, create: false }).then(value => {
+      if (current) { setFileKey(value); setKeyError(""); }
     }).catch(error => {
-      if (current) setKeyError(String(error));
+      if (!current) return;
+      setFileKey(undefined); setCatalog(null); setKeyError(String(error));
+      setBackup(null); setPassword(""); setPasswordRepeat("");
     });
     return () => { current = false; };
-  }, []);
+  }, [view, serverId, keyRevision]);
 
   useEffect(() => {
     if (view !== "download" || operation) return;
@@ -148,18 +157,29 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
   }, [view, revision, operation, serverId]);
 
   useEffect(() => {
-    if (view !== "drive" || (keyPresent === null && !keyError)) return;
+    if (view !== "drive") return;
     let current = true;
     setRefreshing(true);
-    invoke<Catalog>("drive_page", { serverId }).then(value => {
+    setKeyError("");
+    invoke<Catalog & {key_info: FileKey | null; pending_label?: [string, string] | null}>("drive_page", { serverId }).then(value => {
       if (!current) return;
+      setFileKey(value.key_info);
+      if (value.pending_label) {
+        const [id, name] = value.pending_label;
+        setLabels(previous => ({ ...previous, [id]: name }));
+      }
       setCatalog(value);
       setLoadError("");
     }).catch(error => {
-      if (current) setLoadError(String(error));
+      if (!current) return;
+      // Keep local Download labels across transient SSH failures. They are
+      // scoped to this workspace and never displayed without a matching ID.
+      setCatalog(null); setFileKey(undefined); setShowKey(false); setFullTrash(null);
+      setBackup(null); setPassword(""); setPasswordRepeat(""); setConfirmSsh(false);
+      setLoadError(String(error));
     }).finally(() => { if (current) setRefreshing(false); });
     return () => { current = false; };
-  }, [view, revision, serverId, keyPresent, keyError]);
+  }, [view, revision, serverId]);
 
   useEffect(() => {
     if (view !== "drive") return;
@@ -218,6 +238,10 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
     setView(next);
     setRefreshing(false);
     setToShare(null);
+    setConfirmSsh(false);
+    setBackup(null);
+    setPassword("");
+    setPasswordRepeat("");
     setLoadError("");
     setOperationError("");
     setMessage("");
@@ -319,17 +343,38 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
       setPassword("");
       setPasswordRepeat("");
       const saved = await invoke<boolean>("files_key_backup", {
-        restore, passphrase, title: restore ? t("Открыть резервную копию ключа") : t("Сохранить резервную копию ключа"),
+        serverId, restore, passphrase, title: restore ? t("Открыть резервную копию ключа") : t("Сохранить резервную копию ключа"),
       });
       if (!saved) return;
-      if (restore) setKeyPresent(true);
+      if (restore) {
+        setFileKey(undefined);
+        setCatalog(null);
+        setToShare(null);
+        setShowKey(false);
+        switchView("drive");
+        setRevision(value => value + 1);
+      }
       setBackup(null);
-      setMessage(restore ? t("Ключ восстановлен.") : t("Зашифрованная копия ключа сохранена."));
+      setMessage(restore ? t("Ключ восстановлен. Обновляем Drive.") : t("Зашифрованная копия ключа сохранена."));
     });
   }
 
   const busy = operation !== null;
   const needsSetup = loadError === "FILES_SETUP_REQUIRED";
+  const showRecovery = locked && !keyError && !needsSetup;
+  const keyExpanded = showKey || showRecovery || (keyPresent === false && !needsSetup) || !!keyError;
+  const canBind = view === "drive" && catalog?.can_upload && catalog.revision && !locked && !fileKey?.ssh && !loadError && keyPresent !== null && !keyError;
+  function bindSsh() {
+    void act(t("Настраиваем доступ по SSH…"), async () => {
+      const info = await invoke<FileKey>("drive_bind_ssh", { serverId, expected: fileKey?.fingerprint ?? null });
+      setConfirmSsh(false);
+      setShowKey(true);
+      setFileKey(info);
+      setCatalog(null);
+      setRevision(value => value + 1);
+      setMessage(t("Доступ настроен. На другом ПК подключитесь к тому же серверу с тем же приватным SSH-ключом."));
+    });
+  }
   const offerSetup = view !== "share" && (needsSetup || (!loadError && (view === "drive"
     ? catalog?.can_upload === false : jobs?.worker_running === false)));
   function prepareStorage() {
@@ -349,12 +394,12 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
         <button aria-pressed={view === "share"} disabled={busy} onClick={() => switchView("share")}><Link2 size={16}/>Share</button>
       </div>
       <div className="filesActions">
-        <button disabled={busy || keyPresent !== true} aria-expanded={showKey || keyPresent === false || !!keyError}
-          onClick={() => { setShowKey(!showKey); setBackup(null); setPassword(""); setPasswordRepeat(""); }}>
+        <button disabled={busy || keyPresent !== true || showRecovery} aria-expanded={keyExpanded}
+          onClick={() => { setShowKey(!showKey); setConfirmSsh(false); setBackup(null); setPassword(""); setPasswordRepeat(""); }}>
           <KeyRound size={16}/>{t("Ключ файлов")}
         </button>
         {view !== "share" && <button disabled={busy || (view === "drive" && refreshing)} onClick={() => {
-          setOperationError(""); setMessage(""); setRevision(value => value + 1);
+          setOperationError(""); setMessage(""); setConfirmSsh(false); setKeyRevision(value => value + 1); setRevision(value => value + 1);
         }}><RefreshCcw size={16}/>{t("Обновить список")}</button>}
       </div>
     </div>
@@ -372,19 +417,40 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
       </button>
     </section>}
 
-    {(showKey || (keyPresent === false && !needsSetup) || keyError) && <section className="panel filesKey">
+    {keyExpanded && <section className="panel filesKey">
+      {showRecovery && <div role="alert">
+        <strong>{t("Не удалось расшифровать Drive")}</strong>
+        {!fileKey?.server_only && <p className="panelIntro">{t("На компьютере, где открываются файлы, выберите «Файлы → Ключ файлов → Доступ с других устройств». Затем здесь нажмите «Обновить список». В версии 0.3.52 перенесите резервную копию ключа .age.")}</p>}
+        {fileKey?.server_only && <p>{t("Для сервера уже подключён отдельный ключ. Сверьте его код на обоих устройствах и проверьте целостность каталога.")}</p>}
+      </div>}
       {keyError ? <p role="alert">{translateMessage(keyError)}</p> : keyPresent === null ? <p>{t("Проверяем ключ…")}</p> :
-        <p className="panelIntro">{keyPresent ? t("Ключ хранится в системной связке ключей.")
-          : t("Создайте ключ файлов или восстановите его из резервной копии.")}</p>}
+        fileKey ? <p className="panelIntro">{fileKey.ssh ? t("Доступ по SSH включён") : fileKey.server_only ? t("Ключ этого сервера") : t("Ключ устройства")} · <code>{fileKey.fingerprint}</code></p> :
+          !showRecovery && <p className="panelIntro">{t("Если у вас уже есть файлы на сервере, восстановите ключ с первого компьютера. Новый ключ их не откроет.")}</p>}
       <div className="filesActions">
-        {keyPresent === false && <button className="primary" disabled={busy} onClick={() => void act(t("Создаём ключ…"), async () => {
-          setKeyPresent(await invoke<boolean>("files_key", { create: true }));
+        {canBind && !confirmSsh && <button className="primary" disabled={busy || refreshing || !!upload} onClick={() => {
+          setConfirmSsh(true); setBackup(null); setPassword(""); setPasswordRepeat("");
+        }}>{t("Доступ с других устройств")}</button>}
+        {!confirmSsh && keyPresent === false && !locked && <button disabled={busy || refreshing || (view === "drive" && !catalog)} onClick={() => void act(t("Создаём ключ…"), async () => {
+          setFileKey(await invoke<FileKey>("files_key", { serverId, create: true }));
           setBackup(null);
         })}>{t("Создать ключ файлов")}</button>}
-        {keyPresent !== null && <button disabled={busy} onClick={() => { setPassword(""); setPasswordRepeat(""); setBackup(keyPresent ? "export" : "restore"); }}>
-          {keyPresent ? t("Резервная копия ключа") : t("Восстановить ключ")}
+        {!confirmSsh && fileKey && <button disabled={busy} onClick={() => { setPassword(""); setPasswordRepeat(""); setBackup("export"); }}>
+          {t("Резервная копия ключа")}
+        </button>}
+        {!confirmSsh && keyPresent !== null && !fileKey?.server_only && <button className={showRecovery ? "primary" : undefined}
+          disabled={busy || !!upload} onClick={() => { setPassword(""); setPasswordRepeat(""); setBackup("restore"); }}>
+          {fileKey ? t("Подключить ключ с другого ПК") : t("Восстановить ключ")}
         </button>}
       </div>
+      {canBind && confirmSsh && <div>
+        <p className="panelIntro">{t("Сохраним на сервере зашифрованную копию ключа Drive. Любой, у кого есть доступ к этому аккаунту и тот же приватный SSH-ключ, сможет открыть файлы. Сохраните резервную копию перед сменой ключа SSH.")}</p>
+        {fileKey && !fileKey.server_only && !!catalog?.reserved_bytes && <p className="filesCaution">{t("Если ключ устройства использовался и на других серверах, он подходит и для их файлов.")}</p>}
+        <div className="filesActions">
+          <button className="primary" disabled={busy || refreshing || !!upload} onClick={bindSsh}>{t("Включить доступ по SSH")}</button>
+          <button disabled={busy} onClick={() => setConfirmSsh(false)}>{t("Отмена")}</button>
+        </div>
+      </div>}
+      {backup === "restore" && <p className="panelIntro">{t("Проверим копию по каталогу выбранного сервера. Сохранённый ключ устройства не заменяется.")}</p>}
       {backup && <form className="filesBackup" onSubmit={keyBackup}>
         <label>{t("Пароль резервной копии")}
           <input type="password" autoComplete={backup === "restore" ? "current-password" : "new-password"}
@@ -408,7 +474,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
     </div>}
     {(operation || message) && !(sending && upload) && <p className="filesFeedback" role="status">{operation || message}</p>}
 
-    {view === "share" ? <SharePanel serverId={serverId} source={toShare} hasKey={keyPresent === true} busy={busy}
+    {view === "share" ? <SharePanel key={serverId} serverId={serverId} source={toShare} hasKey={keyPresent === true} busy={busy}
       run={act} notify={setMessage} openDrive={() => switchView("drive")} clear={() => setToShare(null)} />
     : view === "download" ? <section className="panel">
       <header className="panelHead">
@@ -434,7 +500,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
           <input type="number" min={1} max={maxInputMiB ?? undefined} required value={maxMiB}
             onChange={event => { setMaxMiB(event.target.value); submissionId.current = null; }}/>
         </label>
-        <button className="primary" disabled={busy || !keyPresent || !jobs || insufficientRoom || !!loadError}><Download size={16}/>{t("Добавить загрузку")}</button>
+        <button className="primary" disabled={busy || !keyPresent || locked || !jobs || insufficientRoom || !!loadError}><Download size={16}/>{t("Добавить загрузку")}</button>
       </form>
       {jobs?.jobs.length === 0 && <p className="filesEmpty">{t("Загрузок пока нет.")}</p>}
       {jobs?.jobs.length ? <ul className="filesList">
@@ -455,7 +521,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
         </li>)}
       </ul> : null}
     </section> : !catalog ? (!loadError && <p role="status">{t("Читаем каталог…")}</p>) :
-      <DriveExplorer catalog={catalog} busy={busy || refreshing || !!loadError} canRead={!!keyPresent} uploading={!!upload}
+      <DriveExplorer catalog={catalog} busy={busy || refreshing || !!loadError} canRead={!!keyPresent && !locked} uploading={!!upload}
         onCapacity={capacity => void act(t("Меняем лимит Drive…"), async () => {
           try {
             await invoke("files_capacity", { serverId, adaptive: !capacity.adaptive,
@@ -474,7 +540,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
           switchView("share");
           setToShare({ id: file.id, name: file.name, size: file.original_bytes, expected: file.expected, revision: catalog.revision });
         }}>
-      {catalog.folder_error && <p role="alert" className="filesError">{translateMessage(catalog.folder_error)}</p>}
+      {catalog.folder_error && !showRecovery && <p role="alert" className="filesError">{translateMessage(catalog.folder_error)}</p>}
       {!catalog.can_upload ? <p className="filesCaution">{t("Обновите агент для отправки файлов в Drive.")}</p> :
         keyPresent && !catalog.folder_error && (!catalog.revision ? <p className="filesCaution">{t("Обновите агент для работы с папками.")}</p> :
           !catalog.can_recycle && <p className="filesCaution">{t("Обновите агент для работы с корзиной и версиями.")}</p>)}

@@ -8,6 +8,7 @@ use secret_tunnel_files::crypto::{
 use secret_tunnel_files::{Client, Error, Failure, ObjectId, ObjectSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::sync::Mutex;
@@ -24,6 +25,7 @@ mod live;
 mod live_load;
 pub(crate) mod setup;
 pub(crate) mod share;
+pub(crate) mod ssh_drive;
 pub(crate) mod traffic;
 pub(crate) mod upload;
 pub(crate) use layout::Edit;
@@ -33,11 +35,17 @@ const FILE_COMMAND: &str = "\"$HOME/.local/bin/secret-tunnel-agent\" --file-stdi
 const KEY_MISSING: &str = "Сначала создайте или восстановите ключ файлов.";
 static KEY_LOCK: Mutex<()> = Mutex::new(());
 
-fn entry() -> Result<keyring_core::Entry, String> {
+fn entry(account: &str) -> Result<keyring_core::Entry, String> {
     let namespace = crate::config_app_name("secret-tunnel");
+    #[cfg(test)]
+    let namespace = if let Ok(dir) = std::env::var("ST_DESKTOP_FILES_QA") {
+        format!("qa.{:x}", Sha256::digest(dir.as_bytes()))
+    } else {
+        namespace.to_owned()
+    };
     crate::key_store::native_entry(
         &format!("dev.secrettunnel.{namespace}.file-age.v1"),
-        "device",
+        account,
     )
 }
 
@@ -58,31 +66,147 @@ fn save_key(entry: &keyring_core::Entry, identity: &pq::Identity) -> Result<(), 
         .map_err(|_| "Не удалось сохранить ключ файлов в системном хранилище.".into())
 }
 
-fn key() -> Result<pq::Identity, String> {
-    load_key(&entry()?)?.ok_or_else(|| KEY_MISSING.into())
+// Direct and jump profiles refer to the same Drive. Never derive a keychain
+// account from an editable profile label or from a remote server response.
+fn key_scope(server: &embedded_ssh::EmbeddedServer) -> String {
+    let data = serde_json::to_vec(&(&server.user, &server.host, server.port)).unwrap();
+    format!("{:x}", Sha256::digest(data))
+}
+
+fn active_key(scope: &str) -> Result<Option<pq::Identity>, String> {
+    match load_key(&entry(scope)?)? {
+        Some(identity) => Ok(Some(identity)),
+        None => load_key(&entry("device")?),
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct KeyInfo {
+    fingerprint: String,
+    server_only: bool,
+    ssh: bool,
+}
+
+fn describe(identity: &pq::Identity, server_only: bool) -> KeyInfo {
+    let hash = format!(
+        "{:X}",
+        Sha256::digest(identity.to_public().to_string().as_bytes())
+    );
+    KeyInfo {
+        fingerprint: format!(
+            "{}-{}-{}-{}",
+            &hash[..4],
+            &hash[4..8],
+            &hash[8..12],
+            &hash[12..16]
+        ),
+        server_only,
+        ssh: false,
+    }
 }
 
 #[tauri::command]
-pub(crate) async fn files_key(create: bool) -> Result<bool, String> {
+pub(crate) async fn files_key(server_id: String, create: bool) -> Result<Option<KeyInfo>, String> {
+    let access = ssh_drive::access(&credentials(&server_id)?).await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _lock = KEY_LOCK.lock().map_err(|_| "Хранилище занято.")?;
-        let entry = entry()?;
-        if load_key(&entry)?.is_some() {
-            return Ok(true);
-        }
-        if !create {
-            return Ok(false);
-        }
-        save_key(&entry, &pq::Identity::generate())?;
-        Ok(true)
+        resolve_key(access, create).map(|key| key.map(|(_, info)| info))
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
+fn resolve_key(
+    access: ssh_drive::Access,
+    create: bool,
+) -> Result<Option<(pq::Identity, KeyInfo)>, String> {
+    let pair = |identity: pq::Identity, scoped| {
+        let info = describe(&identity, scoped);
+        Some((identity, info))
+    };
+    let scope = match access {
+        ssh_drive::Access::Bound(id) => {
+            let mut info = describe(&id, true);
+            info.ssh = true;
+            return Ok(Some((id, info)));
+        }
+        ssh_drive::Access::Local(scope) => scope,
+    };
+    let _lock = KEY_LOCK.lock().map_err(|_| "Хранилище занято.")?;
+    if let Some(identity) = load_key(&entry(&scope)?)? {
+        return Ok(pair(identity, true));
+    }
+    let device = entry("device")?;
+    if let Some(identity) = load_key(&device)? {
+        return Ok(pair(identity, false));
+    }
+    if !create {
+        return Ok(None);
+    }
+    let identity = pq::Identity::generate();
+    save_key(&device, &identity)?;
+    Ok(pair(identity, false))
+}
+
+const OTHER_KEY: &str = "Копия не открывает этот Drive. Проверьте сервер и выберите ключ с компьютера, где открываются файлы.";
+const KEY_SET: &str = "Для этого сервера уже сохранён отдельный ключ. Текущий ключ не изменён.";
+const NO_PROOF: &str =
+    "В Drive нет зашифрованного каталога или имён для проверки копии. Текущий ключ не изменён.";
+
+fn verify_restore(client: &mut FileClient, candidate: &pq::Identity) -> Result<bool, String> {
+    let info = client.info().map_err(transfer_error)?;
+    if !info.drive {
+        return Err("FILES_SETUP_REQUIRED".into());
+    }
+    if info.folders {
+        let bytes = client.layout().map_err(transfer_error)?;
+        if !bytes.is_empty() {
+            layout::Layout::open(&bytes, Some(candidate)).map_err(|_| OTHER_KEY)?;
+            return Ok(true);
+        }
+    }
+    // A flat Drive may have no layout at all. Authenticate existing metadata
+    // instead of trusting a successful password check on an unrelated backup.
+    let entries = read_entries(client, true, Some(candidate))?;
+    if entries.iter().any(|file| file.authenticated.is_some()) {
+        return Ok(true);
+    }
+    if entries.iter().any(|file| file.metadata_unreadable) {
+        return Err(OTHER_KEY.into());
+    }
+    Ok(false)
+}
+
+fn store_restored(
+    device: &keyring_core::Entry,
+    scoped: &keyring_core::Entry,
+    candidate: &pq::Identity,
+    verified: bool,
+) -> Result<(), String> {
+    let _lock = KEY_LOCK.lock().map_err(|_| "Хранилище занято.")?;
+    if let Some(current) = load_key(scoped)? {
+        return if current.to_public().to_string() == candidate.to_public().to_string() {
+            Ok(())
+        } else {
+            Err(KEY_SET.into())
+        };
+    }
+    if let Some(current) = load_key(device)? {
+        if current.to_public().to_string() == candidate.to_public().to_string() {
+            return Ok(());
+        }
+        if !verified {
+            return Err(NO_PROOF.into());
+        }
+        return save_key(scoped, candidate);
+    }
+    // Keep the original first-device restore behaviour for an empty Drive.
+    save_key(if verified { scoped } else { device }, candidate)
+}
+
 #[tauri::command]
 pub(crate) async fn files_key_backup(
     app: AppHandle,
+    server_id: String,
     restore: bool,
     passphrase: String,
     title: String,
@@ -91,7 +215,13 @@ pub(crate) async fn files_key_backup(
     if passphrase.expose_secret().chars().count() < 12 || passphrase.expose_secret().len() > 1024 {
         return Err("Введите пароль резервной копии длиной не менее 12 символов.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let target = credentials(&server_id)?;
+    let scope = key_scope(&target.0);
+    let access = ssh_drive::access(&target).await?;
+    if restore && matches!(access, ssh_drive::Access::Bound(_)) {
+        return Err(KEY_SET.into());
+    }
+    let selected = tauri::async_runtime::spawn_blocking(move || {
         let mut picker = app.dialog().file().set_title(title);
         if !restore {
             picker = picker.set_file_name("secret-tunnel-files-key.age");
@@ -101,27 +231,39 @@ pub(crate) async fn files_key_backup(
         } else {
             picker.blocking_save_file()
         };
-        let Some(path) = path else { return Ok(false) };
+        let Some(path) = path else {
+            return Ok::<_, String>(None);
+        };
         let path = path.into_path().map_err(|error| error.to_string())?;
-        let _lock = KEY_LOCK.lock().map_err(|_| "Хранилище занято.")?;
-        let entry = entry()?;
         if restore {
-            if load_key(&entry)?.is_some() {
-                return Err("На этом устройстве уже есть ключ файлов.".into());
-            }
             let file = File::open(path).map_err(|_| "Не удалось открыть резервную копию ключа.")?;
             let identity = crypto::restore_identity(file, passphrase)
                 .map_err(|_| "Проверьте пароль и файл резервной копии.")?;
-            save_key(&entry, &identity)?;
+            Ok(Some(Some(identity)))
         } else {
-            let identity = load_key(&entry)?.ok_or(KEY_MISSING)?;
+            let identity = access.key()?;
             crypto::backup_identity(&identity, passphrase, &path)
                 .map_err(|_| "Не удалось сохранить резервную копию. Выберите новый файл.")?;
+            Ok(Some(None))
         }
-        Ok(true)
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())??;
+    let Some(candidate) = selected else {
+        return Ok(false);
+    };
+    let Some(identity) = candidate else {
+        return Ok(true);
+    };
+    if scope != key_scope(&credentials(&server_id)?.0) {
+        return Err(layout::STALE.into());
+    }
+    file_command_on(target, move |client| {
+        let verified = verify_restore(client, &identity)?;
+        store_restored(&entry("device")?, &entry(&scope)?, &identity, verified)
+    })
+    .await?;
+    Ok(true)
 }
 
 fn credentials(
@@ -223,8 +365,11 @@ pub(crate) async fn download_jobs(
             if url.len() > 2048 || max_bytes == 0 {
                 return Err("Введите HTTPS-ссылку и размер файла.".into());
             }
-            let recipient = tauri::async_runtime::spawn_blocking(|| {
-                key().map(|identity| identity.to_public().to_string())
+            let access = ssh_drive::access(&(server.clone(), route.clone())).await?;
+            let recipient = tauri::async_runtime::spawn_blocking(move || {
+                access
+                    .key()
+                    .map(|identity| identity.to_public().to_string())
             })
             .await
             .map_err(|error| error.to_string())??;
@@ -366,6 +511,8 @@ fn transfer_error(error: Error) -> String {
 
 #[derive(Serialize)]
 pub(crate) struct DriveCatalog {
+    key_info: Option<KeyInfo>,
+    pending_label: Option<(ObjectId, String)>,
     files: Vec<DriveEntry>,
     folders: std::collections::BTreeMap<ObjectId, layout::Folder>,
     versions: std::collections::BTreeMap<ObjectId, Vec<ObjectId>>,
@@ -396,12 +543,30 @@ struct DriveEntry {
 
 #[tauri::command]
 pub(crate) async fn drive_page(server_id: String) -> Result<DriveCatalog, String> {
-    read_catalog(&server_id, None, || load_key(&entry()?)).await
+    let target = credentials(&server_id)?;
+    let access = ssh_drive::access(&target).await?;
+    file_command_on(target.clone(), move |client| {
+        // The key indicator and catalog must refer to the same SSH lookup.
+        let (key, info) = resolve_key(access, false)?.unzip();
+        let pending = key
+            .as_ref()
+            .and_then(|owner| upload::pending_label(&server_id, &target, owner));
+        let mut page = catalog_on(client, None, || Ok(key))?;
+        page.key_info = info;
+        page.pending_label = pending;
+        Ok(page)
+    })
+    .await
 }
 
 #[tauri::command]
 pub(crate) async fn drive_edit(server_id: String, edit: Edit) -> Result<DriveCatalog, String> {
-    read_catalog(&server_id, Some(edit), || key().map(Some)).await
+    let target = credentials(&server_id)?;
+    let access = ssh_drive::access(&target).await?;
+    file_command_on(target, move |client| {
+        catalog_on(client, Some(edit), || access.key().map(Some))
+    })
+    .await
 }
 
 // Sorting, folder contents and empty-folder checks require the whole catalog.
@@ -450,6 +615,7 @@ fn read_entries(
     }
 }
 
+#[cfg(test)]
 async fn read_catalog(
     server_id: &str,
     edit: Option<Edit>,
@@ -470,15 +636,17 @@ fn catalog_on(
     if !info.catalog {
         return Err("FILES_SETUP_REQUIRED".into());
     }
-    let key = if info.drive && (info.usage.reserved_bytes > 0 || edit.is_some()) {
-        read_key()?
-    } else {
-        None
-    };
     let encrypted = if info.folders {
         client.layout().map_err(transfer_error)?
     } else {
         Vec::new()
+    };
+    let key = if info.drive
+        && (!encrypted.is_empty() || info.usage.reserved_bytes > 0 || edit.is_some())
+    {
+        read_key()?
+    } else {
+        None
     };
     let mut revision =
         secret_tunnel_files::inspect(encrypted.as_slice()).map_err(|_| layout::STALE)?;
@@ -531,6 +699,8 @@ fn catalog_on(
         tree.apply(&mut files);
     }
     Ok(DriveCatalog {
+        key_info: None,
+        pending_label: None,
         files,
         folders: tree.folders,
         trash: tree.trash,
@@ -554,8 +724,9 @@ pub(crate) async fn drive_save(
     name: String,
     title: String,
 ) -> Result<bool, String> {
+    let access = ssh_drive::access(&credentials(&server_id)?).await?;
     let selection = tauri::async_runtime::spawn_blocking(move || {
-        let identity = key()?;
+        let identity = access.key()?;
         let name = safe_name(&name, id);
         let path = app
             .dialog()
@@ -630,7 +801,8 @@ pub(crate) async fn drive_remove(
     if !confirm {
         return Ok(false);
     }
-    remove_entry(&server_id, id, revision, full_quota, key).await?;
+    let access = ssh_drive::access(&credentials(&server_id)?).await?;
+    remove_entry(&server_id, id, revision, full_quota, move || access.key()).await?;
     Ok(true)
 }
 
@@ -702,6 +874,62 @@ mod tests {
         path::PathBuf,
         process::{Command, Stdio},
     };
+
+    #[test]
+    fn drive_key_scope_uses_only_the_final_ssh_account() {
+        let mut endpoint = embedded_server(&crate::default_config().servers[0]);
+        let original = key_scope(&endpoint);
+        endpoint.name = "Via relay".into();
+        endpoint.key_path = "different-key".into();
+        assert_eq!(key_scope(&endpoint), original);
+        endpoint.port += 1;
+        assert_ne!(key_scope(&endpoint), original);
+        endpoint.port -= 1;
+        endpoint.user.push('2');
+        assert_ne!(key_scope(&endpoint), original);
+        endpoint.user.pop();
+        endpoint.host.push('2');
+        assert_ne!(key_scope(&endpoint), original);
+    }
+
+    #[test]
+    #[ignore = "uses only two random test entries in the native credential store"]
+    fn restore_keeps_device_and_scoped_keys_separate() {
+        let open = || {
+            crate::key_store::native_entry(
+                "dev.secrettunnel.qa.file-age",
+                &ObjectId::new_v4().to_string(),
+            )
+            .unwrap()
+        };
+        let device = open();
+        let scoped = open();
+        let original = pq::Identity::generate();
+        let imported = pq::Identity::generate();
+        save_key(&device, &original).unwrap();
+        let test = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert_eq!(
+                store_restored(&device, &scoped, &imported, false),
+                Err(NO_PROOF.into())
+            );
+            assert!(load_key(&scoped).unwrap().is_none());
+            store_restored(&device, &scoped, &imported, true).unwrap();
+            store_restored(&device, &scoped, &imported, true).unwrap();
+            assert_eq!(
+                store_restored(&device, &scoped, &original, true),
+                Err(KEY_SET.into())
+            );
+            for (slot, expected) in [(&device, &original), (&scoped, &imported)] {
+                let actual = load_key(slot).unwrap().unwrap();
+                assert!(actual.to_public().to_string() == expected.to_public().to_string());
+            }
+        }));
+        let cleanup = [device.delete_credential(), scoped.delete_credential()];
+        if let Err(panic) = test {
+            std::panic::resume_unwind(panic);
+        }
+        assert!(cleanup.into_iter().all(|result| result.is_ok()));
+    }
 
     #[test]
     #[ignore = "writes and deletes a disposable file identity in the OS credential store"]

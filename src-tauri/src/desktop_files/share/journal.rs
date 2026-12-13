@@ -1,6 +1,6 @@
 //! Local-only Share state. An encrypted record is made durable before any
 //! public action. No link secrets or filenames enter paths or JSON logs.
-use super::{sha256, Target};
+use super::Target;
 use crate::desktop_files::{crypto::pq, upload::sync_dir};
 use secret_tunnel_files::crypto::secrecy::ExposeSecret;
 use secret_tunnel_files::{share::Snapshot, share_control::LinkState, ObjectId};
@@ -49,11 +49,9 @@ impl Journal {
 
     pub fn open(target: &Target, owner: pq::Identity) -> Result<Self, String> {
         // Direct and multi-hop profiles of the same SSH user share this history.
-        let key = serde_json::to_vec(&(&target.0.user, &target.0.host, target.0.port))
-            .map_err(|_| LOCAL)?;
         let path = crate::app_config_dir("secret-tunnel")?
             .join("share-links-v1")
-            .join(sha256(&key));
+            .join(crate::desktop_files::key_scope(&target.0));
         Self::at(path, owner)
     }
 

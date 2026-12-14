@@ -13,6 +13,8 @@ The packaged terminal HTML now comes from its committed offline shell instead of
 ## Completed checks
 
 - Desktop Rust: **168 passed**, 25 intentionally ignored; feature `desktop-files`, locked dependencies.
+- Windows CI: **153 backend tests passed**, 25 intentionally ignored; includes trust-policy and isolated renderer regressions. Native interception/installer fixtures and the complete CI workflow also passed.
+- Candidate workflow: all Windows, universal macOS, Android/TV, Linux agent and candidate-signature jobs passed on `3f32863` (run 49183645361). Candidate artifacts are not production update assets.
 - Shared core: **98 passed**, one intentionally ignored in the unit run. Mobile terminal/monitor still call the pin-only entry points.
 - Live integration: **one scenario passed**, 10.21 s. Disposable Ubuntu 24.04 account, isolated HOME/known_hosts, no server agent. Real direct and one-jump terminal PTY sessions succeeded without profile pins, produced the expected command marker and `29 93` terminal dimensions. Both monitor routes returned memory data. Changed host keys were rejected by terminal and monitor; a missing record was rejected without creating known_hosts. The mobile entry point rejected the same unpinned route.
 - Packaged macOS debug app (Tauri custom protocol, version 0.3.56): offline renderer loaded; a jump profile with no pin connected, pasted command produced `GUI_KNOWN_HOSTS` and PTY size `15 95`. Monitor snapshots succeeded over jump (1,505 ms) and direct (2,596 ms) routes. These times are individual observations, not performance benchmarks.

@@ -1,0 +1,686 @@
+{
+  "schema": 1,
+  "checks": {
+    "navigation": "python3 scripts/dev.py check && python3 -m unittest discover -s scripts/tests -p test_dev_navigation.py -v",
+    "ui": "npm ci (once), then npm run build; npm run test:localization",
+    "browser": "npm run test:editors (Chrome + Python + pinned browser CLI; mocked IPC)",
+    "desktop": "cargo test --manifest-path src-tauri/Cargo.toml --features desktop-files --locked (native macOS/Windows runner)",
+    "core": "cargo test --manifest-path tunnel-core/Cargo.toml --locked; cargo check --manifest-path android/native/Cargo.toml --locked",
+    "mux": "cargo test --manifest-path stream-mux/Cargo.toml --locked",
+    "agent": "cargo test --manifest-path udp-agent/Cargo.toml --features download,share-https --locked (sufficient free space)",
+    "files": "cargo test --manifest-path file-core/Cargo.toml --features share --locked; python3 -m unittest discover -s scripts/tests -p 'test_file_*.py' -v",
+    "routing": "cargo test --manifest-path routing-engine/Cargo.toml --locked; cargo test --manifest-path session-control/Cargo.toml --locked",
+    "guard": "cargo test --manifest-path windows-guard/Cargo.toml --locked; native Windows interception/Guard QA separately",
+    "android": "cd android: ./gradlew :app:testMobileDebugUnitTest :app:processMobileDebugResources :app:processTvDebugResources (JDK17+, SDK/NDK per WORKFLOW)",
+    "ios": "scripts/build-ios.sh sim; selected XCTest on Simulator; physical device required for Packet Tunnel",
+    "keys": "cargo test --manifest-path profile-transfer/Cargo.toml --locked; cargo test --manifest-path release-trust/Cargo.toml --features signing --locked",
+    "catalog": "cargo test --manifest-path hosting-catalog/Cargo.toml --locked; python3 -m unittest discover -s scripts/tests -p test_hosting_catalog.py -v; python3 -m unittest discover -s scripts/tests -p test_hosting_publication.py -v",
+    "help": "python3 scripts/build-help.py --check; npm run test:localization",
+    "pins": "python3 scripts/check-dependencies.py; python3 scripts/set-version.py --check",
+    "live-dns": "MANUAL opt-in: tunnel-core/tests/adguard_dns.rs; authorized private SSH fixture only; no automatic server changes",
+    "live-network": "MANUAL: actual OS capture with positive controls, SSH loss/recovery, network/sleep; mocked IPC does not establish fail-closed",
+    "share": "cd share-viewer: npm ci && npm test (browser fixtures need Playwright Chromium); agent/file-core share tests",
+    "monitor": "python3 -m unittest discover -s scripts/tests -p test_server_monitor.py -v"
+  },
+  "areas": {
+    "desktop": {
+      "summary": "React state, profile drafts, Tauri IPC and composition",
+      "entry": [
+        "src/main.tsx",
+        "src/hooks/useDesktopState.ts#useDesktopState",
+        "src/hooks/useProfileEditors.ts#useProfileEditors",
+        "src/appModel.ts",
+        "src-tauri/src/lib.rs#save_settings"
+      ],
+      "flow": "Panels → desktop hooks → Tauri commands → native state. Draft ownership stays in profile editors.",
+      "watch": [
+        "src/**",
+        "src-tauri/src/lib.rs"
+      ],
+      "checks": [
+        "ui",
+        "browser",
+        "desktop"
+      ],
+      "related": [
+        "ssh",
+        "dns",
+        "interception",
+        "files"
+      ],
+      "guidance": [
+        "src/AGENTS.md",
+        "src-tauri/AGENTS.md"
+      ]
+    },
+    "ssh": {
+      "summary": "Shared SSH engine, jump routes, SOCKS and server preflight",
+      "entry": [
+        "src-tauri/src/embedded_ssh.rs#start_with_options",
+        "src-tauri/src/embedded_ssh.rs#route_handshake_observed",
+        "src-tauri/src/embedded_ssh.rs#diagnose_server_with_options",
+        "src-tauri/src/ssh_host_trust.rs#verified_route",
+        "tunnel-core/src/lib.rs",
+        "android/native/src/lib.rs",
+        "ios/native/src/lib.rs"
+      ],
+      "flow": "Platform adapter → same embedded_ssh.rs → verified entry/jump SSH → agent session → STMUX003. #[path] shares desktop source with mobile.",
+      "watch": [
+        "src-tauri/src/embedded_ssh.rs",
+        "src-tauri/src/ssh_*.rs",
+        "src-tauri/src/tls_target.rs",
+        "src-tauri/src/agent_preflight_tests.rs",
+        "tunnel-core/**",
+        "android/native/**",
+        "ios/native/**"
+      ],
+      "checks": [
+        "desktop",
+        "core",
+        "mux",
+        "live-network"
+      ],
+      "related": [
+        "dns",
+        "mux",
+        "keys",
+        "recovery"
+      ],
+      "guidance": [
+        "src-tauri/AGENTS.md",
+        "tunnel-core/AGENTS.md"
+      ]
+    },
+    "dns": {
+      "summary": "DNS policy, DoT/AdGuard, wire routing and exit resolution",
+      "entry": [
+        "src/DnsSettings.tsx#DnsSettings",
+        "stream-mux/src/dns.rs#DnsPolicy",
+        "src-tauri/src/dns_policy.rs#DnsDatagrams",
+        "udp-agent/src/dns.rs#Resolver",
+        "udp-agent/src/dot.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/DnsSettings.kt",
+        "ios/App/DnsSettingsView.swift",
+        "tunnel-core/tests/adguard_dns.rs"
+      ],
+      "flow": "DNS settings → per-session policy → captured port 53 / SOCKS domain lookup → exit agent resolver / verified DoT. App-owned DoH/DoT is separate.",
+      "watch": [
+        "src/DnsSettings.tsx",
+        "src-tauri/src/dns_policy.rs",
+        "stream-mux/src/dns.rs",
+        "udp-agent/src/dns*",
+        "udp-agent/src/dot*",
+        "android/app/src/*/java/dev/secrettunnel/android/*Dns*",
+        "ios/App/DnsSettingsView.swift",
+        "ios/Tests/DnsAndKeyUnlockTests.swift"
+      ],
+      "checks": [
+        "ui",
+        "browser",
+        "agent",
+        "mux",
+        "core",
+        "android",
+        "ios",
+        "live-dns"
+      ],
+      "related": [
+        "ssh",
+        "interception",
+        "mux"
+      ],
+      "guidance": [
+        "udp-agent/AGENTS.md",
+        "docs/ADGUARD-DNS-QA-2026-12-14.md"
+      ]
+    },
+    "mux": {
+      "summary": "Flow credit, queues, TCP/UDP QoS and backpressure",
+      "entry": [
+        "stream-mux/src/lib.rs#Endpoint",
+        "stream-mux/src/tcp_flight.rs",
+        "stream-mux/src/heartbeat.rs",
+        "stream-mux/src/agent.rs",
+        "udp-agent/src/multiplex.rs#tcp_with",
+        "udp-agent/src/multiplex.rs#udp_association"
+      ],
+      "flow": "Client/agent Endpoint ↔ STMUX003 flow admission/credits ↔ bounded TCP/UDP queues. Both sides share wire definitions.",
+      "watch": [
+        "stream-mux/**",
+        "udp-agent/src/multiplex.rs",
+        "udp-agent/src/transport*"
+      ],
+      "checks": [
+        "mux",
+        "agent",
+        "core",
+        "desktop"
+      ],
+      "related": [
+        "ssh",
+        "dns",
+        "recovery"
+      ],
+      "guidance": [
+        "stream-mux/AGENTS.md",
+        "udp-agent/AGENTS.md"
+      ]
+    },
+    "interception": {
+      "summary": "Windows/macOS per-app, all-app, TUN and leak blocking",
+      "entry": [
+        "src-tauri/src/app_redirect.rs",
+        "src-tauri/src/macos_redirect.rs",
+        "src-tauri/src/windows_dns_guard.rs",
+        "src-tauri/src/windows_tun.rs",
+        "windows-guard/src/lib.rs",
+        "routing-engine/src/lib.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt",
+        "ios/PacketTunnel/PacketTunnelProvider.swift"
+      ],
+      "flow": "OS interception/Guard or mobile VPN → local SOCKS → SSH. Capture enforcement is distinct from a successful SOCKS probe.",
+      "watch": [
+        "src-tauri/src/*redirect*",
+        "src-tauri/src/windows_*",
+        "src-tauri/src/macos_apps.rs",
+        "windows-guard/**",
+        "routing-engine/**",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt",
+        "ios/PacketTunnel/**",
+        "scripts/native/**",
+        "scripts/prepare-windows*",
+        "scripts/*guard*",
+        "scripts/*windows*dns*"
+      ],
+      "checks": [
+        "desktop",
+        "guard",
+        "routing",
+        "android",
+        "ios",
+        "live-network"
+      ],
+      "related": [
+        "ssh",
+        "dns",
+        "recovery",
+        "observability"
+      ],
+      "guidance": [
+        "src-tauri/AGENTS.md",
+        "android/AGENTS.md",
+        "ios/AGENTS.md"
+      ]
+    },
+    "recovery": {
+      "summary": "Reconnect, backup routes, network changes and sleep",
+      "entry": [
+        "session-control/src/lib.rs",
+        "session-control/src/failover.rs",
+        "src-tauri/src/windows_recovery.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/RecoveryPolicy.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/UnderlyingNetworkTracker.kt",
+        "ios/Shared/TunnelNetworkPolicy.swift"
+      ],
+      "flow": "Platform network/resume signals → generation/session policy → reconnect or backup route. UI readiness must follow observable transport readiness.",
+      "watch": [
+        "session-control/**",
+        "src-tauri/src/windows_recovery.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/*Policy.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/*Network*",
+        "android/app/src/main/java/dev/secrettunnel/android/ConnectionAttempt.kt",
+        "ios/Shared/TunnelNetworkPolicy.swift"
+      ],
+      "checks": [
+        "routing",
+        "core",
+        "desktop",
+        "android",
+        "ios",
+        "live-network"
+      ],
+      "related": [
+        "ssh",
+        "interception",
+        "observability"
+      ],
+      "guidance": [
+        "android/AGENTS.md",
+        "ios/AGENTS.md",
+        "src-tauri/AGENTS.md"
+      ]
+    },
+    "files": {
+      "summary": "Encrypted Drive, folder catalog, queues and storage quota",
+      "entry": [
+        "src/FilesPanel.tsx#FilesPanel",
+        "src-tauri/src/desktop_files.rs#drive_page",
+        "src-tauri/src/desktop_files/upload.rs",
+        "src-tauri/src/drive_catalog.rs",
+        "file-core/src/store.rs#Store",
+        "file-core/src/space.rs",
+        "tunnel-core/src/drive.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/DriveActivity.kt",
+        "ios/App/DriveView.swift"
+      ],
+      "flow": "Drive UI → platform adapter → shared catalog/encryption → verified SSH file protocol → agent store. Keep file keys and remote objects distinct.",
+      "watch": [
+        "src/FilesPanel.tsx",
+        "src-tauri/src/desktop_files*",
+        "src-tauri/src/drive_*",
+        "file-core/**",
+        "tunnel-core/src/drive*",
+        "android/native/src/drive.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/DriveActivity.kt",
+        "ios/App/DriveView.swift",
+        "udp-agent/src/file*",
+        "udp-agent/src/download*",
+        "scripts/*file*"
+      ],
+      "checks": [
+        "ui",
+        "browser",
+        "files",
+        "agent",
+        "core",
+        "android",
+        "ios"
+      ],
+      "related": [
+        "share",
+        "keys",
+        "ssh"
+      ],
+      "guidance": [
+        "file-core/AGENTS.md",
+        "src-tauri/AGENTS.md",
+        "docs/FILES-SETUP.md"
+      ]
+    },
+    "share": {
+      "summary": "Secret Share, separate HTTPS viewer and expiring links",
+      "entry": [
+        "src-tauri/src/desktop_files/share.rs",
+        "file-core/src/share.rs",
+        "file-core/src/share_control.rs",
+        "udp-agent/src/share_https.rs",
+        "share-viewer/package.json",
+        "scripts/setup-file-services.py"
+      ],
+      "flow": "Authenticated SSH control → encrypted snapshot/link → separate HTTPS service/viewer. Public endpoint setup remains explicit.",
+      "watch": [
+        "share-viewer/**",
+        "udp-agent/src/share*",
+        "file-core/src/share*",
+        "src-tauri/src/desktop_files/share*",
+        "scripts/setup-file-services.py"
+      ],
+      "checks": [
+        "files",
+        "share",
+        "agent",
+        "desktop"
+      ],
+      "related": [
+        "files",
+        "keys"
+      ],
+      "guidance": [
+        "file-core/AGENTS.md",
+        "udp-agent/AGENTS.md",
+        "docs/architecture/privacy-hub/FILE_SHARING_ARCHITECTURE.md"
+      ]
+    },
+    "terminal": {
+      "summary": "PTY lifecycle, isolated xterm renderer and mobile bridges",
+      "entry": [
+        "src/TerminalPanel.tsx",
+        "src-tauri/src/ssh_terminal.rs#start_desktop",
+        "src-tauri/src/terminal_viewer.rs",
+        "terminal-viewer/index.html",
+        "tunnel-core/src/terminal.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/TerminalActivity.kt",
+        "ios/App/TerminalView.swift"
+      ],
+      "flow": "Terminal UI → isolated renderer/bridge → shared session manager → verified SSH PTY. Render ACK/lease bounds memory; never replay commands.",
+      "watch": [
+        "src/TerminalPanel.tsx",
+        "src/terminal/*",
+        "terminal-viewer/**",
+        "src-tauri/src/ssh_terminal.rs",
+        "src-tauri/src/terminal_viewer.rs",
+        "tunnel-core/src/terminal.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/TerminalActivity.kt",
+        "ios/App/TerminalView.swift",
+        "scripts/*terminal*"
+      ],
+      "checks": [
+        "ui",
+        "browser",
+        "core",
+        "desktop",
+        "android",
+        "ios"
+      ],
+      "related": [
+        "ssh",
+        "keys"
+      ],
+      "guidance": [
+        "src-tauri/AGENTS.md",
+        "docs/SSH-TERMINAL.md"
+      ]
+    },
+    "monitor": {
+      "summary": "Read-only VPS CPU, RAM, disk, services and package cache",
+      "entry": [
+        "src/ServerMonitorPanel.tsx",
+        "src-tauri/src/server_monitor.rs#inspect_desktop",
+        "tunnel-core/src/monitor.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/ServerMonitorActivity.kt",
+        "ios/App/ServerMonitorView.swift",
+        "scripts/tests/test_server_monitor.py"
+      ],
+      "flow": "Monitor UI → shared fixed collector over verified SSH exec → bounded snapshot. Package cache check is opt-in; no sudo or package updates.",
+      "watch": [
+        "src/ServerMonitorPanel.tsx",
+        "src-tauri/src/server_monitor.rs",
+        "tunnel-core/src/monitor.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/ServerMonitorActivity.kt",
+        "ios/App/ServerMonitorView.swift",
+        "scripts/*monitor*"
+      ],
+      "checks": [
+        "ui",
+        "browser",
+        "core",
+        "desktop",
+        "android",
+        "ios",
+        "monitor"
+      ],
+      "related": [
+        "ssh",
+        "observability"
+      ],
+      "guidance": [
+        "src-tauri/AGENTS.md",
+        "docs/SERVER-MONITOR.md"
+      ]
+    },
+    "keys": {
+      "summary": "SSH trust, unlock, setup wizard and encrypted profile transfer",
+      "entry": [
+        "src-tauri/src/setup_wizard.rs",
+        "src-tauri/src/key_unlock.rs",
+        "src-tauri/src/ssh_identity.rs",
+        "src-tauri/src/profile_transfer.rs",
+        "profile-transfer/src/lib.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/SettingsStore.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/DeviceKeyVault.kt",
+        "ios/Shared/SSHKeyAccess.swift",
+        "ios/App/SetupWizard.swift"
+      ],
+      "flow": "Wizard/import → host trust + private key storage → per-session unlock → SSH. SSH host key, authentication key and Drive encryption key have different roles.",
+      "watch": [
+        "profile-transfer/**",
+        "src-tauri/src/key_*",
+        "src-tauri/src/setup_wizard.rs",
+        "src-tauri/src/ssh_identity.rs",
+        "src-tauri/src/ssh_host_trust.rs",
+        "src-tauri/src/profile_transfer.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/*Key*",
+        "android/app/src/main/java/dev/secrettunnel/android/*Setup*",
+        "android/app/src/main/java/dev/secrettunnel/android/SettingsStore.kt",
+        "ios/Shared/SSHKeyAccess.swift",
+        "ios/App/SetupWizard.swift",
+        "ios/App/ProfileTransfer.swift"
+      ],
+      "checks": [
+        "keys",
+        "desktop",
+        "core",
+        "android",
+        "ios",
+        "browser"
+      ],
+      "related": [
+        "ssh",
+        "files",
+        "updates"
+      ],
+      "guidance": [
+        "src-tauri/AGENTS.md",
+        "android/AGENTS.md",
+        "ios/AGENTS.md"
+      ]
+    },
+    "observability": {
+      "summary": "Privacy status, connection probes, traffic and speed tests",
+      "entry": [
+        "src/PrivacyPanel.tsx",
+        "src-tauri/src/connection_checks.rs",
+        "src-tauri/src/connection_observations.rs",
+        "src-tauri/src/transport_health.rs",
+        "src-tauri/src/speedtest.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/PrivacyStatus.kt",
+        "ios/App/LocalDeviceChecks.swift"
+      ],
+      "flow": "Transport/OS evidence → bounded snapshots → privacy/stats UI. Successful SOCKS probes do not prove interception or absence of leaks.",
+      "watch": [
+        "src/*Privacy*",
+        "src/*Stats*",
+        "src/*Speed*",
+        "src-tauri/src/connection_*",
+        "src-tauri/src/transport_health.rs",
+        "src-tauri/src/stats.rs",
+        "src-tauri/src/speedtest.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/Privacy*",
+        "android/app/src/main/java/dev/secrettunnel/android/SpeedTest.kt",
+        "ios/App/LocalDeviceChecks.swift"
+      ],
+      "checks": [
+        "ui",
+        "browser",
+        "core",
+        "desktop",
+        "live-network"
+      ],
+      "related": [
+        "interception",
+        "recovery",
+        "dns"
+      ],
+      "guidance": [
+        "src-tauri/AGENTS.md",
+        "android/AGENTS.md"
+      ]
+    },
+    "catalog": {
+      "summary": "Hoster catalog, availability probes and refresh automation",
+      "entry": [
+        "hosting-catalog/src/lib.rs",
+        "src/HostingCatalog.tsx",
+        "android/app/src/main/java/dev/secrettunnel/android/HostingCatalogActivity.kt",
+        "ios/App/HostingCatalog.swift",
+        "scripts/update-hosting-catalog.py"
+      ],
+      "flow": "Scheduled catalog updater → versioned published data → shared parser/probes → platform cards. Probe latency is not VPS throughput.",
+      "watch": [
+        "hosting-catalog/**",
+        "src/*Hosting*",
+        "android/app/src/main/java/dev/secrettunnel/android/HostingCatalog*",
+        "ios/App/HostingCatalog*",
+        "site/catalog/*",
+        "scripts/*hosting*",
+        ".github/workflows/hosting-catalog.yml"
+      ],
+      "checks": [
+        "catalog",
+        "ui",
+        "android",
+        "ios"
+      ],
+      "related": [
+        "observability"
+      ],
+      "guidance": [
+        "docs/HOSTING-CATALOG-PLAN.md"
+      ]
+    },
+    "updates": {
+      "summary": "Signed app/agent updates, installers and unified versions",
+      "entry": [
+        "src-tauri/src/updater.rs",
+        "src-tauri/src/windows_update.rs",
+        "src-tauri/src/agent_update.rs",
+        "release-trust/src/lib.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/MobileUpdates.kt",
+        "ios/App/SetupAgentRelease.swift",
+        "scripts/set-version.py",
+        ".github/workflows/release.yml"
+      ],
+      "flow": "Published assets → independent signed sums → verifier → installer/SSH agent update. Candidate signatures are not production update signatures.",
+      "watch": [
+        "release-trust/**",
+        "src-tauri/src/*update*",
+        "android/app/src/main/java/dev/secrettunnel/android/*Updates.kt",
+        "ios/App/SetupAgentRelease.swift",
+        "scripts/*version*",
+        "scripts/*install*",
+        "scripts/*release*",
+        "package*.json",
+        "**/Cargo.toml",
+        "**/Cargo.lock",
+        "rust-toolchain.toml",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/android.yml",
+        ".github/workflows/dependencies.yml",
+        ".github/workflows/windows-dns.yml",
+        ".github/workflows/windows-qa-tools.yml"
+      ],
+      "checks": [
+        "pins",
+        "keys",
+        "desktop",
+        "android"
+      ],
+      "related": [
+        "keys",
+        "ssh"
+      ],
+      "guidance": [
+        "docs/development/WORKFLOW.md",
+        "docs/SIGNED-UPDATES-2026-11-30.md"
+      ]
+    },
+    "mobile": {
+      "summary": "Android service/UI and native iOS app/Packet Tunnel",
+      "entry": [
+        "android/app/src/main/java/dev/secrettunnel/android/MainActivity.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt",
+        "android/native/src/lib.rs",
+        "ios/App/TunnelController.swift",
+        "ios/Shared/SharedConfig.swift",
+        "ios/PacketTunnel/PacketTunnelProvider.swift",
+        "ios/native/src/lib.rs"
+      ],
+      "flow": "Native UI/storage → JNI/C bridge → shared Rust SSH. Android VpnService and iOS Network Extension enforce device routing.",
+      "watch": [
+        "android/**",
+        "ios/**"
+      ],
+      "checks": [
+        "android",
+        "ios",
+        "core"
+      ],
+      "related": [
+        "ssh",
+        "dns",
+        "files",
+        "recovery"
+      ],
+      "guidance": [
+        "android/AGENTS.md",
+        "ios/AGENTS.md",
+        "tunnel-core/AGENTS.md"
+      ]
+    },
+    "copy": {
+      "summary": "Localization, app help, styling and website guide",
+      "entry": [
+        "src/i18n.ts",
+        "locales/en.json",
+        "src/styles.css",
+        "android/app/src/main/java/dev/secrettunnel/android/AppLanguage.kt",
+        "ios/App/Localization.swift",
+        "site/guide.html",
+        "site/knowledge.html",
+        "scripts/build-help.py"
+      ],
+      "flow": "Russian UI copy + English catalog → platform localization. Site guide/knowledge → generated offline help; never edit generated Russian help alone.",
+      "watch": [
+        "locales/**",
+        "src/i18n*",
+        "src/styles.css",
+        "src/components.tsx",
+        "site/*",
+        "docs/help/*",
+        "scripts/*localization*",
+        "scripts/build-help.py",
+        "android/app/src/main/java/dev/secrettunnel/android/*Localization*",
+        "ios/App/Localization.swift",
+        "android/app/src/main/java/dev/secrettunnel/android/AppLanguage.kt"
+      ],
+      "checks": [
+        "ui",
+        "help",
+        "browser",
+        "android",
+        "ios"
+      ],
+      "related": [
+        "desktop",
+        "mobile"
+      ],
+      "guidance": [
+        "src/AGENTS.md",
+        "docs/development/WORKFLOW.md"
+      ]
+    },
+    "tooling": {
+      "summary": "Bounded code navigation and development workflow",
+      "entry": [
+        "scripts/dev.py#main",
+        "scripts/dev-map.json",
+        "scripts/tests/test_dev_navigation.py",
+        "docs/development/README.md",
+        "AGENTS.md"
+      ],
+      "flow": "Curated feature map → live lexical declaration locations → bounded source windows → scoped verification plan. No runtime application code changes.",
+      "watch": [
+        "scripts/dev.py",
+        "scripts/dev-map.json",
+        "scripts/tests/test_dev_navigation.py",
+        "docs/development/*",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CONTRIBUTING.md",
+        "**/AGENTS.md",
+        ".github/workflows/developer-navigation.yml"
+      ],
+      "checks": [
+        "navigation"
+      ],
+      "related": [
+        "desktop",
+        "ssh"
+      ],
+      "guidance": [
+        "docs/development/README.md"
+      ]
+    }
+  }
+}

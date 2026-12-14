@@ -1,0 +1,11 @@
+# Desktop UI
+
+Read `python3 scripts/dev.py context desktop` (or the specific feature).
+`main.tsx` composes panels; `useDesktopState` owns native polling/commands;
+`useProfileEditors`/`useDraft` own drafts and selection after save.
+IPC types/defaults are in `appModel.ts`. Shared styles use `styles.css` tokens.
+
+Use `npm run build`, `npm run test:localization` and the relevant browser fixture.
+`npm run test:editors` runs the full UI regression set with mocked Tauri IPC.
+It does not prove native interception. Keep terminal renderer isolation and CSP.
+Do not extract UI state into a second competing owner to avoid reading the hooks.

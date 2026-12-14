@@ -62,16 +62,29 @@ impl Resolver {
         Self::selected_at(policy, policy.endpoint(), cache)
     }
     fn selected_at(policy: &DnsPolicy, endpoint: SocketAddr, cache: u64) -> io::Result<Self> {
-        let tls = if policy.tls.is_some() {Some(hickory_resolver::TlsConfig::new().map_err(io::Error::other)?)}else{None};
+        let tls = if policy.tls.is_some() {
+            Some(hickory_resolver::TlsConfig::new().map_err(io::Error::other)?)
+        } else {
+            None
+        };
         Self::selected_with_tls(policy, endpoint, cache, tls)
     }
-    pub(crate) fn selected_with_tls(policy: &DnsPolicy, endpoint: SocketAddr, cache: u64, tls: Option<hickory_resolver::TlsConfig>) -> io::Result<Self> {
+    pub(crate) fn selected_with_tls(
+        policy: &DnsPolicy,
+        endpoint: SocketAddr,
+        cache: u64,
+        tls: Option<hickory_resolver::TlsConfig>,
+    ) -> io::Result<Self> {
         let mut server = match &policy.tls {
             Some(tls) => NameServerConfig::tls(endpoint.ip(), Arc::from(tls.server_name.as_str())),
             None => NameServerConfig::udp_and_tcp(endpoint.ip()),
         };
         for connection in &mut server.connections {
-            connection.port = policy.tls.as_ref().map(|tls|tls.port).unwrap_or(endpoint.port());
+            connection.port = policy
+                .tls
+                .as_ref()
+                .map(|tls| tls.port)
+                .unwrap_or(endpoint.port());
         }
         let mut builder = TokioResolver::builder_with_config(
             ResolverConfig::from_name_servers(vec![server]),
@@ -90,7 +103,10 @@ impl Resolver {
         opts.num_concurrent_reqs = 1;
         opts.max_active_requests = MAX_LOOKUPS * 2;
         let dot = match tls {
-            Some(tls) => { builder=builder.with_tls_config(tls.config.clone());Some(crate::dot::Client::new(policy,tls)?) },
+            Some(tls) => {
+                builder = builder.with_tls_config(tls.config.clone());
+                Some(crate::dot::Client::new(policy, tls)?)
+            }
             None => None,
         };
         let resolver = builder.build().map_err(io::Error::other)?;
@@ -98,7 +114,9 @@ impl Resolver {
         Arc::get_mut(&mut result.0).unwrap().dot = dot;
         Ok(result)
     }
-    pub(crate) fn dot(&self) -> Option<crate::dot::Client> { self.0.dot.clone() }
+    pub(crate) fn dot(&self) -> Option<crate::dot::Client> {
+        self.0.dot.clone()
+    }
     pub(crate) fn selected_mode(&self) -> bool {
         matches!(self.0.backend, Backend::Selected(_))
     }
@@ -177,7 +195,13 @@ impl Resolver {
                     })
                     .await
                     .map_err(|_| "DNS timeout".to_owned())??;
-                    if result.is_empty() {
+                    // Filtering resolvers use unspecified addresses as sinkholes.
+                    // Connecting to them can reach a service on the VPS itself.
+                    if result.iter().any(|ip| {
+                        ip.is_unspecified() || matches!(ip, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some_and(|v4|v4.is_unspecified()))
+                    }) {
+                        Err("DNS blocked destination (unspecified address)".into())
+                    } else if result.is_empty() {
                         Err("DNS returned no addresses".into())
                     } else {
                         Ok(result)

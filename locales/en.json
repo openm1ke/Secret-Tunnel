@@ -2302,5 +2302,7 @@
   "Не подтверждён ключ сервера «{0}». Откройте «Серверы» и проверьте соединение.": "The host key of server “{0}” has not been verified. Open Servers and check the connection.",
   "Подлинность сервера проверяется по отпечатку в профиле или ранее сохранённой записи known_hosts. Ключ доступа для входа берётся из профиля.": "The server is verified using the profile fingerprint or an existing known_hosts entry. The login key comes from the profile.",
   "Не удалось загрузить экран терминала. Попробуйте открыть его заново.": "Could not load the terminal screen. Try opening it again.",
-  "Перезагрузить экран терминала": "Reload terminal screen"
+  "Перезагрузить экран терминала": "Reload terminal screen",
+  "AdGuard DNS · блокировка рекламы · DoT": "AdGuard DNS · ad blocking · DoT",
+  "AdGuard DNS блокирует рекламные и отслеживающие домены. Не убирает всю рекламу Twitch и YouTube. DoH/DoT приложений могут обходить этот DNS. Изменения — при следующем подключении.": "AdGuard DNS blocks advertising and tracking domains. It does not remove all Twitch or YouTube ads. Apps using their own DoH/DoT may bypass this DNS. Changes apply on the next connection."
 }

@@ -48,6 +48,22 @@ async page => {
   await select.selectOption('8.8.8.8');
   await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
   await page.waitForFunction(()=>window.__savedSettings?.dns?.resolver==='8.8.8.8' && window.__savedSettings?.dns?.domains==='selected');
+  await select.selectOption('94.140.14.14');
+  const transport=page.getByRole('combobox',{name:'DNS от VPS до резолвера',exact:true});
+  if(await transport.inputValue()!=='tls' || await domains.inputValue()!=='selected' || !(await domains.isDisabled()))
+    throw Error('AdGuard preset did not enable DoT and selected domain DNS');
+  await page.getByText('AdGuard DNS блокирует рекламные и отслеживающие домены.',{exact:false}).waitFor();
+  await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
+  await page.waitForFunction(()=>window.__savedSettings?.dns?.resolver==='94.140.14.14'
+    && window.__savedSettings.dns.domains==='selected'
+    && window.__savedSettings.dns.tls?.server_name==='dns.adguard-dns.com'
+    && window.__savedSettings.dns.tls.port===853);
+  await page.getByRole('button',{name:'Подключение',exact:true}).click();
+  await page.getByRole('button',{name:'Настройки',exact:true}).click();
+  if(await select.inputValue()!=='94.140.14.14')throw Error('Saved AdGuard preset lost after tab navigation');
+  await page.getByRole('group',{name:'Подключение',exact:true}).screenshot({path:'output/playwright/adguard-dns-ru-light.png'});
+  await select.selectOption('8.8.8.8');
+  await transport.selectOption('plain');
   await select.selectOption('custom');
   const custom=page.getByRole('textbox',{name:'Адрес DNS',exact:true});
   await custom.fill('dns.example.test');
@@ -81,5 +97,5 @@ async page => {
   if(observed.policies.length!==2 || observed.policies[0].domains!=='selected' || observed.policies[0].tls
     || !observed.policies[1].tls || observed.starts || observed.saved)throw Error('DNS support check wrote settings or used a different policy');
   if(errors.length)throw Error(errors.join('\n'));
-  return 'PASS: default/preset/custom DNS, immutable active policy, Windows read-only selected/DoT checks, obsolete result cleared, Russian/English/light/dark. Native IPC mocked.';
+  return 'PASS: AdGuard automatic DoT/selected DNS and saved preset; default/preset/custom DNS, immutable active policy, Windows read-only selected/DoT checks, obsolete result cleared, Russian/English/light/dark. Native IPC mocked.';
 }

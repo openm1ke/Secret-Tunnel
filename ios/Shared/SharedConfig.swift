@@ -5,6 +5,8 @@ struct DnsPolicy: Codable, Equatable {
     var resolver: String = "1.1.1.1"
     var domains: String = "system"
     var tls: TLS?
+    static let adGuard = DnsPolicy(resolver:"94.140.14.14", domains:"selected", tls:.init(server_name:"dns.adguard-dns.com"))
+    static let tlsNames = ["1.1.1.1":"one.one.one.one", "9.9.9.9":"dns.quad9.net", "8.8.8.8":"dns.google", "94.140.14.14":"dns.adguard-dns.com", "94.140.15.15":"dns.adguard-dns.com"]
     func json() throws -> [String:Any] {
         let parts=resolver.split(separator:".",omittingEmptySubsequences:false)
         guard parts.count==4, parts.allSatisfy({part in

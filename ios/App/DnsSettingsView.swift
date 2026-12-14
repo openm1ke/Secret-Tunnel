@@ -8,12 +8,30 @@ struct DnsSettingsView: View {
     @State private var tlsName="one.one.one.one"
     @State private var port="853"
     @State private var error=""
-    private let names=["1.1.1.1":"one.one.one.one","9.9.9.9":"dns.quad9.net","8.8.8.8":"dns.google"]
+    private let names=DnsPolicy.tlsNames
+    private var adGuard:Bool {resolver == DnsPolicy.adGuard.resolver && selected && tls && tlsName == DnsPolicy.adGuard.tls?.server_name && port == "853"}
+    private var preset:String {adGuard ? DnsPolicy.adGuard.resolver : ["1.1.1.1","9.9.9.9","8.8.8.8"].contains(resolver) ? resolver : "custom"}
+    private func applyPreset(_ value:String) {
+        resolver=value == "custom" ? "" : value
+        if value == DnsPolicy.adGuard.resolver {
+            selected=true;tls=true;tlsName=DnsPolicy.adGuard.tls!.server_name;port="853"
+        } else if let name=names[value] {tlsName=name}
+    }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             Text(tr("DNS через туннель")).font(.headline)
-            TextField(tr("Адрес DNS"),text:$resolver).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
-                .onChange(of:resolver){if let name=names[$0]{tlsName=name}}
+            Picker(tr("DNS через туннель"),selection:Binding(get:{preset},set:applyPreset)) {
+                Text("Cloudflare · 1.1.1.1").tag("1.1.1.1")
+                Text("Quad9 · 9.9.9.9").tag("9.9.9.9")
+                Text("Google · 8.8.8.8").tag("8.8.8.8")
+                Text(tr("AdGuard DNS · блокировка рекламы · DoT")).tag(DnsPolicy.adGuard.resolver)
+                Text(tr("Свой IPv4-адрес")).tag("custom")
+            }
+            if preset == "custom" {
+                TextField(tr("Адрес DNS"),text:$resolver).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                    .onChange(of:resolver){if let name=names[$0]{tlsName=name}}
+            }
+            if adGuard {Text(tr("AdGuard DNS блокирует рекламные и отслеживающие домены. Не убирает всю рекламу Twitch и YouTube. DoH/DoT приложений могут обходить этот DNS. Изменения — при следующем подключении.")).font(.footnote)}
             Toggle(tr("Выбранный DNS"),isOn:$selected).disabled(tls)
             Toggle("DNS over TLS (DoT)",isOn:$tls).onChange(of:tls){if $0 {selected=true}}
             if tls {

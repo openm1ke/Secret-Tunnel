@@ -69,6 +69,17 @@ IPv6 traffic covered by the VPN must either use the tunnel or be blocked when th
 Flags identify server locations. Latency is the median of five TCP connections from your current network, not ICMP ping. A provider's test endpoint may differ from the VPS you purchase. Advertised port speed is not a guarantee of tunnel speed. Check the final price, taxes, IPv4 cost and traffic allowance with the provider.
 
 
+## AdGuard DNS preset
+
+Settings → DNS through the tunnel → **AdGuard DNS · ad blocking · DoT** sets
+94.140.14.14, selected DNS for SOCKS domain names, TLS name dns.adguard-dns.com
+and port 853. Save and reconnect; Android saves the selection immediately.
+Available on desktop, Android and iOS since 0.3.57. Update the app and agent
+together for DoT support and correct handling of DNS sinkhole responses. Existing
+settings are unchanged until the preset is selected. DNS filtering blocks ad
+and tracker domains, but cannot remove all Twitch or YouTube video ads. Apps
+using their own DoH/DoT retain their own DNS policy.
+
 ## Encrypted SSH keys and DNS over TLS
 
 The embedded SSH engine supports encrypted OpenSSH keys. Enter the key's

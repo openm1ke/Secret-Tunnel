@@ -54,6 +54,22 @@ Times include the positive/negative controls and a second SSH connection for the
 - Server: **54 tests passed**, one explicitly ignored, with features `download,share-https`. The first run on the nearly full Mac failed storage admission tests because the existing disk reserve was larger than free space. Re-running on a disposable 4 GiB sparse APFS fixture passed all tests without reducing storage reserves or changing production code. The fixture volume was detached and removed.
 - TypeScript/Vite, localization (RU/EN), shared dependency pins, generated help and unified version checks passed. Existing Vite chunk-size and Gradle deprecation warnings remain.
 
+## Release CI fixture recovery
+
+The first release-preparation Windows CI hit WSAEACCES (10013) when binding the
+fixture TCP listener to its independently allocated UDP port. The sinkhole
+regression itself passed. Windows reserves the two protocols' ranges separately;
+a UDP bind cannot reserve the corresponding TCP endpoint. The fixture now
+releases the UDP socket and selects a new pair on AddrInUse/PermissionDenied,
+with a five-second elapsed-time deadline. Persistent failures still fail the
+test. A separate Windows run also exposed WSAECONNRESET (10054) from the
+fixture's UDP receive after a reply to an already closed client socket. The
+fixture now consumes that Windows ICMP notification and continues serving;
+other receive errors still fail. A Windows-only regression alternates closed
+clients with live lookups. Production networking code and limits are unaffected.
+The unpublished
+release run was cancelled before publication; version 0.3.57 is retained.
+
 ## Limits and cleanup
 
 No physical Windows 10 GUI, Realme VPN/TUN, iOS device tunnel or long-duration network/sleep test was performed. Real SSH checks exercised the shared Rust engine on macOS, through actual RU and FR servers. Wrong-name failure proves functional rejection in these checks; no independent VPS packet capture was used to prove the absence of all plaintext DNS traffic.

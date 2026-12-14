@@ -118,9 +118,26 @@ fn answer(query: &[u8], tcp: bool, failure: usize) -> Vec<u8> {
 }
 impl Fixture {
     async fn start(delay: Duration) -> Self {
-        let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-        let endpoint = udp.local_addr().unwrap();
-        let listener = TcpListener::bind(endpoint).await.unwrap();
+        // Windows reserves TCP and UDP port ranges independently. A free UDP
+        // port may be forbidden for TCP, or claimed before the second bind.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (udp, endpoint, listener) = loop {
+            let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = udp.local_addr().unwrap();
+            match TcpListener::bind(endpoint).await {
+                Ok(listener) => break (Arc::new(udp), endpoint, listener),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                    ) && Instant::now() < deadline =>
+                {
+                    drop(udp);
+                    tokio::task::yield_now().await;
+                }
+                Err(error) => panic!("Cannot reserve paired DNS UDP/TCP fixture: {error}"),
+            }
+        };
         let queries = Arc::new(AtomicUsize::new(0));
         let tcp = Arc::new(AtomicUsize::new(0));
         let failure = Arc::new(AtomicUsize::new(0));
@@ -134,7 +151,15 @@ impl Fixture {
             loop {
                 tokio::select! {
                     received=udp.recv_from(&mut buf)=>{
-                        let (len,peer)=received.unwrap();count.fetch_add(1,Ordering::SeqCst);
+                        let (len,peer)=match received {
+                            Ok(packet)=>packet,
+                            // A reply to a client which already closed its UDP socket
+                            // can surface as an ICMP reset on the next Windows receive.
+                            #[cfg(windows)]
+                            Err(error) if error.raw_os_error()==Some(10054)=>continue,
+                            Err(error)=>panic!("DNS fixture UDP receive failed: {error}"),
+                        };
+                        count.fetch_add(1,Ordering::SeqCst);
                         let bytes=answer(&buf[..len],false,bad.load(Ordering::SeqCst));let udp=udp.clone();let gate=reply_gate.clone();
                         workers.spawn(async move{drop(gate.acquire_owned().await.unwrap());tokio::time::sleep(delay).await;let _=udp.send_to(&bytes,peer).await;});
                     }
@@ -476,4 +501,32 @@ async fn filtering_dns_sinkholes_never_become_local_vps_connections() {
         );
     }
     assert!(resolver.lookup("address.fixture.test", 443).await.is_ok());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn fixture_keeps_serving_after_udp_clients_close_before_the_reply() {
+    use hickory_resolver::proto::op::Query;
+    let dns = Fixture::start(Duration::ZERO).await;
+    let mut query = Message::new(73, MessageType::Query, OpCode::Query);
+    query.add_query(Query::query(
+        Name::from_ascii("closed-client.fixture.test.").unwrap(),
+        RecordType::A,
+    ));
+    let packet = query.to_vec().unwrap();
+    let resolver = dns.resolver(0);
+    for n in 0..8 {
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client.send_to(&packet, dns.endpoint).await.unwrap();
+        drop(client);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert!(resolver
+            .lookup(&format!("live{n}.fixture.test"), 443)
+            .await
+            .is_ok());
+        assert!(
+            !dns.jobs[0].is_finished(),
+            "DNS fixture died after a client closed"
+        );
+    }
 }

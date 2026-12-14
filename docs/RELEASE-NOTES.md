@@ -1,29 +1,15 @@
-## Secret Tunnel 0.3.55
+## Secret Tunnel 0.3.56
 
-Добавлены **SSH-терминал и монитор сервера** на компьютере и в мобильных исходниках приложения. На Android оба экрана находятся в разделе **«Ещё»**.
+Исправлены **SSH-терминал и монитор сервера** на Windows и macOS для существующих SSH-профилей без отдельного отпечатка в настройках. Теперь оба экрана используют уже сохранённые записи `known_hosts`, как основной SSH-туннель, включая промежуточные серверы. Проверка подлинности сервера остаётся строгой; незнакомые и изменившиеся ключи отклоняются.
 
-**Терминал** открывает отдельное SSH-соединение по сохранённому профилю, в том числе через промежуточный сервер. Работают интерактивная оболочка, стрелки, Tab, Ctrl+C, top, UTF-8 и изменение размера. Агент Secret Tunnel для терминала не нужен. Сначала проверьте и сохраните ключ SSH-хоста каждого узла и при необходимости разблокируйте приватный ключ.
+Если сервер ещё не подтверждён, приложение укажет его имя и предложит проверить соединение в разделе «Серверы». Генерировать новый приватный ключ для этого не нужно. На Android/iOS по-прежнему требуется подтверждённый отпечаток в профиле.
 
-Ввод и вывод не сохраняются в журнал приложения. Многострочная вставка требует подтверждения. При обрыве команды не повторяются автоматически. На мобильных уход в фон закрывает терминал: для длительных задач используйте tmux на сервере. Сама серверная оболочка может сохранять history.
+Исправлена изоляция HTML-страницы терминала от CSP основного приложения в упакованной сборке. При ошибке загрузки экрана появляется кнопка повторной загрузки.
 
-**Монитор сервера** показывает CPU, RAM/swap, место и inode, сетевую нагрузку, состояние SSH, агента и fail2ban. Проверка доступных обновлений запускается отдельно и использует локальный кэш пакетов. Монитор не устанавливает пакеты и не меняет службы; недоступные проверки отмечены явно.
-
-**Исправлена загрузка файлов на desktop** для профилей, которые проверяют SSH-хост через known_hosts без отдельного сохранённого отпечатка. Ранее после выбора одного или нескольких файлов новая очередь могла сразу показать общую ошибку. Теперь очередь сохраняет ту же проверенную SSH-маршрутизацию, что и обычный Drive; проверка ключа хоста не отключается.
-
-Проверено на отдельной Ubuntu напрямую и через промежуточный SSH-узел, в настоящем macOS GUI, Android Emulator и iPad Simulator. Пройдены 165 desktop-тестов, 96 тестов общего ядра, браузерные регрессии, Android JNI/WebView и два iOS XCTest. Реальный Windows 10 GUI и физические мобильные устройства требуют дополнительного пользовательского прогона. iOS остаётся в исходниках и не входит в публичные релизные активы.
-
-[Терминал: настройка и ограничения](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.55/docs/SSH-TERMINAL.md) · [Результаты QA](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.55/docs/SSH-TERMINAL-QA-2026-12-14.md)
+Проверены настоящие PTY-сессии и мониторинг на отдельной Ubuntu напрямую и через промежуточный узел. В Windows CI прошли 153 backend-теста и проверки установщика. Полный пользовательский прогон на Windows 10 остаётся отдельной проверкой.
 
 ## English
 
-**Interactive SSH terminal and read-only server monitoring** are available on desktop and in the mobile clients. Android: **More → SSH terminal / Server monitor**.
+Fix desktop SSH terminal and server monitoring for existing profiles using `known_hosts` without a separately stored fingerprint, including jump hosts. Strict host verification remains enabled; unknown and changed keys are rejected. Mobile profiles still require confirmed fingerprints.
 
-The terminal opens a separate pinned SSH connection using a saved profile, including jump hosts. It supports a real PTY shell, UTF-8, ANSI, resize, arrows, Tab, Ctrl+C and interactive programs such as top. No Secret Tunnel server agent is required. Verify every SSH host key and unlock the private key first when needed.
-
-Terminal input and output are not stored in app logs. Multiline paste requires confirmation; commands are never replayed automatically after disconnects. Mobile backgrounding closes the shell; use server-side tmux for persistent work. The server shell may maintain its own history.
-
-The monitor reports CPU, memory, swap, disk/inodes, network activity and service status. Package checks are separate and only read the existing local cache. No automatic package installation or service changes.
-
-Validated against disposable Ubuntu over direct and jump routes, native macOS, Android Emulator and iPad Simulator. Physical Windows 10 GUI and mobile-device checks remain recommended. No public iOS IPA is included.
-
-Desktop uploads also retain known_hosts trust for profiles without a separately stored host pin. This fixes the generic error after selecting one or several files without disabling host verification. Verified by uploading and downloading exact file bytes and rejecting a changed server key.
+Keep the packaged offline terminal document separate from the application's CSP and allow retrying a failed renderer load. Validated with disposable Ubuntu direct/jump connections. Physical Windows 10 UI validation remains separate.

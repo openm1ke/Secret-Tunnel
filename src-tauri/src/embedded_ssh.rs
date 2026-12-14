@@ -1,3 +1,6 @@
+#[path = "ssh_host_trust.rs"]
+mod host_trust;
+pub use host_trust::{verified_route, HostTrust};
 use crate::udp_protocol;
 use crate::dns_policy::{DnsPolicy, DnsDatagrams, DnsReply};
 use russh::client;
@@ -2200,6 +2203,7 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
         let observer = ssh_security::HopObserver::new(&jump.server.name);
         security.hops.push(observer.clone());
         let hop_options = EmbeddedOptions {
+            terminal_session: options.terminal_session,
             security_observer: Some(observer),
             ssh_tuning: options.ssh_tuning.clone(),
             host_key_sha256: jump.host_key_sha256,

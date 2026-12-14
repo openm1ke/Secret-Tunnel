@@ -2296,5 +2296,11 @@
   "Для вставки используйте Ctrl+V или Cmd+V.": "Use Ctrl+V or Cmd+V to paste.",
   "Не удалось прочитать SSH-профиль файлового хранилища.": "Could not read the file storage SSH profile.",
   "Не удалось прочитать параметры файловой операции.": "Could not read the file operation parameters.",
-  "Проверьте SSH-профиль и включите проверку ключа хоста для всех узлов.": "Check the SSH profile and enable host key verification for every hop."
+  "Проверьте SSH-профиль и включите проверку ключа хоста для всех узлов.": "Check the SSH profile and enable host key verification for every hop.",
+  "Включите проверку ключа SSH-хоста в профиле сервера «{0}».": "Enable SSH host key verification in server profile “{0}”.",
+  "Проверьте отпечаток ключа SSH-хоста в профиле сервера «{0}».": "Check the SSH host key fingerprint in server profile “{0}”.",
+  "Не подтверждён ключ сервера «{0}». Откройте «Серверы» и проверьте соединение.": "The host key of server “{0}” has not been verified. Open Servers and check the connection.",
+  "Подлинность сервера проверяется по отпечатку в профиле или ранее сохранённой записи known_hosts. Ключ доступа для входа берётся из профиля.": "The server is verified using the profile fingerprint or an existing known_hosts entry. The login key comes from the profile.",
+  "Не удалось загрузить экран терминала. Попробуйте открыть его заново.": "Could not load the terminal screen. Try opening it again.",
+  "Перезагрузить экран терминала": "Reload terminal screen"
 }

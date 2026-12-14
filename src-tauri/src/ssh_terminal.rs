@@ -122,19 +122,28 @@ pub fn start(
     options: EmbeddedOptions,
     size: Size,
 ) -> Result<Frame, String> {
+    start_with_trust(id, server, options, size, ssh::HostTrust::Pinned)
+}
+pub fn start_desktop(
+    id: String,
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    size: Size,
+) -> Result<Frame, String> {
+    start_with_trust(id, server, options, size, ssh::HostTrust::DesktopKnownHosts)
+}
+fn start_with_trust(
+    id: String,
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    size: Size,
+    policy: ssh::HostTrust,
+) -> Result<Frame, String> {
     if !valid_id(&id) {
         return Err("Некорректный идентификатор терминала.".into());
     }
     let size = size.validate()?;
-    let pinned = |p: Option<&str>| p.is_some_and(|s| s.starts_with("SHA256:") && s.len() == 50);
-    if !pinned(options.host_key_sha256.as_deref())
-        || options
-            .jumps
-            .iter()
-            .any(|j| !pinned(j.host_key_sha256.as_deref()))
-    {
-        return Err("Сначала проверьте и сохраните ключ SSH-хоста для всех узлов маршрута.".into());
-    }
+    let (server, options) = ssh::verified_route(server, options, policy)?;
     let rt = runtime()?;
     static ACTIVE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_SESSIONS);
     let permit = ACTIVE
@@ -186,8 +195,8 @@ pub fn start(
                 data.phase = Phase::Closed;
             } else if result.is_err() {
                 data.phase = Phase::Failed;
-                let error=result.err().unwrap_or_else(||FAILED.into());
-                data.reason=Some(error);
+                let error = result.err().unwrap_or_else(|| FAILED.into());
+                data.reason = Some(error);
             } else {
                 data.phase = Phase::Closed;
             }

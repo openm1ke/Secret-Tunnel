@@ -99,6 +99,7 @@ mod traffic_relay;
 
 mod udp_protocol;
 mod setup_wizard;
+mod terminal_viewer;
 mod key_unlock;
 #[cfg(feature="embedded-ssh")]
 mod key_store;
@@ -2672,7 +2673,7 @@ async fn terminal_open(server_id:String,id:String,size:serde_json::Value)->Resul
     {
         let config=load_config()?;let server=server_by_id(&config,&server_id)?;
         let size=serde_json::from_value(size).map_err(|_|"Размер терминала вне допустимого диапазона.")?;
-        let frame=ssh_terminal::start(id,embedded_server(&server),embedded_route(&config,&server)?,size)?;
+        let frame=ssh_terminal::start_desktop(id,embedded_server(&server),embedded_route(&config,&server)?,size)?;
         return serde_json::to_value(frame).map_err(|_|"Не удалось запустить терминал.".into());
     }
     #[cfg(not(feature="embedded-ssh"))]
@@ -2696,7 +2697,7 @@ async fn server_health(server_id: String, include_updates: Option<bool>) -> Resu
     {
         let config = load_config()?;
         let server = server_by_id(&config, &server_id)?;
-        let snapshot = server_monitor::inspect(embedded_server(&server), embedded_route(&config, &server)?,include_updates.unwrap_or(false)).await?;
+        let snapshot = server_monitor::inspect_desktop(embedded_server(&server), embedded_route(&config, &server)?,include_updates.unwrap_or(false)).await?;
         return serde_json::to_value(snapshot).map_err(|_| "Не удалось прочитать состояние сервера.".into());
     }
     #[cfg(not(feature = "embedded-ssh"))]
@@ -3161,23 +3162,18 @@ pub fn run() {
             if !matches!(path,"index.html"|"terminal.js"|"terminal.css") {
                 return tauri::http::Response::builder().status(404).body(Vec::new()).unwrap();
             }
-            match context.app_handle().asset_resolver().get(format!("terminal/{path}")) {
-                Some(asset)=>{
-                    // WebKit treats a sandboxed custom scheme as an opaque origin.
-                    // Explicit scheme sources let the offline renderer load without same-origin access.
-                    let sources="terminal: http://terminal.localhost https://terminal.localhost";
-                    let body=if path=="index.html" {
-                        String::from_utf8_lossy(&asset.bytes)
-                            .replace("script-src 'self'",&format!("script-src {sources}"))
-                            .replace("style-src 'self'",&format!("style-src {sources}"))
-                            .into_bytes()
-                    }else{asset.bytes};
-                    tauri::http::Response::builder()
-                        .header("Content-Type",asset.mime_type)
-                        .header("Access-Control-Allow-Origin","*")
-                        .header("Content-Security-Policy",format!("default-src 'none'; script-src {sources}; style-src {sources} 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'"))
-                        .header("X-Content-Type-Options","nosniff").body(body).unwrap()
-                },
+            let asset=if path=="index.html" {
+                Some(("text/html; charset=utf-8".to_owned(),terminal_viewer::html()))
+            }else{
+                context.app_handle().asset_resolver().get(format!("terminal/{path}"))
+                    .map(|asset|(asset.mime_type,asset.bytes))
+            };
+            match asset {
+                Some((mime,body))=>tauri::http::Response::builder()
+                    .header("Content-Type",mime)
+                    .header("Access-Control-Allow-Origin","*")
+                    .header("Content-Security-Policy",terminal_viewer::policy())
+                    .header("X-Content-Type-Options","nosniff").body(body).unwrap(),
                 None=>tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.56 — 2026-12-14
+
+- Fix desktop SSH terminal and server monitor for existing profiles verified through known_hosts without a separately stored host fingerprint, including jump hosts. Keep strict host verification and reject unknown or changed keys. Mobile profiles still require confirmed fingerprints.
+- Isolate the packaged terminal document from Tauri application CSP injection. Show a recoverable error if its offline renderer fails to load.
+- Verify terminal PTY and server monitoring against disposable Ubuntu on direct/jump routes, and reject changed host keys without learning new ones. See [recovery QA](docs/SSH-TOOLS-RECOVERY-QA-2026-12-14.md).
+
 ## 0.3.55 — 2026-12-14
 
 - Fix desktop batch uploads for existing SSH profiles verified through known_hosts without an explicit stored pin. Pass the validated native route directly to the shared queue instead of serializing its missing pin as null. Preserve host verification, route tuning and socket binding. Reproduce the old failure, verify single/multiple uploads byte-for-byte, and reject a changed SSH host key.

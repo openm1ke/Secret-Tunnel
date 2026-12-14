@@ -2,6 +2,17 @@ import XCTest
 @testable import SecretTunnel
 
 final class DnsAndKeyUnlockTests:XCTestCase {
+    func testAdGuardPresetUsesVerifiedDotAndSelectedDomainDns() throws {
+        let policy=DnsPolicy.adGuard
+        let json=try policy.json()
+        XCTAssertEqual(json["resolver"] as? String,"94.140.14.14")
+        XCTAssertEqual(json["domains"] as? String,"selected")
+        XCTAssertEqual((json["tls"] as? [String:Any])?["server_name"] as? String,"dns.adguard-dns.com")
+        XCTAssertEqual((json["tls"] as? [String:Any])?["port"] as? Int,853)
+        XCTAssertEqual(try JSONDecoder().decode(DnsPolicy.self,from:JSONEncoder().encode(policy)),policy)
+        XCTAssertEqual(DnsPolicy().resolver,"1.1.1.1")
+        XCTAssertNil(DnsPolicy().tls)
+    }
     func testOlderSettingsKeepPlainDnsAndNewPolicyValidatesWithoutResolution() throws {
         let settings=try JSONDecoder().decode(TunnelSettings.self,from:Data(#"{"host":"server.example","port":22,"user":"user","hostKeySHA256":"","socksPort":10808}"#.utf8))
         XCTAssertNil(settings.dns)

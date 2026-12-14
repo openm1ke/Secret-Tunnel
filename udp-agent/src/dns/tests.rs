@@ -92,14 +92,24 @@ fn answer(query: &[u8], tcp: bool, failure: usize) -> Vec<u8> {
             reply.add_answer(Record::from_rdata(
                 owner,
                 ttl,
-                RData::A(A(Ipv4Addr::LOCALHOST)),
+                RData::A(A(if name.starts_with("blocked.") {
+                    Ipv4Addr::UNSPECIFIED
+                } else {
+                    Ipv4Addr::LOCALHOST
+                })),
             ));
         }
         RecordType::AAAA => {
             reply.add_answer(Record::from_rdata(
                 owner,
                 ttl,
-                RData::AAAA(AAAA(Ipv6Addr::LOCALHOST)),
+                RData::AAAA(AAAA(if name.starts_with("blocked.") {
+                    Ipv6Addr::UNSPECIFIED
+                } else if name.starts_with("mapped-blocked.") {
+                    Ipv4Addr::UNSPECIFIED.to_ipv6_mapped()
+                } else {
+                    Ipv6Addr::LOCALHOST
+                })),
             ));
         }
         _ => {}
@@ -452,4 +462,18 @@ async fn a_slow_waiter_cannot_turn_a_completed_zero_ttl_query_into_a_cache_entry
         "a completed coalesced result extended TTL=0"
     );
     assert!(!slow_waiter.await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn filtering_dns_sinkholes_never_become_local_vps_connections() {
+    let dns = Fixture::start(Duration::ZERO).await;
+    let resolver = dns.resolver(128);
+    for name in ["blocked.fixture.test", "mapped-blocked.fixture.test"] {
+        let error = resolver.lookup(name, 443).await.unwrap_err();
+        assert!(
+            error.to_string().contains("DNS blocked destination"),
+            "{error}"
+        );
+    }
+    assert!(resolver.lookup("address.fixture.test", 443).await.is_ok());
 }

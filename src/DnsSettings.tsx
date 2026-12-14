@@ -17,7 +17,12 @@ export function windowsSystemDnsStatus(redirect: RedirectStatus) {
 
 export type DnsPolicy = { resolver: string; domains?: "system" | "selected"; tls?: { server_name: string; port: number } | null };
 export const defaultDns = "1.1.1.1";
-export const dnsTlsNames: Record<string,string> = { "1.1.1.1": "one.one.one.one", "9.9.9.9": "dns.quad9.net", "8.8.8.8": "dns.google" };
+export const adGuardDns: DnsPolicy = { resolver: "94.140.14.14", domains: "selected", tls: { server_name: "dns.adguard-dns.com", port: 853 } };
+export function isAdGuardDns(value?: DnsPolicy) {
+  return value?.resolver === adGuardDns.resolver && value.domains === "selected"
+    && value.tls?.server_name === adGuardDns.tls!.server_name && value.tls.port === 853;
+}
+export const dnsTlsNames: Record<string,string> = { "1.1.1.1": "one.one.one.one", "9.9.9.9": "dns.quad9.net", "8.8.8.8": "dns.google", "94.140.14.14": "dns.adguard-dns.com", "94.140.15.15": "dns.adguard-dns.com" };
 
 export function DnsSupportCheck({ dns, serverName, disabled }: { dns?: DnsPolicy; serverName: string; disabled: boolean }) {
   const [result, setResult] = useState<{ state: "checking" | "ok" | "error"; detail?: string }>();
@@ -58,16 +63,20 @@ export function validDnsResolver(value: string) {
 
 export default function DnsSettings({ value, onChange, disabled }: { value?: DnsPolicy; onChange: (dns: DnsPolicy) => void; disabled: boolean }) {
   const resolver = value?.resolver ?? defaultDns;
-  const preset = presets.includes(resolver) ? resolver : "custom";
+  const preset = isAdGuardDns(value) ? adGuardDns.resolver : presets.includes(resolver) ? resolver : "custom";
   return <>
     <label><span>{t("DNS через туннель")}</span>
-      <select value={preset} disabled={disabled} onChange={event => onChange({ ...value, resolver: event.target.value === "custom" ? "" : event.target.value, tls: value?.tls ? { ...value.tls, server_name: dnsTlsNames[event.target.value] ?? "" } : undefined })}>
+      <select value={preset} disabled={disabled} onChange={event => onChange(event.target.value === adGuardDns.resolver
+        ? { ...adGuardDns, tls: { ...adGuardDns.tls! } }
+        : { ...value, resolver: event.target.value === "custom" ? "" : event.target.value, tls: value?.tls ? { ...value.tls, server_name: dnsTlsNames[event.target.value] ?? "" } : undefined })}>
         <option value="1.1.1.1">Cloudflare · 1.1.1.1</option>
         <option value="9.9.9.9">Quad9 · 9.9.9.9</option>
         <option value="8.8.8.8">Google · 8.8.8.8</option>
+        <option value="94.140.14.14">{t("AdGuard DNS · блокировка рекламы · DoT")}</option>
         <option value="custom">{t("Свой IPv4-адрес")}</option>
       </select>
     </label>
+    {isAdGuardDns(value) && <p className="fieldNote">{t("AdGuard DNS блокирует рекламные и отслеживающие домены. Не убирает всю рекламу Twitch и YouTube. DoH/DoT приложений могут обходить этот DNS. Изменения — при следующем подключении.")}</p>}
     {preset === "custom" && <label><span>{t("Адрес DNS")}</span>
       <input aria-label={t("Адрес DNS")} value={resolver} disabled={disabled} inputMode="decimal" spellCheck={false} autoComplete="off"
         aria-invalid={!validDnsResolver(resolver)} placeholder="10.20.30.53"

@@ -944,13 +944,14 @@ class MainActivity:LocalizedActivity() {
     }
 
     private fun showDnsSettings() {
-        val values=listOf("1.1.1.1","9.9.9.9","8.8.8.8")
-        val labels=listOf("Cloudflare · 1.1.1.1","Quad9 · 9.9.9.9","Google · 8.8.8.8",tr("Свой IPv4-адрес"))
-        val selected=values.indexOf(store.dnsResolver).takeIf{it>=0}?:3
+        val values=DNS_PRESET_RESOLVERS
+        val labels=listOf("Cloudflare · 1.1.1.1","Quad9 · 9.9.9.9","Google · 8.8.8.8",tr("AdGuard DNS · блокировка рекламы · DoT"),tr("Свой IPv4-адрес"))
+        val adGuard=isAdGuardDns(store.dnsResolver,store.dnsDomainsSelected,store.dnsTlsName,store.dnsTlsPort)
+        val selected=values.indexOf(store.dnsResolver).takeIf{it>=0 && (values[it]!=ADGUARD_DNS_RESOLVER || adGuard)}?:values.size
         AlertDialog.Builder(uiContext).setTitle(tr("DNS через туннель"))
             .setSingleChoiceItems(labels.toTypedArray(),selected){dialog,index->
                 dialog.dismiss()
-                if(index<values.size){store.dnsResolver=values[index];if(store.dnsTlsName.isNotBlank())store.setDnsTls(dnsTlsPreset(values[index])!!);render(keepTvPosition=true)}
+                if(index<values.size){store.applyDnsPreset(values[index]);render(keepTvPosition=true)}
                 else {
                     val input=EditText(uiContext).apply {
                         setSingleLine(true);setText(store.dnsResolver);hint=tr("Адрес DNS")
@@ -1044,6 +1045,9 @@ class MainActivity:LocalizedActivity() {
         connection.addView(label(tr("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении."),12,false,palette.muted),spaced(8))
 
         connection.addView(button(tr("DNS через туннель: {0}",store.dnsResolver)){showDnsSettings()}.apply{tag="dns-resolver"},spaced(14))
+        if(isAdGuardDns(store.dnsResolver,store.dnsDomainsSelected,store.dnsTlsName,store.dnsTlsPort)) {
+            connection.addView(label(tr("AdGuard DNS блокирует рекламные и отслеживающие домены. Не убирает всю рекламу Twitch и YouTube. DoH/DoT приложений могут обходить этот DNS. Изменения — при следующем подключении."),12,false,palette.muted),spaced(8))
+        }
         connection.addView(button(tr("DNS для доменных адресов SOCKS")+" · "+if(store.dnsDomainsSelected)tr("Выбранный DNS") else tr("Системный DNS выхода")) {
             AlertDialog.Builder(uiContext).setTitle(tr("DNS для доменных адресов SOCKS"))
                 .setSingleChoiceItems(arrayOf(tr("Системный DNS выхода"),tr("Выбранный DNS")),if(store.dnsDomainsSelected)1 else 0){dialog,index->

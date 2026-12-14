@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.57 — 2026-12-14
+
+- Add an opt-in AdGuard DNS preset on desktop, Android/TV and iOS: verified DNS over TLS, selected DNS for SOCKS domain names and advertising/tracking domain filtering. Existing DNS preferences stay unchanged until selected.
+- Reject DNS sinkhole addresses 0.0.0.0, :: and IPv4-mapped unspecified addresses in the server resolver, so filtered SOCKS destinations cannot connect to services on the VPS itself. Keep TLS certificate checks and no plain-DNS fallback.
+- Verify filtering over real RU, FR and RU → FR routes, including TCP/UDP DNS, SOCKS domain destinations and wrong TLS-name rejection; validate native UI settings, mobile persistence and agent regressions. See [AdGuard QA](docs/ADGUARD-DNS-QA-2026-12-14.md).
+
 ## 0.3.56 — 2026-12-14
 
 - Fix desktop SSH terminal and server monitor for existing profiles verified through known_hosts without a separately stored host fingerprint, including jump hosts. Keep strict host verification and reject unknown or changed keys. Mobile profiles still require confirmed fingerprints.

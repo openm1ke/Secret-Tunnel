@@ -125,6 +125,14 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
     var dnsResolver:String
         get() = prefs.getString("dns_resolver",DEFAULT_DNS_RESOLVER)!!
         set(value) { val normalized=normalizeDnsResolver(value);check(prefs.edit().putString("dns_resolver",normalized).commit()) {"Не удалось сохранить настройки"} }
+    fun applyDnsPreset(resolver:String) {
+        val policy=dnsPresetPolicy(resolver,dnsDomainsSelected,dnsTlsName.isNotBlank())
+        // Persist the resolver and its security policy together, before a new VPN can read them.
+        check(prefs.edit().putString("dns_resolver",policy.getString("resolver"))
+            .putBoolean("dns_domains_selected",policy.getString("domains")=="selected")
+            .putString("dns_tls_name",policy.optJSONObject("tls")?.getString("server_name").orEmpty())
+            .putInt("dns_tls_port",853).commit()) {"Не удалось сохранить настройки"}
+    }
     var dnsDomainsSelected:Boolean get()=dnsTlsName.isNotBlank() || prefs.getBoolean("dns_domains_selected",false)
         set(value){check(prefs.edit().putBoolean("dns_domains_selected",value).commit()) {"Не удалось сохранить настройки"}}
     val dnsTlsName:String get()=prefs.getString("dns_tls_name","").orEmpty()

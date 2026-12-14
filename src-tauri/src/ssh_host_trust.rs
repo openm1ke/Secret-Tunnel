@@ -15,15 +15,6 @@ fn verify_host(
     policy: HostTrust,
     known_hosts: Option<&Path>,
 ) -> Result<(), String> {
-    if !matches!(
-        server.strict_host_key_checking.as_str(),
-        "yes" | "accept-new"
-    ) {
-        return Err(format!(
-            "Включите проверку ключа SSH-хоста в профиле сервера «{}».",
-            server.name
-        ));
-    }
     let value = pin.as_deref().unwrap_or("");
     if !value.trim().is_empty() {
         if !value
@@ -36,6 +27,15 @@ fn verify_host(
             ));
         }
     } else {
+        if !matches!(
+            server.strict_host_key_checking.as_str(),
+            "yes" | "accept-new"
+        ) {
+            return Err(format!(
+                "Включите проверку ключа SSH-хоста в профиле сервера «{}».",
+                server.name
+            ));
+        }
         if policy == HostTrust::Pinned {
             return Err(format!(
                 "Не подтверждён ключ сервера «{}». Откройте «Серверы» и проверьте соединение.",
@@ -145,8 +145,14 @@ mod tests {
         );
         verify_host(&mut s, &mut pin, HostTrust::Pinned, None).unwrap();
         assert!(pin.is_some());
+        // An explicit pin authenticates the host even if an old profile's
+        // known_hosts mode was disabled; utility sessions still force yes.
         s.strict_host_key_checking = "no".into();
-        assert!(verify_host(&mut s, &mut pin, HostTrust::DesktopKnownHosts, None).is_err());
+        verify_host(&mut s, &mut pin, HostTrust::DesktopKnownHosts, None).unwrap();
+        assert_eq!(s.strict_host_key_checking, "yes");
+        s.strict_host_key_checking = "no".into();
+        let mut no_pin = None;
+        assert!(verify_host(&mut s, &mut no_pin, HostTrust::DesktopKnownHosts, None).is_err());
         s.strict_host_key_checking = "yes".into();
         pin = Some("SHA256:invalid".into());
         assert!(verify_host(&mut s, &mut pin, HostTrust::DesktopKnownHosts, None).is_err());

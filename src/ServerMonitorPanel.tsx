@@ -83,6 +83,7 @@ export default function ServerMonitorPanel({servers,defaultServer}:{servers:{id:
       <label className="serverMonitorAuto"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("Обновлять каждые 30 с")}</label>
     </div>
     <p className="fieldNote">{t("Только чтение. Не меняем настройки, не используем sudo и не обновляем пакеты.")}</p>
+    <p className="fieldNote">{t("Подлинность сервера проверяется по отпечатку в профиле или ранее сохранённой записи known_hosts. Ключ доступа для входа берётся из профиля.")}</p>
     {error&&<p className="filesError" role="alert">{error}</p>}
     {!snapshot&&!loading&&!error&&<p className="serverMonitorEmpty">{t("Выберите сервер и обновите состояние. Активный туннель не требуется.")}</p>}
     {snapshot&&<>

@@ -116,19 +116,32 @@ pub async fn inspect(
     options: EmbeddedOptions,
     include_updates: bool,
 ) -> Result<Snapshot, String> {
+    inspect_with_trust(server, options, include_updates, ssh::HostTrust::Pinned).await
+}
+pub async fn inspect_desktop(
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    include_updates: bool,
+) -> Result<Snapshot, String> {
+    inspect_with_trust(
+        server,
+        options,
+        include_updates,
+        ssh::HostTrust::DesktopKnownHosts,
+    )
+    .await
+}
+async fn inspect_with_trust(
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    include_updates: bool,
+    policy: ssh::HostTrust,
+) -> Result<Snapshot, String> {
     static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let _permit = REQUESTS
         .try_acquire()
         .map_err(|_| "Монитор занят. Дождитесь завершения текущей проверки.")?;
-    let pinned = |p: Option<&str>| p.is_some_and(|s| s.starts_with("SHA256:") && s.len() == 50);
-    if !pinned(options.host_key_sha256.as_deref())
-        || options
-            .jumps
-            .iter()
-            .any(|j| !pinned(j.host_key_sha256.as_deref()))
-    {
-        return Err("Сначала проверьте и сохраните ключ SSH-хоста для всех узлов маршрута.".into());
-    }
+    let (server, options) = ssh::verified_route(server, options, policy)?;
     let started = Instant::now();
     let input = [
         if include_updates {

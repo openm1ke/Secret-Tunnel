@@ -123,13 +123,25 @@ async (page) => {
       },
     };
   });
+  let blockRenderer = true;
+  await page.route("**/terminal/terminal.js", async (route) => {
+    if (blockRenderer) await route.abort();
+    else await route.continue();
+  });
   await page.goto(new URL("/", page.url()).href);
   await page
     .locator(".sidebar")
     .getByRole("button", { name: "SSH-терминал", exact: true })
     .click();
   const panel = page.locator(".terminalPanel");
+  if (!(await panel.getByRole("button", { name: "Подключить", exact: true }).isDisabled()))
+    throw Error("SSH started before the renderer was ready");
+  const retry = panel.getByRole("button", { name: "Перезагрузить экран терминала", exact: true });
+  await retry.waitFor({ timeout: 15000 });
+  blockRenderer = false;
+  await retry.click();
   await panel.getByRole("button", { name: "Подключить", exact: true }).click();
+  if (await retry.isVisible()) throw Error("Renderer error survived successful reload");
   await panel
     .getByRole("status")
     .getByText("Подключено", { exact: true })
@@ -211,7 +223,7 @@ async (page) => {
     throw Error("Profile remained locked");
   if (errors.length) throw Error(errors.join("\n"));
   return (
-    "PASS: " +
+    "PASS: renderer failure/reload; " +
     JSON.stringify({
       ok: true,
       checks: [

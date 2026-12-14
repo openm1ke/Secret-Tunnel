@@ -25,7 +25,9 @@ export default function TerminalPanel({
     [error, setError] = useState(""),
     [paste, setPaste] = useState<string | null>(null),
     [loaded, setLoaded] = useState(false),
-    [url, setUrl] = useState("");
+    [url, setUrl] = useState(""),
+    [loadError, setLoadError] = useState(false),
+    [reload, setReload] = useState(0);
   const view = useRef<HTMLIFrameElement>(null),
     id = useRef("");
   const io = (request: unknown) => invoke<Frame>("terminal_io", { request });
@@ -54,6 +56,7 @@ export default function TerminalPanel({
       try {
         if (msg.type === "ready") {
           setLoaded(true);
+          setLoadError(false);
           render("language", getLanguage());
           if (id.current) render("session", id.current);
           return;
@@ -130,6 +133,11 @@ export default function TerminalPanel({
   useEffect(() => {
     if (active) render("language", getLanguage());
   }, [active]);
+  useEffect(() => {
+    if (!url || loaded) return;
+    const timer = setTimeout(() => setLoadError(true), 10000);
+    return () => clearTimeout(timer);
+  }, [url, loaded, reload]);
   async function connect() {
     const session = crypto.randomUUID().replace(/-/g, "");
     const previous = id.current;
@@ -202,6 +210,19 @@ export default function TerminalPanel({
           "Отдельное SSH-соединение. Команды выполняются на выбранном сервере; sudo может запросить пароль. Автоматического повтора команд нет.",
         )}
       </p>
+      <p className="terminalHint">
+        {t("Подлинность сервера проверяется по отпечатку в профиле или ранее сохранённой записи known_hosts. Ключ доступа для входа берётся из профиля.")}
+      </p>
+      {loadError && !loaded && (
+        <div role="alert" className="error">
+          <p>{t("Не удалось загрузить экран терминала. Попробуйте открыть его заново.")}</p>
+          <button onClick={() => {
+            setLoadError(false);
+            setLoaded(false);
+            setReload((n) => n + 1);
+          }}>{t("Перезагрузить экран терминала")}</button>
+        </div>
+      )}
       {error && (
         <div role="alert" className="error">
           {error}
@@ -209,6 +230,7 @@ export default function TerminalPanel({
       )}
       <iframe
         ref={view}
+        key={reload}
         src={url || undefined}
         sandbox="allow-scripts"
         title={t("SSH-терминал")}

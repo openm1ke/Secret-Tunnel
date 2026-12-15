@@ -1,0 +1,5 @@
+description: Read-only symbol navigation for one Secret Tunnel checkout
+single_project: true
+structured_tool_output: false
+prompt: 'Use scripts/dev.py context AREA for architecture. Retrieve symbols and references as needed; use the normal coding tools for edits and tests.'
+fixed_tools: [get_symbols_overview, find_symbol, find_referencing_symbols]

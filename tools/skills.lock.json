@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "skills": [
+    {
+      "name": "rust-best-practices",
+      "repo": "apollographql/skills",
+      "commit": "7bb6475737811c4e20d6cee177d582b091ad44e0",
+      "path": "skills/rust-best-practices",
+      "local_adaptations": [
+        "Read only relevant references; use scoped manifests/features and pinned toolchain instead of blanket updates.",
+        "Normalize upstream trailing whitespace."
+      ],
+      "files": {
+        "LICENSE": "37fe5c19dc6b3904a11dc50b4ac4a2463625ace4d2aa3b8c417c58bd58cfb361",
+        "LOCAL-ADAPTATION.md": "facab3f54954901b0ad68fca157e1e39cb53ab0c4111e3a41cd70b64502cc6b7",
+        "SKILL.md": "588c89f04f625e0b49b81d27cfa9fa3ab039a61055355340b570e8ab723430c9",
+        "references/chapter_01.md": "ffefea1dd08289d63036f3e587edca311e067cdea9776ec3557a80bfbbd0063b",
+        "references/chapter_02.md": "a10df62d8795562d6d78eb5d29fd1b8a1ac432864d3e5fcf5a02871a58846ef3",
+        "references/chapter_03.md": "5a575bb71809e110e511500e474175c60b8c088d951416624d6e0f474b71cd0f",
+        "references/chapter_04.md": "d1400798e15e25fd55f102d55e10c2b7935a0a851404f140e578102a578d9b88",
+        "references/chapter_05.md": "117b432d821efd40fd251167f83b0deef5b1cde462d239617ac53b3e29464dfd",
+        "references/chapter_06.md": "00c9249914e6951723c5f02a088c31ec3734da9f6fd4862631581a6683241dc6",
+        "references/chapter_07.md": "e75deaa4fd0e85fa8631fc1f530cdefca7df2af8193764a3759a8ced427386b2",
+        "references/chapter_08.md": "847f98424297eee067aaf7634e17b55336f227783c41d28629a15bb039448e28",
+        "references/chapter_09.md": "032d7f5e3593574ac09313506ded54aa662af768f08b84de7fc3f47ee996a758"
+      }
+    },
+    {
+      "name": "rust-engineer",
+      "repo": "jeffallan/claude-skills",
+      "commit": "06f89ecb6b66044e720cc2d8c082546ee1c1e038",
+      "path": "plugin/skills/rust-engineer",
+      "local_adaptations": [
+        "Use scoped manifests/features; correct CPU-bound async guidance."
+      ],
+      "files": {
+        "LICENSE": "06dcddbb6908a0c6dd4a9e8ec822eea41d5a460a53089fecccc8a68049e99241",
+        "LOCAL-ADAPTATION.md": "c2bf359894251cbedbe311bd7ffb37894bdfcdcb70d6684abb6ad27916865f03",
+        "SKILL.md": "097fdece1b4f09b12cdfc15c6d3c6e89a66e8993d5c771aaabd156d664f21efa",
+        "references/async.md": "b6e118a8dd07188a26961f46691d29b5c8eab57e3ad6157f6fc00fce872ae767",
+        "references/error-handling.md": "1425a501e3201760a4d9cd16c2b3152bb457fe490181447b63e7ee4b7c154721",
+        "references/ownership.md": "aae951e73f8efcbf93c4f6eae2346e7217c6040c785b03eb741341ced3c3c0c7",
+        "references/testing.md": "b0d7f1d11f9ed7778a9561dbe0a580291d37650d31d4bc17a453c1a1d4731e59",
+        "references/traits.md": "f2cb6869360cb583563d79b411d881256470046d475ead4732a8dcd3026e571f"
+      }
+    }
+  ]
+}

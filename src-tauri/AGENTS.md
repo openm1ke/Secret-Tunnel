@@ -14,3 +14,8 @@ Preserve strict host checks, cancellation, bounded queues and active session sta
 Tauri synchronous commands execute on the UI thread; use async/workers for I/O.
 macOS ProxyBridge matches each process's own identity, not its parent. Reload via
 handoff; SIGTERM/EOF clears interception. See WORKFLOW.md for platform details.
+
+Native UI smoke: `python3 scripts/desktop_qa.py all`. The `qa-webdriver` feature
+is debug-only, requires owned temporary config and an exact build receipt, and
+uses an incognito WebView. Keep the driver out of normal builds and preserve
+startup refusal before any production config/Guard access.

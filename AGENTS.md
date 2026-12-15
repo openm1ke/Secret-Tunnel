@@ -6,6 +6,7 @@ For development, start with the local map instead of reading whole large files:
 ```sh
 python3 scripts/dev.py areas
 python3 scripts/dev.py context dns
+python3 scripts/codegraph.py query "DnsPolicy stream-mux"
 python3 scripts/dev.py symbols diagnose_server --path src-tauri/
 python3 scripts/dev.py read src-tauri/src/embedded_ssh.rs --symbol diagnose_server_with_options
 python3 scripts/dev.py checks --changed
@@ -14,6 +15,10 @@ python3 scripts/dev.py checks --changed
 Windows: `py -3 scripts/dev.py …`. Python 3.11+, Git; no navigation dependencies
 or network access. The map resolves current lines from working-tree source.
 Read the nearest directory `AGENTS.md` listed in `context` before editing.
+The optional local Graphify graph refreshes by source hash; output is capped.
+Use its AST relationships for navigation, Serena/LSP for exact references.
+For Rust choose the relevant project skill/section via
+[the Rust workflow](docs/development/RUST-WORKFLOW.md); avoid loading both handbooks.
 Use `rg` for references and for symbols the lexical index cannot recognize.
 A source window is not necessarily a complete function: follow its continuation
 when needed. Do not treat this map as a compiler call graph.

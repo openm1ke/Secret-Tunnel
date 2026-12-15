@@ -1,0 +1,18 @@
+project_name: secret-tunnel
+language_servers: [rust, typescript]
+encoding: utf-8
+ignore_all_files_in_gitignore: true
+read_only: true
+language_backend: LSP
+agent_interface: tools
+ls_workspace_folders: [src-tauri, stream-mux, udp-agent, tunnel-core, src]
+ignored_paths: ['**/target/**', '**/node_modules/**', '**/build/**', '**/gen/**', '**/resources/**', 'artifacts/**', '.codegraph/**', '.agents/**']
+fixed_tools: [get_symbols_overview, find_symbol, find_referencing_symbols]
+initial_prompt: 'Use scripts/dev.py context AREA for architecture and checks; use only the three advertised read-only tools. Onboarding is intentionally omitted.'
+ls_specific_settings:
+  rust:
+    initializationOptions:
+      checkOnSave: false
+      check: {enable: false}
+      cargo: {allTargets: false, buildScripts: {enable: false}}
+      procMacro: {enable: false}

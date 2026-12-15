@@ -1,0 +1,25 @@
+# The shared source graph must not crawl generated files, caches or private QA data.
+**/target/**
+**/node_modules/**
+**/.venv/**
+**/build/**
+**/gen/**
+**/third_party/**
+**/third-party/**
+**/jniLibs/**
+**/resources/**
+.serena/**
+.codegraph/**
+graphify-out/**
+artifacts/**
+output/**
+dist/**
+docs/**
+site/**
+design/**
+**/*.local.*
+**/*.lock
+.agents/**
+.codex/**
+.claude/**
+.mcp.json

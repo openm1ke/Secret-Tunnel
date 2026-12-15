@@ -1,0 +1,7 @@
+[project]
+name = "secret-tunnel-semantic-tools"
+version = "0.1.0"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+  "serena-agent @ git+https://github.com/oraios/serena@03188c1e6f84ea4dba9c5cc30f2ed90a67f9a0fb",
+]

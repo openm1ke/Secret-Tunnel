@@ -23,6 +23,11 @@ internal enum class Appearance(private val labelKey: String) {
     }
 }
 
+internal enum class Accent(val labelKey: String) {
+    BLUE("Синий"), GRAPHITE("Графитовый"), WARM("Тёплый");
+    val label: String get() = tr(labelKey)
+}
+
 internal class Palette private constructor(
     val background: Int,
     val surface: Int,
@@ -42,28 +47,38 @@ internal class Palette private constructor(
     }
 
     companion object {
+        fun forContext(context: Context, dark: Boolean): Palette {
+            val base = if (dark) this.dark else light
+            val choice = Accent.entries.firstOrNull { it.name == context.getSharedPreferences("tunnel", Context.MODE_PRIVATE).getString("accent", null) } ?: Accent.BLUE
+            val color = when(choice) {
+                Accent.BLUE -> base.accent
+                Accent.GRAPHITE -> if(dark) 0xffbdc4d0.toInt() else 0xff49515f.toInt()
+                Accent.WARM -> if(dark) 0xffe2c29b.toInt() else 0xff875e31.toInt()
+            }
+            return Palette(base.background,base.surface,base.raised,base.border,base.text,base.muted,color,base.onAccent,base.upload,base.warning,base.error)
+        }
         val light = Palette(
-            background = 0xffedf3f2.toInt(),
+            background = 0xfff5f6f8.toInt(),
             surface = 0xffffffff.toInt(),
-            raised = 0xffdfedeb.toInt(),
-            border = 0xffc5d7d5.toInt(),
-            text = 0xff142e32.toInt(),
-            muted = 0xff4c6569.toInt(),
-            accent = 0xff08706c.toInt(),
+            raised = 0xffe9edf3.toInt(),
+            border = 0xffd9dfe8.toInt(),
+            text = 0xff202b3a.toInt(),
+            muted = 0xff5f6c7e.toInt(),
+            accent = 0xff48698f.toInt(),
             onAccent = 0xffffffff.toInt(),
             upload = 0xff543bb7.toInt(),
             warning = 0xff8a5300.toInt(),
             error = 0xffa42324.toInt(),
         )
         val dark = Palette(
-            background = Color.rgb(8,20,23),
-            surface = Color.rgb(16,35,39),
-            raised = Color.rgb(25,49,53),
-            border = Color.rgb(42,68,73),
-            text = Color.rgb(234,246,242),
-            muted = Color.rgb(157,181,182),
-            accent = Color.rgb(121,228,212),
-            onAccent = Color.rgb(8,20,23),
+            background = Color.rgb(20,26,35),
+            surface = Color.rgb(28,37,50),
+            raised = Color.rgb(39,51,69),
+            border = Color.rgb(59,73,94),
+            text = Color.rgb(229,234,242),
+            muted = Color.rgb(166,180,199),
+            accent = Color.rgb(169,191,221),
+            onAccent = Color.rgb(20,26,35),
             upload = Color.rgb(173,183,255),
             warning = Color.rgb(255,205,126),
             error = Color.rgb(255,157,157),
@@ -141,6 +156,7 @@ class NavigationIcon(context:Context,private val kind:String,var tint:Int):View(
         fun line(x:Float,y:Float,x2:Float,y2:Float)=canvas.drawLine(x,y,x2,y2,paint)
         when(kind) {
             "home","privacy"->{val p=Path();p.moveTo(12f,3f);p.lineTo(20f,6f);p.lineTo(19f,14f);p.quadTo(17f,19f,12f,22f);p.quadTo(7f,19f,5f,14f);p.lineTo(4f,6f);p.close();canvas.drawPath(p,paint);line(8f,12f,11f,15f);line(11f,15f,16f,9f)}
+            "files"->{val p=Path().apply{moveTo(3f,7f);lineTo(3f,5f);lineTo(10f,5f);lineTo(12f,8f);lineTo(21f,8f);lineTo(21f,20f);lineTo(3f,20f);close()};canvas.drawPath(p,paint)}
             "servers"->{for(y in listOf(4f,13f)){canvas.drawRoundRect(4f,y,20f,y+7f,2f,2f,paint);line(8f,y+3.5f,8.1f,y+3.5f);line(13f,y+3.5f,17f,y+3.5f)}}
             "proxies"->{line(4f,8f,20f,8f);line(16f,4f,20f,8f);line(20f,8f,16f,12f);line(20f,17f,4f,17f);line(4f,17f,8f,13f);line(4f,17f,8f,21f)}
             "apps"->{for(x in listOf(4f,14f))for(y in listOf(4f,14f))canvas.drawRoundRect(x,y,x+6f,y+6f,1.5f,1.5f,paint)}

@@ -78,3 +78,16 @@ ios/Tests/DriveFixture.local.json
 ios/Tests/TerminalFixture.local.json
 
 /public/terminal/
+
+# Per-checkout semantic-tool cache/configuration; project.yml is shared.
+/.serena/*
+/tools/semantic/.venv/
+/.codex/config.toml
+/qa/desktop/node_modules/
+/output/desktop-qa/
+/tools/graph/.venv/
+/.codegraph/
+/graphify-out/
+/.mcp.json
+
+/output/brand/

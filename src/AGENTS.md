@@ -4,6 +4,9 @@ Read `python3 scripts/dev.py context desktop` (or the specific feature).
 `main.tsx` composes panels; `useDesktopState` owns native polling/commands;
 `useProfileEditors`/`useDraft` own drafts and selection after save.
 IPC types/defaults are in `appModel.ts`. Shared styles use `styles.css` tokens.
+`WorkspaceNavigation.tsx` groups the existing `Tab` destinations; the active tab
+still belongs to `App`. `OverviewSummary.tsx` reads observed component status,
+including freshness, and must not infer capture or leak protection from SSH alone.
 
 Use `npm run build`, `npm run test:localization` and the relevant browser fixture.
 `npm run test:editors` runs the full UI regression set with mocked Tauri IPC.

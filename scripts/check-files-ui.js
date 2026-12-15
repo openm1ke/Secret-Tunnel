@@ -428,7 +428,7 @@ async page => {
   await dialog.getByRole("alert").waitFor();
   await input("Медиа", "Создать");
   await button("Медиа").waitFor();
-  await page.locator(".logTitle").click();
+  if (await page.locator(".logTitle").count()) await page.locator(".logTitle").click();
   await page.locator(".workspaceContent").evaluate(element => { element.scrollTop = 0; });
   await page.screenshot({path: "output/playwright/files-drive-light.png"});
   await button("Загружен").click();
@@ -607,7 +607,7 @@ async page => {
   const overflow = await english.evaluate(element => element.scrollWidth > element.clientWidth + 1);
   if (overflow || errors.length) throw new Error(JSON.stringify({ overflow, errors }));
   await page.screenshot({ path: "output/playwright/files-download-dark.png" });
-  await page.locator(".logTitle").click();
+  if (await page.locator(".logTitle").count()) await page.locator(".logTitle").click();
   await english.getByRole("button", {name: "Drive", exact: true}).click();
   await english.getByRole("button", {name: "Upload files"}).waitFor();
   await english.locator(".driveTable").waitFor();

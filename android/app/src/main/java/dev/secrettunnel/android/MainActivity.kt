@@ -30,7 +30,7 @@ class MainActivity:LocalizedActivity() {
     private lateinit var badge:TextView
     private lateinit var tunnelLogo: TunnelLogo
     private val isTv by lazy {
-        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        BuildConfig.FLAVOR == "tv" || packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
             resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
     }
     private val pageInset get() = if (isTv) 28 else 20
@@ -282,7 +282,7 @@ class MainActivity:LocalizedActivity() {
     }
 
     private fun applyAppearance(dark: Boolean) {
-        palette = if (dark) Palette.dark else Palette.light
+        palette = Palette.forContext(this,dark)
         uiContext = ContextThemeWrapper(this, if (dark) R.style.Theme_SecretTunnel_Dark else R.style.Theme_SecretTunnel_Light)
         window.statusBarColor = palette.background
         window.navigationBarColor = palette.background
@@ -296,7 +296,7 @@ class MainActivity:LocalizedActivity() {
         super.onConfigurationChanged(newConfig)
         if (startupFailed) return
         val dark = store.appearance.isDark(newConfig)
-        if ((palette === Palette.dark) == dark) return
+        if ((palette.background == Palette.dark.background) == dark) return
         if (page.endsWith("Editor")) formDraft = captureEditorDraft()
         applyAppearance(dark)
         render(keepTvPosition = true)
@@ -312,18 +312,14 @@ class MainActivity:LocalizedActivity() {
         page!="home"->go("home")
         else->finish()
     }}
-    private val moreSections=setOf("servers","proxies","settings","logs","about","help","stats","connections","privacy")
-    private val phoneDestinations=listOf(
-        "home" to tr("Главная"), "apps" to tr("Приложения"), "catalog" to tr("Каталог"),
-        "speed" to tr("Скорость"), "more" to tr("Ещё"),
+    private val moreSections=setOf("speed","proxies","settings","logs","about","help","stats","connections","privacy")
+    private val phoneDestinations get() = listOf(
+        "home" to tr("Обзор"), "apps" to tr("Приложения"), "files" to tr("Файлы"),
+        "servers" to tr("Серверы"), "more" to tr("Ещё"),
     )
-    private val tvDestinations=listOf(
-        "home" to tr("Главная"), "privacy" to tr("Приватность"), "apps" to tr("Приложения"), "servers" to tr("Серверы"), "proxies" to tr("Прокси"),
-        "files" to tr("Файлы"), "catalog" to tr("Каталог серверов"),
-        "terminal" to tr("SSH-терминал"),
-        "monitor" to tr("Монитор сервера"),
-        "speed" to tr("Скорость"), "stats" to tr("Статистика"), "logs" to tr("Журнал"), "connections" to tr("Наблюдаемые соединения"),
-        "settings" to tr("Настройки"), "about" to tr("О программе"), "help" to tr("Справка"),
+    private val tvDestinations get() = listOf(
+        "home" to tr("Обзор"), "apps" to tr("Приложения"), "files" to tr("Файлы"),
+        "servers" to tr("Серверы"), "privacy" to tr("Диагностика"), "more" to tr("Ещё"),
     )
     private fun go(destination:String){
         if(checking||pendingTrust){toast(tr("Дождитесь завершения проверки"));return}
@@ -422,7 +418,7 @@ class MainActivity:LocalizedActivity() {
                         setAutoSizeTextTypeUniformWithConfiguration(9,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
                 },if(isTv)LinearLayout.LayoutParams(0,-2,1f) else LinearLayout.LayoutParams(-1,dp(24)))
                 setOnClickListener{go(id)}
-                if(isTv)isFocusable=true
+                if(isTv){isFocusable=true;isFocusableInTouchMode=true}
             }
             nav.addView(destination,if(isTv) LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))
             if(active)activeNavigation=destination
@@ -476,9 +472,10 @@ class MainActivity:LocalizedActivity() {
         val hero=card(palette.raised)
         heroTitle=label(tr("Готов к подключению"),23,true).also{hero.addView(it)}
         heroDetail=label(tr("Выберите профиль и приложения"),14,false,palette.muted).also{hero.addView(it,spaced(8))}
-        if(store.servers().none{it.host.isNotBlank()&&SettingsStore(this,it.id).hasKey()})
+        val needsSetup=store.servers().none{it.host.isNotBlank()&&SettingsStore(this,it.id).hasKey()}
+        if(needsSetup)
             hero.addView(button(tr("Настроить подключение"),true){startActivityForResult(Intent(this,SetupActivity::class.java),105)},spaced(12))
-        connectButton=button(connectionButtonLabel(),true){connectOrStop()};hero.addView(connectButton,spaced(18));body.addView(hero,spaced(12))
+        connectButton=button(connectionButtonLabel(),!needsSetup){connectOrStop()};hero.addView(connectButton,spaced(18));body.addView(hero,spaced(12))
         updateNotice = button(tr("Обновления")) { go("about") }.apply {
             visibility = View.GONE
             body.addView(this, spaced(12))
@@ -499,7 +496,9 @@ class MainActivity:LocalizedActivity() {
         }.also{health.addView(it,spaced(8))}
         health.addView(button(tr("Приватность")){go("privacy")},spaced(8))
         health.addView(label(tr("Проверки TCP, UDP и DNS идут через SOCKS. Они не подтверждают захват приложений или отсутствие системных DNS-утечек. В режиме DoT UDP проверяется отдельным пакетом NTP."),12,false,palette.muted),spaced(6))
-        body.addView(health,spaced(12))
+        val showHealth=button(tr("Диагностика и проверки")){health.visibility=if(health.visibility==View.VISIBLE)View.GONE else View.VISIBLE}
+        body.addView(showHealth,spaced(12));health.visibility=View.GONE
+        body.addView(health,spaced(8))
         refreshConnectionHealth()
         val proxy=store.activeProxy;val server=proxy?.let{store.server(it.serverId)};val profile=card()
         profile.addView(label((proxy?.name?:tr("Профиль не выбран"))+"  ›",16,true,palette.accent))
@@ -919,10 +918,11 @@ class MainActivity:LocalizedActivity() {
             val card=card();card.addView(label("$title  ›",17,true,palette.accent));card.addView(label(detail,13,false,palette.muted),spaced(6))
             card.setOnClickListener{go(id)};tvCardFocus(card);card.contentDescription=title;body.addView(card,spaced(12))
         }
-        item("files",tr("Файлы"),tr("Drive · папки, версии и корзина"))
+        item("catalog",tr("Каталог серверов"),tr("Сравнить хостеров перед заказом сервера"))
+        item("speed",tr("Скорость"),tr("Проверки скорости и задержки"))
         item("terminal",tr("SSH-терминал"),tr("Интерактивная консоль через SSH"))
         item("monitor",tr("Монитор сервера"),tr("Ресурсы и службы через SSH"))
-        item("privacy",tr("Приватность"),tr("Состояние компонентов"))
+        item("privacy",tr("Диагностика"),tr("Состояние компонентов"))
         item("servers",tr("Серверы"),tr("SSH-серверы, ключи доступа, цепочки и проверка агента · {0}", store.servers().size))
         item("stats",tr("Статистика"),tr("Трафик текущего сеанса"))
         item("proxies",tr("Прокси"),tr("Профили подключения и локальный порт SOCKS5 · {0}", store.proxies().size))
@@ -1012,6 +1012,14 @@ class MainActivity:LocalizedActivity() {
                     }
                 }.setNegativeButton(tr("Отмена"), null).show()
         }, spaced(10))
+        appearance.addView(button(tr("Акцентный цвет") + " · " + store.accent.label) {
+            val choices = Accent.entries
+            AlertDialog.Builder(uiContext).setTitle(tr("Акцентный цвет"))
+                .setSingleChoiceItems(choices.map { it.label }.toTypedArray(), choices.indexOf(store.accent)) { dialog,index ->
+                    dialog.dismiss(); store.accent=choices[index]
+                    applyAppearance(store.appearance.isDark(resources.configuration)); render(keepTvPosition=true)
+                }.setNegativeButton(tr("Отмена"),null).show()
+        },spaced(10))
         val themes = Appearance.entries
         val current = store.appearance
         appearance.addView(button(tr("Тема · {0}", current.label)) {

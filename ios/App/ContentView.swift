@@ -5,11 +5,12 @@ import UniformTypeIdentifiers
 struct SecretTunnelApp: App {
     @StateObject private var controller = TunnelController()
     @AppStorage("appearance") private var appearance: Appearance = .system
+    @AppStorage("accent") private var accent: Accent = .blue
     @AppStorage("language") private var language: AppLanguage = .ru
 
     var body: some Scene {
         WindowGroup {
-            ContentView(appearance: $appearance, language: $language)
+            ContentView(appearance: $appearance, language: $language, accent: $accent)
                 .environmentObject(controller)
                 .preferredColorScheme(appearance.colorScheme)
                 .environment(\.locale, language.locale)
@@ -18,24 +19,26 @@ struct SecretTunnelApp: App {
 }
 
 private enum Page: String, CaseIterable {
-    case home = "Главная"
+    case home = "Обзор"
     case apps = "Приложения"
-    case catalog = "Каталог"
-    case speed = "Скорость"
+    case files = "Файлы"
+    case servers = "Серверы"
     case more = "Ещё"
 
     var icon: String {
         switch self {
         case .home: return "checkmark.shield"
         case .apps: return "square.grid.2x2"
-        case .speed: return "speedometer"
-        case .catalog: return "globe.europe.africa"
+        case .files: return "folder"
+        case .servers: return "server.rack"
         case .more: return "ellipsis"
         }
     }
 }
 
 private enum MorePage: String {
+    case speed = "Скорость"
+    case catalog = "Каталог серверов"
     case terminal = "SSH-терминал"
     case monitor = "Монитор сервера"
     case files = "Файлы"
@@ -53,6 +56,7 @@ struct ContentView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Binding var appearance: Appearance
     @Binding var language: AppLanguage
+    @Binding var accent: Accent
     @AppStorage("hideSensitive") private var hideSensitive = true
     @StateObject private var speedCheck = SpeedCheck()
     @State private var page: Page = .home
@@ -67,12 +71,13 @@ struct ContentView: View {
     @State private var transferServerID: String?
     @State private var transferPayload = ""
 
-    private var palette: MobilePalette { colorScheme == .dark ? .dark : .light }
+    private var palette: MobilePalette { (colorScheme == .dark ? MobilePalette.dark : .light).accented(accent, dark: colorScheme == .dark) }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if page == .catalog {
+            if page == .more && morePage == .catalog {
+                Button { morePage = nil } label: { Label(tr("Ещё"), systemImage:"chevron.left").frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).frame(minHeight:44) }
                 HostingCatalogView(palette: palette, showsBack: false, onPurchased: { setupPurchased = true; setupOpen = true }).environmentObject(c)
             } else if page == .more && morePage == .terminal {
                 TerminalView(palette:palette)
@@ -121,8 +126,9 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
+            TunnelSymbol(connected:c.isConnected, connecting:c.busy || c.startingVPN || (c.isActive && !c.isConnected)).frame(width:36,height:36)
             Text("Secret Tunnel")
-                .font(.title2.weight(.semibold))
+                .font(.title3.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             Text(status)
@@ -171,8 +177,8 @@ struct ContentView: View {
         switch page {
         case .home: home
         case .apps: apps
-        case .speed: speed
-        case .catalog: EmptyView()
+        case .files: DriveView(palette: palette)
+        case .servers: servers
         case .more:
             if let morePage {
                 Button { self.morePage = nil } label: {
@@ -185,6 +191,8 @@ struct ContentView: View {
                 .foregroundColor(palette.accent)
                 heading(tr(morePage.rawValue))
                 switch morePage {
+                case .speed: speed
+                case .catalog: EmptyView()
                 case .files: DriveView(palette: palette)
                 case .terminal: EmptyView()
                 case .monitor: ServerMonitorView(palette: palette)
@@ -336,7 +344,8 @@ struct ContentView: View {
         Group {
             heading(tr("Ещё"))
             detail(tr("Подключения, настройки и журнал"))
-            rowLink(tr("Файлы"), tr("Drive · папки, версии и корзина"), icon: "folder") { go(.files) }
+            rowLink(tr("Каталог серверов"), tr("Сравнить хостеров перед заказом сервера"), icon: "globe") { go(.catalog) }
+            rowLink(tr("Скорость"), tr("Проверки скорости и задержки"), icon: "speedometer") { go(.speed) }
             rowLink(tr("SSH-терминал"),tr("Интерактивная консоль через SSH"),icon:"terminal"){go(.terminal)}
             rowLink(tr("Монитор сервера"), tr("Ресурсы и службы через SSH"), icon: "waveform.path.ecg") { go(.monitor) }
             rowLink(tr("Статистика"), tr("Трафик текущего сеанса"), icon: "chart.bar") { go(.stats) }
@@ -375,7 +384,7 @@ struct ContentView: View {
                 }
                 action(tr("Мастер настройки"), primary: !c.hasEndpoint) { setupOpen = true }
                     .disabled(!c.canEditServer || speedCheck.running)
-                action(tr("Каталог серверов")) { page = .catalog; morePage = nil }
+                action(tr("Каталог серверов")) { go(.catalog) }
                 action(tr("Импортировать")) { transferServerID = nil; transferPayload = ""; transferOpen = true }
                     .disabled(!c.canEditServer || speedCheck.running)
                 action(c.hasEndpoint ? tr("Изменить сервер") : tr("Добавить сервер")) {
@@ -425,6 +434,9 @@ struct ContentView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                Picker(tr("Акцентный цвет"), selection: $accent) {
+                    ForEach(Accent.allCases, id: \.self) { value in Text(value.label).tag(value) }
+                }.pickerStyle(.menu)
                 Menu {
                     ForEach(Appearance.allCases, id: \.self) { theme in
                         Button {

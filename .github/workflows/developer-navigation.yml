@@ -17,3 +17,11 @@ jobs:
         run: python3 scripts/dev.py check
       - name: Test offline indexing, bounded reads and coverage planning
         run: python3 -m unittest discover -s scripts/tests -p test_dev_navigation.py -v
+      - name: Test graph cache freshness and boundaries
+        run: python3 -m unittest discover -s scripts/tests -p test_codegraph.py -v
+      - name: Verify reviewed Rust skill copies
+        run: python3 scripts/check-rust-skills.py
+      - name: Test non-destructive project MCP configuration
+        run: python3 -m unittest discover -s scripts/tests -p test_dev_tool_config.py -v
+      - name: Verify native QA rejects a wrong build receipt before launching
+        run: node --test qa/desktop/safety.test.mjs

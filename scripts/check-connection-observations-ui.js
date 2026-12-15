@@ -44,7 +44,7 @@ async page => {
     }};
   });
   await page.setViewportSize({width:1180,height:1100});
-  await page.goto(new URL(page.url()).origin + '/');
+  await page.goto(new URL(page.url()).origin + '/');await page.locator('.overviewDetails > summary').click();
   const detail=page.locator('details.connectionObservations');
   await detail.locator(':scope > summary').click();
   await detail.getByText('Сбор выключен',{exact:false}).first().waitFor();
@@ -88,13 +88,13 @@ async page => {
   await detail.getByRole('button',{name:'Очистить наблюдения'}).click();
   await detail.locator('li.observationRow').first().waitFor({state:'detached'});
   await page.evaluate(()=>localStorage.setItem('secret-tunnel.appearance','dark'));
-  await page.reload();
+  await page.reload();await page.locator('.overviewDetails > summary').click();
   await detail.locator(':scope > summary').click();
   await detail.getByRole('button',{name:'Начать сбор',exact:true}).click();
   await detail.locator('li.observationRow').last().waitFor();
   await detail.screenshot({path:'output/playwright/connection-observations-dark.png'});
   await page.evaluate(()=>localStorage.setItem('secret-tunnel.language','en'));
-  await page.reload();
+  await page.reload();await page.locator('.overviewDetails > summary').click();
   await detail.locator(':scope > summary').click();
   await detail.getByRole('button',{name:'Start capture',exact:true}).click();
   await detail.locator('li.observationRow').last().waitFor();

@@ -20,13 +20,18 @@
     "live-dns": "MANUAL opt-in: tunnel-core/tests/adguard_dns.rs; authorized private SSH fixture only; no automatic server changes",
     "live-network": "MANUAL: actual OS capture with positive controls, SSH loss/recovery, network/sleep; mocked IPC does not establish fail-closed",
     "share": "cd share-viewer: npm ci && npm test (browser fixtures need Playwright Chromium); agent/file-core share tests",
-    "monitor": "python3 -m unittest discover -s scripts/tests -p test_server_monitor.py -v"
+    "monitor": "python3 -m unittest discover -s scripts/tests -p test_server_monitor.py -v",
+    "dev-tools": "python3 -m unittest discover -s scripts/tests -p test_codegraph.py -v; python3 scripts/check-rust-skills.py",
+    "native-qa": "python3 scripts/desktop_qa.py all (own debug process/config; real local desktop GUI, no SSH/capture)",
+    "graph-smoke": "uv run --project tools/graph --frozen python tools/graph/smoke.py; python3 scripts/semantic.py smoke (opt-in local MCP/LSP integration)"
   },
   "areas": {
     "desktop": {
       "summary": "React state, profile drafts, Tauri IPC and composition",
       "entry": [
         "src/main.tsx",
+        "src/WorkspaceNavigation.tsx#WorkspaceNavigation",
+        "src/OverviewSummary.tsx#OverviewSummary",
         "src/hooks/useDesktopState.ts#useDesktopState",
         "src/hooks/useProfileEditors.ts#useProfileEditors",
         "src/appModel.ts",
@@ -35,7 +40,10 @@
       "flow": "Panels → desktop hooks → Tauri commands → native state. Draft ownership stays in profile editors.",
       "watch": [
         "src/**",
-        "src-tauri/src/lib.rs"
+        "src-tauri/src/lib.rs",
+        "scripts/check-*-ui.js",
+        "scripts/check-profile-editors*",
+        "qa/desktop/smoke.mjs"
       ],
       "checks": [
         "ui",
@@ -651,15 +659,19 @@
       ]
     },
     "tooling": {
-      "summary": "Bounded code navigation and development workflow",
+      "summary": "Bounded navigation, local AST graph, Rust skills and isolated native QA",
       "entry": [
         "scripts/dev.py#main",
         "scripts/dev-map.json",
         "scripts/tests/test_dev_navigation.py",
         "docs/development/README.md",
-        "AGENTS.md"
+        "AGENTS.md",
+        "scripts/codegraph.py#query",
+        "scripts/semantic.py#server_command",
+        "scripts/desktop_qa.py#main",
+        "docs/development/RUST-WORKFLOW.md"
       ],
-      "flow": "Curated feature map → live lexical declaration locations → bounded source windows → scoped verification plan. No runtime application code changes.",
+      "flow": "Feature map → bounded AST graph/semantic references → relevant source → scoped checks. QA WebDriver exists only in isolated debug builds.",
       "watch": [
         "scripts/dev.py",
         "scripts/dev-map.json",
@@ -669,10 +681,25 @@
         "CLAUDE.md",
         "CONTRIBUTING.md",
         "**/AGENTS.md",
-        ".github/workflows/developer-navigation.yml"
+        ".github/workflows/developer-navigation.yml",
+        "tools/**",
+        "qa/desktop/**",
+        ".agents/skills/**",
+        ".claude/skills/**",
+        "scripts/codegraph.py",
+        "scripts/semantic.py",
+        "scripts/desktop_qa.py",
+        "scripts/check-rust-skills.py",
+        "scripts/tests/test_codegraph.py",
+        ".graphifyignore",
+        "scripts/configure-dev-tools.py",
+        "scripts/tests/test_dev_tool_config.py"
       ],
       "checks": [
-        "navigation"
+        "navigation",
+        "dev-tools",
+        "graph-smoke",
+        "native-qa"
       ],
       "related": [
         "desktop",

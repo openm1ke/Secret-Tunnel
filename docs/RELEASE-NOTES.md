@@ -1,21 +1,21 @@
-## Secret Tunnel 0.3.57
+## Secret Tunnel 0.4.1
 
-Добавлен готовый профиль **«AdGuard DNS · блокировка рекламы · DoT»** на Windows/macOS, Android/Android TV и в исходниках iOS.
+Новый интерфейс **«Рабочее пространство»**: «Обзор», «Приложения», «Файлы», «Серверы» и «Диагностика», настройки отдельно снизу. Все прежние экраны доступны внутри разделов. Журнал открывается по запросу; подробные параметры и проверки — в «Технические сведения и проверки».
 
-В **«Настройки» → «DNS через туннель»** выберите этот профиль. Он задаёт DNS `94.140.14.14`, TLS-имя `dns.adguard-dns.com`, порт `853` и выбранный DNS для доменных адресов SOCKS. На компьютере и iOS сохраните настройки; Android сохраняет выбор сразу. Затем переподключите туннель. Существующие настройки автоматически не меняются.
+Новая иконка сохраняет туннель и свет в глубине: свет пульсирует при подключении и горит при работающем SSH. Нейтральная светлая/тёмная палитра и три локальных акцента — синий, графитовый, тёплый — на desktop, Android/TV и iOS. На мобильных устройствах файлы и серверы вынесены в основные вкладки; TV-меню поддерживает фокус пульта.
 
-Обновите серверный агент до **0.3.57** вместе с приложением. Исправлена обработка блокировочных DNS-ответов `0.0.0.0` и `::`: агент отклоняет такое назначение вместо подключения к службе на самом VPS. Проверка TLS-сертификата сохраняется, обычный DNS при ошибке DoT не включается.
+SSH, перехват приложений, блокировка при обрыве и DNS показываются раздельно. Подключение SSH не означает перехват всего устройства. Сохранены существующие правила, ключи и сетевые команды. Обновляйте приложение и серверный агент вместе до **0.4.1**.
 
-Фильтрация блокирует рекламные и отслеживающие домены, но не удаляет всю видеорекламу Twitch и YouTube. Приложения с собственным DoH/DoT сохраняют свою DNS-политику. Отдельные фильтры и перехват HTTPS не добавлены.
+Обновлены главная страница сайта, инструкции и демонстрационные снимки. В исходниках добавлены локальная карта Graphify, опциональный read-only Serena MCP, закреплённые Rust-скиллы и изолированные native GUI-проверки.
 
-В разработке прошли **6/6 прогонов через RU, FR и RU → FR**, 54 серверных теста, 55 Android-тестов и два iOS DNS-теста. Проверены интерфейсы macOS, Android 14 и iPad Simulator. Физические Windows 10, Realme VPN/TUN и iOS Packet Tunnel в этот прогон не входили. iOS остаётся в исходниках, публичный IPA не выпускается.
+Проверено локально: 34 desktop browser-сценария и 10 наборов, 6 нативных GUI-сценариев macOS; по 55 Android mobile/TV unit-тестов, 3 phone и 1 TV инструментальный сценарий; iOS — свежий Simulator build и 13 тестов, 9 серверных пропущены без реквизитов. Реальные Windows 10, физический Android TV и iOS Network Extension не входят в этот локальный прогон.
 
-[Настройка DNS](https://openm1ke.github.io/Secret-Tunnel/knowledge.html#dns-tls) · [Отчёт QA](https://github.com/openm1ke/Secret-Tunnel/blob/v0.3.57/docs/ADGUARD-DNS-QA-2026-12-14.md)
+**В релиз входят:** macOS universal, Windows x64 установщик/portable, Android, Android TV и Linux-агент. iOS остаётся в исходниках; публичная IPA не выпускается.
+
+[Подробный отчёт](https://github.com/openm1ke/Secret-Tunnel/blob/v0.4.1/docs/development/WORKSPACE-0.4.1-QA.md) · [Инструкция](https://openm1ke.github.io/Secret-Tunnel/guide.html)
 
 ## English
 
-Add **AdGuard DNS · ad blocking · DoT** under Settings → DNS through the tunnel on desktop, Android/TV and iOS. The preset enables verified DoT and selected DNS for SOCKS domain names. Save and reconnect; Android saves the selection immediately. Existing settings remain unchanged until selected.
+Workspace redesign with five primary desktop sections, grouped advanced pages and an on-demand journal. Neutral light/dark palettes, blue/graphite/warm accents and a new tunnel-and-light identity are shared with Android/TV and iOS. Files and servers are directly accessible on mobile; TV focus handling is improved.
 
-Update the app and server agent to **0.3.57**. The agent now rejects unspecified DNS sinkhole addresses instead of connecting to a service on the VPS itself. TLS certificate verification remains enabled and failed DoT never falls back to plain DNS.
-
-DNS filtering blocks advertising/tracking domains, not all Twitch/YouTube video ads. Applications using their own DoH/DoT retain their own policy. No public iOS IPA is included.
+SSH, capture, disconnect blocking and DNS remain independent states. Existing network commands, keys and rules are preserved. Update both the app and server agent to **0.4.1**. Includes macOS universal, Windows x64 setup/portable, Android, Android TV and the Linux agent. iOS is source-only; no public IPA.

@@ -34,7 +34,13 @@ while True:
             raise
         time.sleep(0.1)
 PY
-for ui_fixture in profile-editors dns-ui windows-dns-ui route-failover-ui transport-health-ui connection-observations-ui privacy-status-ui macos-guard-ui files-ui server-monitor-ui terminal-ui; do
+ui_suites=(profile-editors dns-ui windows-dns-ui route-failover-ui transport-health-ui connection-observations-ui privacy-status-ui macos-guard-ui files-ui server-monitor-ui terminal-ui)
+if (( $# )); then ui_suites=("$@"); fi
+for ui_fixture in "${ui_suites[@]}"; do
+  case "$ui_fixture" in
+    profile-editors|dns-ui|windows-dns-ui|route-failover-ui|transport-health-ui|connection-observations-ui|privacy-status-ui|macos-guard-ui|files-ui|server-monitor-ui|terminal-ui) ;;
+    *) echo "Unknown UI suite: $ui_fixture" >&2; exit 2 ;;
+  esac
   ui_script="scripts/check-$ui_fixture.js"
   "${ui_cli[@]}" --session "$ui_session" open "http://127.0.0.1:$ui_port/__test_ready" > "output/playwright/$ui_fixture-browser.log" 2>&1
   if ! "${ui_cli[@]}" --session "$ui_session" run-code --filename "$ui_script" > "output/playwright/$ui_fixture-checks.log" 2>&1; then
@@ -43,10 +49,10 @@ for ui_fixture in profile-editors dns-ui windows-dns-ui route-failover-ui transp
   fi
   "${ui_cli[@]}" --session "$ui_session" close >/dev/null
 done
-python3 - <<'PY'
-import json, pathlib
+python3 - "${ui_suites[@]}" <<'PY'
+import json, pathlib, sys
 results = {}
-for suite in ['profile-editors', 'dns-ui', 'windows-dns-ui', 'route-failover-ui', 'transport-health-ui', 'connection-observations-ui', 'privacy-status-ui', 'macos-guard-ui', 'files-ui', 'server-monitor-ui', 'terminal-ui']:
+for suite in sys.argv[1:]:
     path = pathlib.Path(f'output/playwright/{suite}-checks.log')
     result = json.loads(path.read_text().split('### Result\n', 1)[1].splitlines()[0])
     if suite == 'profile-editors':
@@ -55,5 +61,5 @@ for suite in ['profile-editors', 'dns-ui', 'windows-dns-ui', 'route-failover-ui'
         assert result.startswith('PASS:'), result
     results[suite] = result
 pathlib.Path('output/playwright/editor-checks.json').write_text(json.dumps(results, indent=2) + '\n')
-print(f"PASS: {results['profile-editors']['passed']} editor scenarios and {len(results)-1} desktop-state suites; production CSP, isolated IPC")
+print(f"PASS: {len(results)} desktop suites; production CSP, isolated IPC; details in editor-checks.json")
 PY

@@ -1,3 +1,8 @@
+#[cfg(all(feature = "qa-webdriver", not(debug_assertions)))]
+compile_error!("qa-webdriver is debug-only and must never be enabled in a release");
+#[cfg(any(test, feature = "qa-webdriver"))]
+mod qa_webdriver;
+
 use secret_tunnel_session_control::{Controller, Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -268,7 +273,7 @@ impl Default for AppSettings {
             udp_receive_window: None,
             agent_udp_receive_window: None,
             app_added_at: Default::default(),
-            check_updates: !windows_dns_test_build() && !privacy_test_build() && !macos_guard_test_build() && !files_test_build(),
+            check_updates: !windows_dns_test_build() && !privacy_test_build() && !macos_guard_test_build() && !files_test_build() && !cfg!(feature = "qa-webdriver"),
         }
     }
 }
@@ -725,6 +730,9 @@ fn config_app_name(app_name: &str) -> &str {
 }
 
 fn ensure_app_update_allowed() -> Result<(), String> {
+    if cfg!(feature = "qa-webdriver") {
+        return Err("QA-сборка обновляется вручную".into());
+    }
     if files_test_build() {
         return Err("Тестовая сборка файлов обновляется вручную".into());
     }
@@ -740,6 +748,10 @@ fn ensure_app_update_allowed() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
+    #[cfg(feature = "qa-webdriver")]
+    if app_name == "secret-tunnel" {
+        return qa_webdriver::config_root();
+    }
     let app_name = config_app_name(app_name);
     #[cfg(debug_assertions)]
     if app_name == "secret-tunnel" || app_name == "secret-tunnel-privacy-test" {
@@ -761,6 +773,10 @@ fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
 
 #[cfg(not(target_os = "windows"))]
 fn app_config_dir(app_name: &str) -> Result<PathBuf, String> {
+    #[cfg(feature = "qa-webdriver")]
+    if app_name == "secret-tunnel" {
+        return qa_webdriver::config_root();
+    }
     let app_name = config_app_name(app_name);
     #[cfg(debug_assertions)]
     if app_name == "secret-tunnel" || app_name == "secret-tunnel-privacy-test" {
@@ -3154,10 +3170,30 @@ fn stop_redirect(state: State<'_, AppState>) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(feature = "qa-webdriver")]
+    if let Err(error) = qa_webdriver::config_root() {
+        eprintln!("Refusing to start non-isolated QA app: {error}");
+        std::process::exit(2);
+    }
     #[cfg(feature="embedded-ssh")]
     embedded_ssh::identity::set_saved_phrase_loader(key_store::load);
-    tauri::Builder::default()
-        .register_uri_scheme_protocol("terminal",|context,request| {
+    let context = tauri::generate_context!();
+    #[cfg(feature = "qa-webdriver")]
+    let context = {
+        // Also isolate manual cargo builds that omit the QA config overlay.
+        let mut context = context;
+        context.config_mut().identifier = "dev.secrettunnel.desktop.qa".into();
+        context.config_mut().product_name = Some("Secret Tunnel QA".into());
+        for window in &mut context.config_mut().app.windows {
+            window.incognito = true;
+            window.title = "Secret Tunnel QA".into();
+        }
+        context
+    };
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "qa-webdriver")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    builder.register_uri_scheme_protocol("terminal",|context,request| {
             let path=request.uri().path().trim_start_matches('/');
             if !matches!(path,"index.html"|"terminal.js"|"terminal.css") {
                 return tauri::http::Response::builder().status(404).body(Vec::new()).unwrap();
@@ -3188,7 +3224,7 @@ pub fn run() {
             report_config_recovery(&app.state::<AppState>());
             *app.state::<AppState>().cached_status.lock().unwrap() =
                 build_status("stopped", None, &initial, &app.state::<AppState>());
-            #[cfg(target_os="macos")]
+            #[cfg(all(target_os="macos", not(feature = "qa-webdriver")))]
             {
                 let state=app.state::<AppState>();
                 let executable=if initial.settings.redirect_cli_path.is_empty(){default_redirect_cli()}else{initial.settings.redirect_cli_path.clone()};
@@ -3339,7 +3375,7 @@ pub fn run() {
             connection_observations,
             clear_logs
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Secret Tunnel application")
         .run(|app, event| {
             // Quitting from the menu or with Cmd+Q closes no window first.
@@ -3506,7 +3542,10 @@ mod recovery_storage_tests {
     #[test]
     fn windows_dns_test_config_isolation() {
         assert_eq!(super::config_app_name("another-app"), "another-app");
-        if super::windows_dns_test_build() {
+        if cfg!(feature = "qa-webdriver") {
+            assert!(!super::AppSettings::default().check_updates);
+            assert!(super::ensure_app_update_allowed().is_err());
+        } else if super::windows_dns_test_build() {
             assert_eq!(super::config_app_name("secret-tunnel"), "secret-tunnel-windows-dns-test");
             assert!(!super::AppSettings::default().check_updates);
             assert!(super::ensure_app_update_allowed().is_err());

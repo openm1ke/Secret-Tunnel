@@ -320,7 +320,7 @@ function lineText(line: LogLine, hide: boolean) {
   return hide ? maskAddresses(line.text) : line.text;
 }
 
-export function LogDock({ logs, busy, hideAddresses, onClear, onCopied }: { logs: string[]; busy: boolean; hideAddresses: boolean; onClear: () => void; onCopied: (text: string) => void }) {
+export function LogDock({ logs, busy, hideAddresses, onClear, onCopied, onClose }: { onClose?: () => void; logs: string[]; busy: boolean; hideAddresses: boolean; onClear: () => void; onCopied: (text: string) => void }) {
   const [height, setHeight] = useState(() => {
     try {
       return Number(localStorage.getItem(LOG_HEIGHT_KEY)) || 220;
@@ -417,7 +417,7 @@ export function LogDock({ logs, busy, hideAddresses, onClear, onCopied }: { logs
       <div className="logResize" onPointerDown={startResize} role="separator" aria-orientation="horizontal"
         aria-label={t("Изменить высоту журнала")} title={t("Потяните, чтобы изменить высоту")} />
       <div className="logBar">
-        <button className="logTitle" onClick={() => setCollapsed((value) => !value)} aria-expanded={!collapsed}>
+        <button className="logTitle" onClick={() => onClose ? onClose() : setCollapsed((value) => !value)} aria-expanded={!collapsed}>
           {collapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
           {t("Журнал")}{counts.error > 0 && <span className="count bad">{counts.error} {t(" ошиб.")}</span>}
         </button>

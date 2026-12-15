@@ -182,7 +182,7 @@ class SetupActivity : LocalizedActivity() {
         super.onCreate(state)
         session = lastNonConfigurationInstance as? SshSetupSession ?: SshSetupSession(applicationContext)
         if (lastNonConfigurationInstance == null && intent.getBooleanExtra("server_purchased", false)) session.step = SetupStep.ACCESS
-        palette = if (dark) Palette.dark else Palette.light
+        palette = Palette.forContext(this,dark)
         window.statusBarColor = palette.background
         window.navigationBarColor = palette.background
         WindowCompat.getInsetsController(window,window.decorView).apply {

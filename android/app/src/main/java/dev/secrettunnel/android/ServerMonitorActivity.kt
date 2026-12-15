@@ -54,7 +54,7 @@ class ServerMonitorActivity:LocalizedActivity(){
     override fun onCreate(state:Bundle?){
         val dark=SettingsStore(this).appearance.isDark(resources.configuration)
         setTheme(if(dark)R.style.Theme_SecretTunnel_Dark else R.style.Theme_SecretTunnel_Light)
-        super.onCreate(state);palette=if(dark)Palette.dark else Palette.light
+        super.onCreate(state);palette=Palette.forContext(this,dark)
         session=lastNonConfigurationInstance as? ServerMonitorSession?:ServerMonitorSession(applicationContext)
         window.statusBarColor=palette.background;window.navigationBarColor=palette.background
         WindowCompat.getInsetsController(window,window.decorView).apply{isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark}

@@ -37,7 +37,7 @@ async page => {
     }};
   });
   await page.setViewportSize({width:1280,height:1100});
-  await page.goto(new URL(page.url()).origin + '/');
+  await page.goto(new URL(page.url()).origin + '/');await page.locator('.overviewDetails > summary').click();
   await page.getByText('DNS текущего сеанса: 9.9.9.9',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   const select=page.getByRole('combobox',{name:'DNS через туннель',exact:true});
@@ -58,7 +58,7 @@ async page => {
     && window.__savedSettings.dns.domains==='selected'
     && window.__savedSettings.dns.tls?.server_name==='dns.adguard-dns.com'
     && window.__savedSettings.dns.tls.port===853);
-  await page.getByRole('button',{name:'Подключение',exact:true}).click();
+  await page.getByRole('button',{name:'Обзор',exact:true}).click();await page.locator('.overviewDetails > summary').click();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   if(await select.inputValue()!=='94.140.14.14')throw Error('Saved AdGuard preset lost after tab navigation');
   await page.getByRole('group',{name:'Подключение',exact:true}).screenshot({path:'output/playwright/adguard-dns-ru-light.png'});
@@ -74,10 +74,10 @@ async page => {
   await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
   await page.waitForFunction(()=>window.__savedSettings?.dns?.resolver==='127.0.0.1' && window.__savedSettings?.dns?.domains==='selected');
   await page.getByRole('group',{name:'Подключение',exact:true}).screenshot({path:'output/playwright/dns-settings-ru-light.png'});
-  await page.getByRole('button',{name:'Подключение',exact:true}).click();
+  await page.getByRole('button',{name:'Обзор',exact:true}).click();await page.locator('.overviewDetails > summary').click();
   await page.getByText('DNS текущего сеанса: 9.9.9.9',{exact:false}).waitFor();
   await page.evaluate(()=>{localStorage.setItem('secret-tunnel.appearance','dark');localStorage.setItem('secret-tunnel.language','en');});
-  await page.reload();
+  await page.reload();await page.locator('.overviewDetails > summary').click();
   await page.getByText('Current session DNS: 9.9.9.9',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('combobox',{name:'DNS through the tunnel',exact:true}).waitFor();

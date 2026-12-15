@@ -1,0 +1,20 @@
+{
+  "productName": "Secret Tunnel QA",
+  "identifier": "dev.secrettunnel.desktop.qa",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Secret Tunnel QA",
+        "width": 1120,
+        "height": 820,
+        "minWidth": 860,
+        "minHeight": 720,
+        "incognito": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": false
+  }
+}

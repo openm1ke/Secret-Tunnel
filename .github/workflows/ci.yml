@@ -80,6 +80,16 @@ jobs:
       - run: cargo build --manifest-path udp-agent/Cargo.toml --locked
       - run: python3 udp-agent/test_echo.py udp-agent/target/debug/secret-tunnel-agent
 
+      - name: Smoke the isolated native desktop GUI and real IPC
+        run: python3 scripts/desktop_qa.py all
+      - name: Verify native QA build receipt checks
+        run: node --test qa/desktop/safety.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-native-desktop-qa
+          path: output/desktop-qa/
+
   windows:
     if: ${{ !inputs.installer_only }}
     runs-on: windows-latest
@@ -134,6 +144,20 @@ jobs:
           cargo build --manifest-path udp-agent/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python udp-agent/test_echo.py udp-agent/target/debug/secret-tunnel-agent.exe
+
+      - name: Smoke the isolated native desktop GUI and real IPC
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\NASM;$env:PATH"
+          python scripts/desktop_qa.py all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test qa/desktop/safety.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-desktop-qa
+          path: output/desktop-qa/
 
   agent-linux:
     if: ${{ !inputs.installer_only }}

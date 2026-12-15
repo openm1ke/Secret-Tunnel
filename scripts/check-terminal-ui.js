@@ -129,8 +129,9 @@ async (page) => {
     else await route.continue();
   });
   await page.goto(new URL("/", page.url()).href);
+  await page.getByRole("button",{name:"Серверы",exact:true}).click();
   await page
-    .locator(".sidebar")
+    .locator(".workspaceSubnav")
     .getByRole("button", { name: "SSH-терминал", exact: true })
     .click();
   const panel = page.locator(".terminalPanel");
@@ -205,11 +206,11 @@ async (page) => {
     throw Error("Unconfirmed multiline paste escaped");
   await page.screenshot({ path: "output/playwright/ssh-terminal-desktop.png" });
   await page
-    .locator(".sidebar")
+    .locator(".workspaceSubnav")
     .getByRole("button", { name: "Монитор сервера", exact: true })
     .click();
   await page
-    .locator(".sidebar")
+    .locator(".workspaceSubnav")
     .getByRole("button", { name: "SSH-терминал", exact: true })
     .click();
   if (

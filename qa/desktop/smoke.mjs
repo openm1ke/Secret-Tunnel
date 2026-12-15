@@ -102,6 +102,17 @@ try {
     assert.equal(config.settings.check_updates, false);
     assert.equal((await ipc('tunnel_status')).state, 'stopped');
   });
+  await scenario('workspace-navigation-and-on-demand-journal', async () => {
+    assert.equal(await script('return document.querySelectorAll(".workspacePrimaryNav button").length;'), 5);
+    assert.equal(await script('return !!document.querySelector(".logDock");'), false);
+    assert.equal(await script('return document.querySelector(".overviewDetails").open;'), false);
+    await click("//header[contains(@class,'workspaceHeader')]//button[normalize-space()='Журнал']");
+    await until(() => script('return !!document.querySelector(".logDock");'));
+    await click("//button[contains(@class,'logTitle')]");
+    await until(() => script('return !document.querySelector(".logDock");'));
+    await nav('Серверы');
+    assert.equal(await script('return [...document.querySelectorAll(".workspaceSubnav button")].map(b=>b.textContent).join("|");'), 'Профили|SSH-терминал|Монитор сервера|Каталог серверов');
+  });
   await scenario('edit-server-through-ui-persists-native-config', async () => {
     await nav('Серверы');
     await type("//label[span[normalize-space()='Название']]/input", 'QA saved server');

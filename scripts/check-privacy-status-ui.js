@@ -31,7 +31,7 @@ async page => {
   });
   await page.setViewportSize({width:1180,height:1000});
   await page.goto(new URL(page.url()).origin+'/');
-  await page.getByRole('button',{name:'Приватность',exact:true}).click();
+  await page.getByRole('button',{name:'Диагностика',exact:true}).click();
   const panel=page.getByRole('article',{name:'Приватность',exact:true});
   await panel.getByText('Entry → Live exit',{exact:true}).waitFor();
   if((await panel.innerText()).includes('Edited profile')||(await panel.innerText()).includes('Wrong saved route'))throw new Error('Saved route presented as active');
@@ -106,14 +106,14 @@ async page => {
   await page.evaluate(()=>{window.__privacyNoPoll=false;window.__privacy.ssh_engine='system';window.__privacy.ssh_security=null;window.__privacy.priority_udp_ssh=null;window.__privacy.priority_udp_security=null;});
   await panel.getByText('Нет наблюдаемых параметров SSH',{exact:true}).waitFor();
   await page.evaluate(()=>localStorage.setItem('secret-tunnel.appearance','dark'));
-  await page.reload();await page.getByRole('button',{name:'Приватность',exact:true}).click();
+  await page.reload();await page.getByRole('button',{name:'Диагностика',exact:true}).click();
   await page.setViewportSize({width:860,height:900});
   await panel.getByText('Entry → Live exit',{exact:true}).waitFor();
   if(await panel.evaluate(el=>el.scrollWidth>el.clientWidth+1))throw new Error('Privacy panel overflows narrow desktop');
   await panel.getByRole('heading',{name:'Приватность',exact:true}).scrollIntoViewIfNeeded();
   await page.screenshot({path:'output/playwright/privacy-dark-narrow.png'});
   await page.evaluate(()=>localStorage.setItem('secret-tunnel.language','en'));
-  await page.reload();await page.getByRole('button',{name:'Privacy',exact:true}).click();
+  await page.reload();await page.getByRole('button',{name:'Diagnostics',exact:true}).click();
   await page.getByRole('heading',{name:'Privacy',exact:true}).waitFor();
   await page.getByText('Host key not verified',{exact:true}).waitFor();
   await page.getByRole('heading',{name:'Privacy',exact:true}).scrollIntoViewIfNeeded();

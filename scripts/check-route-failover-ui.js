@@ -28,7 +28,7 @@ async page => {
     }};
   });
   await page.setViewportSize({width:1280,height:1000});
-  await page.goto(new URL(page.url()).origin + '/');
+  await page.goto(new URL(page.url()).origin + '/');await page.locator('.overviewDetails > summary').click();
   await page.getByText('Резервный маршрут: Резервный сервер',{exact:true}).waitFor();
   await page.getByRole('complementary').getByText('Резервный сервер',{exact:true}).waitFor();
   await page.locator('.workspace').screenshot({path:'output/playwright/route-failover-active.png'});
@@ -39,13 +39,13 @@ async page => {
   await select.selectOption('');
   await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
   await page.waitForFunction(()=>window.__savedSettings?.backup_server_id===null);
-  await page.getByRole('button',{name:'Подключение',exact:true}).click();
+  await page.getByRole('button',{name:'Обзор',exact:true}).click();await page.locator('.overviewDetails > summary').click();
   await page.getByText('Резервный маршрут: Резервный сервер',{exact:true}).waitFor();
   await page.evaluate(()=>{window.__transportFixture.state='reconnecting';window.__transportFixture.failover={enabled:true,backup:false,switches:2,retry_in_ms:10500,target_name:'Основной сервер'};});
   await page.getByText('Следующая попытка через 11 с',{exact:false}).waitFor();
   await page.locator('.workspace').screenshot({path:'output/playwright/route-failover-waiting.png'});
   await page.evaluate(()=>{localStorage.setItem('secret-tunnel.appearance','dark');localStorage.setItem('secret-tunnel.language','en');});
-  await page.reload();
+  await page.reload();await page.locator('.overviewDetails > summary').click();
   await page.getByText('Backup route: Резервный сервер',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('combobox',{name:'Backup route',exact:true}).waitFor();

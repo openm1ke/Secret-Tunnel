@@ -355,3 +355,7 @@ table.explain td:first-child { width: 42%; font-weight: 500; }
   .pin { width: 20px; height: 20px; font-size: 11px; line-height: 20px; box-shadow: 0 0 0 2px #fff; }
   table.explain td:first-child { width: auto; }
 }
+
+/* 0.4 brand palette shared by landing, guide, knowledge and releases. */
+:root { --ink:#202b3a; --ink-2:#445267; --muted:#5f6c7e; --mist:#f5f6f8; --paper:#fff; --line:#d9dfe8; --line-soft:#e8ecf1; --teal:#48698f; --teal-bright:#668ab6; --teal-wash:#e9eff7; --action:#344d6d; --diagram:#24354a; --terminal:#182332; --display:var(--text); }
+:root[data-theme="dark"] { --ink:#e5eaf2; --ink-2:#c2cedf; --muted:#a6b4c7; --mist:#141a23; --paper:#1c2532; --line:#3b495e; --line-soft:#2b384a; --teal:#a9bfdd; --teal-bright:#bdcfe7; --teal-wash:#293a50; --action:#a9bfdd; --on-action:#172437; --diagram:#182332; --terminal:#111a28; }

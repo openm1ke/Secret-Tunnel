@@ -46,7 +46,7 @@ class HostingCatalogActivity : LocalizedActivity() {
         val dark = SettingsStore(this).appearance.isDark(resources.configuration)
         setTheme(if (dark) R.style.Theme_SecretTunnel_Dark else R.style.Theme_SecretTunnel_Light)
         super.onCreate(state)
-        palette = if (dark) Palette.dark else Palette.light
+        palette = Palette.forContext(this,dark)
         window.statusBarColor = palette.background; window.navigationBarColor = palette.background
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark

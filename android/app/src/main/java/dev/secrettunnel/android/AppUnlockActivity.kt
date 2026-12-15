@@ -32,7 +32,7 @@ class AppUnlockActivity:Activity() {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         vault=DeviceKeyVault(this)
-        val palette=if(dark)Palette.dark else Palette.light
+        val palette=Palette.forContext(this,dark)
         window.statusBarColor=palette.background;window.navigationBarColor=palette.background
         WindowCompat.getInsetsController(window,window.decorView).apply { isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark }
         fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()

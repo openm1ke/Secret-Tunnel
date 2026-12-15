@@ -2,119 +2,52 @@ package dev.secrettunnel.android
 
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RadialGradient
-import android.graphics.Shader
+import android.graphics.*
 import android.view.View
-import android.view.animation.LinearInterpolator
+import android.view.animation.AccelerateDecelerateInterpolator
 
+/** Same slate arches and warm exit as design/logo.svg; only the exit pulses. */
 internal class TunnelLogo(context: Context) : View(context) {
     enum class State { OFF, CONNECTING, ON }
-
     private var state = State.OFF
-    private var highlighted = 0
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
+    private var light = .3f
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val arches = listOf(Triple(104f,254f,30f),Triple(164f,278f,24f),Triple(211f,304f,18f))
+    private val colors = listOf(0xff9fb6cc.toInt(),0xff7089a3.toInt(),0xff52647b.toInt())
+    private val animation = ValueAnimator.ofFloat(.3f,1f).apply {
+        duration=800;repeatCount=ValueAnimator.INFINITE;repeatMode=ValueAnimator.REVERSE
+        interpolator=AccelerateDecelerateInterpolator()
+        addUpdateListener { light=it.animatedValue as Float;invalidate() }
     }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(256f, 386f, 86f,
-            intArrayOf(0xffffd27a.toInt(), 0x8cf2a541.toInt(), 0x00f2a541),
-            floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
-    }
-
-    // Match the three arches and colors of the desktop tray artwork in design/tray.
-    private class Arch(val left: Float, val spring: Float, val width: Float, off: String, on: String) {
-        val offColor = Color.parseColor(off)
-        val onColor = Color.parseColor(on)
-        val path = Path().apply {
-            val right = 512f - left
-            val radius = 256f - left
-            moveTo(left, 436f)
-            lineTo(left, spring)
-            arcTo(left, spring - radius, right, spring + radius, 180f, 180f, false)
-            lineTo(right, 436f)
-        }
-    }
-
-    private val arches = listOf(
-        Arch(84f, 258f, 40f, "#4F8A84", "#1FB3A6"),
-        Arch(146f, 290f, 36f, "#4A7F79", "#18A196"),
-        Arch(204f, 318f, 32f, "#45746F", "#138D85"),
-    )
-    private val animation = ValueAnimator.ofFloat(0f, 3f).apply {
-        duration = 1050L
-        repeatCount = ValueAnimator.INFINITE
-        interpolator = LinearInterpolator()
-        addUpdateListener { animator ->
-            val frame = (animator.animatedValue as Float).toInt().coerceAtMost(2)
-            if (highlighted != frame) {
-                highlighted = frame
-                invalidate()
-            }
-        }
-    }
-
-    init {
-        isFocusable = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
-    fun show(next: State) {
-        if (state == next) return
-        state = next
-        syncAnimation()
-        invalidate()
-    }
-
+    init { isFocusable=false;importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO }
+    fun show(next: State) { if(state==next)return;state=next;syncAnimation();invalidate() }
     private fun syncAnimation() {
-        if (state == State.CONNECTING && isAttachedToWindow && isShown && windowVisibility == VISIBLE &&
-            ValueAnimator.areAnimatorsEnabled()) {
-            if (!animation.isStarted) animation.start()
-        } else {
-            animation.cancel()
-            highlighted = 0
-        }
+        if(state==State.CONNECTING && isAttachedToWindow && isShown && windowVisibility==VISIBLE && ValueAnimator.areAnimatorsEnabled()) {
+            if(!animation.isStarted)animation.start()
+        } else { animation.cancel();light=.65f }
     }
-
-    override fun onVisibilityAggregated(isVisible: Boolean) {
-        super.onVisibilityAggregated(isVisible)
-        syncAnimation()
-    }
-
-    override fun onDetachedFromWindow() {
-        animation.cancel()
-        super.onDetachedFromWindow()
-    }
-
-    override fun onDraw(canvas: Canvas) {
+    override fun onVisibilityAggregated(isVisible:Boolean) { super.onVisibilityAggregated(isVisible);syncAnimation() }
+    override fun onDetachedFromWindow() { animation.cancel();super.onDetachedFromWindow() }
+    override fun onDraw(canvas:Canvas) {
         super.onDraw(canvas)
-        val size = minOf(width, height).toFloat()
-        val saved = canvas.save()
-        canvas.translate((width - size) / 2, (height - size) / 2)
-        canvas.scale(size / 408f, size / 408f)
-        canvas.translate(-52f, -52f)
-
-        if (state == State.ON) canvas.drawCircle(256f, 386f, 86f, glow)
-        arches.forEachIndexed { index, arch ->
-            stroke.strokeWidth = arch.width
-            stroke.color = when {
-                state == State.ON -> arch.onColor
-                state == State.CONNECTING && index == arches.lastIndex - highlighted -> 0xff3ee6d4.toInt()
-                else -> arch.offColor
-            }
-            canvas.drawPath(arch.path, stroke)
+        val size=minOf(width,height).toFloat();val save=canvas.save()
+        canvas.translate((width-size)/2,(height-size)/2);canvas.scale(size/512f,size/512f)
+        paint.style=Paint.Style.FILL;paint.color=0xff1c293b.toInt();paint.shader=null
+        canvas.drawRoundRect(0f,0f,512f,512f,112f,112f,paint)
+        arches.forEachIndexed { index,(left,spring,thickness) ->
+            val right=512f-left;val radius=256f-left
+            val path=Path().apply {moveTo(left,412f);lineTo(left,spring);arcTo(left,spring-radius,right,spring+radius,180f,180f,false);lineTo(right,412f)}
+            paint.style=Paint.Style.STROKE;paint.strokeWidth=thickness;paint.color=colors[index]
+            canvas.drawPath(path,paint)
         }
-        dot.color = when (state) {
-            State.ON -> 0xffffc84f.toInt()
-            State.CONNECTING -> 0xff2a5a52.toInt()
-            State.OFF -> 0xff1d4a43.toInt()
+        val alpha=when(state){State.ON->1f;State.CONNECTING->light;State.OFF->0f}
+        paint.style=Paint.Style.FILL
+        if(alpha>0){
+            paint.shader=RadialGradient(256f,332f,60f,intArrayOf((alpha*100).toInt().shl(24) or 0xffdc9b,0x00ffdc9b),null,Shader.TileMode.CLAMP)
+            canvas.drawCircle(256f,332f,60f,paint);paint.shader=null
         }
-        canvas.drawCircle(256f, 388f, 31f, dot)
-        canvas.restoreToCount(saved)
+        paint.color=if(state==State.OFF)0xff76879c.toInt() else ((alpha*255).toInt().shl(24) or 0xffe3ad)
+        val exit=Path().apply {moveTo(240f,344f);lineTo(240f,322f);arcTo(240f,306f,272f,338f,180f,180f,false);lineTo(272f,344f);close()}
+        canvas.drawPath(exit,paint);canvas.restoreToCount(save)
     }
 }

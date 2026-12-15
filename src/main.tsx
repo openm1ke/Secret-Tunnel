@@ -20,6 +20,9 @@ import {lazy, Suspense} from "react";
 const TerminalPanel=lazy(()=>import("./TerminalPanel"));
 import ServerMonitorPanel from "./ServerMonitorPanel";
 import ConnectionHealth from "./ConnectionHealth";
+import OverviewSummary from "./OverviewSummary";
+import RecoveryStatus from "./RecoveryStatus";
+import { WorkspaceNavigation, WorkspaceSubnav, workspaceTitle } from "./WorkspaceNavigation";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
@@ -51,7 +54,7 @@ import {
   ShieldCheck,
   Settings,
 } from "lucide-react";
-import appIconUrl from "./assets/app-icon.png";
+import TunnelMark from "./TunnelMark";
 import {
   Flag,
   LogDock,
@@ -65,6 +68,7 @@ import {
 import "./styles.css";
 
 type Appearance = "system" | "light" | "dark";
+type Accent = "blue" | "graphite" | "warm";
 const appearanceKey = "secret-tunnel.appearance";
 
 function readAppearance(): Appearance {
@@ -159,6 +163,7 @@ function App() {
   }, [language]);
   const [terminalVisited,setTerminalVisited]=useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("connect");
+  const [journalOpen, setJournalOpen] = useState(false);
   useEffect(()=>{if(activeTab==="terminal")setTerminalVisited(true);},[activeTab]);
   const [filesAvailable, setFilesAvailable] = useState(false);
   useEffect(() => {
@@ -166,6 +171,14 @@ function App() {
   }, []);
 
   const [appearance, setAppearance] = useState<Appearance>(readAppearance);
+  const [accent, setAccent] = useState<Accent>(() => {
+    try { const value=localStorage.getItem("secret-tunnel.accent"); if(value==="graphite" || value==="warm")return value; } catch { /* session-only preference */ }
+    return "blue";
+  });
+  useLayoutEffect(() => {
+    document.documentElement.dataset.accent=accent;
+    try { localStorage.setItem("secret-tunnel.accent",accent); } catch { /* session-only preference */ }
+  },[accent]);
 
   useLayoutEffect(() => {
     const system = window.matchMedia("(prefers-color-scheme: dark)");
@@ -647,58 +660,37 @@ function App() {
     </span>
   );
 
-  const nav: { tab: Tab; label: string; icon: React.ReactNode; badge?: string }[] = [
-    { tab: "connect", label: t("Подключение"), icon: <Power size={17} /> },
-    { tab: "privacy", label: t("Приватность"), icon: <ShieldCheck size={17} /> },
-    { tab: "servers", label: t("Серверы"), icon: <Server size={17} />, badge: String(config.servers.length || "") },
-    { tab: "terminal", label: t("SSH-терминал"), icon: <SquareTerminal size={17} /> },
-    { tab: "monitor", label: t("Монитор сервера"), icon: <Gauge size={17} /> },
-    { tab: "catalog", label: t("Каталог серверов"), icon: <Globe size={17} /> },
-    ...(filesAvailable ? [{ tab: "files" as const, label: t("Файлы"), icon: <FolderOpen size={17} /> }] : []),
-    { tab: "proxies", label: t("Локальный прокси"), icon: <Network size={17} /> },
-    { tab: "applications", label: t("Приложения"), icon: <LayoutGrid size={17} />, badge: redirect.running ? t("вкл") : undefined },
-    { tab: "domains", label: t("Домены"), icon: <Globe size={17} /> },
-    { tab: "stats", label: t("Статистика"), icon: <ChartColumn size={17} /> },
-    { tab: "speed", label: t("Скорость"), icon: <Gauge size={17} />, badge: speedLive.running ? t("тест") : undefined },
-    { tab: "settings", label: t("Настройки"), icon: <Settings size={17} /> },
-    { tab: "about", label: t("О программе"), icon: <Info size={17} />, badge: release?.newer ? t("новое") : undefined },
-  ];
 
   return (
     <main className="app">
       <aside className="sidebar">
         <div className="brand">
-          <img src={appIconUrl} alt="" className="brandIcon" />
+          <TunnelMark state={status.state}/>
           <div>
             <h1>Secret Tunnel</h1>
             <p>{status.app_version ? t("Версия {0}", status.app_version) : t("SSH-туннель")}</p>
           </div>
         </div>
 
-        <section className={`sideStatus phase-${phase}`} aria-live="polite">
-          <div className="sideState"><span className="pulse" aria-hidden="true" />{stateTitle(status.state)}</div>
-          <dl>
-            <div><dt>{t("Сервер")}</dt><dd title={routeNames.join(" → ")}>{(connected?status.server_name:currentServer.name) || t("не выбран")}</dd></div>
-            <div><dt>{t("Выход")}</dt><dd>{connected && status.country_code ? <><Flag code={status.country_code} label={country} /> {country}</> : "—"}</dd></div>
-            <div><dt>IP</dt><dd className="withActions"><span className="mono">{connected ? visibleIp : "—"}</span>{connected && ipActions(false)}</dd></div>
-            <div><dt>{t("В сети")}</dt><dd>{connected ? formatUptime(status.started_at, now) : "—"}</dd></div>
-            <div><dt>{t("Сейчас")}</dt><dd className="rates" title={t("Скорость сейчас")}><span><ArrowDown size={12} />{connected && latest ? formatBitRate(latest.rx_bps) : "—"}</span><span><ArrowUp size={12} />{connected && latest ? formatBitRate(latest.tx_bps) : "—"}</span></dd></div>
-          </dl>
-          {redirect.running && <p className="sideNote">{windowsTun ? t("TUN включён") : allWindowsApps
-            ? t("Перехват всех приложений включён") : <>{t("Перехват: ")}{selectedApps.length} {t(" прил.")}</>}</p>}
+        <WorkspaceNavigation activeTab={activeTab} onNavigate={setActiveTab} filesAvailable={filesAvailable} updateAvailable={!!release?.newer}/>
+        <section className={`workspaceSession phase-${phase}`} aria-live="polite">
+          <div className="sideState"><span className="pulse" aria-hidden="true"/>{stateTitle(status.state)}</div>
+          <p>{(connected ? status.server_name : currentServer.name) || t("Сервер не выбран")}</p>
         </section>
-
-        <nav className="tabs" aria-label={t("Разделы")}>
-          {nav.map((item) => (
-            <button key={item.tab} className={activeTab === item.tab ? "active" : ""} onClick={() => setActiveTab(item.tab)} aria-current={activeTab === item.tab ? "page" : undefined}>
-              {item.icon}<span>{item.label}</span>{item.badge && <em>{item.badge}</em>}
-            </button>
-          ))}
-        </nav>
       </aside>
 
       <section className="workspace">
         <div className={(activeTab === "connect" || activeTab === "terminal") ? "workspaceContent fill" : "workspaceContent"}>
+          <header className="workspaceHeader">
+            <div className="workspaceHeading"><div><p>{t("Рабочее пространство")}</p><h2>{workspaceTitle(activeTab)}</h2></div>
+              <div className="workspaceHeaderActions">
+              {activeTab === "connect" && <button className="ghost" disabled={!connected || !!status.checks?.running}
+                onClick={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}>
+                <RefreshCcw size={14}/>{status.checks?.running ? t("Проверяем…") : t("Проверить соединение")}</button>}
+              <button className="ghost" onClick={() => setJournalOpen(value => !value)} aria-expanded={journalOpen}>{t("Журнал")}</button></div>
+            </div>
+            <WorkspaceSubnav activeTab={activeTab} onNavigate={setActiveTab}/>
+          </header>
           {activeTab === "privacy" && <PrivacyPanel status={status} redirect={redirect} sampledAt={sampledAt} rxBps={latest?.rx_bps} txBps={latest?.tx_bps}
             onCheck={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}
             onApplications={() => setActiveTab("applications")} onSettings={() => setActiveTab("settings")}/>}
@@ -710,15 +702,26 @@ function App() {
                   <p className="heroSub">
                     {connected ? <>{t("SSH до ")}{status.server_name || currentServer.name}{country ? <> · <Flag code={status.country_code} label={country} /> {country}</> : null}{t(". В сети ")}{formatUptime(status.started_at, now)}.</>
                       : status.state === "stopping" ? (redirect.application_guard?.active
-                        ? t("Закрываем SSH. Защита приложений остаётся включённой.") : t("Закрываем SSH и останавливаем перехват."))
+                        ? t("Закрываем SSH. Защита приложений остаётся включённой.") : systemDnsProtected
+                          ? t("Закрываем SSH. Защита DNS остаётся включённой.") : t("Закрываем SSH и останавливаем перехват."))
                       : phase === "busy" ? t("Устанавливаем SSH-соединение.")
                       : phase === "error" ? (translateMessage(status.last_error) || t("Соединение прервалось. Подробности в журнале ниже."))
                       : currentServer.id ? t("Нажмите «Подключить», чтобы направить трафик через {0}.", currentServer.name) : t("Добавьте SSH-сервер во вкладке «Серверы».")}
                   </p>
                   <RouteRibbon nodes={routeNodes} state={phase} />
+                <label className="overviewServerPicker">
+                  <span>{t("Сервер")}</span>
+                  <select value={config.selected_server_id} disabled={sessionActive}
+                    onChange={event => { const id = event.target.value; void runAction("save", async () => { await mutateConfig("select_server", { id }); }); }}>
+                    {config.servers.map((server) => {
+                      const route = serverChain(server, config.servers);
+                      return <option key={server.id} value={server.id}>{route && route.length > 1 ? route.join(" → ") : server.name}</option>;
+                    })}
+                  </select>
+                </label>
                 </div>
                 <div className="heroActions">
-                  {!sessionActive && <button className="ghost" onClick={() => setSetupOpen(true)}>{t("Настроить подключение")}</button>}
+
                   {!sessionActive ? (
                     <button className="primary big" disabled={busy !== null || !currentServer.id || !currentProxy.id}
                       onClick={() => runAction("connect", () => invoke<string>("start_tunnel"))}>
@@ -727,18 +730,11 @@ function App() {
                     <button className="danger big" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_tunnel"))}>
                       <CircleStop size={17} />{t("Отключить")}</button>
                   )}
+                  <details className="overviewMore"><summary>{t("Другие действия")}</summary><div>
+                  {!sessionActive && <button className="ghost" onClick={() => setSetupOpen(true)}>{t("Настроить подключение")}</button>}
                   <button className="ghost" disabled={busy !== null || !currentServer.id || !currentProxy.id} onClick={() => runAction("restart", () => invoke<string>("restart_tunnel"))}>
-                    <RefreshCcw size={15} />{t("Переподключить")}</button>
-                  {redirectSupported && (windowsRouteMode !== "selected" || selectedApps.length > 0 || redirectActive || systemDnsRequested) && (!redirectActive ? (
-                    <button className="ghost" disabled={!canStartInterception} onClick={startInterception}
-                      title={!connected ? t("Сначала подключите туннель") : !redirectComponentReady ? t("Компонент перехвата не найден — подробности на вкладке «Приложения»") : undefined}>
-                      <LayoutGrid size={15} />{windowsRouteMode === "selected" ? <>{t("Включить перехват · ")}{selectedApps.length}</> : t("Включить перехват")}
-                    </button>
-                  ) : (
-                    <button className="ghost" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>
-                      <CircleStop size={15} />{redirect.starting ? t("Отменить перехват") : t("Выключить перехват")}
-                    </button>
-                  ))}
+                    <RefreshCcw size={15} />{t("Переподключить")}</button>                  </div></details>
+
                 </div>
               </div>
 
@@ -748,6 +744,29 @@ function App() {
                 <span> · {t("Переключений: {0}",status.failover.switches)}</span>
               </div>}
 
+              <RecoveryStatus recovery={status.recovery}/>
+              <OverviewSummary status={status} redirect={redirect} sampledAt={sampledAt}
+                guardRequested={Boolean(isMac ? config.settings.macos_app_guard : config.settings.windows_app_guard)}
+                onApplications={() => setActiveTab("applications")} onPrivacy={() => setActiveTab("privacy")}/>
+              <div className="overviewInterceptionActions">                  {redirectSupported && (windowsRouteMode !== "selected" || selectedApps.length > 0 || redirectActive || systemDnsRequested) && (!redirectActive ? (
+                    <button className="ghost" disabled={!canStartInterception} onClick={startInterception}
+                      title={!connected ? t("Сначала подключите туннель") : !redirectComponentReady ? t("Компонент перехвата не найден — подробности на вкладке «Приложения»") : undefined}>
+                      <LayoutGrid size={15} />{windowsRouteMode === "selected" ? <>{t("Включить перехват · ")}{selectedApps.length}</> : t("Включить перехват")}
+                    </button>
+                  ) : (
+                    <button className="ghost" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>
+                      <CircleStop size={15} />{redirect.starting ? t("Отменить перехват") : t("Выключить перехват")}
+                    </button>
+                  ))}</div>
+              <section className="overviewTraffic" aria-label={t("Трафик сейчас")}>
+                <div className="overviewRates">
+                  <div><span>{t("Скачивание сейчас")}</span><strong>{connected && latest ? formatBitRate(latest.rx_bps) : "—"}</strong></div>
+                  <div><span>{t("Отдача сейчас")}</span><strong>{connected && latest ? formatBitRate(latest.tx_bps) : "—"}</strong></div>
+                  <div><span>{t("Пинг до сервера")}</span><strong>{connected && latestPing !== null ? t("{0} мс", latestPing) : "—"}</strong></div>
+                </div>
+                <TrafficChart points={traffic}/>
+              </section>
+              <details className="overviewDetails"><summary>{t("Технические сведения и проверки")}</summary>
               <ConnectionHealth
                 ssh={stateTitle(status.state)}
                 connected={connected}
@@ -759,7 +778,6 @@ function App() {
                   ? redirect.application_guard?.active ? t("Правила сохраняются после выхода. Системный DNS macOS не входит в эту защиту.")
                     : t("При остановке или сбое перехвата новые соединения могут идти напрямую.") : ""}
                 checks={status.checks}
-                recovery={status.recovery}
                 dnsResolver={status.dns?.resolver} dnsDomains={status.dns?.domains}
                 onCopyObservations={text=>void copyText(text,"logs")}
                 transportHealth={status.transport_health}
@@ -777,16 +795,7 @@ function App() {
               </div>}
 
               <div className="pickers">
-                <label>
-                  <span>{t("Сервер")}</span>
-                  <select value={config.selected_server_id} disabled={sessionActive}
-                    onChange={event => { const id = event.target.value; void runAction("save", async () => { await mutateConfig("select_server", { id }); }); }}>
-                    {config.servers.map((server) => {
-                      const route = serverChain(server, config.servers);
-                      return <option key={server.id} value={server.id}>{route && route.length > 1 ? route.join(" → ") : server.name}</option>;
-                    })}
-                  </select>
-                </label>
+
                 <label>
                   <span>{t("Локальный прокси для приложений")}</span>
                   <select value={config.selected_proxy_id} disabled={sessionActive || systemDnsProtected}
@@ -832,7 +841,7 @@ function App() {
                 </div>
               </div>
 
-              <TrafficChart points={traffic} />
+              </details>
             </section>
           )}
 
@@ -1155,6 +1164,11 @@ function App() {
                     <option value="dark">{t("Тёмная")}</option>
                   </select>
                 </label>
+                <label><span>{t("Акцентный цвет")}</span>
+                  <select aria-label={t("Акцентный цвет")} value={accent} onChange={event => setAccent(event.target.value as Accent)}>
+                    <option value="blue">{t("Синий")}</option><option value="graphite">{t("Графитовый")}</option><option value="warm">{t("Тёплый")}</option>
+                  </select>
+                </label>
               </fieldset>
 
               <fieldset>
@@ -1350,7 +1364,7 @@ function App() {
             </div>
           )}
         </div>
-        {activeTab !== "catalog" && <LogDock logs={logs} busy={busy !== null} hideAddresses={config.settings.hide_sensitive}
+        {journalOpen && <LogDock onClose={() => setJournalOpen(false)} logs={logs} busy={busy !== null} hideAddresses={config.settings.hide_sensitive}
           onClear={() => runAction("logs", async () => { await invoke<void>("clear_logs"); return t("Журнал очищен"); })}
           onCopied={(text) => copyText(text, "logs")} />}
       </section>

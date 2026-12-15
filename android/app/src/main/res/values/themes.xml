@@ -4,12 +4,12 @@
     <style name="Theme.SecretTunnel.Light" parent="Theme.SecretTunnel.Light.Base" />
 
     <style name="Theme.SecretTunnel.Light.Base" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">#08706c</item>
-        <item name="android:windowBackground">#edf3f2</item>
+        <item name="android:colorAccent">#48698f</item>
+        <item name="android:windowBackground">#f5f6f8</item>
     </style>
 
     <style name="Theme.SecretTunnel.Dark" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#79e4d4</item>
-        <item name="android:windowBackground">#081417</item>
+        <item name="android:colorAccent">#a9bfdd</item>
+        <item name="android:windowBackground">#141a23</item>
     </style>
 </resources>

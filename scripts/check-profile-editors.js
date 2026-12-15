@@ -35,9 +35,10 @@ async page => {
       if(command==='ssh_key_remove_saved') {f.keyStates[args.keyPath].remembered=false;f.keyStates[args.keyPath].unlocked=false;}
       if(command==='ssh_key_forget') {Object.values(f.keyStates).filter(key=>key.fingerprint===args.fingerprint).forEach(key=>key.unlocked=false);}
       if(command==='plugin:dialog|open') output='/demo/chosen.key';
-      if(command==='tunnel_status') output={state:'stopped',app_version:'0.3.43',ssh_engine:'embedded',ssh_route:[],ip:'',country_code:'',country_name:'',rx_total:0,tx_total:0,last_error:'',checks:{running:false,report:null}};
+      if(command==='desktop_files_available') output=true;
+      if(command==='tunnel_status') output=f.statusOverride || {state:'stopped',app_version:'0.3.43',ssh_engine:'embedded',ssh_route:[],ip:'',country_code:'',country_name:'',rx_total:0,tx_total:0,last_error:'',checks:{running:false,report:null}};
       if(['get_logs','traffic_history','scan_installed_applications','session_history','speedtest_history'].includes(command))output=[];
-      if(command==='redirect_status')output={running:false,starting:false,platform:'windows',requires_administrator:true,supports_system_ssh:true,supports_domains:true,administrator:false,component_available:false,last_error:''};
+      if(command==='redirect_status')output=f.redirectOverride || {running:false,starting:false,platform:'windows',requires_administrator:true,supports_system_ssh:true,supports_domains:true,administrator:false,component_available:false,last_error:''};
       if(command==='application_icons')output={};
       if(command==='update_status')output={running:false,ready:false,error:''};
       if(f.holds[command]) {f.holds[command]--;return new Promise(resolve => (f.pending[command] ||= []).push({resolve,output}));}
@@ -45,7 +46,7 @@ async page => {
     }};
   });
   const nav = title => page.getByRole('navigation').getByRole('button',{name:title==='Серверы'?/^Серверы(?:\s|$)/:title==='Servers'?/^Servers(?:\s|$)/:title,exact:!['Серверы','Servers'].includes(title)});
-  const reset = async (tab='Серверы') => {await page.goto(testUrl);await nav(tab).click();await page.getByRole('listbox').getByRole('option').first().waitFor();};
+  const reset = async (tab='Серверы') => {await page.goto(testUrl);if(tab==='Локальный прокси')await nav('Настройки').click();await nav(tab).click();await page.getByRole('listbox').getByRole('option').first().waitFor();};
   const option = name => page.getByRole('listbox').getByRole('option',{name:new RegExp(name)});
   const name = () => page.getByRole('textbox',{name:'Название',exact:true});
   const save = () => page.getByRole('button',{name:'Сохранить',exact:true});
@@ -55,6 +56,61 @@ async page => {
   const release = command => page.evaluate(command=>window.__editorFixture.release(command),command);
   const caseOf = async (title,run) => {try {await run();passed.push(title);}catch(error){throw Error(title+': '+error.message);}};
 
+  await caseOf('workspace keeps five main sections and every advanced destination',async()=>{
+    await page.goto(testUrl);
+    await page.locator('.workspacePrimaryNav button').first().waitFor();
+    assert(await page.locator('.workspacePrimaryNav button').count()===5,'wrong primary section count');
+    await nav('Серверы').click();
+    for(const text of ['Профили','SSH-терминал','Монитор сервера','Каталог серверов'])assert(await page.locator('.workspaceSubnav').getByRole('button',{name:text,exact:true}).count()===1,'missing '+text);
+    await nav('Настройки').click();
+    for(const text of ['Общие','Локальный прокси','О программе'])assert(await page.locator('.workspaceSubnav').getByRole('button',{name:text,exact:true}).count()===1,'missing '+text);
+    await nav('Диагностика').click();
+    for(const text of ['Приватность','Скорость','Статистика'])assert(await page.locator('.workspaceSubnav').getByRole('button',{name:text,exact:true}).count()===1,'missing '+text);
+    await nav('Приложения').click();assert(await page.locator('.workspaceSubnav').getByRole('button',{name:'Домены',exact:true}).count()===1,'domain rules lost');
+  });
+  await caseOf('overview hides technical detail and journal until requested',async()=>{
+    await page.goto(testUrl);await page.locator('.overviewDetails').waitFor({state:'attached'});
+    assert(!await page.locator('.overviewDetails').evaluate(el=>el.open),'details start open');
+    assert(await page.locator('.logDock').count()===0,'journal occupies overview');
+    await page.getByRole('button',{name:'Журнал',exact:true}).click();await page.locator('.logDock').waitFor();
+    await page.locator('.logTitle').click();await page.locator('.logDock').waitFor({state:'detached'});
+    await page.locator('.overviewDetails > summary').click();await page.getByRole('combobox',{name:'Локальный прокси для приложений',exact:true}).waitFor();
+  });
+  await caseOf('stopped SSH does not hide active blocking or claim DNS is running',async()=>{
+    await page.goto(testUrl);
+    await page.evaluate(()=>{window.__editorFixture.redirectOverride={running:true,starting:false,platform:'windows',component_available:true,application_guard:{active:true,ready:true,error:''},last_error:''};});
+    const summary=page.locator('.overviewSummary');
+    await summary.getByText('Служба блокировки активна',{exact:true}).waitFor();
+    await summary.getByText('Без SSH',{exact:true}).waitFor();
+    await summary.getByText('Нет данных в этом сеансе',{exact:true}).waitFor();
+    assert(await summary.getByText('DNS over TLS',{exact:true}).count()===0,'stopped tunnel claims DNS active');
+  });
+  await caseOf('workspace reflows at desktop widths in both themes and languages',async()=>{
+    for(const [language,theme] of [['ru','light'],['en','dark']]) {
+      await page.evaluate(([language,theme])=>{localStorage.setItem('editor-test-language',language);localStorage.setItem('editor-test-theme',theme);},[language,theme]);
+      await page.reload();await page.locator('.overviewSummary').waitFor();
+      for(const [width,height] of [[1024,768],[1280,800],[1440,900]]) {
+        await page.setViewportSize({width,height});
+        assert(await page.locator('.workspaceContent').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'workspace horizontal overflow');
+        assert(await page.locator('.sidebar').evaluate(el=>el.scrollHeight<=el.clientHeight+1),'sidebar hides primary navigation');
+      }
+      await page.screenshot({path:`output/playwright/workspace-${language}-${theme}.png`});
+    }
+    await page.evaluate(()=>{localStorage.setItem('editor-test-language','ru');localStorage.setItem('editor-test-theme','light');});
+    await page.setViewportSize({width:1180,height:1000});
+  });
+  await caseOf('overview renders connected and disconnected demo states for the guide',async()=>{
+    await page.goto(testUrl);await page.setViewportSize({width:1280,height:900});
+    await page.locator('.overviewSummary').getByText('Выключен',{exact:true}).waitFor();
+    await page.screenshot({path:'output/playwright/workspace-guide-off.png'});
+    await page.evaluate(()=>{
+      window.__editorFixture.statusOverride={state:'running',app_version:'0.3.57',ssh_engine:'embedded',server_name:'Выход DE',ssh_route:['Шлюз RU','Выход DE'],ip:'203.0.113.42',country_code:'DE',country_name:'Германия',rx_total:10000,tx_total:1000,started_at:Date.now()/1000-1800,last_error:'',checks:{running:false,report:null},dns:{resolver:'94.140.14.14',domains:'selected',tls:{server_name:'dns.adguard-dns.com',port:853}}};
+      window.__editorFixture.redirectOverride={running:true,starting:false,platform:'windows',component_available:true,last_error:'',application_guard:{active:true,ready:true,error:''}};
+    });
+    await page.locator('.overviewSummary').getByText('DNS over TLS',{exact:true}).waitFor();
+    await page.screenshot({path:'output/playwright/workspace-guide-on.png'});
+    await page.setViewportSize({width:1180,height:1000});
+  });
   await caseOf('save keeps the edited server independent of the connection',async()=>{
     await reset();await option('Beta SSH').click();await name().fill('Beta edited');await save().click();await idle();
     assert(await name().inputValue()==='Beta edited','editor jumped after save');
@@ -69,7 +125,7 @@ async page => {
   });
   await caseOf('unsaved draft survives tab changes and polling',async()=>{
     await reset();await page.getByRole('button',{name:'Добавить',exact:true}).click();await name().fill('Unsaved new server');
-    await page.getByRole('button',{name:'Подключение',exact:true}).click();await nav('Серверы').click();
+    await page.getByRole('button',{name:'Обзор',exact:true}).click();await page.locator('.overviewDetails > summary').click();await nav('Серверы').click();
     await page.waitForTimeout(2700);assert(await name().inputValue()==='Unsaved new server','tab or poll discarded draft');
   });
   await caseOf('late server save cannot move focus or overwrite another draft',async()=>{
@@ -149,8 +205,8 @@ async page => {
     assert(await dns.inputValue()==='9.9.9.9','defaults erased later edit');
   });
   await caseOf('connection selection accepts the command before an older poll returns',async()=>{
-    await reset();await page.getByRole('button',{name:'Подключение',exact:true}).click();await hold('get_config');await pending('get_config');
-    await page.getByRole('combobox',{name:'Сервер',exact:true}).selectOption('beta');await page.locator('.sideStatus').getByText('Beta SSH',{exact:true}).waitFor();
+    await reset();await page.getByRole('button',{name:'Обзор',exact:true}).click();await page.locator('.overviewDetails > summary').click();await hold('get_config');await pending('get_config');
+    await page.getByRole('combobox',{name:'Сервер',exact:true}).selectOption('beta');await page.locator('.workspaceSession').getByText('Beta SSH',{exact:true}).waitFor();
     await release('get_config');await nav('Серверы').click();await idle();assert(await name().inputValue()==='Alpha SSH','connection selection moved the independent editor');
   });
   await caseOf('deleting the current server opens the surviving selection',async()=>{

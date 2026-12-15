@@ -89,3 +89,5 @@ ios/Tests/TerminalFixture.local.json
 /.codegraph/
 /graphify-out/
 /.mcp.json
+
+/output/brand/

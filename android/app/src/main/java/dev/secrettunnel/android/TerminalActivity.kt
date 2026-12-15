@@ -29,7 +29,7 @@ class TerminalActivity:LocalizedActivity(){
   val dark=SettingsStore(this).appearance.isDark(resources.configuration)
   setTheme(if(dark)R.style.Theme_SecretTunnel_Dark else R.style.Theme_SecretTunnel_Light)
   super.onCreate(state);store=SettingsStore(this)
-  val palette=if(dark)Palette.dark else Palette.light
+  val palette=Palette.forContext(this,dark)
   val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(palette.background)}
   val head=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
   head.addView(Button(this).apply{text="‹";contentDescription=tr("Ещё");setOnClickListener{leave()}})

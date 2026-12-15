@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 — 2026-12-16
+
+- Introduce the desktop Workspace: five primary sections, grouped advanced pages, separate SSH/interception/Guard/DNS status and an on-demand journal. Preserve existing profile editors and native commands.
+- Refresh the tunnel-and-light identity with slate arches, a warm exit light and connecting/connected states; use neutral light/dark surfaces with optional blue, graphite and warm accents.
+- Bring the shared visual direction to Android, Android TV and iOS; expose files and servers directly while retaining diagnostics and advanced tools.
+- Simplify the website introduction and first-run steps, refresh help and demonstration screenshots.
+
 ## 0.3.57 — 2026-12-14
 
 - Add an opt-in AdGuard DNS preset on desktop, Android/TV and iOS: verified DNS over TLS, selected DNS for SOCKS domain names and advertising/tracking domain filtering. Existing DNS preferences stay unchanged until selected.

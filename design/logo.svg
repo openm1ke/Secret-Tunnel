@@ -1,21 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Secret Tunnel">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Secret Tunnel">
   <defs>
-    <linearGradient id="st-bg" x1="0" y1="0" x2="0.35" y2="1">
-      <stop offset="0" stop-color="#174752"/>
-      <stop offset="1" stop-color="#0b232b"/>
-    </linearGradient>
-    <radialGradient id="st-light" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#ffd58a" stop-opacity="0.9"/>
-      <stop offset="0.45" stop-color="#f2a541" stop-opacity="0.35"/>
-      <stop offset="1" stop-color="#f2a541" stop-opacity="0"/>
-    </radialGradient>
+    <linearGradient id="background" x2=".8" y2="1"><stop stop-color="#29384c"/><stop offset="1" stop-color="#111a28"/></linearGradient>
+    <linearGradient id="outer" x2=".8" y2="1"><stop stop-color="#b5c9d9"/><stop offset="1" stop-color="#58718e"/></linearGradient>
+    <linearGradient id="middle" x2=".7" y2="1"><stop stop-color="#829bb3"/><stop offset="1" stop-color="#40536d"/></linearGradient>
+    <linearGradient id="floor" x2="0" y2="1"><stop stop-color="#dfb97f" stop-opacity=".36"/><stop offset="1" stop-color="#859bb7" stop-opacity="0"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#ffdc9b" stop-opacity=".65"/><stop offset="1" stop-color="#ffdc9b" stop-opacity="0"/></radialGradient>
   </defs>
-  <rect width="512" height="512" rx="116" fill="url(#st-bg)"/>
-  <!-- The tunnel mouth: three arches that recede toward the exit. -->
-  <path d="M100 404 V258 A156 156 0 0 1 412 258 V404" fill="none" stroke="#1fb3a6" stroke-width="38" stroke-linecap="round"/>
-  <path d="M164 404 V282 A92 92 0 0 1 348 282 V404" fill="none" stroke="#14928a" stroke-width="30" stroke-linecap="round"/>
-  <path d="M216 404 V304 A40 40 0 0 1 296 304 V404" fill="none" stroke="#0f706c" stroke-width="22" stroke-linecap="round"/>
-  <!-- The exit: light at the far end. -->
-  <circle cx="256" cy="330" r="62" fill="url(#st-light)"/>
-  <circle cx="256" cy="330" r="17" fill="#ffc463"/>
+  <rect id="backing" width="512" height="512" rx="112" fill="url(#background)"/>
+  <g id="tunnel">
+    <path d="M104 412V254a152 152 0 0 1 304 0v158" fill="none" stroke="url(#outer)" stroke-width="30"/>
+    <path d="M164 412V278a92 92 0 0 1 184 0v134" fill="none" stroke="url(#middle)" stroke-width="24"/>
+    <path d="M211 412V304a45 45 0 0 1 90 0v108" fill="none" stroke="#52647b" stroke-width="18"/>
+    <path d="M119 427 240 343h32l121 84Z" fill="url(#floor)"/>
+    <circle id="halo" cx="256" cy="332" r="60" fill="url(#glow)"/>
+    <path id="light" d="M240 344v-22a16 16 0 0 1 32 0v22Z" fill="#ffe3ad"/>
+  </g>
 </svg>

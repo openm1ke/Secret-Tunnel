@@ -1,17 +1,5 @@
-#[path = "../src/connection_observations.rs"]
-mod connection_observations;
-#[path = "../src/embedded_ssh.rs"]
-mod embedded_ssh;
-#[path = "../src/udp_protocol.rs"]
-mod udp_protocol;
-#[path = "../src/connection_checks.rs"]
-mod connection_checks;
-#[path = "../src/dns_policy.rs"]
-mod dns_policy;
+use secret_tunnel_core::embedded_ssh;
 use std::sync::{Arc, Mutex};
-fn log_line(_: &Arc<Mutex<Vec<String>>>, message: impl Into<String>) {
-    eprintln!("{}", message.into());
-}
 fn main() {
     let path = std::env::args().nth(1).expect("local config path");
     let config: serde_json::Value =

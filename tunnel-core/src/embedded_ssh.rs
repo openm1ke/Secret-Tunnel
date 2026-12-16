@@ -253,14 +253,14 @@ fn payload_clock() -> u64 {
     static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
 }
-pub(crate) fn mark_payload() {
+pub fn mark_payload() {
     PAYLOAD_MS.store(payload_clock(), Ordering::Relaxed);
 }
-pub(crate) fn recent_payload(hold: Duration) -> bool {
+pub fn recent_payload(hold: Duration) -> bool {
     let last = PAYLOAD_MS.load(Ordering::Relaxed);
     last != 0 && payload_clock().saturating_sub(last) < hold.as_millis() as u64
 }
-pub(crate) fn tunnel_delayed() -> bool {
+pub fn tunnel_delayed() -> bool {
     payload_clock() < BACKOFF_UNTIL_MS.load(Ordering::Relaxed)
 }
 
@@ -1479,7 +1479,7 @@ async fn probe_command(
 /// Probe an optional module over the same authenticated route as discovery.
 /// Only explicit requests use this path. Tunnel startup never waits for a worker.
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) async fn probe_share(
+pub async fn probe_share(
     server: EmbeddedServer,
     options: EmbeddedOptions,
     protocol: u16,
@@ -1992,7 +1992,7 @@ pub async fn run_on_server(
 }
 
 /// Execute a streaming command on a dedicated authenticated SSH route.
-pub(crate) async fn with_command_stream<T, F, Fut>(
+pub async fn with_command_stream<T, F, Fut>(
     server: EmbeddedServer,
     options: EmbeddedOptions,
     command: &str,
@@ -2017,7 +2017,7 @@ where
 }
 
 /// Android calls this from a worker thread outside the tunnel runtime.
-pub(crate) async fn with_terminal_channel<F,Fut>(
+pub async fn with_terminal_channel<F,Fut>(
     server: EmbeddedServer, mut options: EmbeddedOptions,
     mut cancel: tokio::sync::watch::Receiver<bool>, action:F,
 ) -> Result<(),String>

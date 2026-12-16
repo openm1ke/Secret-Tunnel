@@ -61,6 +61,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:localization
+      - run: python3 scripts/check-core-boundary.py
+      - run: cargo test --manifest-path tunnel-core/Cargo.toml --no-default-features --features ssh-aws-lc --locked
       - run: cargo test --manifest-path release-trust/Cargo.toml --features signing --locked
       - run: python3 -m unittest discover -s scripts/tests -p 'test_hosting_catalog.py' -v
       - run: cargo test --manifest-path hosting-catalog/Cargo.toml --locked
@@ -128,6 +130,10 @@ jobs:
           cargo test --manifest-path profile-transfer/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python benchmarks/ssh-transport/test_bridge.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-core-boundary.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path tunnel-core/Cargo.toml --no-default-features --features ssh-aws-lc --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo check --manifest-path src-tauri/Cargo.toml --features desktop-files --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

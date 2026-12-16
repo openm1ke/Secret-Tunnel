@@ -1,9 +1,10 @@
 # Desktop backend and shared native source
 
 Use the feature map before reading `lib.rs`/`embedded_ssh.rs` end to end.
-`lib.rs` owns config/state/IPC; `embedded_ssh.rs` owns SSH/routes/SOCKS.
-Many files compile unchanged inside `tunnel-core`: inspect `tunnel-core/src/lib.rs`
-and module paths before assuming an edit is desktop-only.
+`lib.rs` owns config/state/IPC. Shared SSH/routes/SOCKS belong to the
+secret-tunnel-core library, not desktop source modules. Read tunnel-core/AGENTS.md
+for shared changes; preserve a single engine and registry rather than including
+core sources as desktop modules.
 
 Check native desktop with `cargo test --manifest-path src-tauri/Cargo.toml
 --features desktop-files --locked`; shared edits also need core/Android checks.

@@ -5349,6 +5349,7 @@ dependencies = [
  "rand 0.10.4",
  "ring",
  "russh",
+ "secret-tunnel-core",
  "secret-tunnel-files",
  "secret-tunnel-hosting-catalog",
  "secret-tunnel-mux",
@@ -5370,6 +5371,30 @@ dependencies = [
  "tun",
  "tun2proxy",
  "windows-native-keyring-store",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "secret-tunnel-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "rand 0.10.4",
+ "ring",
+ "russh",
+ "secret-tunnel-files",
+ "secret-tunnel-hosting-catalog",
+ "secret-tunnel-mux",
+ "secret-tunnel-profile-transfer",
+ "secret-tunnel-release-trust",
+ "secret-tunnel-session-control",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
  "windows-sys 0.61.2",
  "zeroize",
 ]

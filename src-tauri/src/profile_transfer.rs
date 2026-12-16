@@ -203,7 +203,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&imported.key_path).unwrap(), second_key);
         assert_eq!(fs::read_to_string(&relay.key_path).unwrap(), first_key);
         if encrypted_fixture {
-            let _gate = embedded_ssh::identity::TEST_UNLOCK.lock().unwrap();
             assert!(!embedded_ssh::identity::inspect(Path::new(&imported.key_path)).unwrap().unlocked);
             assert!(embedded_ssh::identity::unlock(Path::new(&imported.key_path),"wrong transfer fixture phrase").is_err());
             embedded_ssh::identity::unlock(Path::new(&imported.key_path),phrase).unwrap();

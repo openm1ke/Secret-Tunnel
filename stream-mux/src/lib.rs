@@ -1,6 +1,7 @@
 //! Bounded, credit-controlled streams over one authenticated byte transport.
 //! Application consumption, rather than receipt from SSH, replenishes credit.
 pub mod agent;
+pub mod udp_protocol;
 pub mod dns;
 pub mod dns_wire;
 mod capacity;

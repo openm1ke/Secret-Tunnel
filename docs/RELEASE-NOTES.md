@@ -1,21 +1,25 @@
-## Secret Tunnel 0.4.3
+## Secret Tunnel 0.4.4
 
-В мобильном Drive появилась очередь скачивания на устройство:
+Надёжность мобильного Drive и общее Rust-ядро:
 
-- «Скачать файлы» добавляет несколько файлов; «Сохранить» у одного файла использует ту же очередь.
-- «Приостановить» сохраняет паузу после перезапуска. После обрыва есть автоматические повторы и продолжение с сохранённого места.
-- Неполные файлы хранятся зашифрованными. Готовая копия появляется после проверки SHA-256 и успешной расшифровки.
-- В разделе «Скачивания на устройство» кнопка «Сохранить копию» открывает системный диалог. Отмена диалога не удаляет готовый файл.
-- «Очистить скачивания» удаляет локальные копии и незавершённые данные, сохраняя оригиналы на сервере.
+- Android и iOS используют единый контроллер очередей отправки и скачивания: повторы после обрыва, ожидание сети, сохранение паузы и восстановление после повторного запуска приложения.
+- Пауза пользователя выключает автоматическое продолжение. Остановка фоновой работы системой сохраняет намерение продолжать, когда приложение снова получит время на выполнение.
+- Запоздавшая операция не отменяет паузу и не удаляет новую очередь. Другая подборка файлов при незавершённой очереди отклоняется явно.
+- При отсутствии сети большой журнал очереди не перечитывается на каждом тике. Неполные файлы остаются зашифрованными; готовые копии проходят проверку целостности.
+- Исправлены выбор сервера Drive при асинхронном запуске на iOS и повторная сборка ресурсов встроенного терминала.
 
-На Android передачу обслуживает фоновая служба с уведомлением. На iOS длительность фона определяет система; после принудительного закрытия продолжение требует запуска приложения. Отправка и скачивание выполняются по очереди. Нужен запас памяти под зашифрованные данные и готовые копии; для чтения списка Drive требуется SSH к серверу.
+SSH, SOCKS, DNS и Drive теперь находятся в самостоятельной Rust-библиотеке, общей для desktop и мобильных клиентов. Существующие ключи, файлы и подтверждённые SSH-хосты сохраняются; криптобэкенды платформ и сетевой протокол не менялись.
 
-Проверено через настоящий SSH к отдельной локальной Ubuntu: обрыв во время скачивания, завершение процесса, пауза и ручное продолжение, очередь из двух файлов. Android Emulator и iOS Simulator подтвердили совпадение данных по SHA-256. Физические устройства, Doze и длительная фоновая работа остаются отдельной приёмкой. Общий Rust backend: 99 тестов; Android mobile/TV: по 57 unit-тестов; iOS без приватных fixtures: 15 PASS / 16 SKIP. Подробнее: docs/development/MOBILE-DRIVE-DOWNLOADS.md.
+Проверены реальные SSH-обрывы, перезапуск процесса, пауза, системная остановка и целостность файлов на Android Emulator и iOS Simulator. Итоговый CI подтвердил Windows, macOS, Android/TV, Linux-агент и интерфейс. SSH A/B: 79,45 → 81,75 Мбит/с при перекрывающихся диапазонах, 2500/2500 UDP-ответов; это не доказательство ускорения.
 
-Обновите приложение и серверный агент до **0.4.3**. Выпуск включает Windows x64 setup/portable, macOS universal DMG/ZIP, Android/TV и Linux-агент. Публичная IPA не выпускается.
+**Ограничения:** iOS сама определяет время фонового выполнения. После принудительного закрытия приложение нужно открыть снова. Физический Doze, смена Wi-Fi/оператора и длительное фоновое выполнение требуют отдельной проверки на устройстве. Публичная IPA не выпускается.
+
+Обновите приложение и серверный агент до **0.4.4**. В выпуск входят Windows x64 setup/portable, macOS universal DMG/ZIP, Android, Android TV и Linux-агент.
 
 ## English
 
-Mobile Drive now supports persistent sequential download queues, multi-file selection, pause/resume and recovery after connection loss or app restart. Encrypted partial files resume by offset; completed copies are published only after integrity and decryption checks. Cancelling the system export dialog keeps the local copy. Clearing downloads leaves server originals intact.
+Shared Rust core and mobile Drive recovery: one durable controller now handles retry, network waiting, pause and restart recovery on Android/iOS. Generation fences prevent stale workers from undoing pause or erasing newer intent. Offline waiting avoids repeatedly reading large journals. Existing file keys, encrypted partial files, host trust and transport protocol are preserved.
 
-Android uses a foreground service; iOS background execution remains subject to system scheduling and time limits. Force-stopped apps must be opened again. Update both apps and agent to **0.4.3**. Emulator SSH interruption/restart/pause and multi-file checks passed; physical-device power management remains separate QA. No public iOS IPA.
+Also fixes asynchronous iOS Drive route selection and recursive terminal asset copying during repeated Android builds. SSH fault/restart/integrity checks passed on Android Emulator and iOS Simulator; Windows/macOS native GUI and platform CI passed. Physical-device power management and iOS background scheduling remain separate QA. No proven transport speed gain is claimed.
+
+Update both applications and the server agent to **0.4.4**. No public iOS IPA.

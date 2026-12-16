@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.4 — 2026-12-17
+
+- Make the shared Rust SSH/SOCKS/DNS/Drive engine independent of desktop sources. Desktop, Android and iOS consume the same library while retaining their existing cryptographic backends, host verification and wire protocol.
+- Share mobile Drive queue recovery policy in Rust: durable intent, bounded retries, network waiting, retained manual pause and automatic continuation after system suspension. Fence stale workers so they cannot erase newer intent or undo pause.
+- Avoid repeatedly reading large queue journals while offline. Reject a different file selection while a previous queue is pending instead of silently replacing it; retain encrypted partial files and existing Drive keys.
+- Preserve the selected iOS Drive route across asynchronous startup and report journal errors accurately. Fix recursive terminal asset copying that broke repeated Android builds.
+- Validate Android/iOS SSH interruption, process restart, pause, suspension and SHA-256 integrity. Complete Windows/macOS native GUI and platform CI. Synthetic SSH A/B found no demonstrated speedup or material transport regression; physical-device Doze and iOS background scheduling remain separate QA.
+
 ## 0.4.3 — 2026-12-16
 
 - Add durable mobile Drive download queues with multi-file selection, sequential transfer, retained pause, bounded retries and recovery after app restart. Resume encrypted partial files by offset and authenticate contents before publishing local copies.

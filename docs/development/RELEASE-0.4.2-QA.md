@@ -12,3 +12,7 @@
 Ранее в ветке mobile Drive на одноразовой Ubuntu проверены обрыв SSH и завершение процесса с восстановлением очереди на Android Emulator и iOS Simulator: SHA-256 исходного/скачанного файла совпал, дубликатов нет. Подробности: MOBILE-DRIVE-RECOVERY.md. Изменения экранов и импорта описаны в WORKSPACE-SCREEN-REFINEMENT.md.
 
 Ограничения: на этом Mac не проверялся настоящий Windows Guard; физические Realme/iPad не подключены. Длительное энергосбережение и планирование фоновых задач iOS не гарантируются тестом симулятора. Публичная IPA не выпускается. Релизные подписи и Windows/macOS universal packaging проверяются CI.
+
+## Исправление зависимости перед выпуском
+
+CI выявил опубликованный 2026-12-15 GHSA-rfgr-cjwv-66j6 в build-time semver 6.3.1. В корневом package-lock обновлена только эта транзитивная зависимость до исправленной 6.3.2, без изменения диапазонов прямых зависимостей. Источник: https://github.com/advisories/GHSA-rfgr-cjwv-66j6 . После npm ci сборка UI и npm audit --audit-level=low прошли (0 vulnerabilities).

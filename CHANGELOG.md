@@ -2,6 +2,8 @@
 
 ## 0.4.2 — 2026-12-16
 
+- Update the transitive build-time semver dependency to 6.3.2 for GHSA-rfgr-cjwv-66j6.
+
 - Make desktop server forms, overview facts, app selection, privacy diagnostics and settings adapt to pane width. Keep protection controls above the app list and apply app selections automatically, with explicit failure/retry and preservation of unrelated drafts.
 - Guide Drive access recovery on a second PC through encrypted profile import. Retain the local relay route and original profiles, without switching the active tunnel or replacing the encrypted Drive key.
 - Keep Android Drive uploads in a foreground service and persist recovery intent on Android/iOS. Resume after SSH interruptions and process restart, preserve manual pause, and use bounded iOS background execution.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3 — 2026-12-16
+
+- Add durable mobile Drive download queues with multi-file selection, sequential transfer, retained pause, bounded retries and recovery after app restart. Resume encrypted partial files by offset and authenticate contents before publishing local copies.
+- Keep completed downloads available for system export; cancelling the save dialog preserves the local copy. Explicit queue cleanup leaves server files and upload recovery intact.
+- Validate SSH interruption, process restart, pause/manual resume and two-file integrity on Android Emulator and iOS Simulator. Use atomic rename for local publication in Android sandboxes.
+
 ## 0.4.2 — 2026-12-16
 
 - Update the transitive build-time semver dependency to 6.3.2 for GHSA-rfgr-cjwv-66j6.

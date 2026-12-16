@@ -1,0 +1,38 @@
+{
+  "android": {
+    "unit_per_mobile_tv": 55,
+    "live_upload_download_pause_adapter_passes": 5,
+    "system_suspend_passes": 1,
+    "restart": {
+      "partial_cipher_bytes_at_kill": 262144,
+      "sha256_and_both_files_verified": true,
+      "seconds_to_relaunch": 2.8360937920224387,
+      "seconds_until_restored_and_verified": 13.579738375003217
+    },
+    "device": "Android 14 API 34 arm64 emulator; no physical Doze claims"
+  },
+  "ios": {
+    "live_drive_passes": 6,
+    "download_restart_stage_and_verify_passes": 2,
+    "system_suspend_passes": 1,
+    "clean_suite_passes": 15,
+    "clean_suite_skips": 17,
+    "restart": {
+      "partial_cipher_bytes_at_kill": 131072,
+      "seconds_to_partial": 5.1188307920238,
+      "seconds_until_intent_removed": 10.107345374999568,
+      "sha256_verified_by_xctest": true
+    },
+    "device": "iOS 27.2 Simulator; no Network Extension or physical BGProcessing claims"
+  },
+  "rust": {
+    "core_unit_ring_passes": 105,
+    "core_unit_aws_lc_passes": 105,
+    "controller_unit_passes": 11,
+    "desktop_embedded_ssh_passes": 67,
+    "boundary_python_passes": 7,
+    "desktop_files_passes": 77,
+    "desktop_files_ignored": 24
+  },
+  "agent": "Official signed 0.4.3, same disposable Ubuntu user for both platforms; never production"
+}

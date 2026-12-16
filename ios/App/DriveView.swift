@@ -10,7 +10,7 @@ import CryptoKit
     private var backgroundCompletion:((Bool)->Void)?
     private var execution:Task<Void,Never>?
     private var suspended=false
-    private var network=DriveNetwork()
+    private lazy var network=DriveNetwork(root:root)
     private var transferring=false
     @Published var server = Shared.selectedProfile?.id ?? Shared.profiles.first?.id ?? ""
     @Published var page: [String:Any]?
@@ -39,10 +39,15 @@ import CryptoKit
         } catch {message=error.localizedDescription;return}
         stopRequested=false;suspended=false;busy=true;message=label;progress=""
         let root=root.path
-        let inputID=Self.inputID(server)
+        let inputID=Self.inputID(selected.id)
+        let transferServer=selected.id
         ticker=Task {while !Task.isCancelled {
             try? await Task.sleep(nanoseconds:750_000_000)
             let p=jsonObject(RustCore.driveProgress(cancel:stopRequested))
+            if let state=p["recovery"] as? [String:Any] {
+                if state["phase"] as? String=="waiting_network" {message=tr("Ожидаем сеть. Очередь сохранена.")}
+                else if state["phase"] as? String=="retrying" {message=tr("Связь прервана. Повтор {0} из {1}",state["attempt"] as? Int ?? 0,3)}
+            }
             let total=(p["total"] as? NSNumber)?.int64Value ?? 0
             if total>0 {progress=tr("Передано {0} из {1}",Self.bytes((p["done"] as? NSNumber)?.int64Value ?? 0),Self.bytes(total))}
             if let queue=p["queue"] as? [String:Any] {
@@ -59,9 +64,11 @@ import CryptoKit
             let raw:String
             if transferring {
                 do {
-                    try recovery.begin(server:server,request:request)
-                    raw=await transfer(config:config,root:root)
-                } catch {raw="{\"error\":\"Could not save Drive recovery state\"}"}
+                    let generation=try recovery.begin(server:transferServer,request:request)
+                    if stopRequested {if suspended {try recovery.suspend()}else{try recovery.pause()}}
+                    _ = network
+                    raw=await Task.detached(priority:.utility){RustCore.driveTransfer(config,root:root,generation:generation)}.value
+                } catch {raw=String(decoding:(try? JSONSerialization.data(withJSONObject:["error":error.localizedDescription])) ?? Data(),as:UTF8.self)}
             } else { raw=await Task.detached(priority:.userInitiated){RustCore.drive(config,request:json,root:root)}.value }
             if let cleanup {try? FileManager.default.removeItem(at:cleanup)}
             let result=jsonObject(raw)
@@ -96,7 +103,7 @@ import CryptoKit
     func cancel(){try? recovery.pause();stopRequested=true;preparing?.cancel();_=RustCore.driveProgress(cancel:true)}
     func suspendForSystem() {
         guard transferring else{return}
-        suspended=true;stopRequested=true;_=RustCore.driveProgress(cancel:true)
+        suspended=true;stopRequested=true;try? recovery.suspend()
         if backgroundID != .invalid {UIApplication.shared.endBackgroundTask(backgroundID);backgroundID = .invalid}
         DriveBackground.schedule()
     }
@@ -111,55 +118,6 @@ import CryptoKit
         guard !busy else {completion(false);return}
         backgroundCompletion=completion;recover()
         if !busy {backgroundCompletion=nil;completion(false)}
-    }
-    private func transfer(config:String,root:String) async -> String {
-        func call(_ request:[String:Any]) async -> [String:Any] {
-            guard !stopRequested else{return ["error":tr("Передача остановлена")]}
-            guard let data=try? JSONSerialization.data(withJSONObject:request) else{return ["error":"Invalid Drive request"]}
-            let json=String(decoding:data,as:UTF8.self)
-            return await Task.detached(priority:.utility){jsonObject(RustCore.drive(config,request:json,root:root))}.value
-        }
-        var last:[String:Any]=["error":tr("Передача остановлена")]
-        for attempt in 0..<4 {
-            if stopRequested {break}
-            if attempt>0 {
-                message=tr("Связь прервана. Повтор {0} из {1}",attempt,3)
-                while !network.available && !stopRequested {
-                    message=tr("Ожидаем сеть. Очередь сохранена.")
-                    try? await Task.sleep(nanoseconds:1_000_000_000)
-                }
-                try? await Task.sleep(nanoseconds:UInt64(2 << (attempt-1))*1_000_000_000)
-                if stopRequested {break}
-            }
-            guard let saved=recovery.read() else{break}
-            if (saved.request["op"] as? String ?? "").contains("downloads") {
-                if saved.request["op"] as? String == "enqueue_downloads" {
-                    last=await call(saved.request)
-                    if last["error"] != nil {continue}
-                    if stopRequested {break}
-                    do {try recovery.running(server:server,downloads:true)}catch{last=["error":"Could not save Drive recovery state"];break}
-                }
-                last=await call(["op":"run_downloads"])
-                if last["error"]==nil {do{try recovery.clear()}catch{last=["error":"Could not save Drive recovery state"]};break}
-                continue
-            }
-            let local=await call(["op":"local_queue"])
-            if local["error"] != nil {last=local;continue}
-            if saved.request["op"] as? String == "enqueue" {
-                if local["queued"] as? Bool != true {
-                    last=await call(saved.request)
-                    if last["error"] != nil {continue}
-                }
-                if stopRequested {last=["error":tr("Передача остановлена")];break}
-                do {try recovery.running(server:server)}catch{last=["error":"Could not save Drive recovery state"];break}
-            }
-            last=(await call(["op":"local_queue"]))
-            if last["error"] != nil {continue}
-            if last["queued"] as? Bool == true {last=await call(["op":"run_queue"])}
-            if last["error"]==nil {do {try recovery.clear()}catch{last=["error":"Could not save Drive recovery state"]};break}
-        }
-        if last["error"] != nil && !suspended {try? recovery.pause()}
-        return String(decoding:(try? JSONSerialization.data(withJSONObject:last)) ?? Data(),as:UTF8.self)
     }
     static func bytes(_ n:Int64)->String{ByteCountFormatter.string(fromByteCount:n,countStyle:.file)}
     static func inputID(_ id:String)->String{SHA256.hash(data:Data(id.utf8)).map{String(format:"%02x",$0)}.joined()}

@@ -31,6 +31,8 @@ type Target = (ssh::EmbeddedServer, ssh::EmbeddedOptions);
 mod batch;
 #[path = "drive/downloads.rs"]
 mod downloads;
+#[path = "drive/recovery.rs"]
+pub mod recovery;
 const COMMAND: &str = "\"$HOME/.local/bin/secret-tunnel-agent\" --file-stdio-v1";
 const SCRIPT: &[u8] = include_bytes!("../../scripts/drive-key.py");
 const MISSING:&str="На компьютере, где открываются файлы, включите «Доступ с других устройств». Затем обновите Drive. Для пустого хранилища настройте доступ здесь.";
@@ -98,7 +100,9 @@ enum Request {
         folder: Option<ObjectId>,
     },
     RunQueue,
-    EnqueueDownloads { files: Vec<downloads::Entry> },
+    EnqueueDownloads {
+        files: Vec<downloads::Entry>,
+    },
     RunDownloads,
     DiscardDownloads,
     LocalQueue,
@@ -154,7 +158,7 @@ impl Read for Cancellable<'_> {
 }
 struct Job {
     scope: String,
-    cancel: AtomicBool,
+    cancel: Arc<AtomicBool>,
     done: AtomicU64,
     total: AtomicU64,
     queue: Mutex<Value>,
@@ -174,7 +178,8 @@ pub fn progress() -> String {
         .get_or_init(|| Mutex::new(None))
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    match job.as_ref(){Some(j)=>json!({"busy":true,"done":j.done.load(Ordering::Relaxed),"total":j.total.load(Ordering::Relaxed),"queue":j.queue.lock().unwrap_or_else(|e|e.into_inner()).clone()}).to_string(),None=>json!({"busy":false}).to_string()}
+    let recovery = recovery::status();
+    match job.as_ref(){Some(j)=>json!({"recovery":recovery,"busy":true,"done":j.done.load(Ordering::Relaxed),"total":j.total.load(Ordering::Relaxed),"queue":j.queue.lock().unwrap_or_else(|e|e.into_inner()).clone()}).to_string(),None=>json!({"busy":!recovery.is_null(),"recovery":recovery}).to_string()}
 }
 pub fn cancel() {
     if let Some(j) = JOB
@@ -234,7 +239,34 @@ pub fn execute_on_route(
     root: &str,
     local: Option<pq::Identity>,
 ) -> String {
+    execute_route_controlled(
+        target,
+        request,
+        root,
+        local,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+fn execute_controlled(config: &str, request: &str, root: &str, cancel: Arc<AtomicBool>) -> String {
+    match serde_json::from_str::<Endpoint>(config)
+        .map_err(|_| ERROR.to_owned())
+        .and_then(|e| e.target())
+    {
+        Ok(target) => execute_route_controlled(target, request, root, None, cancel),
+        Err(e) => json!({"error":e}).to_string(),
+    }
+}
+fn execute_route_controlled(
+    target: Target,
+    request: &str,
+    root: &str,
+    local: Option<pq::Identity>,
+    cancel: Arc<AtomicBool>,
+) -> String {
     let result = (|| -> Result<Value, String> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("Передача остановлена".into());
+        }
         validate_route(&target)?;
         let req: Request = serde_json::from_str(request)
             .map_err(|_| "Не удалось прочитать параметры файловой операции.")?;
@@ -245,7 +277,7 @@ pub fn execute_on_route(
         private_dir(&root)?;
         let job = Arc::new(Job {
             scope: scope(&target),
-            cancel: AtomicBool::new(false),
+            cancel,
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
             queue: Mutex::new(Value::Null),
@@ -459,7 +491,9 @@ async fn run(
     // Recovery must distinguish an acknowledged queue from an interrupted enqueue
     // without depending on network availability or reading private file names.
     if matches!(request, Request::LocalQueue) {
-        return Ok(json!({"queued":dir.join("batch.age").is_file(),"pending":dir.join("pending.json").is_file()}));
+        return Ok(
+            json!({"queued":dir.join("batch.age").is_file(),"pending":dir.join("pending.json").is_file()}),
+        );
     }
     if matches!(request, Request::Setup) {
         let (exit, out, _) = ssh::run_on_server(
@@ -529,7 +563,10 @@ async fn run(
             let page = page(client, owner.as_ref())?;
             let mut result = serde_json::to_value(page).map_err(|_| ERROR)?;
             result["needs_key"] = json!(owner.is_none());
-            result["downloads"] = match owner.as_ref() { Some(owner)=>downloads::status(&dir2,owner)?,None=>Value::Null };
+            result["downloads"] = match owner.as_ref() {
+                Some(owner) => downloads::status(&dir2, owner)?,
+                None => Value::Null,
+            };
             result["queue"] = match owner.as_ref() {
                 Some(owner) => batch::Batch::load(&dir2, owner)?
                     .map(|b| b.status())
@@ -552,9 +589,9 @@ async fn run(
             batch::enqueue(target, job, dir, owner, sources, folder).await
         }
         Request::RunQueue => batch::run(target, job, dir, owner).await,
-        Request::EnqueueDownloads {files} => downloads::enqueue(&dir,&owner,files),
-        Request::RunDownloads => downloads::run(target,job,dir,owner).await,
-        Request::DiscardDownloads => downloads::discard(&dir,&owner),
+        Request::EnqueueDownloads { files } => downloads::enqueue(&dir, &owner, files),
+        Request::RunDownloads => downloads::run(target, job, dir, owner).await,
+        Request::DiscardDownloads => downloads::discard(&dir, &owner),
         Request::DiscardQueue => {
             if dir.join("pending.json").exists() {
                 return Err("Сначала отмените текущую отправку.".into());

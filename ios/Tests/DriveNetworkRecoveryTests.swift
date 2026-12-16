@@ -124,6 +124,32 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let path=try XCTUnwrap(rows.first?["destination"] as? String)
         XCTAssertEqual(SHA256.hash(data:try Data(contentsOf:URL(fileURLWithPath:path))),SHA256.hash(data:expected))
     }
+    @MainActor func testSystemSuspensionKeepsAutomaticRecovery() async throws {
+        let p=try profile(fixture());let model=DriveModel.shared;model.server=p.id
+        let root=Shared.container.appendingPathComponent("drive-v1");let journal=DriveRecoveryStore(root:root);try journal.clear()
+        let config=try p.settings.rustConfig(keyPath:Shared.keyURL(for:p).path)
+        func call(_ request:[String:Any]) async throws -> [String:Any] {
+            let json=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
+            let value=await Task.detached{jsonObject(RustCore.drive(config,request:json,root:root.path))}.value
+            if let error=value["error"] as? String{throw SetupFailure(error)};return value
+        }
+        _ = try await call(["op":"discard_downloads"])
+        let page=try await call(["op":"page"]);let rows=try XCTUnwrap(page["files"] as? [[String:Any]])
+        let file=try XCTUnwrap(rows.first{($0["name"] as? String ?? "").hasPrefix("qa-download-source-")})
+        model.run(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]],label:"QA suspend")
+        let deadline=Date(timeIntervalSinceNow:180);var suspended=false
+        while model.busy && Date()<deadline {
+            if !suspended && ((jsonObject(RustCore.driveProgress())["done"] as? NSNumber)?.int64Value ?? 0)>65536 {model.suspendForSystem();suspended=true}
+            try await Task.sleep(nanoseconds:100_000_000)
+        }
+        XCTAssertTrue(suspended);XCTAssertFalse(model.busy);XCTAssertEqual(journal.read()?.enabled,true)
+        model.recover()
+        while model.busy && Date()<deadline {try await Task.sleep(nanoseconds:100_000_000)}
+        XCTAssertFalse(model.busy,model.message);XCTAssertNil(journal.read(),model.message)
+        let result=try await call(["op":"page"]);let downloads=try XCTUnwrap(result["downloads"] as? [String:Any]);let entries=try XCTUnwrap(downloads["entries"] as? [[String:Any]])
+        let output=URL(fileURLWithPath:try XCTUnwrap(entries.first?["destination"] as? String))
+        XCTAssertEqual(SHA256.hash(data:try Data(contentsOf:output)),SHA256.hash(data:Data((0..<(12*1024*1024)).map{UInt8($0%251)})))
+    }
     @MainActor func testStageDownloadForRestart() async throws {
         let f=try fixture()
         guard f["download_restart"] as? String=="stage" else{throw XCTSkip("Download restart stage not requested")}

@@ -20,6 +20,8 @@ object NativeBridge {
     external fun terminalOpen(config:String, request:String):String
     external fun terminalAction(request:String):String
     external fun serverMonitor(config: String, includeUpdates: Boolean): String
+    external fun driveControl(root: String, request: String): String
+    external fun driveTransfer(config: String, root: String, generation: Long): String
     external fun driveProgress(cancel: Boolean): String
     external fun hosting(request: String, cacheDir: String, vpnActive: Boolean): String
     external fun probe(config: String): String

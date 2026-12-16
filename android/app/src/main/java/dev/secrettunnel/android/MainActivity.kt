@@ -259,7 +259,7 @@ class MainActivity:LocalizedActivity() {
         super.onStop()
     }
 
-    override fun onResume(){super.onResume();if(startupFailed||!::store.isInitialized||isFinishing)return;main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
+    override fun onResume(){super.onResume();DriveTransferService.recover(applicationContext);if(startupFailed||!::store.isInitialized||isFinishing)return;main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
     override fun onPause(){main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
     override fun onSaveInstanceState(out:Bundle){
         if(!::store.isInitialized){super.onSaveInstanceState(out);return}

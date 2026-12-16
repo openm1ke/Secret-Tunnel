@@ -2329,5 +2329,12 @@
   "Акцентный цвет": "Accent color",
   "Сравнить хостеров перед заказом сервера": "Compare providers before ordering a server",
   "Проверки скорости и задержки": "Speed and latency checks",
-  "Диагностика и проверки": "Diagnostics and checks"
+  "Диагностика и проверки": "Diagnostics and checks",
+  "Очередь сохранена на устройстве.": "Queue saved on this device.",
+  "Восстанавливаем очередь…": "Restoring upload queue…",
+  "Связь прервана. Повтор {0} из {1}": "Connection interrupted. Retry {0} of {1}",
+  "Ожидаем сеть. Очередь сохранена.": "Waiting for network. Queue saved.",
+  "Приостановить": "Pause",
+  "Передача файлов": "File transfers",
+  "Завершите очередь на другом сервере.": "Finish the queue on the other server first."
 }

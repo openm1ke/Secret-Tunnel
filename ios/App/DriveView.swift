@@ -4,6 +4,14 @@ import UIKit
 import CryptoKit
 
 @MainActor final class DriveModel: ObservableObject {
+    static let shared = DriveModel()
+    private var recovery:DriveRecoveryStore {DriveRecoveryStore(root:root)}
+    private var backgroundID:UIBackgroundTaskIdentifier = .invalid
+    private var backgroundCompletion:((Bool)->Void)?
+    private var execution:Task<Void,Never>?
+    private var suspended=false
+    private var network=DriveNetwork()
+    private var transferring=false
     @Published var server = Shared.selectedProfile?.id ?? Shared.profiles.first?.id ?? ""
     @Published var page: [String:Any]?
     @Published var busy = false
@@ -29,25 +37,35 @@ import CryptoKit
             config=try selected.settings.rustConfig(keyPath:Shared.keyURL(for:selected).path)
             json=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
         } catch {message=error.localizedDescription;return}
-        stopRequested=false;busy=true;message=label;progress=""
+        stopRequested=false;suspended=false;busy=true;message=label;progress=""
         let root=root.path
         let inputID=Self.inputID(server)
         ticker=Task {while !Task.isCancelled {
             try? await Task.sleep(nanoseconds:750_000_000)
-            let p=jsonObject(RustCore.driveProgress())
+            let p=jsonObject(RustCore.driveProgress(cancel:stopRequested))
             let total=(p["total"] as? NSNumber)?.int64Value ?? 0
             if total>0 {progress=tr("Отправлено {0} из {1}",Self.bytes((p["done"] as? NSNumber)?.int64Value ?? 0),Self.bytes(total))}
             if let queue=p["queue"] as? [String:Any] {
                 progress=tr("Завершено {0} из {1}",queue["completed"] as? Int ?? 0,queue["count"] as? Int ?? 0)+"\n"+(queue["name"] as? String ?? "")+"\n"+progress
             }
         }}
-        Task {
-            let raw = await Task.detached(priority:.userInitiated){RustCore.drive(config,request:json,root:root)}.value
-            if let cleanup {try? FileManager.default.removeItem(at:cleanup)}
-            var result=jsonObject(raw)
-            if result["error"]==nil && request["op"] as? String=="enqueue" && !stopRequested {
-                result=await Task.detached(priority:.userInitiated){jsonObject(RustCore.drive(config,request:"{\"op\":\"run_queue\"}",root:root))}.value
+        transferring=["enqueue","run_queue"].contains(request["op"] as? String ?? "")
+        if transferring && UIApplication.shared.applicationState == .active {
+            backgroundID=UIApplication.shared.beginBackgroundTask(withName:"Drive") { [weak self] in
+                Task { @MainActor in self?.suspendForSystem() }
             }
+        }
+        execution=Task {
+            let raw:String
+            if transferring {
+                do {
+                    try recovery.begin(server:server,request:request)
+                    raw=await transfer(config:config,root:root)
+                } catch {raw="{\"error\":\"Could not save Drive recovery state\"}"}
+            } else { raw=await Task.detached(priority:.userInitiated){RustCore.drive(config,request:json,root:root)}.value }
+            if let cleanup {try? FileManager.default.removeItem(at:cleanup)}
+            let result=jsonObject(raw)
+            if result["error"]==nil && request["op"] as? String=="discard" {try? recovery.clear()}
             if let error=result["error"] as? String {
                 if request["op"] as? String == "page" {page=nil}
                 message=tr(error)
@@ -63,8 +81,11 @@ import CryptoKit
                 if let error=latest["error"] as? String {page=nil;message=tr(error)}
                 else {page=latest;message=tr(stopRequested ? "Передача остановлена":"Готово")}
             }
-            if let page, page["queue"] is NSNull {try? FileManager.default.removeItem(at:URL(fileURLWithPath:root).appendingPathComponent("imports/"+inputID))}
-            ticker?.cancel();ticker=nil;busy=false
+            if let page, page["queue"] is NSNull, recovery.read()==nil {try? FileManager.default.removeItem(at:URL(fileURLWithPath:root).appendingPathComponent("imports/"+inputID))}
+            ticker?.cancel();ticker=nil;busy=false;transferring=false;execution=nil
+            if backgroundID != .invalid {UIApplication.shared.endBackgroundTask(backgroundID);backgroundID = .invalid}
+            backgroundCompletion?(result["error"]==nil);backgroundCompletion=nil
+            if recovery.read()?.enabled==true {DriveBackground.schedule()}
         }
     }
     func refresh(){run(["op":"page"],label:tr("Читаем каталог…"))}
@@ -72,7 +93,63 @@ import CryptoKit
         guard let revision=page?["revision"] as? [String:Any] else{return}
         run(["op":"edit","edit":["revision":revision,"change":change]],label:tr("Сохраняем изменения…"))
     }
-    func cancel(){stopRequested=true;preparing?.cancel();_=RustCore.driveProgress(cancel:true)}
+    func cancel(){try? recovery.pause();stopRequested=true;preparing?.cancel();_=RustCore.driveProgress(cancel:true)}
+    func suspendForSystem() {
+        guard transferring else{return}
+        suspended=true;stopRequested=true;_=RustCore.driveProgress(cancel:true)
+        if backgroundID != .invalid {UIApplication.shared.endBackgroundTask(backgroundID);backgroundID = .invalid}
+        DriveBackground.schedule()
+    }
+    var hasRecovery:Bool {recovery.read() != nil}
+    var automaticRecovery:Bool {recovery.read()?.enabled==true}
+    func recover(manual:Bool=false) {
+        guard !busy,let job=recovery.read(),job.enabled || manual else{return}
+        server=job.server;suspended=false
+        run(job.request,label:tr("Восстанавливаем очередь…"))
+    }
+    func handleBackground(_ completion:@escaping(Bool)->Void) {
+        guard !busy else {completion(false);return}
+        backgroundCompletion=completion;recover()
+        if !busy {backgroundCompletion=nil;completion(false)}
+    }
+    private func transfer(config:String,root:String) async -> String {
+        func call(_ request:[String:Any]) async -> [String:Any] {
+            guard !stopRequested else{return ["error":tr("Передача остановлена")]}
+            guard let data=try? JSONSerialization.data(withJSONObject:request) else{return ["error":"Invalid Drive request"]}
+            let json=String(decoding:data,as:UTF8.self)
+            return await Task.detached(priority:.utility){jsonObject(RustCore.drive(config,request:json,root:root))}.value
+        }
+        var last:[String:Any]=["error":tr("Передача остановлена")]
+        for attempt in 0..<4 {
+            if stopRequested {break}
+            if attempt>0 {
+                message=tr("Связь прервана. Повтор {0} из {1}",attempt,3)
+                while !network.available && !stopRequested {
+                    message=tr("Ожидаем сеть. Очередь сохранена.")
+                    try? await Task.sleep(nanoseconds:1_000_000_000)
+                }
+                try? await Task.sleep(nanoseconds:UInt64(2 << (attempt-1))*1_000_000_000)
+                if stopRequested {break}
+            }
+            guard let saved=recovery.read() else{break}
+            let local=await call(["op":"local_queue"])
+            if local["error"] != nil {last=local;continue}
+            if saved.request["op"] as? String == "enqueue" {
+                if local["queued"] as? Bool != true {
+                    last=await call(saved.request)
+                    if last["error"] != nil {continue}
+                }
+                if stopRequested {last=["error":tr("Передача остановлена")];break}
+                do {try recovery.running(server:server)}catch{last=["error":"Could not save Drive recovery state"];break}
+            }
+            last=(await call(["op":"local_queue"]))
+            if last["error"] != nil {continue}
+            if last["queued"] as? Bool == true {last=await call(["op":"run_queue"])}
+            if last["error"]==nil {do {try recovery.clear()}catch{last=["error":"Could not save Drive recovery state"]};break}
+        }
+        if last["error"] != nil && !suspended {try? recovery.pause()}
+        return String(decoding:(try? JSONSerialization.data(withJSONObject:last)) ?? Data(),as:UTF8.self)
+    }
     static func bytes(_ n:Int64)->String{ByteCountFormatter.string(fromByteCount:n,countStyle:.file)}
     static func inputID(_ id:String)->String{SHA256.hash(data:Data(id.utf8)).map{String(format:"%02x",$0)}.joined()}
     static func scratch(_ name:String)->URL{
@@ -85,7 +162,7 @@ import CryptoKit
 struct DriveView: View {
     let palette: MobilePalette
     @EnvironmentObject private var tunnel:TunnelController
-    @StateObject private var model = DriveModel()
+    @StateObject private var model = DriveModel.shared
     @State private var importOpen=false
     @State private var folderPicker=false
     @State private var importingBackup=false
@@ -122,6 +199,10 @@ struct DriveView: View {
         VStack(alignment:.leading,spacing:14) {
             Picker(tr("Сервер"),selection:$model.server){ForEach(Shared.profiles){p in Text(p.name).tag(p.id)}}
                 .disabled(model.busy)
+            if model.hasRecovery && !model.busy {
+                Text(tr("Очередь сохранена на устройстве."))
+                action(tr("Продолжить очередь")){model.recover(manual:true)}
+            }
             if Shared.profiles.isEmpty {Text(tr("Добавьте сервер в разделе «Серверы»."))}
             else {
                 action(tr("Обновить список")){model.refresh()}
@@ -141,7 +222,7 @@ struct DriveView: View {
             }
         }
         .foregroundColor(palette.text)
-        .onAppear{RustCore.driveTunnelActive(tunnel.isConnected);if model.page==nil && !model.server.isEmpty {model.refresh()}}
+        .onAppear{RustCore.driveTunnelActive(tunnel.isConnected);model.recover();if model.page==nil && !model.server.isEmpty {model.refresh()}}
         .onChange(of:tunnel.isConnected){RustCore.driveTunnelActive($0)}
         .onChange(of:model.server){_ in model.page=nil;model.folder=nil;model.trash=false;query="";model.refresh()}
         .onChange(of:model.exportURL){url in if url != nil {exportOpen=true}}

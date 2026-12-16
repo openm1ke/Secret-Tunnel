@@ -3,6 +3,8 @@ import UniformTypeIdentifiers
 
 @main
 struct SecretTunnelApp: App {
+    init(){DriveBackground.register()}
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controller = TunnelController()
     @AppStorage("appearance") private var appearance: Appearance = .system
     @AppStorage("accent") private var accent: Accent = .blue
@@ -12,6 +14,7 @@ struct SecretTunnelApp: App {
         WindowGroup {
             ContentView(appearance: $appearance, language: $language, accent: $accent)
                 .environmentObject(controller)
+                .onChange(of:scenePhase){phase in if phase == .active {DriveModel.shared.recover()} else if phase == .background {DriveBackground.schedule()}}
                 .preferredColorScheme(appearance.colorScheme)
                 .environment(\.locale, language.locale)
         }

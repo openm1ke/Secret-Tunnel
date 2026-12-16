@@ -269,6 +269,9 @@
         "file-core/src/space.rs",
         "tunnel-core/src/drive.rs",
         "android/app/src/main/java/dev/secrettunnel/android/DriveActivity.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/DriveSession.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/DriveTransferService.kt",
+        "ios/App/DriveRecovery.swift",
         "ios/App/DriveView.swift"
       ],
       "flow": "Drive UI → platform adapter → shared catalog/encryption → verified SSH file protocol → agent store. Keep file keys and remote objects distinct.",
@@ -279,8 +282,8 @@
         "file-core/**",
         "tunnel-core/src/drive*",
         "android/native/src/drive.rs",
-        "android/app/src/main/java/dev/secrettunnel/android/DriveActivity.kt",
-        "ios/App/DriveView.swift",
+        "android/app/src/main/java/dev/secrettunnel/android/Drive*.kt",
+        "ios/App/Drive*.swift",
         "udp-agent/src/file*",
         "udp-agent/src/download*",
         "scripts/*file*"

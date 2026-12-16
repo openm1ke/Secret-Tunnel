@@ -29,6 +29,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 type Target = (ssh::EmbeddedServer, ssh::EmbeddedOptions);
 #[path = "drive/batch.rs"]
 mod batch;
+#[path = "drive/downloads.rs"]
 mod downloads;
 const COMMAND: &str = "\"$HOME/.local/bin/secret-tunnel-agent\" --file-stdio-v1";
 const SCRIPT: &[u8] = include_bytes!("../../scripts/drive-key.py");

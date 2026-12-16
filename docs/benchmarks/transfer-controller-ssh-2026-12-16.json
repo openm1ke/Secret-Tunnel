@@ -126,5 +126,6 @@
       "udp_p95_ms": 12.80795899219811
     }
   ],
-  "limits": "QEMU and synthetic byte relay; not a WAN or physical-device performance claim. Endpoints pace each TCP stream at ~3 MiB/s."
+  "limits": "QEMU and synthetic byte relay; not a WAN or physical-device performance claim. Endpoints pace each TCP stream at ~3 MiB/s.",
+  "measured_source_note": "Measured the initial controller candidate before final JSON strictness, offline-journal polling and iOS route-capture refinements. SSH/SOCKS transport code unchanged; recorded binary hashes identify exactly the measured executables."
 }

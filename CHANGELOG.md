@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.5 — 2026-12-17
+
+- Introduce a versioned typed Rust Drive API shared by Android and iOS: commands, results, errors, queue progress and recovery intent. Preserve all existing file actions and checked catalogue rendering.
+- Reject unknown operations, extra fields and unsupported versions without echoing secret input. Keep existing encrypted files, file keys and journal v1 compatible.
+- Resume old upload intent without the optional folder field; separate public download selection from durable completion state.
+- Verify shared Rust/Kotlin/Swift fixtures, real SSH interruption, pause, suspension and process restart with SHA-256 checks on mobile simulators. Physical-device background scheduling remains separate QA; no SSH speed gain is claimed.
+
 ## 0.4.4 — 2026-12-17
 
 - Make the shared Rust SSH/SOCKS/DNS/Drive engine independent of desktop sources. Desktop, Android and iOS consume the same library while retaining their existing cryptographic backends, host verification and wire protocol.

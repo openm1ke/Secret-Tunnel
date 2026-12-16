@@ -257,7 +257,7 @@ mod tests {
     fn job() -> Job {
         Job {
             scope: "test".into(),
-            cancel: AtomicBool::new(false),
+            cancel: Arc::new(AtomicBool::new(false)),
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
             queue: Mutex::new(Value::Null),

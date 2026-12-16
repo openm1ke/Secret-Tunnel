@@ -1,5 +1,6 @@
 #ifndef SECRET_TUNNEL_IOS_H
 #define SECRET_TUNNEL_IOS_H
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,6 +21,8 @@ char *st_ios_verify_release(const char *sums, const char *signature, const char 
 char *st_ios_check(const char *config_json);
 char *st_ios_transfer_export(const char *document_json);
 char *st_ios_transfer_unlock(const char *payload, const char *code, int preview);
+char *st_ios_drive_control(const char *root, const char *request);
+char *st_ios_drive_transfer(const char *config, const char *root, uint64_t generation);
 char *st_ios_drive(const char *config, const char *request, const char *root);
 char *st_ios_terminal_open(const char *config, const char *request);
 char *st_ios_terminal_action(const char *request);

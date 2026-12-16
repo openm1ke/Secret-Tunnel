@@ -70,6 +70,26 @@ class DriveDownloadRecoveryTest {
             assertTrue("No mid-download interruption: ${session.message}",dropped);assertFalse(session.message,session.busy);assertNull(session.message,session.journal.read())
         };verify(config,session)
     }
+    @Test fun systemSuspensionKeepsAutomaticRecovery() {
+        val config=fixture();val session=setup(config);session.journal.clear()
+        call(config,session.root,JSONObject().put("op","discard_downloads"))
+        val request=prepare(config,session)
+        ActivityScenario.launch<DriveActivity>(Intent(context,DriveActivity::class.java)).use{activity->
+            val deadline=android.os.SystemClock.elapsedRealtime()+180_000
+            while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(100)
+            activity.onActivity{session.run("QA system suspend",request)}
+            var suspended=false
+            while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline){
+                if(!suspended&&JSONObject(NativeBridge.driveProgress(false)).optLong("done")>65536){activity.onActivity{session.suspendForSystem()};suspended=true}
+                Thread.sleep(100)
+            }
+            assertTrue(suspended);assertFalse(session.busy)
+            assertTrue("System suspension disabled automatic recovery",session.journal.read()!!.getBoolean("enabled"))
+            activity.onActivity{session.restore()}
+            while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(100)
+            assertFalse(session.message,session.busy);assertNull(session.message,session.journal.read())
+        };verify(config,session)
+    }
     @Test fun stagePersistentDownload() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("download-restart-phase")=="stage")
         val config=fixture();val session=setup(config);session.journal.clear()

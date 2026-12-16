@@ -527,3 +527,18 @@ pub extern "C" fn st_ios_terminal_open(config:*const c_char,request:*const c_cha
 pub extern "C" fn st_ios_terminal_action(request:*const c_char)->*mut c_char {
  guarded(||match input(request){Ok(r)=>secret_tunnel_core::terminal::action_json(&r),_=>json!({"error":"Терминал недоступен."}).to_string()})
 }
+
+#[no_mangle]
+pub extern "C" fn st_ios_drive_control(root:*const c_char,request:*const c_char)->*mut c_char {
+ guarded(||match (input(root),input(request)) {
+   (Ok(root),Ok(request))=>secret_tunnel_core::drive::recovery::control(&root,&request),
+   _=>json!({"error":"Drive recovery unavailable"}).to_string()
+ })
+}
+#[no_mangle]
+pub extern "C" fn st_ios_drive_transfer(config:*const c_char,root:*const c_char,generation:u64)->*mut c_char {
+ guarded(||match (input(config),input(root)) {
+   (Ok(config),Ok(root))=>secret_tunnel_core::drive::recovery::transfer(&config,&root,generation),
+   _=>json!({"error":"Drive recovery unavailable"}).to_string()
+ })
+}

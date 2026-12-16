@@ -33,6 +33,7 @@ internal class DriveSession(context: Context) {
     var message = ""
     var changed: (() -> Unit)? = null
     val cancelled=java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var suspended=false
     var abandoned=false
     var readyExport: Pair<File,String>? = null
     var waitingExport: Pair<File,String>? = null
@@ -44,8 +45,11 @@ internal class DriveSession(context: Context) {
     private fun notifyChange() { main.post { changed?.invoke() } }
     val journal = DriveQueueJournal(File(root, "queue-recovery.json"))
     fun pause() {
-        journal.pause(); cancelled.set(true)
+        suspended=false;cancelled.set(true);journal.pause()
         if (busy) NativeBridge.driveProgress(true)
+    }
+    fun suspendForSystem() {
+        suspended=true;cancelled.set(true);journal.suspend()
     }
     fun resumeSaved() {
         val job=journal.read() ?: return
@@ -62,7 +66,7 @@ internal class DriveSession(context: Context) {
         if (busy || server.isEmpty()) return
         val id = server
         val transfer=request.optString("op") in setOf("enqueue","run_queue","enqueue_downloads","run_downloads")
-        cancelled.set(false); busy = true; transferring=transfer; message = label; notifyChange()
+        suspended=false;cancelled.set(false); busy = true; transferring=transfer; message = label; notifyChange()
         if (transfer) {
             try { DriveTransferService.start(context) } catch (e:Exception) {
                 busy=false;transferring=false;message=e.message.orEmpty();notifyChange();return
@@ -75,49 +79,12 @@ internal class DriveSession(context: Context) {
                 NativeBridge.requireAvailable()
                 val value = if (transfer) {
                     // Stage inputs before recording intent. No URI permissions are needed on restart.
-                    journal.begin(id,request)
-                    var attempt=0
-                    var result:JSONObject
-                    while (true) {
-                        check(!cancelled.get()) { tr("Передача остановлена") }
-                        try {
-                            result=store.withSshConfig(store.route(id)) { config ->
-                                fun call(q:JSONObject):JSONObject {
-                                    check(!cancelled.get()){tr("Передача остановлена")}
-                                    val v=JSONObject(NativeBridge.drive(config.toString(),q.toString(),root.path))
-                                    check(!v.has("error")){v.optString("error")};return v
-                                }
-                                val state=journal.read() ?: error(tr("Передача остановлена"))
-                                val download=state.getJSONObject("request").getString("op").contains("downloads")
-                                if(download) {
-                                    if(state.getJSONObject("request").getString("op")=="enqueue_downloads") {
-                                        call(state.getJSONObject("request"));check(!cancelled.get()){tr("Передача остановлена")};journal.running(id,true)
-                                    }
-                                    call(JSONObject().put("op","run_downloads"))
-                                } else {
-                                if(state.getJSONObject("request").optString("op")=="enqueue") {
-                                    val local=call(JSONObject().put("op","local_queue"))
-                                    if(!local.optBoolean("queued")) call(state.getJSONObject("request"))
-                                    check(!cancelled.get()){tr("Передача остановлена")}
-                                    journal.running(id)
-                                }
-                                val local=call(JSONObject().put("op","local_queue"))
-                                if(local.optBoolean("queued"))call(JSONObject().put("op","run_queue")) else JSONObject()
-                                }
-                            }
-                            journal.clear();break
-                        } catch(e:Exception) {
-                            if(cancelled.get() || ++attempt>=4)throw e
-                            message=tr("Связь прервана. Повтор {0} из {1}",attempt,3);notifyChange()
-                            val network=context.getSystemService(android.net.ConnectivityManager::class.java)
-                            while(!cancelled.get() && network.activeNetwork==null) {
-                                message=tr("Ожидаем сеть. Очередь сохранена.");notifyChange();Thread.sleep(1000)
-                            }
-                            val deadline=android.os.SystemClock.elapsedRealtime()+(2000L shl (attempt-1))
-                            while(!cancelled.get()&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(200)
-                        }
+                    val generation=journal.begin(id,request)
+                    if(cancelled.get()) {if(suspended)journal.suspend() else journal.pause();error(tr("Передача остановлена"))}
+                    journal.network(context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork!=null)
+                    store.withSshConfig(store.route(id)) { config ->
+                        JSONObject(NativeBridge.driveTransfer(config.toString(),root.path,generation))
                     }
-                    result
                 } else store.withSshConfig(store.route(id)) {
                     JSONObject(NativeBridge.drive(it.toString(), request.toString(), root.path))
                 }
@@ -134,7 +101,7 @@ internal class DriveSession(context: Context) {
                 }
             } catch (error: Exception) {
                 if (request.optString("op") == "page") page = null
-                if(transfer)runCatching{journal.pause()}
+                if(transfer && !cancelled.get())runCatching{journal.pause()}
                 message = ConnectionMessages.describe(error.message ?: tr("Не удалось выполнить файловую операцию."))
                 export?.first?.delete()
                 if(request.optString("op") in setOf("enqueue","run_queue","discard","enqueue_downloads","run_downloads"))runCatching{

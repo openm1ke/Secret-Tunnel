@@ -2,38 +2,38 @@ import Foundation
 import BackgroundTasks
 import Network
 
-/// Durable intent is separate from the encrypted native queue. No credentials here.
+/// Rust owns persistence and recovery; this adapter sets iOS sandbox protection.
 struct DriveRecoveryStore {
     let root:URL
     struct Job {
         let server:String
         let enabled:Bool
         let request:[String:Any]
+        let generation:UInt64
     }
-    private var file:URL {root.appendingPathComponent("queue-recovery.json")}
+    private func call(_ request:[String:Any])throws->[String:Any]? {
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700,.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication])
+        var excluded=root;var values=URLResourceValues();values.isExcludedFromBackup=true;try excluded.setResourceValues(values)
+        let json=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
+        let raw=RustCore.driveControl(root.path,request:json)
+        if raw=="null" {return nil}
+        let value=jsonObject(raw)
+        if let error=value["error"] as? String {throw SetupFailure(error)}
+        return value
+    }
     func read()->Job? {
-        guard let data=try? Data(contentsOf:file),let value=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
-              value["version"] as? Int == 1,let server=value["server"] as? String,let request=value["request"] as? [String:Any] else{return nil}
-        return Job(server:server,enabled:value["enabled"] as? Bool ?? false,request:request)
+        guard let value=try? call(["op":"read"]),let server=value["server"] as? String,
+              let request=value["request"] as? [String:Any] else{return nil}
+        return Job(server:server,enabled:value["enabled"] as? Bool ?? false,request:request,generation:(value["generation"] as? NSNumber)?.uint64Value ?? 0)
     }
-    private func write(server:String,request:[String:Any],enabled:Bool)throws {
-        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-        let data=try JSONSerialization.data(withJSONObject:["version":1,"server":server,"request":request,"enabled":enabled])
-        try data.write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
-        var excluded=file;var values=URLResourceValues();values.isExcludedFromBackup=true;try excluded.setResourceValues(values)
+    @discardableResult func begin(server:String,request:[String:Any])throws->UInt64 {
+        guard let value=try call(["op":"begin","server":server,"request":request]),let generation=value["generation"] as? NSNumber else {throw CocoaError(.fileReadCorruptFile)}
+        return generation.uint64Value
     }
-    func begin(server:String,request:[String:Any])throws {
-        if FileManager.default.fileExists(atPath:file.path) && read()==nil {throw CocoaError(.fileReadCorruptFile)}
-        if let old=read() {
-            guard old.server==server else {throw CocoaError(.fileWriteFileExists)}
-            let download=(request["op"] as? String ?? "").contains("downloads")
-            guard (old.request["op"] as? String ?? "").contains("downloads")==download else {throw CocoaError(.fileWriteFileExists)}
-            try write(server:server,request:request["op"] as? String == "enqueue_downloads" ? request : old.request,enabled:true)
-        } else {try write(server:server,request:request,enabled:true)}
-    }
-    func running(server:String,downloads:Bool=false)throws {try write(server:server,request:["op":downloads ? "run_downloads":"run_queue"],enabled:read()?.enabled ?? false)}
-    func pause()throws {if let job=read(){try write(server:job.server,request:job.request,enabled:false)}}
-    func clear()throws {if FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}}
+    func running(server:String,downloads:Bool=false)throws {_ = try call(["op":"running","server":server,"downloads":downloads])}
+    func pause()throws {_ = try call(["op":"pause"])}
+    func suspend()throws {_ = try call(["op":"suspend"])}
+    func clear()throws {_ = try call(["op":"clear"])}
 }
 
 /// iOS schedules SSH processing opportunistically; it is not a background URLSession.
@@ -59,11 +59,9 @@ enum DriveBackground {
 
 final class DriveNetwork: @unchecked Sendable {
     private let monitor=NWPathMonitor()
-    private let lock=NSLock()
-    private var online=true
-    var available:Bool {lock.lock();defer{lock.unlock()};return online}
-    init(){monitor.pathUpdateHandler={ [weak self] path in
-        guard let self else{return};self.lock.lock();self.online=path.status == .satisfied;self.lock.unlock()
+    init(root:URL){monitor.pathUpdateHandler={ path in
+        let json="{\"op\":\"network\",\"available\":"+(path.status == .satisfied ? "true":"false")+"}"
+        _ = RustCore.driveControl(root.path,request:json)
     };monitor.start(queue:DispatchQueue(label:"DriveNetwork"))}
     deinit{monitor.cancel()}
 }

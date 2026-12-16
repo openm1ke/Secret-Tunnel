@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 await build({
   configFile: false,
+  // Do not copy the previously generated public/terminal back into itself.
+  publicDir: false,
   root,
   build: {
     outDir: "terminal-viewer/dist/terminal",

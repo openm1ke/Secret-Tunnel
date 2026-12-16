@@ -14,7 +14,7 @@ class DriveTransferService:Service() {
         override fun run() {
             val session=DriveSession.get(applicationContext)
             if(!session.busy){stopSelf();return}
-            if(session.cancelled.get() && session.transferring)NativeBridge.driveProgress(true)
+            session.journal.network(getSystemService(android.net.ConnectivityManager::class.java).activeNetwork!=null)
             if(wake?.isHeld==false)wake?.acquire(30*60*1000L)
             getSystemService(NotificationManager::class.java).notify(8041,notification(session.message))
             handler.postDelayed(this,1500)
@@ -41,10 +41,10 @@ class DriveTransferService:Service() {
         handler.removeCallbacks(tick);handler.post(tick)
         return START_STICKY
     }
-    override fun onTimeout(startId:Int,fgsType:Int) {DriveSession.get(applicationContext).pause();stopSelf()}
+    override fun onTimeout(startId:Int,fgsType:Int) {DriveSession.get(applicationContext).suspendForSystem();stopSelf()}
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        if(DriveSession.get(applicationContext).transferring)DriveSession.get(applicationContext).pause()
+        if(DriveSession.get(applicationContext).transferring)DriveSession.get(applicationContext).suspendForSystem()
         wake?.let{if(it.isHeld)it.release()};super.onDestroy()
     }
     override fun onBind(intent:Intent?) : IBinder?=null

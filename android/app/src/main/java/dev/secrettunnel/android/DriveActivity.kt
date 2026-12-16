@@ -39,6 +39,10 @@ class DriveActivity : LocalizedActivity() {
         override fun run() {
             if (session.busy) runCatching {
                 val p = JSONObject(NativeBridge.driveProgress(false))
+                when(p.optJSONObject("recovery")?.optString("phase")) {
+                    "waiting_network" -> {session.message=tr("Ожидаем сеть. Очередь сохранена.");status?.text=session.message}
+                    "retrying" -> {session.message=tr("Связь прервана. Повтор {0} из {1}",p.getJSONObject("recovery").optInt("attempt"),3);status?.text=session.message}
+                }
                 if (p.optLong("total") > 0) status?.text = tr("Передано {0} из {1}", bytes(p.optLong("done")), bytes(p.optLong("total")))
                 p.optJSONObject("queue")?.let { q->
                     status?.text=tr("Завершено {0} из {1}",q.optInt("completed"),q.optInt("count"))+"\n"+q.optString("name")+"\n"+tr("Передано {0} из {1}",bytes(p.optLong("done")),bytes(p.optLong("total")))

@@ -1,0 +1,130 @@
+{
+  "scenario": "8 concurrent 2 MiB TCP downloads + 250x160 byte UDP echo, local Ubuntu VM, debug ring builds, paced loopback endpoints",
+  "baseline_sha256": "89646b86a3e271110a7b89400e4b100e116b1cca4cf0b7f1e8381c6ef538486e",
+  "candidate_sha256": "ce8163d76aee7af559a1a96d78ecc5533cc2f7a0672ae226550271be998d30f5",
+  "summary": {
+    "baseline": {
+      "startup_ms": 246.35058298008516,
+      "tcp_mbps": 79.44630793928542,
+      "udp_p95_ms": 13.960375013994053
+    },
+    "candidate": {
+      "startup_ms": 268.5966250137426,
+      "tcp_mbps": 81.74861142209427,
+      "udp_p95_ms": 13.033499999437481
+    }
+  },
+  "runs": [
+    {
+      "pair": 0,
+      "variant": "baseline",
+      "startup_ms": 245.85100001422688,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.8786828329903074,
+      "tcp_mbps": 71.44246258234291,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 15.652667003450915
+    },
+    {
+      "pair": 0,
+      "variant": "candidate",
+      "startup_ms": 268.7884170154575,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.5880335420079064,
+      "tcp_mbps": 84.5181946410876,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 13.860250008292496
+    },
+    {
+      "pair": 1,
+      "variant": "candidate",
+      "startup_ms": 310.3874579828698,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.79067329200916,
+      "tcp_mbps": 74.9537777767411,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 12.729374982882291
+    },
+    {
+      "pair": 1,
+      "variant": "baseline",
+      "startup_ms": 247.6845420023892,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.5876532920228783,
+      "tcp_mbps": 84.53843712249608,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 13.960375013994053
+    },
+    {
+      "pair": 2,
+      "variant": "baseline",
+      "startup_ms": 246.35058298008516,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.6048529999970924,
+      "tcp_mbps": 83.63241243917241,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 13.377791998209432
+    },
+    {
+      "pair": 2,
+      "variant": "candidate",
+      "startup_ms": 230.44429102446884,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.6418349579907954,
+      "tcp_mbps": 81.74861142209427,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 13.23558299918659
+    },
+    {
+      "pair": 3,
+      "variant": "candidate",
+      "startup_ms": 268.5966250137426,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.65372479200596,
+      "tcp_mbps": 81.16086101436176,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 13.033499999437481
+    },
+    {
+      "pair": 3,
+      "variant": "baseline",
+      "startup_ms": 226.83687499375083,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.689414291002322,
+      "tcp_mbps": 79.44630793928542,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 14.18200001353398
+    },
+    {
+      "pair": 4,
+      "variant": "baseline",
+      "startup_ms": 248.41095798183233,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.6986695830128156,
+      "tcp_mbps": 79.0134404843743,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 13.856832985766232
+    },
+    {
+      "pair": 4,
+      "variant": "candidate",
+      "startup_ms": 242.2155840031337,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 1.5523957920086104,
+      "tcp_mbps": 86.45844615846238,
+      "udp_sent": 250,
+      "udp_received": 250,
+      "udp_p95_ms": 12.80795899219811
+    }
+  ],
+  "limits": "QEMU and synthetic byte relay; not a WAN or physical-device performance claim. Endpoints pace each TCP stream at ~3 MiB/s."
+}

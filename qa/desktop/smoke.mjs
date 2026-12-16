@@ -129,8 +129,9 @@ try {
   });
   await scenario('application-patch-preserves-other-native-settings', async () => {
     const before = await ipc('get_config');
-    const updated = await ipc('save_application_settings', {patch:{redirect_processes:['dev.secrettunnel.qa.uninstalled']}});
-    assert.deepEqual(updated.settings.redirect_processes,['dev.secrettunnel.qa.uninstalled']);
+    const processRule = process.platform === 'win32' ? 'SecretTunnelQaUninstalled.exe' : 'dev.secrettunnel.qa.uninstalled';
+    const updated = await ipc('save_application_settings', {patch:{redirect_processes:[processRule]}});
+    assert.deepEqual(updated.settings.redirect_processes,[processRule]);
     for (const [key,value] of Object.entries(before.settings)) {
       if(key!=='redirect_processes')assert.deepEqual(updated.settings[key],value,`Unexpected change: ${key}`);
     }

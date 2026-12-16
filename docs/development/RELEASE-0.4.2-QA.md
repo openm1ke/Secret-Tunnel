@@ -16,3 +16,7 @@
 ## Исправление зависимости перед выпуском
 
 CI выявил опубликованный 2026-12-15 GHSA-rfgr-cjwv-66j6 в build-time semver 6.3.1. В корневом package-lock обновлена только эта транзитивная зависимость до исправленной 6.3.2, без изменения диапазонов прямых зависимостей. Источник: https://github.com/advisories/GHSA-rfgr-cjwv-66j6 . После npm ci сборка UI и npm audit --audit-level=low прошли (0 vulnerabilities).
+
+## Windows CI
+
+В main CI нативные Rust-тесты Windows прошли. Новый smoke сценарий сохранения приложений был отклонён валидатором, поскольку фикстура передавала macOS signing ID вместо имени .exe. Исправлена только фикстура: Windows получает SecretTunnelQaUninstalled.exe, macOS — прежний ID. Перехват не включается. Production-исходники и релизные бинарники этой правкой не затрагиваются.

@@ -29,7 +29,7 @@ class DriveTest {
         val run=File(fixture,"run-"+java.util.UUID.randomUUID()).apply{mkdirs()}
         val root=File(run,"jni")
         fun call(request:JSONObject):JSONObject {
-            val value=JSONObject(NativeBridge.drive(config.toString(),request.toString(),root.path))
+            val value=DriveApi.execute(config.toString(),root.path,DriveCommand.decode(request)).legacy()
             assertFalse(value.optString("error"),value.has("error"));return value
         }
         fun op(name:String)=JSONObject().put("op",name)
@@ -55,7 +55,7 @@ class DriveTest {
         val copied=File(run,"batch-download.bin")
         call(op("save").put("id",node.getString("id")).put("expected",node.getJSONObject("expected")).put("destination",copied.path))
         assertArrayEquals(expected,copied.readBytes())
-        assertFalse(JSONObject(NativeBridge.driveProgress(false)).getBoolean("busy"))
+        assertFalse(DriveApi.progress(root.path).busy)
 
         // Route through SettingsStore as the real screen does, using a distinct QA profile.
         val store=SettingsStore(context)

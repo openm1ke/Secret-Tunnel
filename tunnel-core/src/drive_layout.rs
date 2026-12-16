@@ -39,13 +39,14 @@ pub struct Layout {
     pub versions: BTreeMap<ObjectId, Vec<ObjectId>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Edit {
     pub revision: ObjectSpec,
     pub change: Change,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
     Create {

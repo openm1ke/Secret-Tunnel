@@ -1,0 +1,1041 @@
+{
+  "commands": [
+    {
+      "op": "page"
+    },
+    {
+      "op": "setup"
+    },
+    {
+      "op": "bind"
+    },
+    {
+      "op": "resume"
+    },
+    {
+      "op": "discard"
+    },
+    {
+      "op": "run_queue"
+    },
+    {
+      "op": "run_downloads"
+    },
+    {
+      "op": "discard_downloads"
+    },
+    {
+      "op": "local_queue"
+    },
+    {
+      "op": "discard_queue"
+    },
+    {
+      "op": "enqueue",
+      "sources": [
+        "/sandbox/пример.txt"
+      ],
+      "folder": null
+    },
+    {
+      "op": "enqueue_downloads",
+      "files": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "expected": {
+            "bytes": 123,
+            "sha256": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31
+            ]
+          },
+          "name": "пример.txt"
+        }
+      ]
+    },
+    {
+      "op": "upload",
+      "source": "/sandbox/file",
+      "name": "file",
+      "folder": null,
+      "version": null,
+      "revision": {
+        "bytes": 123,
+        "sha256": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ]
+      }
+    },
+    {
+      "op": "save",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "expected": {
+        "bytes": 123,
+        "sha256": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ]
+      },
+      "destination": "/sandbox/output"
+    },
+    {
+      "op": "purge",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "revision": {
+        "bytes": 123,
+        "sha256": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ]
+      }
+    },
+    {
+      "op": "export",
+      "destination": "/sandbox/backup.age",
+      "passphrase": "fixture-only-not-secret"
+    },
+    {
+      "op": "import",
+      "source": "/sandbox/backup.age",
+      "passphrase": "fixture-only-not-secret"
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "create",
+          "parent": null,
+          "name": "folder"
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "rename_folder",
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "folder"
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "move_folder",
+          "id": "00000000-0000-4000-8000-000000000001",
+          "parent": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "remove_folder",
+          "id": "00000000-0000-4000-8000-000000000001"
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "rename_file",
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "name"
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "move_files",
+          "ids": [
+            "00000000-0000-4000-8000-000000000001"
+          ],
+          "parent": null
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "trash",
+          "ids": [
+            "00000000-0000-4000-8000-000000000001"
+          ]
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "restore",
+          "ids": [
+            "00000000-0000-4000-8000-000000000001"
+          ]
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "restore_version",
+          "id": "00000000-0000-4000-8000-000000000001",
+          "version": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    },
+    {
+      "op": "edit",
+      "edit": {
+        "revision": {
+          "bytes": 123,
+          "sha256": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "change": {
+          "op": "trash_version",
+          "id": "00000000-0000-4000-8000-000000000001",
+          "version": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    }
+  ],
+  "responses": [
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "page",
+        "data": {
+          "key_info": {
+            "fingerprint": "DEMO",
+            "server_only": false,
+            "ssh": true
+          },
+          "pending_label": null,
+          "files": [
+            {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "bytes": 123,
+              "original_bytes": 100,
+              "signature": null,
+              "uploaded_at": 123,
+              "folder": null,
+              "name": "пример.txt",
+              "expected": {
+                "bytes": 123,
+                "sha256": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  8,
+                  9,
+                  10,
+                  11,
+                  12,
+                  13,
+                  14,
+                  15,
+                  16,
+                  17,
+                  18,
+                  19,
+                  20,
+                  21,
+                  22,
+                  23,
+                  24,
+                  25,
+                  26,
+                  27,
+                  28,
+                  29,
+                  30,
+                  31
+                ]
+              },
+              "metadata_unreadable": false
+            }
+          ],
+          "folders": {
+            "00000000-0000-4000-8000-000000000001": {
+              "parent": null,
+              "name": "folder",
+              "created_at": 123
+            }
+          },
+          "versions": {},
+          "trash": {},
+          "can_recycle": true,
+          "revision": {
+            "bytes": 123,
+            "sha256": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31
+            ]
+          },
+          "folder_error": null,
+          "reserved_bytes": 123,
+          "limit_bytes": 1000,
+          "capacity": null,
+          "can_upload": true,
+          "needs_key": false,
+          "downloads": null,
+          "queue": null,
+          "pending": null
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "upload_queue",
+        "data": {
+          "entries": [
+            {
+              "name": "file",
+              "directory": false,
+              "bytes": 100,
+              "state": "queued"
+            }
+          ],
+          "count": 1,
+          "completed": 0,
+          "total_bytes": 100,
+          "completed_bytes": 0
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "download_queue",
+        "data": {
+          "entries": [
+            {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "name": "file",
+              "bytes": 123,
+              "done": false,
+              "destination": null
+            }
+          ],
+          "count": 1,
+          "completed": 0
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "key",
+        "data": {
+          "key_info": {
+            "fingerprint": "DEMO",
+            "server_only": false,
+            "ssh": true
+          }
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "setup",
+        "data": {
+          "drive": true,
+          "download": true,
+          "worker": false,
+          "detail": "worker"
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "local_queue",
+        "data": {
+          "queued": false,
+          "pending": false
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "success",
+        "data": {}
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "recovery",
+        "data": null
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "recovery",
+        "data": {
+          "version": 1,
+          "server": "fixture",
+          "enabled": false,
+          "request": {
+            "op": "run_downloads"
+          },
+          "generation": 5,
+          "selection_sha256": null
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "progress",
+        "data": {
+          "busy": true,
+          "done": 100,
+          "total": 1000,
+          "queue": {
+            "completed": 0,
+            "count": 2,
+            "name": "пример.txt",
+            "completed_bytes": 0,
+            "total_bytes": 1000,
+            "direction": "download"
+          },
+          "recovery": {
+            "phase": "retrying",
+            "attempt": 1
+          }
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "ok",
+      "value": {
+        "kind": "progress",
+        "data": {
+          "busy": false,
+          "done": 0,
+          "total": 0,
+          "queue": null,
+          "recovery": null
+        }
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "invalid_request",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "unsupported_version",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "invalid_endpoint",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "busy",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "cancelled",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "queue_conflict",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "recovery_state",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "operation_failed",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "internal",
+        "message": "Проверочная ошибка"
+      }
+    }
+  ]
+}

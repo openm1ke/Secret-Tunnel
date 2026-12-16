@@ -46,26 +46,26 @@ internal class DriveSession(context: Context) {
     val journal = DriveQueueJournal(File(root, "queue-recovery.json"))
     fun pause() {
         suspended=false;cancelled.set(true);journal.pause()
-        if (busy) NativeBridge.driveProgress(true)
+        if (busy) DriveApi.progress(root.path,true)
     }
     fun suspendForSystem() {
         suspended=true;cancelled.set(true);journal.suspend()
     }
     fun resumeSaved() {
         val job=journal.read() ?: return
-        server=job.getString("server");run(tr("Восстанавливаем очередь…"),job.getJSONObject("request"))
+        server=job.server;run(tr("Восстанавливаем очередь…"),job.request)
     }
     fun restore() {
         val job=runCatching{journal.read()}.getOrNull() ?: return
-        if (!busy && job.optBoolean("enabled")) {
-            server=job.getString("server")
-            run(tr("Восстанавливаем очередь…"),job.getJSONObject("request"))
+        if (!busy && job.enabled) {
+            server=job.server
+            run(tr("Восстанавливаем очередь…"),job.request)
         }
     }
-    fun run(label: String, request: JSONObject, input: (() -> Unit)? = null, export: Pair<File,String>? = null) {
+    fun run(label: String, request: DriveCommand, input: (() -> Unit)? = null, export: Pair<File,String>? = null) {
         if (busy || server.isEmpty()) return
         val id = server
-        val transfer=request.optString("op") in setOf("enqueue","run_queue","enqueue_downloads","run_downloads")
+        val transfer=request.operation.transfer
         suspended=false;cancelled.set(false); busy = true; transferring=transfer; message = label; notifyChange()
         if (transfer) {
             try { DriveTransferService.start(context) } catch (e:Exception) {
@@ -83,29 +83,27 @@ internal class DriveSession(context: Context) {
                     if(cancelled.get()) {if(suspended)journal.suspend() else journal.pause();error(tr("Передача остановлена"))}
                     journal.network(context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork!=null)
                     store.withSshConfig(store.route(id)) { config ->
-                        JSONObject(NativeBridge.driveTransfer(config.toString(),root.path,generation))
+                        DriveApi.transfer(config.toString(),root.path,generation)
                     }
                 } else store.withSshConfig(store.route(id)) {
-                    JSONObject(NativeBridge.drive(it.toString(), request.toString(), root.path))
+                    DriveApi.execute(it.toString(),root.path,request)
                 }
-                check(!value.has("error")) { value.optString("error") }
-                if(request.optString("op")=="discard" || (request.optString("op")=="discard_downloads" && journal.read()?.getJSONObject("request")?.optString("op")?.contains("downloads")==true))journal.clear()
-                if (request.optString("op") == "page") { page = value; message = "" }
+                if(request.operation==DriveOperation.DISCARD || (request.operation==DriveOperation.DISCARD_DOWNLOADS && journal.read()?.request?.operation?.download==true))journal.clear()
+                if (request.operation == DriveOperation.PAGE) { page = (value as DriveOutput.Page).value.payloadJson(); message = "" }
                 else if (export != null) { readyExport = export; message = tr("Файл готов к сохранению.") }
                 else {
                     val refreshed = store.withSshConfig(store.route(id)) {
-                        JSONObject(NativeBridge.drive(it.toString(), JSONObject().put("op","page").toString(), root.path))
+                        (DriveApi.execute(it.toString(),root.path,DriveCommand.Page) as DriveOutput.Page).value.payloadJson()
                     }
-                    check(!refreshed.has("error")) { refreshed.optString("error") }
                     page = refreshed; message = tr("Готово")
                 }
             } catch (error: Exception) {
-                if (request.optString("op") == "page") page = null
+                if (request.operation == DriveOperation.PAGE) page = null
                 if(transfer && !cancelled.get())runCatching{journal.pause()}
                 message = ConnectionMessages.describe(error.message ?: tr("Не удалось выполнить файловую операцию."))
                 export?.first?.delete()
-                if(request.optString("op") in setOf("enqueue","run_queue","discard","enqueue_downloads","run_downloads"))runCatching{
-                    page=store.withSshConfig(store.route(id)){JSONObject(NativeBridge.drive(it.toString(),JSONObject().put("op","page").toString(),root.path))}
+                if(request.operation in setOf(DriveOperation.ENQUEUE,DriveOperation.RUN_QUEUE,DriveOperation.DISCARD,DriveOperation.ENQUEUE_DOWNLOADS,DriveOperation.RUN_DOWNLOADS))runCatching{
+                    page=store.withSshConfig(store.route(id)){(DriveApi.execute(it.toString(),root.path,DriveCommand.Page) as DriveOutput.Page).value.payloadJson()}
                 }
             } finally {
                 val last=page
@@ -119,5 +117,5 @@ internal class DriveSession(context: Context) {
             instance ?: DriveSession(context.applicationContext).also{instance=it}
         }
     }
-    fun refresh() = run(tr("Читаем каталог…"), JSONObject().put("op","page"))
+    fun refresh() = run(tr("Читаем каталог…"), DriveCommand.Page)
 }

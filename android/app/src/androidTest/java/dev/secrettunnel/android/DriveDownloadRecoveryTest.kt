@@ -18,7 +18,7 @@ class DriveDownloadRecoveryTest {
         return JSONObject(file.readText()).also{assertEquals("127.0.0.1",it.getString("host"));assertTrue(it.getString("user").startsWith("stdriveqa"))}
     }
     private fun call(config:JSONObject,root:File,q:JSONObject):JSONObject {
-        val value=JSONObject(NativeBridge.drive(config.toString(),q.toString(),root.path))
+        val value=DriveApi.execute(config.toString(),root.path,DriveCommand.decode(q)).legacy()
         assertFalse(value.optString("error"),value.has("error"));return value
     }
     private fun setup(config:JSONObject):DriveSession {
@@ -58,11 +58,11 @@ class DriveDownloadRecoveryTest {
         ActivityScenario.launch<DriveActivity>(Intent(context,DriveActivity::class.java)).use{activity->
             val deadline=android.os.SystemClock.elapsedRealtime()+180_000
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(100)
-            activity.onActivity{session.run("QA download",request)}
+            activity.onActivity{session.run("QA download",DriveCommand.decode(request))}
             var dropped=false
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline){
-                val progress=JSONObject(NativeBridge.driveProgress(false))
-                if(!dropped&&progress.optLong("done")>65536){
+                val progress=DriveApi.progress(session.root.path)
+                if(!dropped&&progress.done>65536){
                     java.net.Socket("127.0.0.1",32023).use{it.getOutputStream().write("drop\n".toByteArray());it.getInputStream().read()}
                     dropped=true;activity.onActivity{it.finish()}
                 };Thread.sleep(100)
@@ -77,14 +77,14 @@ class DriveDownloadRecoveryTest {
         ActivityScenario.launch<DriveActivity>(Intent(context,DriveActivity::class.java)).use{activity->
             val deadline=android.os.SystemClock.elapsedRealtime()+180_000
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(100)
-            activity.onActivity{session.run("QA system suspend",request)}
+            activity.onActivity{session.run("QA system suspend",DriveCommand.decode(request))}
             var suspended=false
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline){
-                if(!suspended&&JSONObject(NativeBridge.driveProgress(false)).optLong("done")>65536){activity.onActivity{session.suspendForSystem()};suspended=true}
+                if(!suspended&&DriveApi.progress(session.root.path).done>65536){activity.onActivity{session.suspendForSystem()};suspended=true}
                 Thread.sleep(100)
             }
             assertTrue(suspended);assertFalse(session.busy)
-            assertTrue("System suspension disabled automatic recovery",session.journal.read()!!.getBoolean("enabled"))
+            assertTrue("System suspension disabled automatic recovery",session.journal.read()!!.enabled)
             activity.onActivity{session.restore()}
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(100)
             assertFalse(session.message,session.busy);assertNull(session.message,session.journal.read())
@@ -94,7 +94,7 @@ class DriveDownloadRecoveryTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("download-restart-phase")=="stage")
         val config=fixture();val session=setup(config);session.journal.clear()
         call(config,session.root,JSONObject().put("op","discard_downloads"))
-        session.journal.begin(session.server,prepare(config,session))
+        session.journal.begin(session.server,DriveCommand.decode(prepare(config,session)))
     }
     @Test fun verifyPersistentDownload() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("download-restart-phase")=="verify")
@@ -108,14 +108,14 @@ class DriveDownloadRecoveryTest {
         ActivityScenario.launch<DriveActivity>(Intent(context,DriveActivity::class.java)).use{activity->
             val deadline=android.os.SystemClock.elapsedRealtime()+180_000
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(100)
-            activity.onActivity{session.run("QA pause",request)}
+            activity.onActivity{session.run("QA pause",DriveCommand.decode(request))}
             var paused=false
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline){
-                if(!paused&&JSONObject(NativeBridge.driveProgress(false)).optLong("done")>65536){activity.onActivity{session.pause()};paused=true}
+                if(!paused&&DriveApi.progress(session.root.path).done>65536){activity.onActivity{session.pause()};paused=true}
                 Thread.sleep(100)
             }
             assertTrue("No partial receive before pause",paused);assertFalse(session.busy)
-            assertFalse(session.journal.read()!!.getBoolean("enabled"))
+            assertFalse(session.journal.read()!!.enabled)
             activity.onActivity{session.restore()};Thread.sleep(1000);assertFalse("Paused queue auto-started",session.busy)
             activity.onActivity{session.resumeSaved()}
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(100)

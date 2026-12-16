@@ -38,15 +38,15 @@ class DriveActivity : LocalizedActivity() {
     private val tick = object: Runnable {
         override fun run() {
             if (session.busy) runCatching {
-                val p = JSONObject(NativeBridge.driveProgress(false))
-                when(p.optJSONObject("recovery")?.optString("phase")) {
-                    "waiting_network" -> {session.message=tr("Ожидаем сеть. Очередь сохранена.");status?.text=session.message}
-                    "retrying" -> {session.message=tr("Связь прервана. Повтор {0} из {1}",p.getJSONObject("recovery").optInt("attempt"),3);status?.text=session.message}
+                val p=DriveApi.progress(session.root.path)
+                when(p.recovery?.phase) {
+                    DrivePhase.WAITING_NETWORK->{session.message=tr("Ожидаем сеть. Очередь сохранена.");status?.text=session.message}
+                    DrivePhase.RETRYING->{session.message=tr("Связь прервана. Повтор {0} из {1}",p.recovery.attempt,3);status?.text=session.message}
+                    else->Unit
                 }
-                if (p.optLong("total") > 0) status?.text = tr("Передано {0} из {1}", bytes(p.optLong("done")), bytes(p.optLong("total")))
-                p.optJSONObject("queue")?.let { q->
-                    status?.text=tr("Завершено {0} из {1}",q.optInt("completed"),q.optInt("count"))+"\n"+q.optString("name")+"\n"+tr("Передано {0} из {1}",bytes(p.optLong("done")),bytes(p.optLong("total")))
-                }
+                if(p.total>0)status?.text=tr("Передано {0} из {1}",bytes(p.done),bytes(p.total))
+                p.queue?.let{q->status?.text=tr("Завершено {0} из {1}",q.completed,q.count)+"\n"+q.name+"\n"+tr("Передано {0} из {1}",bytes(p.done),bytes(p.total))}
+
             }
             main.postDelayed(this, 750)
         }
@@ -117,7 +117,7 @@ class DriveActivity : LocalizedActivity() {
         if(session.busy){add(ProgressBar(this));add(button(tr("Приостановить"),true){session.pause()});return}
         val page=session.page
         if(page==null){
-            add(button(tr("Настроить файлы")){session.run(tr("Настраиваем файлы на сервере…"),JSONObject().put("op","setup"))})
+            add(button(tr("Настроить файлы")){session.run(tr("Настраиваем файлы на сервере…"),DriveCommand.Setup)})
             add(button(tr("Проверить ключи SSH")){unlock()})
             return
         }
@@ -132,7 +132,7 @@ class DriveActivity : LocalizedActivity() {
         if(needsKey||locked){
             add(text(tr("Если у вас уже есть файлы на сервере, восстановите ключ с первого компьютера. Новый ключ их не откроет.")))
             add(button(tr("Доступ с других устройств")){confirm(tr("Включить доступ по SSH"),tr("Для пустого Drive создадим ключ. Если файлы уже загружены, сначала перенесите резервную копию ключа.")){
-                session.run(tr("Настраиваем доступ по SSH…"),JSONObject().put("op","bind"))
+                session.run(tr("Настраиваем доступ по SSH…"),DriveCommand.Bind)
             }})
             add(button(tr("Восстановить ключ")){password(false)})
             return
@@ -144,16 +144,16 @@ class DriveActivity : LocalizedActivity() {
         if(queue!=null){
             add(text(tr("Очередь загрузки"),21f))
             add(text(tr("Завершено {0} из {1}",queue.optInt("completed"),queue.optInt("count"))))
-            add(button(tr("Продолжить очередь")){session.run(tr("Отправка в Drive…"),JSONObject().put("op","run_queue"))})
+            add(button(tr("Продолжить очередь")){session.run(tr("Отправка в Drive…"),DriveCommand.RunQueue)})
             add(button(tr("Удалить очередь")){confirm(tr("Удалить очередь"),tr("Удалить очередь и незавершённую отправку? Уже загруженные файлы сохранятся.")){
-                session.run(tr("Отменяем отправку…"),JSONObject().put("op","discard"))
+                session.run(tr("Отменяем отправку…"),DriveCommand.Discard)
             }})
         }
         if(queue==null&&!page.isNull("pending")){
             add(text(tr("Есть приостановленная отправка.")))
-            add(button(tr("Продолжить")){session.run(tr("Отправка в Drive…"),JSONObject().put("op","resume"))})
+            add(button(tr("Продолжить")){session.run(tr("Отправка в Drive…"),DriveCommand.Resume)})
             add(button(tr("Отменить отправку")){confirm(tr("Отменить отправку"),tr("Незавершённый файл будет удалён.")){
-                session.run(tr("Отменяем отправку…"),JSONObject().put("op","discard"))
+                session.run(tr("Отменяем отправку…"),DriveCommand.Discard)
             }})
         }
         val folders=page.optJSONObject("folders") ?: JSONObject()
@@ -165,7 +165,7 @@ class DriveActivity : LocalizedActivity() {
             fun tool(label:String,action:()->Unit){tools.addView(button(label,page.isNull("pending"),action).apply{minHeight=dp(56)},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})}
             tool(tr("Отправить файлы")){versionTarget=null;pick(true)}
             tool(tr("Папку")){versionTarget=null;startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),13)}
-            tool(tr("Новая папка")){nameDialog(tr("Новая папка")){name->edit(JSONObject().put("op","create").put("name",name).put("parent",current?:JSONObject.NULL))}}
+            tool(tr("Новая папка")){nameDialog(tr("Новая папка")){name->edit(DriveChange.Create(name,current))}}
             add(tools)
             folders.keys().asSequence().filter{nullable(folders.optJSONObject(it),"parent")==current}.sortedBy{folders.optJSONObject(it)?.optString("name")}.forEach{id->
                 val folder=folders.getJSONObject(id)
@@ -208,7 +208,7 @@ class DriveActivity : LocalizedActivity() {
             KeyUnlockDialog.show(this,this,SettingsStore(this,endpoints[n].profile.id))
         }.show()
     }
-    private fun edit(change:JSONObject){session.run(tr("Сохраняем изменения…"),JSONObject().put("op","edit").put("edit",JSONObject().put("revision",session.page!!.getJSONObject("revision")).put("change",change)))}
+    private fun edit(change:DriveChange){session.run(tr("Сохраняем изменения…"),DriveCommand.Edit(DriveSpec.decode(session.page!!.getJSONObject("revision")),change))}
     private fun nameDialog(title:String,value:String="",done:(String)->Unit){
         val input=EditText(this).apply{setSingleLine(true);setText(value)}
         AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton(tr("Отмена"),null).setPositiveButton(tr("Сохранить")){_,_->done(input.text.toString())}.show()
@@ -222,9 +222,9 @@ class DriveActivity : LocalizedActivity() {
     private fun folderActions(id:String,item:JSONObject){
         AlertDialog.Builder(this).setTitle(item.getString("name")).setItems(arrayOf(tr("Переименовать"),tr("Переместить"),tr("Удалить"))){_,n->
             when(n){
-                0->nameDialog(tr("Переименовать"),item.getString("name")){edit(JSONObject().put("op","rename_folder").put("id",id).put("name",it))}
-                1->move{edit(JSONObject().put("op","move_folder").put("id",id).put("parent",it?:JSONObject.NULL))}
-                2->confirm(tr("Удалить папку?"),tr("Удалить можно только пустую папку.")){edit(JSONObject().put("op","remove_folder").put("id",id))}
+                0->nameDialog(tr("Переименовать"),item.getString("name")){edit(DriveChange.RenameFolder(id,it))}
+                1->move{edit(DriveChange.MoveFolder(id,it))}
+                2->confirm(tr("Удалить папку?"),tr("Удалить можно только пустую папку.")){edit(DriveChange.RemoveFolder(id))}
             }
         }.show()
     }
@@ -232,16 +232,16 @@ class DriveActivity : LocalizedActivity() {
         if(file.optBoolean("metadata_unreadable")||file.isNull("expected")){session.message=tr("Не удалось расшифровать файл. Проверьте ключ и целостность данных.");render();return}
         val id=file.getString("id");val name=file.optString("name").takeUnless{it=="null"}?:id
         if(session.trash){AlertDialog.Builder(this).setTitle(name).setItems(arrayOf(tr("Восстановить"),tr("Удалить навсегда"))){_,n->
-            if(n==0)edit(JSONObject().put("op","restore").put("ids",org.json.JSONArray(listOf(id))))
+            if(n==0)edit(DriveChange.Restore(listOf(id)))
             else confirm(tr("Удалить навсегда"),tr("Восстановить файл будет невозможно.")){
-                session.run(tr("Удаляем файл…"),JSONObject().put("op","purge").put("id",id).put("revision",session.page!!.getJSONObject("revision")))
+                session.run(tr("Удаляем файл…"),DriveCommand.Purge(id,DriveSpec.decode(session.page!!.getJSONObject("revision"))))
             }
         }.show();return}
         AlertDialog.Builder(this).setTitle(name).setItems(arrayOf(tr("Сохранить"),tr("Переименовать"),tr("Переместить"),tr("Загрузить новую версию"),tr("Версии"),tr("В корзину"))){_,n->
             when(n){
                 0->save(file)
-                1->nameDialog(tr("Переименовать"),name){edit(JSONObject().put("op","rename_file").put("id",id).put("name",it))}
-                2->move{edit(JSONObject().put("op","move_files").put("ids",org.json.JSONArray(listOf(id))).put("parent",it?:JSONObject.NULL))}
+                1->nameDialog(tr("Переименовать"),name){edit(DriveChange.RenameFile(id,it))}
+                2->move{edit(DriveChange.MoveFiles(listOf(id),it))}
                 3->{versionTarget=id;pick(true)}
                 4->{
                     val ids=versions.optJSONArray(id)
@@ -249,20 +249,20 @@ class DriveActivity : LocalizedActivity() {
                     val previous=(0 until ids.length()).mapNotNull{v->(0 until files.length()).map{files.getJSONObject(it)}.firstOrNull{it.optString("id")==ids.getString(v)}}
                     AlertDialog.Builder(this).setTitle(tr("Версии")).setItems(previous.map{bytes(it.optLong("bytes"))+" · "+it.optLong("uploaded_at")}.toTypedArray()){_,v->
                         AlertDialog.Builder(this).setTitle(tr("Версия файла")).setItems(arrayOf(tr("Сохранить"),tr("Восстановить"))){_,action->
-                            if(action==0)save(previous[v])else edit(JSONObject().put("op","restore_version").put("id",id).put("version",previous[v].getString("id")))
+                            if(action==0)save(previous[v])else edit(DriveChange.RestoreVersion(id,previous[v].getString("id")))
                         }.show()
                     }.show()
                 }
-                5->confirm(tr("В корзину"),name){edit(JSONObject().put("op","trash").put("ids",org.json.JSONArray(listOf(id))))}
+                5->confirm(tr("В корзину"),name){edit(DriveChange.Trash(listOf(id)))}
             }
         }.show()
     }
     private fun isDownload(file:File)=file.canonicalPath.startsWith(session.root.canonicalPath+File.separator)
     private fun save(file:JSONObject)=download(listOf(file))
     private fun download(files:List<JSONObject>){
-        val entries=org.json.JSONArray()
-        files.forEach{f->entries.put(JSONObject().put("id",f.getString("id")).put("expected",f.getJSONObject("expected")).put("name",f.optString("name").takeUnless{it.isBlank()||it=="null"}?:"file"))}
-        session.run(tr("Скачиваем файлы…"),JSONObject().put("op","enqueue_downloads").put("files",entries))
+        val entries=mutableListOf<DriveDownload>()
+        files.forEach{f->entries.add(DriveDownload(f.getString("id"),DriveSpec.decode(f.getJSONObject("expected")),f.optString("name").takeUnless{it.isBlank()||it=="null"}?:"file"))}
+        session.run(tr("Скачиваем файлы…"),DriveCommand.Downloads(entries))
     }
     private fun downloads(page:JSONObject){
         val q=page.optJSONObject("downloads")?:return
@@ -270,13 +270,13 @@ class DriveActivity : LocalizedActivity() {
         if(rows.length()==0)return
         add(text(tr("Скачивания на устройство"),21f))
         add(text(tr("Завершено {0} из {1}",q.optInt("completed"),q.optInt("count"))))
-        if(q.optInt("completed")<q.optInt("count"))add(button(tr("Продолжить скачивание")){session.run(tr("Скачиваем файлы…"),JSONObject().put("op","run_downloads"))})
+        if(q.optInt("completed")<q.optInt("count"))add(button(tr("Продолжить скачивание")){session.run(tr("Скачиваем файлы…"),DriveCommand.RunDownloads)})
         for(i in 0 until rows.length()){
             val row=rows.getJSONObject(i)
             add(text(row.getString("name")+" · "+if(row.optBoolean("done"))tr("Готово")else tr("В очереди")))
             if(row.optBoolean("done"))add(button(tr("Сохранить копию")){session.readyExport=File(row.getString("destination")) to row.getString("name");offerExport()})
         }
-        add(button(tr("Очистить скачивания")){confirm(tr("Очистить скачивания"),tr("Локальные копии и незавершённые скачивания будут удалены. Файлы на сервере сохранятся.")){session.run(tr("Удаляем локальные копии…"),JSONObject().put("op","discard_downloads"))}})
+        add(button(tr("Очистить скачивания")){confirm(tr("Очистить скачивания"),tr("Локальные копии и незавершённые скачивания будут удалены. Файлы на сервере сохранятся.")){session.run(tr("Удаляем локальные копии…"),DriveCommand.DiscardDownloads)}})
     }
     private fun password(export:Boolean){
         val input=EditText(this).apply{inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;isSaveEnabled=false;hint=tr("Пароль резервной копии")}
@@ -286,7 +286,7 @@ class DriveActivity : LocalizedActivity() {
                 if(phrase.length<12){session.message=tr("Введите пароль резервной копии длиной не менее 12 символов.");render()}
                 else if(export){
                     val target=File.createTempFile("drive-key-",".age",cacheDir).apply{delete()}
-                    session.run(tr("Сохраняем резервную копию…"),JSONObject().put("op","export").put("passphrase",phrase).put("destination",target.path),export=target to "secret-tunnel-files-key.age")
+                    session.run(tr("Сохраняем резервную копию…"),DriveCommand.Export(target.path,phrase),export=target to "secret-tunnel-files-key.age")
                 }else{backupPhrase=phrase;pick(false)}
             }.show()
     }
@@ -322,9 +322,8 @@ class DriveActivity : LocalizedActivity() {
         contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE),null,null,null)?.use{c->if(c.moveToFirst()){name=c.getString(0)?:"file";if(!c.isNull(1))length=c.getLong(1)}}
         val staging=File.createTempFile("drive-input-",".tmp",cacheDir)
         val max=if(upload)session.page?.optJSONObject("capacity")?.optLong("available_bytes")?: (512L*1024*1024) else 16384L
-        val requestJson=if(upload)JSONObject().put("op","upload").put("source",staging.path).put("name",name)
-            .put("folder",session.folder?:JSONObject.NULL).put("version",versionTarget?:JSONObject.NULL).put("revision",session.page!!.getJSONObject("revision"))
-            else JSONObject().put("op","import").put("source",staging.path).put("passphrase",phrase)
+        val requestJson=if(upload)DriveCommand.Upload(staging.path,name,session.folder,versionTarget,DriveSpec.decode(session.page!!.getJSONObject("revision")))
+            else DriveCommand.Import(staging.path,phrase)
         val resolver=applicationContext.contentResolver
         session.run(tr("Отправка в Drive…"),requestJson,input={
             check(length<0||length<=max){tr("На сервере недостаточно квоты для загрузки.")}
@@ -350,7 +349,7 @@ class DriveActivity : LocalizedActivity() {
         val max=session.page?.optJSONObject("capacity")?.optLong("available_bytes")
             ?: ((session.page?.optLong("limit_bytes")?:0)-(session.page?.optLong("reserved_bytes")?:0)).coerceAtLeast(0)
         val localSpace=staging.usableSpace
-        val request=JSONObject().put("op","enqueue").put("folder",session.folder?:JSONObject.NULL)
+        val request=DriveCommand.Enqueue(emptyList(),session.folder)
         session.run(tr("Подготавливаем очередь…"),request,input={
             var bytes=0L;var count=0
             fun checkedName(name:String):String{
@@ -389,7 +388,7 @@ class DriveActivity : LocalizedActivity() {
                     copy(document,destination,0)
                     destination.listFiles()?.singleOrNull()?.let{sources.put(it.absolutePath)}?:error(tr("Выберите файлы или папку."))
                 }
-                request.put("sources",sources)
+                request.sources=(0 until sources.length()).map{sources.getString(it)}
             }catch(error:Exception){staging.deleteRecursively();throw error}
         })
     }

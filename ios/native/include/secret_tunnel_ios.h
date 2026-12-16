@@ -21,6 +21,7 @@ char *st_ios_verify_release(const char *sums, const char *signature, const char 
 char *st_ios_check(const char *config_json);
 char *st_ios_transfer_export(const char *document_json);
 char *st_ios_transfer_unlock(const char *payload, const char *code, int preview);
+char *st_ios_drive_api(const char *config, const char *root, const char *request);
 char *st_ios_drive_control(const char *root, const char *request);
 char *st_ios_drive_transfer(const char *config, const char *root, uint64_t generation);
 char *st_ios_drive(const char *config, const char *request, const char *root);

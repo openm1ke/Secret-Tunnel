@@ -1,4 +1,7 @@
 {
+  "Версия API Drive не поддерживается. Обновите приложение.": "This Drive API version is not supported. Update the app.",
+  "Не удалось обработать ответ Drive.": "Could not process the Drive response.",
+  "Проверьте SSH-профиль и подтверждённые ключи всех узлов.": "Check the SSH profile and confirmed host keys for every hop.",
   "Очередь приостановлена.": "The queue is paused.",
   "Пачка загружена. Обновляем Drive.": "Batch uploaded. Refreshing Drive.",
   "Подтвердить удаление очереди": "Confirm queue removal",

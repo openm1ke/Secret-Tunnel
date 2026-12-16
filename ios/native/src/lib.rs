@@ -542,3 +542,12 @@ pub extern "C" fn st_ios_drive_transfer(config:*const c_char,root:*const c_char,
    _=>json!({"error":"Drive recovery unavailable"}).to_string()
  })
 }
+
+#[no_mangle]
+pub extern "C" fn st_ios_drive_api(config:*const c_char,root:*const c_char,request:*const c_char)->*mut c_char {
+ let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||match (input(config),input(root),input(request)) {
+   (Ok(config),Ok(root),Ok(request))=>secret_tunnel_core::drive::api::dispatch(&config,&root,&request),
+   _=>secret_tunnel_core::drive::api::response(Err(secret_tunnel_core::drive::api::ErrorCode::InvalidRequest.into()))
+ }));
+ output(result.unwrap_or_else(|_|secret_tunnel_core::drive::api::response(Err(secret_tunnel_core::drive::api::ErrorCode::Internal.into()))))
+}

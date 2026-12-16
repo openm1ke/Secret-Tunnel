@@ -29,6 +29,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 type Target = (ssh::EmbeddedServer, ssh::EmbeddedOptions);
 #[path = "drive/batch.rs"]
 mod batch;
+mod downloads;
 const COMMAND: &str = "\"$HOME/.local/bin/secret-tunnel-agent\" --file-stdio-v1";
 const SCRIPT: &[u8] = include_bytes!("../../scripts/drive-key.py");
 const MISSING:&str="На компьютере, где открываются файлы, включите «Доступ с других устройств». Затем обновите Drive. Для пустого хранилища настройте доступ здесь.";
@@ -96,6 +97,9 @@ enum Request {
         folder: Option<ObjectId>,
     },
     RunQueue,
+    EnqueueDownloads { files: Vec<downloads::Entry> },
+    RunDownloads,
+    DiscardDownloads,
     LocalQueue,
     DiscardQueue,
     Page,
@@ -524,6 +528,7 @@ async fn run(
             let page = page(client, owner.as_ref())?;
             let mut result = serde_json::to_value(page).map_err(|_| ERROR)?;
             result["needs_key"] = json!(owner.is_none());
+            result["downloads"] = match owner.as_ref() { Some(owner)=>downloads::status(&dir2,owner)?,None=>Value::Null };
             result["queue"] = match owner.as_ref() {
                 Some(owner) => batch::Batch::load(&dir2, owner)?
                     .map(|b| b.status())
@@ -546,6 +551,9 @@ async fn run(
             batch::enqueue(target, job, dir, owner, sources, folder).await
         }
         Request::RunQueue => batch::run(target, job, dir, owner).await,
+        Request::EnqueueDownloads {files} => downloads::enqueue(&dir,&owner,files),
+        Request::RunDownloads => downloads::run(target,job,dir,owner).await,
+        Request::DiscardDownloads => downloads::discard(&dir,&owner),
         Request::DiscardQueue => {
             if dir.join("pending.json").exists() {
                 return Err("Сначала отмените текущую отправку.".into());

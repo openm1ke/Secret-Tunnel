@@ -44,12 +44,12 @@ import CryptoKit
             try? await Task.sleep(nanoseconds:750_000_000)
             let p=jsonObject(RustCore.driveProgress(cancel:stopRequested))
             let total=(p["total"] as? NSNumber)?.int64Value ?? 0
-            if total>0 {progress=tr("Отправлено {0} из {1}",Self.bytes((p["done"] as? NSNumber)?.int64Value ?? 0),Self.bytes(total))}
+            if total>0 {progress=tr("Передано {0} из {1}",Self.bytes((p["done"] as? NSNumber)?.int64Value ?? 0),Self.bytes(total))}
             if let queue=p["queue"] as? [String:Any] {
                 progress=tr("Завершено {0} из {1}",queue["completed"] as? Int ?? 0,queue["count"] as? Int ?? 0)+"\n"+(queue["name"] as? String ?? "")+"\n"+progress
             }
         }}
-        transferring=["enqueue","run_queue"].contains(request["op"] as? String ?? "")
+        transferring=["enqueue","run_queue","enqueue_downloads","run_downloads"].contains(request["op"] as? String ?? "")
         if transferring && UIApplication.shared.applicationState == .active {
             backgroundID=UIApplication.shared.beginBackgroundTask(withName:"Drive") { [weak self] in
                 Task { @MainActor in self?.suspendForSystem() }
@@ -65,11 +65,11 @@ import CryptoKit
             } else { raw=await Task.detached(priority:.userInitiated){RustCore.drive(config,request:json,root:root)}.value }
             if let cleanup {try? FileManager.default.removeItem(at:cleanup)}
             let result=jsonObject(raw)
-            if result["error"]==nil && request["op"] as? String=="discard" {try? recovery.clear()}
+            if result["error"]==nil && (request["op"] as? String=="discard" || (request["op"] as? String=="discard_downloads" && (recovery.read()?.request["op"] as? String ?? "").contains("downloads"))) {try? recovery.clear()}
             if let error=result["error"] as? String {
                 if request["op"] as? String == "page" {page=nil}
                 message=tr(error)
-                if ["enqueue","run_queue","discard"].contains(request["op"] as? String ?? "") {
+                if ["enqueue","run_queue","discard","enqueue_downloads","run_downloads"].contains(request["op"] as? String ?? "") {
                     let recovered=await Task.detached(priority:.userInitiated){jsonObject(RustCore.drive(config,request:"{\"op\":\"page\"}",root:root))}.value
                     if recovered["error"]==nil {page=recovered}
                 }
@@ -132,6 +132,17 @@ import CryptoKit
                 if stopRequested {break}
             }
             guard let saved=recovery.read() else{break}
+            if (saved.request["op"] as? String ?? "").contains("downloads") {
+                if saved.request["op"] as? String == "enqueue_downloads" {
+                    last=await call(saved.request)
+                    if last["error"] != nil {continue}
+                    if stopRequested {break}
+                    do {try recovery.running(server:server,downloads:true)}catch{last=["error":"Could not save Drive recovery state"];break}
+                }
+                last=await call(["op":"run_downloads"])
+                if last["error"]==nil {do{try recovery.clear()}catch{last=["error":"Could not save Drive recovery state"]};break}
+                continue
+            }
             let local=await call(["op":"local_queue"])
             if local["error"] != nil {last=local;continue}
             if saved.request["op"] as? String == "enqueue" {
@@ -167,6 +178,8 @@ struct DriveView: View {
     @State private var folderPicker=false
     @State private var importingBackup=false
     @State private var exportOpen=false
+    @State private var downloadPicker=false
+    @State private var selectedDownloads=Set<String>()
     @State private var password=""
     @State private var importPhrase=""
     @State private var passwordOpen=false
@@ -209,7 +222,7 @@ struct DriveView: View {
                 if !model.message.isEmpty {Text(model.message).font(.subheadline).textSelection(.enabled).accessibilityAddTraits(.updatesFrequently)}
                 if model.busy {
                     ProgressView();Text(model.progress)
-                    Button(tr("Остановить")){model.cancel()}.frame(minHeight:48)
+                    Button(tr("Приостановить")){model.cancel()}.frame(minHeight:48)
                 } else if let page=model.page {
                     contents(page)
                 } else {
@@ -227,11 +240,24 @@ struct DriveView: View {
         .onChange(of:model.server){_ in model.page=nil;model.folder=nil;model.trash=false;query="";model.refresh()}
         .onChange(of:model.exportURL){url in if url != nil {exportOpen=true}}
         .fileImporter(isPresented:$importOpen,allowedContentTypes:[.data],allowsMultipleSelection:!importingBackup&&versionTarget==nil){result in imported(result)}
+        .sheet(isPresented:$downloadPicker){
+            NavigationView {
+                List(visible.indices,id:\.self){i in
+                    let f=visible[i];let id=f["id"] as? String ?? ""
+                    Button {if selectedDownloads.contains(id){selectedDownloads.remove(id)}else{selectedDownloads.insert(id)}} label:{
+                        HStack{Image(systemName:selectedDownloads.contains(id) ? "checkmark.circle.fill":"circle");Text(f["name"] as? String ?? id)}
+                    }
+                }.navigationTitle(tr("Скачать файлы")).toolbar{
+                    ToolbarItem(placement:.cancellationAction){Button(tr("Отмена")){downloadPicker=false}}
+                    ToolbarItem(placement:.confirmationAction){Button(tr("Скачать")){let chosen=visible.filter{selectedDownloads.contains($0["id"] as? String ?? "")};downloadPicker=false;download(chosen)}.disabled(selectedDownloads.isEmpty)}
+                }
+            }
+        }
         .sheet(isPresented:$folderPicker){
             DriveFolderPicker {result in folderPicker=false;imported(result)}
         }
         .sheet(isPresented:$exportOpen,onDismiss:{
-            if let url=model.exportURL {try? FileManager.default.removeItem(at:url.deletingLastPathComponent())}
+            if let url=model.exportURL,!url.path.hasPrefix(Shared.container.appendingPathComponent("drive-v1").path+"/") {try? FileManager.default.removeItem(at:url.deletingLastPathComponent())}
             model.exportURL=nil
         }) {
             if let url=model.exportURL {DriveExport(url:url){exportOpen=false}}
@@ -286,12 +312,13 @@ struct DriveView: View {
         .alert(tr(confirm ?? ""),isPresented:Binding(get:{confirm != nil},set:{if !$0{confirm=nil}})){
             Button(tr("Отмена"),role:.cancel){confirm=nil}
             Button(tr("Продолжить"),role:deleteTarget == nil ? nil : .destructive){
-                if let id=deleteTarget,let revision=model.page?["revision"] {
+                if confirm=="Очистить скачивания" {model.run(["op":"discard_downloads"],label:tr("Удаляем локальные копии…"))}
+                else if let id=deleteTarget,let revision=model.page?["revision"] {
                     model.run(["op":"purge","id":id,"revision":revision],label:tr("Удаляем файл…"))
                 }else{model.run(["op":"bind"],label:tr("Настраиваем доступ по SSH…"))}
                 confirm=nil;deleteTarget=nil
             }
-        } message:{Text(tr(deleteTarget == nil ? "Для пустого Drive создадим ключ. Если файлы уже загружены, сначала перенесите резервную копию ключа.":"Восстановить файл будет невозможно."))}
+        } message:{Text(tr(confirm=="Очистить скачивания" ? "Локальные копии и незавершённые скачивания будут удалены. Файлы на сервере сохранятся." : deleteTarget == nil ? "Для пустого Drive создадим ключ. Если файлы уже загружены, сначала перенесите резервную копию ключа.":"Восстановить файл будет невозможно."))}
         .confirmationDialog(tr("Удалить очередь"),isPresented:$discardQueue,titleVisibility:.visible){
             Button(tr("Удалить очередь"),role:.destructive){model.run(["op":"discard"],label:tr("Отменяем отправку…"))}
         }
@@ -348,6 +375,8 @@ struct DriveView: View {
                     }
                 }
             }
+            downloads(page)
+            if !model.trash && !visible.isEmpty {action(tr("Скачать файлы")){selectedDownloads=[];downloadPicker=true}}
             TextField(tr("Поиск по имени"),text:$query).textFieldStyle(.roundedBorder)
             if visible.isEmpty {Text(tr("Файлов пока нет.")).foregroundColor(palette.muted)}
             ForEach(visible.indices,id:\.self){index in
@@ -388,11 +417,31 @@ struct DriveView: View {
             moving=nil
         }.frame(minHeight:48)
     }
-    private func save(_ file:[String:Any]){
-        guard let id=file["id"],let expected=file["expected"] as? [String:Any] else{return}
-        let name=file["name"] as? String ?? "file"
-        let url=DriveModel.scratch(name)
-        model.run(["op":"save","id":id,"expected":expected,"destination":url.path],label:tr("Получаем и расшифровываем файл…"),after:url)
+    private func save(_ file:[String:Any]){download([file])}
+    private func download(_ files:[[String:Any]]){
+        let entries=files.compactMap{f->[String:Any]? in
+            guard let id=f["id"],let expected=f["expected"] else{return nil}
+            return ["id":id,"expected":expected,"name":f["name"] as? String ?? "file"]
+        }
+        guard !entries.isEmpty else{return}
+        model.run(["op":"enqueue_downloads","files":entries],label:tr("Скачиваем файлы…"))
+    }
+    @ViewBuilder private func downloads(_ page:[String:Any])->some View {
+        if let q=page["downloads"] as? [String:Any],let rows=q["entries"] as? [[String:Any]],!rows.isEmpty {
+            Text(tr("Скачивания на устройство")).font(.headline)
+            Text(tr("Завершено {0} из {1}",q["completed"] as? Int ?? 0,q["count"] as? Int ?? 0))
+            if (q["completed"] as? Int ?? 0)<rows.count {action(tr("Продолжить скачивание")){model.run(["op":"run_downloads"],label:tr("Скачиваем файлы…"))}}
+            ForEach(rows.indices,id:\.self){i in
+                let row=rows[i]
+                VStack(alignment:.leading){
+                    Text(row["name"] as? String ?? "")
+                    if row["done"] as? Bool == true,let path=row["destination"] as? String {
+                        action(tr("Сохранить копию")){model.exportURL=URL(fileURLWithPath:path)}
+                    }else{Text(tr("В очереди")).font(.caption)}
+                }
+            }
+            action(tr("Очистить скачивания")){confirm="Очистить скачивания"}
+        }
     }
     private func imported(_ result:Result<[URL],Error>){
         guard case let .success(urls)=result,!urls.isEmpty else {password="";importPhrase="";return}

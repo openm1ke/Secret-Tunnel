@@ -24,15 +24,15 @@ class DriveTransferService:Service() {
         val open=PendingIntent.getActivity(this,0,Intent(this,DriveActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val pause=PendingIntent.getService(this,1,Intent(this,DriveTransferService::class.java).setAction("pause"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this,"drive-transfers")
-            .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(tr("Очередь загрузки"))
+            .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(tr("Передача файлов"))
             .setContentText(message).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(0,tr("Приостановить"),pause).build()
     }
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("drive-transfers",tr("Передача файлов"),NotificationManager.IMPORTANCE_LOW))
-        if(Build.VERSION.SDK_INT>=29)startForeground(8041,notification(tr("Отправка в Drive…")),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else startForeground(8041,notification(tr("Отправка в Drive…")))
+        if(Build.VERSION.SDK_INT>=29)startForeground(8041,notification(tr("Передача файлов…")),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(8041,notification(tr("Передача файлов…")))
         wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SecretTunnel:Drive").also{it.acquire(30*60*1000L)}
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {

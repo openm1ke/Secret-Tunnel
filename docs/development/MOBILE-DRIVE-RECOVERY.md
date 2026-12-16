@@ -102,3 +102,7 @@ loopback SSH-фикстуру (как существующий DriveTest), от�
 
 Официальные ограничения: [Android foreground service timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout),
 [iOS background execution](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time).
+
+## Следующий этап
+
+Очередь скачивания на устройство реализуется отдельно в `codex/mobile-drive-downloads`: [контракт и результаты](MOBILE-DRIVE-DOWNLOADS.md). Ограничения выше описывают этап отправки из 0.4.2.

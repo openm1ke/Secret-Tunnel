@@ -21,4 +21,17 @@ final class DriveRecoveryTests:XCTestCase {
         try first.clear()
         XCTAssertNil(restarted.read())
     }
+    func testDownloadPauseSurvivesPhaseAndRestart() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer{try? FileManager.default.removeItem(at:root)}
+        let journal=DriveRecoveryStore(root:root)
+        try journal.begin(server:"qa",request:["op":"enqueue_downloads","files":[]])
+        try journal.pause();try journal.running(server:"qa",downloads:true)
+        let next=DriveRecoveryStore(root:root)
+        XCTAssertEqual(next.read()?.enabled,false)
+        XCTAssertEqual(next.read()?.request["op"] as? String,"run_downloads")
+        XCTAssertThrowsError(try next.begin(server:"qa",request:["op":"enqueue"]))
+        try next.begin(server:"qa",request:["op":"run_downloads"])
+        XCTAssertEqual(next.read()?.enabled,true)
+    }
 }

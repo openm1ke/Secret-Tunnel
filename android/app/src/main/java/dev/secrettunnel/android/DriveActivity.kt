@@ -18,72 +18,6 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-/** A retained worker owns only the application context and sandbox files. */
-internal class DriveSession(context: Context) {
-    private val context = context.applicationContext
-    val store = SettingsStore(this.context)
-    val root = File(context.noBackupFilesDir, "drive-v1").apply { mkdirs() }
-    var server = store.activeProxy?.serverId ?: store.servers().firstOrNull()?.id.orEmpty()
-    var page: JSONObject? = null
-    var folder: String? = null
-    var trash = false
-    var query = ""
-    var busy = false
-    var message = ""
-    var changed: (() -> Unit)? = null
-    val cancelled=java.util.concurrent.atomic.AtomicBoolean(false)
-    var abandoned=false
-    var readyExport: Pair<File,String>? = null
-    var waitingExport: Pair<File,String>? = null
-    var pickerUpload = true
-    var versionTarget: String? = null
-    var backupPhrase = ""
-    private val main = Handler(Looper.getMainLooper())
-    fun inputDirectory(id:String=server)=File(root,"imports/"+java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString(""){ "%02x".format(it) })
-    private fun notifyChange() { main.post { changed?.invoke() } }
-    fun run(label: String, request: JSONObject, input: (() -> Unit)? = null, export: Pair<File,String>? = null) {
-        if (busy || server.isEmpty()) return
-        val id = server
-        cancelled.set(false); busy = true; message = label; notifyChange()
-        Thread {
-            try {
-                input?.invoke()
-                check(!cancelled.get()) { tr("Передача остановлена") }
-                NativeBridge.requireAvailable()
-                val value = store.withSshConfig(store.route(id)) {
-                    JSONObject(NativeBridge.drive(it.toString(), request.toString(), root.path))
-                }
-                check(!value.has("error")) { value.optString("error") }
-                if(request.optString("op")=="enqueue"){
-                    check(!cancelled.get()) { tr("Передача остановлена") }
-                    val queued=store.withSshConfig(store.route(id)){JSONObject(NativeBridge.drive(it.toString(),JSONObject().put("op","run_queue").toString(),root.path))}
-                    check(!queued.has("error")){queued.optString("error")}
-                }
-                if (request.optString("op") == "page") { page = value; message = "" }
-                else if (export != null) { readyExport = export; message = tr("Файл готов к сохранению.") }
-                else {
-                    val refreshed = store.withSshConfig(store.route(id)) {
-                        JSONObject(NativeBridge.drive(it.toString(), JSONObject().put("op","page").toString(), root.path))
-                    }
-                    check(!refreshed.has("error")) { refreshed.optString("error") }
-                    page = refreshed; message = tr("Готово")
-                }
-            } catch (error: Exception) {
-                if (request.optString("op") == "page") page = null
-                message = ConnectionMessages.describe(error.message ?: tr("Не удалось выполнить файловую операцию."))
-                export?.first?.delete()
-                if(request.optString("op") in setOf("enqueue","run_queue","discard"))runCatching{
-                    page=store.withSshConfig(store.route(id)){JSONObject(NativeBridge.drive(it.toString(),JSONObject().put("op","page").toString(),root.path))}
-                }
-            } finally {
-                val last=page
-                if(last!=null&&last.isNull("queue"))inputDirectory(id).deleteRecursively()
-                busy = false; if(abandoned){readyExport?.first?.delete();readyExport=null}; notifyChange() }
-        }.start()
-    }
-    fun refresh() = run(tr("Читаем каталог…"), JSONObject().put("op","page"))
-}
-
 /** Native document pickers keep file contents out of Intent extras and the key vault. */
 class DriveActivity : LocalizedActivity() {
     private lateinit var session: DriveSession
@@ -119,12 +53,13 @@ class DriveActivity : LocalizedActivity() {
         setTheme(if(dark) R.style.Theme_SecretTunnel_Dark else R.style.Theme_SecretTunnel_Light)
         super.onCreate(state)
         palette=Palette.forContext(this,dark)
-        session=lastNonConfigurationInstance as? DriveSession ?: DriveSession(applicationContext)
+        session=DriveSession.get(applicationContext)
         window.statusBarColor=palette.background;window.navigationBarColor=palette.background
         WindowCompat.getInsetsController(window,window.decorView).apply {isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark}
         session.abandoned=false
         session.changed={if(!isDestroyed&&!isFinishing){render(); offerExport()}}
         render()
+        session.restore()
         if(session.page==null&&!session.busy)session.refresh()
     }
     override fun onRetainNonConfigurationInstance():Any=session
@@ -132,7 +67,7 @@ class DriveActivity : LocalizedActivity() {
     override fun onPause(){main.removeCallbacks(tick);super.onPause()}
     override fun onDestroy(){
         session.changed=null
-        if(isFinishing){session.abandoned=true;session.cancelled.set(true);runCatching{session.cancelled.set(true);NativeBridge.driveProgress(true)}}
+        if(isFinishing&&!session.transferring){session.abandoned=true;if(session.busy)session.pause()}
         if(!isChangingConfigurations)backupPhrase=""
         if(!isChangingConfigurations&&!session.busy){session.readyExport?.first?.delete();session.readyExport=null;session.waitingExport?.first?.delete();session.waitingExport=null}
         super.onDestroy()
@@ -171,7 +106,11 @@ class DriveActivity : LocalizedActivity() {
         add(spinner)
         add(button(tr("Обновить список")){session.refresh()})
         status=text(session.message).apply{visibility=if(session.message.isEmpty())View.GONE else View.VISIBLE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE};add(status!!)
-        if(session.busy){add(ProgressBar(this));add(button(tr("Остановить"),true){session.cancelled.set(true);NativeBridge.driveProgress(true)});return}
+        if(!session.busy && runCatching{session.journal.read()!=null}.getOrDefault(false)) {
+            add(text(tr("Очередь сохранена на устройстве.")))
+            add(button(tr("Продолжить очередь")) {session.resumeSaved()})
+        }
+        if(session.busy){add(ProgressBar(this));add(button(tr("Остановить"),true){session.pause()});return}
         val page=session.page
         if(page==null){
             add(button(tr("Настроить файлы")){session.run(tr("Настраиваем файлы на сервере…"),JSONObject().put("op","setup"))})

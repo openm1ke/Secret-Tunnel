@@ -2354,5 +2354,12 @@
   "На первом ПК откройте «Серверы → Поделиться» для конечного сервера. На этом ПК импортируйте зашифрованный профиль и введите код переноса отдельно. Ссылка сама по себе не раскрывает SSH-ключ.": "On the first PC, open Servers → Share for the exit server. Import the encrypted profile on this PC and enter the transfer code separately. The link alone does not reveal the SSH key.",
   "Трафик за сеанс": "Session traffic",
   "Импортированный профиль Drive сохранит маршрут через промежуточный сервер этого ПК. Активное подключение не переключается.": "The imported Drive profile keeps this PC’s relay route. The active connection is not switched.",
-  "Как работает блокировка": "How blocking works"
+  "Как работает блокировка": "How blocking works",
+  "Очередь сохранена на устройстве.": "Queue saved on this device.",
+  "Восстанавливаем очередь…": "Restoring upload queue…",
+  "Связь прервана. Повтор {0} из {1}": "Connection interrupted. Retry {0} of {1}",
+  "Ожидаем сеть. Очередь сохранена.": "Waiting for network. Queue saved.",
+  "Приостановить": "Pause",
+  "Передача файлов": "File transfers",
+  "Завершите очередь на другом сервере.": "Finish the queue on the other server first."
 }

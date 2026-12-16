@@ -52,6 +52,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: ["$(ST_APP_BUNDLE_ID).drive-transfer"]
         STAppGroup: $(ST_APP_GROUP)
         STTunnelBundleID: $(ST_TUNNEL_BUNDLE_ID)
         NSLocalNetworkUsageDescription: Подключение к вашему SSH-серверу в локальной сети.

@@ -96,6 +96,7 @@ enum Request {
         folder: Option<ObjectId>,
     },
     RunQueue,
+    LocalQueue,
     DiscardQueue,
     Page,
     Setup,
@@ -450,6 +451,11 @@ async fn run(
 ) -> Result<Value, String> {
     let dir = root.join(&job.scope);
     private_dir(&dir)?;
+    // Recovery must distinguish an acknowledged queue from an interrupted enqueue
+    // without depending on network availability or reading private file names.
+    if matches!(request, Request::LocalQueue) {
+        return Ok(json!({"queued":dir.join("batch.age").is_file(),"pending":dir.join("pending.json").is_file()}));
+    }
     if matches!(request, Request::Setup) {
         let (exit, out, _) = ssh::run_on_server(
             target.0,

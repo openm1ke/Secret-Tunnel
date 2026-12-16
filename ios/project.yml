@@ -8,7 +8,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: 0.4.1
+    MARKETING_VERSION: 0.4.2
     CURRENT_PROJECT_VERSION: 1
     DEVELOPMENT_TEAM: ${ST_DEVELOPMENT_TEAM}
     CODE_SIGN_STYLE: Automatic
@@ -52,6 +52,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: ["$(ST_APP_BUNDLE_ID).drive-transfer"]
         STAppGroup: $(ST_APP_GROUP)
         STTunnelBundleID: $(ST_TUNNEL_BUNDLE_ID)
         NSLocalNetworkUsageDescription: Подключение к вашему SSH-серверу в локальной сети.

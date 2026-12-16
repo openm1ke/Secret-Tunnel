@@ -25,6 +25,7 @@ async page => {
           case 'get_config': return fixture.config;
           case 'tunnel_status': return fixture.status;
           case 'redirect_status': return fixture.redirect;
+          case 'save_application_settings': fixture.config.settings={...fixture.config.settings,...args.patch}; return fixture.config;
           case 'save_settings':
             fixture.config.settings = args.settings;
             if(fixture.failDnsApply) throw Error('Fixture DNS apply failed; protection retained');
@@ -63,6 +64,7 @@ async page => {
   const start = page.getByRole('button',{name:'Включить перехват',exact:true});
   if (!await start.isEnabled()) throw Error('DNS-only interception requires an application');
   await start.click();
+  await page.locator('.appsFooter > .advanced > summary').click();
   await page.getByRole('button',{name:'Применить выбор',exact:true}).waitFor();
   await page.evaluate(()=>window.__dnsFixture.calls=[]);
   await page.getByRole('button',{name:'Применить выбор',exact:true}).click();

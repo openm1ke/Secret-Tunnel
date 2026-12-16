@@ -6,9 +6,11 @@ import SharePanel, { type ShareSource } from "./SharePanel";
 import FileTraffic from "./FileTraffic";
 import { useDriveQueue } from "./DriveUploadQueue";
 import { formatFileBytes as formatBytes } from "./components";
+import { serverChain, type ServerProfile } from "./appModel";
+import DriveAccessHelp from "./DriveAccessHelp";
 import { t, translateMessage } from "./i18n";
 
-type Server = { id: string; name: string };
+type Server = ServerProfile;
 type Job = {
   id: string;
   state: "queued" | "fetching" | "publishing" | "ready" | "cancelled" | "failed";
@@ -70,26 +72,27 @@ function jobFailure(fault: string | null) {
   }
 }
 
-export default function FilesPanel({ servers, defaultServer }: { servers: Server[]; defaultServer: string }) {
+export default function FilesPanel({ servers, defaultServer, onEditServer, onImportProfile, preferredServer }: { servers: Server[]; defaultServer: string; onEditServer?: (id: string) => void; onImportProfile?: (id: string) => void; preferredServer?: string | null }) {
   const [selected, setSelected] = useState(defaultServer);
   const [operating, setOperating] = useState(false);
+  useEffect(() => {if(preferredServer)setSelected(preferredServer);},[preferredServer]);
   const server = servers.find(item => item.id === selected) ?? servers.find(item => item.id === defaultServer) ?? servers[0];
   return <article className="filesPanel" aria-label={t("Файлы")}>
     <header className="filesHeader">
-      <h2>{t("Файлы")}</h2>
+      <span className="filesRoute">{server ? t("Маршрут файлов: {0}", (serverChain(server, servers) || [server.name]).join(" → ")) : ""}</span>
       {server && <div className="filesServer">
         <label htmlFor="files-server">{t("Сервер")}</label>
         <select id="files-server" value={server.id} disabled={operating} onChange={event => setSelected(event.target.value)}>
-          {servers.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {servers.map(item => <option key={item.id} value={item.id}>{(serverChain(item, servers) || [item.name]).join(" → ")}</option>)}
         </select>
       </div>}
     </header>
-    {server ? <FileWorkspace key={server.id} serverId={server.id} setOperating={setOperating}/> :
+    {server ? <FileWorkspace key={server.id} serverId={server.id} setOperating={setOperating} accessHelp={<DriveAccessHelp server={server} servers={servers} onSelect={setSelected} onEdit={onEditServer} onImport={onImportProfile}/>}/> :
       <p className="panel">{t("Добавьте сервер в разделе «Серверы».")}</p>}
   </article>;
 }
 
-function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperating: (value: boolean) => void }) {
+function FileWorkspace({ serverId, setOperating, accessHelp }: { serverId: string; setOperating: (value: boolean) => void; accessHelp: React.ReactNode }) {
   const [view, setView] = useState<View>("drive");
   const [toShare, setToShare] = useState<ShareSource | null>(null);
   const [revision, setRevision] = useState(0);
@@ -467,6 +470,7 @@ function FileWorkspace({ serverId, setOperating }: { serverId: string; setOperat
     </section>}
 
     {loadError && !needsSetup && <p className="filesError" role="alert">{translateMessage(loadError)}</p>}
+    {loadError.includes("Ключ SSH не открывает этот Drive") && accessHelp}
     {operationError && <div className="filesError" role="alert">{translateMessage(operationError)}
       {fullTrash && fullTrash.catalog === catalog && view === "drive" && <div className="filesActions">
         <button className="danger" disabled={busy || refreshing} onClick={() => removeFile(fullTrash.file, true)}>

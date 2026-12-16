@@ -345,7 +345,7 @@ label > span:first-child { font-weight: 560; }
 .chartTip span { display: flex; align-items: center; gap: 7px; }
 
 /* Panels */
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 14px; align-content: start; }
+.panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 14px; align-content: start; }
 .panelHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .panelHead h2 { font-size: 18px; font-weight: 680; }
 .panelIntro { color: var(--muted); font-size: 13px; max-width: 72ch; margin-top: 3px; }
@@ -361,7 +361,7 @@ label > span:first-child { font-weight: 560; }
 .chip.good { background: var(--teal-wash); color: var(--teal-strong); border-color: var(--positive-line); }
 .chip.busy { background: var(--amber-wash); color: var(--amber); border-color: var(--warning-line); }
 .emptyHint { color: var(--muted); font-size: 13px; padding: 14px 4px; }
-.formGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.formGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 14px; }
 .wide { grid-column: 1 / -1; }
 .fieldNote { font-size: 12px; color: var(--muted); }
 .secretField { display: grid; grid-template-columns: minmax(0, 1fr) 34px 34px; gap: 6px; }
@@ -402,7 +402,9 @@ details.advanced > label { margin-bottom: 10px; }
 .settingHint:hover .tooltip, .settingHint:focus-visible .tooltip { opacity: 1; visibility: visible; }
 
 /* Settings */
-.settingsPanel { max-width: 760px; }
+.settingsPanel { max-width: none; align-items: start; }
+.settingsPanel > .panelHead, .settingsPanel > .actions { grid-column: 1 / -1; }
+.settingsPanel > .actions { position: sticky; bottom: 0; padding: 12px 0 0; background: var(--panel); z-index: 3; }
 .appearanceSetting { max-width: 240px; }
 fieldset { border: 1px solid var(--line-soft); border-radius: var(--radius); margin: 0; padding: 12px 14px 14px; display: grid; gap: 10px; }
 legend { padding: 0 6px; font-weight: 680; font-size: 13px; }
@@ -410,7 +412,7 @@ legend { padding: 0 6px; font-weight: 680; font-size: 13px; }
 .udpManual { display: grid; gap: 8px; padding-left: 12px; border-left: 2px solid var(--line, #d8e2e0); }
 
 /* Applications */
-.appsPanel { min-height: 100%; grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+.appsPanel { min-height: 0; align-content: start; }
 .appRoutingMode { max-width: 24rem; }
 .appsControl { display: flex; align-items: center; gap: 10px; }
 .appToolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -824,16 +826,16 @@ input.switch:checked::after { transform: translateX(14px); }
 .keyUnlockField button { flex: 0 0 auto; }
 
 /* Observations keep their scope and freshness; there is no aggregate privacy score. */
-.privacyPanel { display: grid; gap: 20px; max-width: 1200px; margin: 0 auto; }
+.privacyPanel { display: grid; gap: 14px; max-width: none; min-width: 0; }
 .privacyHero, .privacySectionHeading { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-.privacyHero h2 { font-size: 32px; margin: 8px 0; }
+.privacyHero h2 { font-size: 20px; margin: 4px 0; }
 .privacyHero p, .privacyCard p { color: var(--muted); margin: 8px 0 0; }
 .privacyEyebrow { display: flex; align-items: center; gap: 8px; color: var(--teal); }
 .privacyFreshness { margin: 0; color: var(--muted); font-size: 12px; }
 .privacyGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.privacyCard { min-width: 0; padding: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.privacyCard { min-width: 0; padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .privacyCard h3 { margin: 0; font-size: 15px; color: var(--ink-soft); }
-.privacyCard .privacyValue { color: var(--ink); font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.privacyCard .privacyValue { color: var(--ink); font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
 .privacyPanel .privacyCaution { color: var(--amber); }
 .privacyPanel .privacyConfirmed { color: var(--teal); }
 .privacyPanel dl { margin: 12px 0 0; display: grid; gap: 8px; }
@@ -843,7 +845,7 @@ input.switch:checked::after { transform: translateX(14px); }
 .privacyHop { border-top: 1px solid var(--line-soft); margin-top: 16px; padding-top: 16px; }
 .privacyHop h4 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
 .privacySectionHeading span { font-size: 12px; color: var(--muted); }
-.privacyProbes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 20px 0; }
+.privacyProbes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
 .privacyProbes h4 { margin: 0 0 8px; }
 .privacyProbes strong { overflow-wrap: anywhere; }
 .privacyProbes p { font-size: 12px; overflow-wrap: anywhere; }
@@ -1145,3 +1147,78 @@ input.switch:checked::after { transform: translateX(14px); }
 :root[data-theme="dark"][data-accent="graphite"] { --teal:#bdc4d0; --teal-strong:#d3d9e3; --teal-wash:#343d4c; }
 :root[data-accent="warm"] { --teal:#875e31; --teal-strong:#694522; --teal-wash:#f5ece0; }
 :root[data-theme="dark"][data-accent="warm"] { --teal:#e2c29b; --teal-strong:#f0d7b6; --teal-wash:#45392e; }
+
+/* Workspace layouts follow the available pane width, including a narrow window. */
+.workspaceContent { container-type: inline-size; }
+.formGrid > label, fieldset, .secretField, .fileField { min-width: 0; }
+.formGrid input, .formGrid select { min-width: 0; width: 100%; }
+.serverProfiles { grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); }
+.serverProfiles > * { min-width: 0; }
+.serverProfiles .profileItem { min-height: 76px; }
+.serverProfiles .actions, .serverProfiles .panelHead { gap: 8px; }
+.serverProfiles .panelHead h2 { flex: 1 1 140px; }
+.serverProfiles .panelHead button { white-space: normal; }
+.serverEditor { container-type: inline-size; }
+.serverEditor > .formGrid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(100px, .35fr); }
+.serverEditor .chip { max-width: 100%; white-space: normal; }
+.appearanceFields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.appearanceFields .appearanceSetting { max-width: none; }
+.appPolicyBar { display: grid; grid-template-columns: minmax(180px, .7fr) minmax(0, 1.3fr); gap: 12px; align-items: start; padding: 12px; background: var(--panel-sunk); border: 1px solid var(--line-soft); border-radius: var(--radius-small); }
+.appApplyState { font-size: 12px; color: var(--muted); display: grid; gap: 6px; }
+.appGuardSettings { min-width: 0; }
+.appGuardSettings .checkboxLine { align-items: flex-start; }
+.appGuardSettings .checkboxLine input { margin-top: 3px; flex: none; }
+.appGuardSettings p { margin-top: 6px; }
+.appsControl { flex-wrap: wrap; }
+.appPriority { font-size: 11px; gap: 6px; min-height: 24px; align-items: center; }
+.appPriority span { white-space: nowrap; }
+.appPriority input { flex: none; }
+.appGrid .appTile { grid-template-columns: 32px minmax(0, 1fr) 34px; gap: 10px; }
+.appText > .appPriority { display: inline-flex; }
+.heroFacts { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 6px 0 0; }
+.heroFacts > div { display: grid; gap: 4px; min-width: 110px; }
+.heroFacts dt { color: var(--muted); font-size: 11px; }
+.heroFacts dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.filesRoute { color: var(--muted); font-size: 12px; flex: 1 1 240px; overflow-wrap: anywhere; }
+.driveAccessHelp { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.driveAccessHelp dl { display: grid; gap: 8px; margin: 0; }
+.driveAccessHelp dl > div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; }
+.driveAccessHelp dt { color: var(--muted); }.driveAccessHelp dd { margin: 0; overflow-wrap: anywhere; }
+@container (min-width: 1200px) {
+  .privacyPanel > .privacyOverview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (max-width: 1000px) {
+  .serverProfiles { grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); }
+  .appearanceFields { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 800px) {
+  .serverProfiles { grid-template-columns: minmax(0, 1fr); }
+  .serverProfiles .listPanel { position: static; }
+  .serverProfiles .profileList { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+  .settingsPanel { grid-template-columns: minmax(0, 1fr); }
+  .appPolicyBar { grid-template-columns: minmax(0, 1fr); }
+  .privacyProbes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 500px) {
+  .formGrid, .serverEditor > .formGrid, .privacyGrid { grid-template-columns: minmax(0, 1fr); }
+  .appGrid { grid-template-columns: minmax(0, 1fr); }
+  .appToolbar > * { max-width: 100%; }
+  .driveAccessHelp dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+
+.appPolicyBar .appGuardSettings { grid-column: auto; border: 0; padding: 0; }
+.serverProfiles .profileName { max-width: 100%; overflow-wrap: anywhere; }
+
+.settingsColumns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+.settingsAuxiliary { display: grid; gap: 16px; min-width: 0; }
+.appGuardHelp { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.appGuardHelp summary { cursor: pointer; }
+@container (min-width: 1100px) {
+  .connect .hero.phase-up .heroMain { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 32px; }
+  .hero.phase-up .heroMain > :not(.heroFacts) { grid-column: 1; }
+  .hero.phase-up .heroFacts { grid-column: 2; grid-row: 1 / span 4; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: center; gap: 18px 24px; }
+}
+@container (max-width: 800px) { .settingsColumns { grid-template-columns: minmax(0, 1fr); } }
+
+.privacyChecksRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@container (max-width: 800px) { .privacyChecksRow { grid-template-columns: minmax(0, 1fr); } }

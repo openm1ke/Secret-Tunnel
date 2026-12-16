@@ -17,7 +17,7 @@ async page => {
     const first = "05a5c130-15dd-43c5-a3f6-b23456789011";
     const second = "05a5c130-15dd-43c5-a3f6-b23456789012";
     const folders = { documents: { name: "Документы", parent: null, created_at: 1797031100 } };
-    window.__files = { jobs: [], objects: [], calls: [], key: false, first, second, folders, revision: 1 };
+    window.__files = { config, jobs: [], objects: [], calls: [], key: false, first, second, folders, revision: 1 };
     const trash = {}, versions = {};
     const catalog = () => structuredClone({
       trash, versions, can_recycle: true,
@@ -44,6 +44,12 @@ async page => {
           case "plugin:event|unlisten": return;
 
           case "get_config": return config;
+          case "save_server": config.servers=config.servers.map(server=>server.id===args.server.id ? args.server : server);return config;
+          case "transfer_preview": return {roots:["recovered-origin"],servers:[{...config.servers[0],id:"recovered-origin",host_key_sha256:"SHA256:fixture",jump_id:null}]};
+          case "transfer_import":
+            fixture.badKey=false;
+            config.servers.push({...config.servers[0],id:"recovered-origin",name:"Imported original key",key_path:"original-key",jump_server_id:null});
+            return ["recovered-origin"];
           case "tunnel_status": return {state:"stopped",server_id:"",ip:"",country_code:"",ssh_route:[],rx_total:0,tx_total:0,app_version:"0.3.50"};
           case "redirect_status": return {running:false,component_available:true,platform:"macos"};
           case "application_icons": return {};
@@ -130,7 +136,9 @@ async page => {
             if (command.op === "forget") fixture.jobs = fixture.jobs.filter(job => job.id !== command.id);
             return {};
           }
-          case "drive_page": {
+          case "ssh_key_state": return {fingerprint:"SHA256:fixture-final-key"};
+          case "drive_page":
+            if(fixture.badKey)throw "Ключ SSH не открывает этот Drive. Проверьте ключ конечного сервера, адрес, порт и пользователя."; {
             fixture.calls.push([args.serverId, "page"]);
             if (args.serverId === "origin-b" && !fixture.prepared) throw "FILES_SETUP_REQUIRED";
             if (fixture.badKey) throw "Ключ SSH не открывает этот Drive.";
@@ -621,6 +629,25 @@ async page => {
   await english.getByRole("button", {name: "Install Share", exact: true}).waitFor();
   if (await english.evaluate(element => element.scrollWidth > element.clientWidth + 1)) throw new Error("Share overflow");
   await page.screenshot({path:"output/playwright/files-share-dark.png"});
+  await page.evaluate(()=>{window.__files.badKey=true;window.__files.config.servers.push({id:'local-relay',name:'Local relay',host:'203.0.113.15',port:22,user:'relay',key_path:'relay-key',jump_server_id:null});window.__files.config.servers[0].jump_server_id='local-relay';});
+  await page.waitForTimeout(2700);
+  await english.getByRole("button",{name:"Drive",exact:true}).click();
+  await english.getByRole("button",{name:"Refresh list",exact:true}).click();
+  await english.getByRole("region",{name:"Encrypted Drive access"}).waitFor();
+  await english.getByText("SHA256:fixture-final-key",{exact:true}).waitFor();
+  await english.getByRole("button",{name:"Import profile from another PC",exact:true}).click();
+  const transfer=page.getByRole("dialog");
+  await transfer.getByLabel("Transfer link",{exact:true}).fill("secrettunnel:encrypted-fixture");
+  await transfer.getByLabel("Transfer code",{exact:true}).fill("fixture-code");
+  await transfer.getByRole("button",{name:"Decrypt and verify",exact:true}).click();
+  await transfer.getByRole("button",{name:"Add servers",exact:true}).click();
+  await transfer.getByRole("button",{name:"Done",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#files-server')?.value==='recovered-origin');
+  await english.locator(".driveTable").waitFor();
+  if(await page.evaluate(()=>window.__files.config.servers.find(s=>s.id==='recovered-origin').jump_server_id!=='local-relay'))throw Error("Imported final key lost the working local relay route");
+  if(await page.evaluate(()=>window.__files.config.selected_server_id!=='origin-a'))throw Error("Drive import changed active tunnel profile");
+  if(await page.evaluate(()=>window.__files.config.servers.find(s=>s.id==='origin-a').key_path!=='fixture'))throw Error("Drive import overwrote original profile");
+
   if (errors.length) throw new Error(JSON.stringify(errors));
   return "PASS: Drive first, provisioning, Share setup, TTL, copy, offline revoke, removal, trash, restore, purge, versions, folders, search, moves, sorting, file transfer, keys, servers, pagination and themes";
 }

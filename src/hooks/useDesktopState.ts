@@ -5,7 +5,7 @@ import { AppConfig, AppSettings, BusyAction, RedirectStatus, TunnelStatus, empty
 import { messageText } from "../desktopMessages";
 import { DraftSnapshot, useDraft } from "./useDraft";
 
-type ConfigCommand = "save_server" | "delete_server" | "select_server" | "save_proxy" | "delete_proxy" | "select_proxy" | "save_settings";
+type ConfigCommand = "save_application_settings" | "save_server" | "delete_server" | "select_server" | "save_proxy" | "delete_proxy" | "select_proxy" | "save_settings";
 
 /** Native data and command ordering live outside the app's presentation. */
 export function useDesktopState() {
@@ -136,6 +136,12 @@ export function useDesktopState() {
     return next;
   }, [mutateConfig, settings.saved]);
 
+  const persistApplications = useCallback(async (request: DraftSnapshot<AppSettings>, patch: Partial<AppSettings>) => {
+    const next = await mutateConfig("save_application_settings", { patch });
+    if (alive.current) settings.savedFields(request, next.settings, Object.keys(patch) as (keyof AppSettings)[]);
+    return next;
+  }, [mutateConfig, settings.savedFields]);
+
   const updateSettings = useCallback(<K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     settings.update(previous => ({ ...previous, [key]: value }));
   }, [settings.update]);
@@ -154,6 +160,6 @@ export function useDesktopState() {
   }, [message]);
 
   return { config, status, sampledAt, traffic, logs, redirect, now, busy, message, setMessage, notify,
-    settings, settingsDraft: settings.value, updateSettings, persistSettings,
+    settings, settingsDraft: settings.value, updateSettings, persistSettings, persistApplications,
     applyConfig, getConfig, mutateConfig, reloadConfig, refreshAll, runAction };
 }

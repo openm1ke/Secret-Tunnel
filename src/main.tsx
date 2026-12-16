@@ -202,7 +202,7 @@ function App() {
 
   const desktop = useDesktopState();
   const { config, status, sampledAt, traffic, logs, redirect, now, busy, message, setMessage, notify,
-    settingsDraft, settings: settingsEditor, updateSettings, persistSettings,
+    settingsDraft, settings: settingsEditor, updateSettings, persistSettings, persistApplications,
     getConfig, mutateConfig, reloadConfig, refreshAll, runAction } = desktop;
   const profiles = useProfileEditors(desktop);
   const openServerDraft = profiles.server.open;
@@ -212,6 +212,11 @@ function App() {
   const [appsScanning, setAppsScanning] = useState(false);
   const [appsError, setAppsError] = useState("");
   const [appSearch, setAppSearch] = useState("");
+  const [appEditEpoch, setAppEditEpoch] = useState(0);
+  const [appApplyState, setAppApplyState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [appApplyError, setAppApplyError] = useState("");
+  const latestAppEdit = useRef(0);
+  function applicationChanged() { setAppApplyState("saving"); setAppEditEpoch(value => value + 1); }
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [speedLive, setSpeedLive] = useState<SpeedLive>(emptyLive);
   const [speedHistory, setSpeedHistory] = useState<SpeedRun[]>([]);
@@ -229,7 +234,8 @@ function App() {
   const [updatePrompt, setUpdatePrompt] = useState<Release | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupPurchased, setSetupPurchased] = useState(false);
-  const [transfer, setTransfer] = useState<{ serverId: string | null } | null>(null);
+  const [transfer, setTransfer] = useState<{ serverId: string | null; driveTarget?: string } | null>(null);
+  const [driveServerSelection, setDriveServerSelection] = useState<string | null>(null);
   const [showIpinfoToken, setShowIpinfoToken] = useState(false);
   const [copiedField, setCopiedField] = useState<CopyField>(null);
   const appScanInFlightRef = useRef(false);
@@ -367,6 +373,7 @@ function App() {
   }
 
   function toggleApplication(app: InstalledApp, checked: boolean) {
+    applicationChanged();
     const current = settingsDraft.redirect_processes;
     markAdded(app, checked);
     if (checked) {
@@ -381,6 +388,7 @@ function App() {
   }
 
   function togglePriorityApplication(app: InstalledApp, checked: boolean) {
+    applicationChanged();
     const current = settingsDraft.priority_udp_processes ?? [];
     const own = new Set(appOwnKeys(app));
     const primaryKeys = app.patterns.filter((pattern) => own.has(normalizeAppPattern(pattern)));
@@ -390,11 +398,11 @@ function App() {
   }
 
   function priorityCheckbox(app: InstalledApp) {
-    return <label className="checkboxLine appPriority">
+    return <label className="checkboxLine appPriority" title={t("UDP этого приложения через второй SSH, если он включён в профиле «Голос».")}>
       <input type="checkbox" checked={isPriorityApp(app)} disabled={busy !== null}
         aria-label={t("UDP через второй SSH: {0}", app.name)}
         onChange={(event) => togglePriorityApplication(app, event.target.checked)} />
-      <span>{t("UDP через второй SSH")}</span>
+      <span>{t("Голос · UDP")}</span>
     </label>;
   }
 
@@ -444,6 +452,7 @@ function App() {
       "-",
       { label: selected ? t("Не направлять через туннель") : t("Направлять через туннель"), disabled: busy !== null, run: () => toggleApplication(app, !selected) },
       { label: t("Только эта программа через туннель"), disabled: busy !== null, run: () => {
+        applicationChanged();
         const others = new Set(appChoices.filter((other) => other.id !== app.id).flatMap(appAliases));
         const own = new Set(appAliases(app));
         updateSettings("redirect_processes", dedupePatterns([...settingsDraft.redirect_processes.filter((pattern) => own.has(normalizeAppPattern(pattern)) || !others.has(normalizeAppPattern(pattern))), ...app.patterns]));
@@ -464,6 +473,7 @@ function App() {
       if (!paths.length) return;
       const entries = isMac ? await invoke<InstalledApp[]>("resolve_application_paths", { paths }) : paths.map((path) => installedApps.find((app) => normalizeAppPattern(app.executable) === normalizeAppPattern(path)) ||
         ({ id: normalizeAppPattern(path), name: path.split(/[\\/]/).pop()?.replace(/\.exe$/i, "") || path, executable: path, patterns: [path], source: "manual" }));
+      applicationChanged();
       setAddedApps((current) => [...current.filter((app) => !entries.some((entry) => entry.id === app.id)), ...entries]);
       updateSettings("redirect_processes", [...new Set([...settingsDraft.redirect_processes, ...entries.flatMap((app) => app.patterns)])]);
       const now = Math.floor(Date.now() / 1000);
@@ -487,6 +497,39 @@ function App() {
       priority_udp_processes: dedupePatterns([...marked, ...manual.filter((pattern) => priorityPatterns.has(normalizeAppPattern(pattern)))]),
     };
   }
+
+  useEffect(() => {
+    if (!appEditEpoch) return;
+    const epoch = appEditEpoch;
+    latestAppEdit.current = epoch;
+    const request = settingsEditor.snapshot();
+    const value = applicationSettings();
+    const keys = ["redirect_processes", "priority_udp_processes", "app_added_at", "windows_route_mode", "windows_app_guard", "macos_app_guard"] as const;
+    const patch: Partial<AppSettings> = Object.fromEntries(keys.map(key => [key, value[key]]));
+    // These are derived requirements of the routing controls, not unrelated drafts.
+    if (value.windows_app_guard || value.windows_route_mode === "all_apps") {
+      patch.windows_system_dns = true; patch.ssh_engine = "embedded";
+    }
+    if (value.windows_route_mode === "tun") { patch.windows_system_dns = false; patch.windows_app_guard = false; patch.ssh_engine = "embedded"; }
+    let failed = false;
+    void runAction("save", async () => {
+      try {
+        const next = await persistApplications(request, patch);
+        if (redirectActive || systemDnsProtected) {
+          const saved = next.settings;
+          if ((saved.windows_route_mode ?? "selected") !== "selected" || saved.redirect_processes.length || saved.domain_rules?.some(rule => rule.enabled) || saved.windows_system_dns)
+            await invoke("restart_redirect");
+          else await invoke("stop_redirect");
+        }
+        if (latestAppEdit.current === epoch) { setAppApplyState("saved"); setAppApplyError(""); }
+      } catch (error) {
+        failed = true;
+        if (latestAppEdit.current === epoch) { setAppApplyState("error"); setAppApplyError(String(error)); }
+        throw error;
+      }
+    }).then(() => { if (!failed && latestAppEdit.current === epoch) setAppApplyState("saved"); });
+  // Each epoch represents an explicit user change; polling never initiates saves.
+  }, [appEditEpoch]);
 
   /** Saves the picked programs and starts interception; used on «Приложения» and «Подключение». */
   function startInterception() {
@@ -709,6 +752,15 @@ function App() {
                       : currentServer.id ? t("Нажмите «Подключить», чтобы направить трафик через {0}.", currentServer.name) : t("Добавьте SSH-сервер во вкладке «Серверы».")}
                   </p>
                   <RouteRibbon nodes={routeNodes} state={phase} />
+                  {connected && <dl className="heroFacts">
+                    <div><dt>{t("Выходной IP")}</dt><dd>{showSensitive ? status.ip || "—" : maskValue(status.ip || "")}</dd></div>
+                    <div><dt>{t("Локальный прокси")}</dt><dd>{currentProxy.host}:{currentProxy.port}</dd></div>
+                    <div><dt>{t("DNS текущего сеанса")}</dt><dd>{status.dns?.resolver || t("Нет данных в этом сеансе")}</dd></div>
+                    <div><dt>{t("Перехват приложений")}</dt><dd>{redirect.running ? t("Работает") : t("Выключен")}</dd></div>
+                    <div><dt>{t("Пинг до сервера")}</dt><dd>{latestPing === null ? "—" : t("{0} мс",latestPing)}</dd></div>
+                    <div><dt>{t("Трафик за сеанс")}</dt><dd>↓ {formatBytes(status.rx_total)} · ↑ {formatBytes(status.tx_total)}</dd></div>
+                  </dl>}
+
                 <label className="overviewServerPicker">
                   <span>{t("Сервер")}</span>
                   <select value={config.selected_server_id} disabled={sessionActive}
@@ -845,7 +897,7 @@ function App() {
             </section>
           )}
 
-          {activeTab === "files" && filesAvailable && <FilesPanel servers={config.servers} defaultServer={currentServer.id}/>}
+          {activeTab === "files" && filesAvailable && <FilesPanel servers={config.servers} defaultServer={currentServer.id} preferredServer={driveServerSelection} onImportProfile={id => setTransfer({serverId:null,driveTarget:id})} onEditServer={id => { const server=config.servers.find(item => item.id===id); if(server){openServerDraft(server);setActiveTab("servers");} }}/>}
           {terminalVisited && <div className="terminalWorkspace" hidden={activeTab!=="terminal"}><Suspense fallback={<p>SSH Terminal…</p>}><TerminalPanel servers={config.servers} defaultServer={currentServer.id} active={activeTab==="terminal"}/></Suspense></div>}
           {activeTab === "monitor" && <ServerMonitorPanel servers={config.servers} defaultServer={currentServer.id}/>}
           {activeTab === "catalog" && <HostingCatalog tunnelActive={sessionActive} onPurchased={() => { setSetupPurchased(true); setSetupOpen(true); }}/>}
@@ -885,23 +937,7 @@ function App() {
               </header>
 
               <div className="notices">
-              {redirect.platform === "windows" && <label className="appRoutingMode">
-                <span>{t("Режим перехвата")}</span>
-                <select aria-label={t("Режим перехвата")} value={windowsRouteMode} disabled={busy !== null || redirectActive || systemDnsProtected || !!redirect.application_guard?.active}
-                  onChange={event => {
-                    const mode = event.target.value as NonNullable<AppSettings["windows_route_mode"]>;
-                    settingsEditor.update(current => ({
-                      ...current, windows_route_mode: mode,
-                      ...(mode !== "selected" ? { ssh_engine: "embedded" } : {}),
-                      ...(mode === "all_apps" ? { windows_system_dns: true } : {}),
-                      ...(mode === "tun" ? { windows_system_dns: false, windows_app_guard: false } : {}),
-                    }));
-                  }}>
-                  <option value="selected">{t("Выбранные приложения")}</option>
-                  <option value="all_apps">{t("Все приложения (WinDivert)")}</option>
-                  <option value="tun">{t("Весь интернет (TUN)")}</option>
-                </select>
-              </label>}
+
                 {windowsTun && !redirect.tun_available && <div className="notice">{t("Для режима TUN нужен компонент Wintun из Windows-сборки.")}</div>}
                 {windowsTun && <div className="notice info">{t("TUN использует один SSH для TCP и UDP. Правила приложений и доменов применяются в режиме WinDivert.")}</div>}
                 {followed.length > 0 && (
@@ -944,6 +980,56 @@ function App() {
                 {redirect.running && <div className="notice info">{t("Перехват действует на новые соединения. Перезапустите выбранные программы, если они были открыты до включения.")}</div>}
               </div>
 
+              <div className="appPolicyBar">
+                <div className="appApplyState" role="status" aria-live="polite">
+              {redirect.platform === "windows" && <label className="appRoutingMode">
+                <span>{t("Режим перехвата")}</span>
+                <select aria-label={t("Режим перехвата")} value={windowsRouteMode} disabled={busy !== null || redirectActive || systemDnsProtected || !!redirect.application_guard?.active}
+                  onChange={event => {
+                    applicationChanged();
+                    const mode = event.target.value as NonNullable<AppSettings["windows_route_mode"]>;
+                    settingsEditor.update(current => ({
+                      ...current, windows_route_mode: mode,
+                      ...(mode !== "selected" ? { ssh_engine: "embedded" } : {}),
+                      ...(mode === "all_apps" ? { windows_system_dns: true } : {}),
+                      ...(mode === "tun" ? { windows_system_dns: false, windows_app_guard: false } : {}),
+                    }));
+                  }}>
+                  <option value="selected">{t("Выбранные приложения")}</option>
+                  <option value="all_apps">{t("Все приложения (WinDivert)")}</option>
+                  <option value="tun">{t("Весь интернет (TUN)")}</option>
+                </select>
+              </label>}
+                  <strong>{appApplyState === "saving" ? t("Применяем изменения…") : appApplyState === "error" ? t("Не удалось применить изменения") : appApplyState === "saved" ? t("Изменения применены") : t("Выбор применяется автоматически")}</strong>
+                  {appApplyState === "error" && <><p className="fieldNote">{translateMessage(appApplyError)}</p><button className="ghost" disabled={busy !== null} onClick={applicationChanged}>{t("Повторить применение")}</button></>}
+                </div>
+
+                {isMac && <div className="appGuardSettings">
+                  <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.macos_app_guard ?? false}
+                    disabled={busy !== null || redirectActive || !!redirect.application_guard?.active}
+                    onChange={event=>{applicationChanged();updateSettings("macos_app_guard",event.target.checked);}}/>
+                    {t("Сохранять защиту приложений после выхода")}</label>
+                  <details className="appGuardHelp"><summary>{t("Как работает блокировка")}</summary>
+                  <p className="fieldNote">{t("После включения перехвата выбранные TCP/UDP-соединения остаются направлены в SSH при его обрыве и после закрытия приложения. Без работающего туннеля они не открываются. Явная остановка защиты разрешает прямой выход.")}</p>
+                  <p className="fieldNote">{t("Системный DNS macOS не входит в эту защиту. После перезагрузки Mac или отключения расширения запустите приложение и включите перехват заново.")}</p>
+                  </details>
+                  {redirect.application_guard?.active && <>
+                    <p className="fieldNote" role="status">{redirect.application_guard.ready
+                      ? t("Расширение подтвердило сохранённые правила") : t("Правила запрошены, состояние расширения пока не подтверждено")}</p>
+                    <button className="danger" disabled={busy!==null} onClick={()=>runAction("disconnect",()=>invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>
+                  </>}
+                </div>}
+                {redirect.platform === "windows" && !windowsTun && <div className="appGuardSettings">
+                  <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.windows_app_guard ?? false} disabled={busy !== null || redirectActive}
+                    onChange={event => { applicationChanged(); const checked=event.target.checked; settingsEditor.update(current=>({...current,windows_app_guard:checked,...(checked?{windows_system_dns:true,ssh_engine:"embedded"}:{})})); }} />
+                    {allWindowsApps ? t("Блокировать трафик всех приложений при сбое туннеля") : t("Блокировать выбранные приложения при сбое туннеля")}</label>
+                  <details className="appGuardHelp"><summary>{t("Как работает блокировка")}</summary>
+                  <p className="fieldNote">{t("Служба сохраняет защиту после выхода из программы. Остановить её можно здесь. DNS всего компьютера идёт через SSH и блокируется при его обрыве. При сбое перехватчика весь TCP/UDP блокируется до восстановления или явной остановки защиты. Требуются права администратора.")}</p>
+                  </details>
+                  {redirect.application_guard?.active && <p className="fieldNote" role="status">{redirect.application_guard.ready ? t("Служба защиты активна") : t("Служба удерживает трафик и восстанавливает перехватчик")}</p>}
+                  {redirect.application_guard && <button className="danger" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>}
+                </div>}
+              </div>
               <div className="appToolbar">
                 <label className="search">
                   <Search size={15} />
@@ -964,7 +1050,7 @@ function App() {
               {appsError && <div className="notice bad">{appsError}</div>}
 
               {showPriorityChoices && (
-                <p className="fieldNote">{t("Отметьте «UDP через второй SSH» у приложений для звонков. После сохранения выбора переподключите туннель и снова включите перехват.")}</p>
+                <p className="fieldNote">{t("«Голос · UDP» выбирает приложения для второго SSH. Если изменили этот выбор, переподключите туннель; остальные правила применяются автоматически.")}</p>
               )}
               {appView === "table" ? (
                 <div className="appTableWrap" aria-busy={appsScanning}>
@@ -1037,27 +1123,6 @@ function App() {
               )}
 
               <footer className="appsFooter">
-                {isMac && <div className="appGuardSettings">
-                  <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.macos_app_guard ?? false}
-                    disabled={busy !== null || redirectActive || !!redirect.application_guard?.active}
-                    onChange={event=>updateSettings("macos_app_guard",event.target.checked)}/>
-                    {t("Сохранять защиту приложений после выхода")}</label>
-                  <p className="fieldNote">{t("После включения перехвата выбранные TCP/UDP-соединения остаются направлены в SSH при его обрыве и после закрытия приложения. Без работающего туннеля они не открываются. Явная остановка защиты разрешает прямой выход.")}</p>
-                  <p className="fieldNote">{t("Системный DNS macOS не входит в эту защиту. После перезагрузки Mac или отключения расширения запустите приложение и включите перехват заново.")}</p>
-                  {redirect.application_guard?.active && <>
-                    <p className="fieldNote" role="status">{redirect.application_guard.ready
-                      ? t("Расширение подтвердило сохранённые правила") : t("Правила запрошены, состояние расширения пока не подтверждено")}</p>
-                    <button className="danger" disabled={busy!==null} onClick={()=>runAction("disconnect",()=>invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>
-                  </>}
-                </div>}
-                {redirect.platform === "windows" && !windowsTun && <div className="appGuardSettings">
-                  <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.windows_app_guard ?? false} disabled={busy !== null || redirectActive}
-                    onChange={event => { const checked=event.target.checked; settingsEditor.update(current=>({...current,windows_app_guard:checked,...(checked?{windows_system_dns:true,ssh_engine:"embedded"}:{})})); }} />
-                    {allWindowsApps ? t("Блокировать трафик всех приложений при сбое туннеля") : t("Блокировать выбранные приложения при сбое туннеля")}</label>
-                  <p className="fieldNote">{t("Служба сохраняет защиту после выхода из программы. Остановить её можно здесь. DNS всего компьютера идёт через SSH и блокируется при его обрыве. При сбое перехватчика весь TCP/UDP блокируется до восстановления или явной остановки защиты. Требуются права администратора.")}</p>
-                  {redirect.application_guard?.active && <p className="fieldNote" role="status">{redirect.application_guard.ready ? t("Служба защиты активна") : t("Служба удерживает трафик и восстанавливает перехватчик")}</p>}
-                  {redirect.application_guard && <button className="danger" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>}
-                </div>}
                 <details className="advanced">
                   <summary>{t("Дополнительно: правила вручную и компонент перехвата")}</summary>
                   <label>
@@ -1079,7 +1144,6 @@ function App() {
                     </div>
                   </label>
                   <p className="fieldNote">{isMac ? t("Программы сопоставляются по точным идентификаторам подписи: самого приложения, вложенных .app, .xpc, .appex и программ внутри него. Захваченные DNS-запросы выбранных приложений идут к резолверу из настроек через туннель.") : t("Нужен проверенный комплект ProxyBridge с WinDivert. Системный DNS может идти напрямую.")} {(isMac ? !settingsDraft.macos_app_guard : !settingsDraft.windows_app_guard) && t(" При аварии перехвата прямой выход не блокируется.")}</p>
-                </details>
                 <button disabled={busy !== null} onClick={() => runAction("save", async () => {
                   const settings = applicationSettings();
                   await persistSettings(settingsEditor.snapshot(), settings);
@@ -1090,6 +1154,7 @@ function App() {
                   }
                   return t("Выбор приложений сохранён");
                 })}><Save size={15} />{redirectActive ? t("Применить выбор") : t("Сохранить выбор")}</button>
+                </details>
               </footer>
             </section>
           )}
@@ -1148,29 +1213,7 @@ function App() {
             <section className="panel settingsPanel">
               <header className="panelHead"><h2>{t("Настройки")}</h2></header>
 
-              <fieldset>
-                <legend>{t("Оформление")}</legend>
-                <label className="appearanceSetting">
-                  <span>{t("Язык")}</span>
-                  <select aria-label={t("Язык")} value={language} onChange={event => changeLanguage(event.target.value as "ru" | "en")}>
-                    <option value="ru">Русский</option><option value="en">English</option>
-                  </select>
-                </label>
-                <label className="appearanceSetting">
-                  <span>{t("Тема")}</span>
-                  <select value={appearance} onChange={(event) => setAppearance(event.target.value as Appearance)}>
-                    <option value="system">{t("Системная")}</option>
-                    <option value="light">{t("Светлая")}</option>
-                    <option value="dark">{t("Тёмная")}</option>
-                  </select>
-                </label>
-                <label><span>{t("Акцентный цвет")}</span>
-                  <select aria-label={t("Акцентный цвет")} value={accent} onChange={event => setAccent(event.target.value as Accent)}>
-                    <option value="blue">{t("Синий")}</option><option value="graphite">{t("Графитовый")}</option><option value="warm">{t("Тёплый")}</option>
-                  </select>
-                </label>
-              </fieldset>
-
+              <div className="settingsColumns">
               <fieldset>
                 <legend>{t("Подключение")}</legend>
                 <label>
@@ -1224,14 +1267,35 @@ function App() {
                 <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.verify_proxy_on_start} onChange={(event) => updateSettings("verify_proxy_on_start", event.target.checked)} />
                   <SettingLabel hint={t("Проверяет TCP, UDP, DNS и IPv6 через локальный SOCKS. Результаты видны в разделе «Подключение».")}>{t("Проверять прокси после подключения")}</SettingLabel></label>
               </fieldset>
-
+                <div className="settingsAuxiliary">
+              <fieldset className="appearanceFields">
+                <legend>{t("Оформление")}</legend>
+                <label className="appearanceSetting">
+                  <span>{t("Язык")}</span>
+                  <select aria-label={t("Язык")} value={language} onChange={event => changeLanguage(event.target.value as "ru" | "en")}>
+                    <option value="ru">Русский</option><option value="en">English</option>
+                  </select>
+                </label>
+                <label className="appearanceSetting">
+                  <span>{t("Тема")}</span>
+                  <select value={appearance} onChange={(event) => setAppearance(event.target.value as Appearance)}>
+                    <option value="system">{t("Системная")}</option>
+                    <option value="light">{t("Светлая")}</option>
+                    <option value="dark">{t("Тёмная")}</option>
+                  </select>
+                </label>
+                <label><span>{t("Акцентный цвет")}</span>
+                  <select aria-label={t("Акцентный цвет")} value={accent} onChange={event => setAccent(event.target.value as Accent)}>
+                    <option value="blue">{t("Синий")}</option><option value="graphite">{t("Графитовый")}</option><option value="warm">{t("Тёплый")}</option>
+                  </select>
+                </label>
+              </fieldset>
               <fieldset>
                 <legend>{t("Обновления")}</legend>
                 <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.check_updates ?? true} onChange={(event) => updateSettings("check_updates", event.target.checked)} />
                   <SettingLabel hint={t("При запуске приложение спрашивает GitHub о новом релизе и предлагает скачать и установить его. Без вашего согласия ничего не скачивается.")}>{t("Проверять обновления при запуске")}</SettingLabel></label>
                 <p className="fieldNote">{t("Проверить вручную, обновить агент на сервере и почитать справку — в разделе «О программе».")}</p>
               </fieldset>
-
               <fieldset>
                 <legend>{t("Конфиденциальность")}</legend>
                 <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.hide_sensitive} onChange={(event) => updateSettings("hide_sensitive", event.target.checked)} />
@@ -1251,7 +1315,6 @@ function App() {
                   </div>
                 </label>
               </fieldset>
-
               <fieldset>
                 <legend>{t("Для опытных: встроенный SSH")}</legend>
                 <p className="fieldNote">{t("Применяется при следующем подключении ко всем серверам цепочки.")}</p>
@@ -1295,6 +1358,8 @@ function App() {
                   hint={t("То же для отправки: окно, которое агент на сервере держит для ваших UDP-данных. «По умолчанию» — значение агента.")}
                   onChange={(value) => updateSettings("agent_udp_receive_window", value)} />
               </fieldset>
+                </div>
+              </div>
 
               <div className="actions">
                 <button className="primary" disabled={busy !== null || !validDnsPolicy(settingsDraft.dns)} onClick={() => runAction("save", async () => {
@@ -1348,12 +1413,27 @@ function App() {
         }}/>}
         {transfer && <ProfileTransfer serverId={transfer.serverId} servers={config.servers} onClose={() => setTransfer(null)} onImported={ids => {
           const request = profiles.server.snapshot();
-          void reloadConfig().then(next => {
-            if (!next || !profiles.server.isCurrent(request)) return;
+          const driveTarget = transfer.driveTarget && config.servers.find(server => server.id===transfer.driveTarget);
+          void reloadConfig().then(async next => {
+            if (!next) return;
+            if (driveTarget) {
+              const imported = next.servers.find(server => ids.includes(server.id) && server.host===driveTarget.host && server.port===driveTarget.port && server.user===driveTarget.user);
+              if (imported) {
+                // Import the original final-hop key, retaining this PC's working
+                // relay path. Never rewrite the active/original profile.
+                if (imported.jump_server_id !== driveTarget.jump_server_id) {
+                  await mutateConfig("save_server", {server:{...imported,jump_server_id:driveTarget.jump_server_id}});
+                }
+                setDriveServerSelection(imported.id);setActiveTab("files");
+              }
+              else notify(t("Выберите импортированный сервер в разделе «Файлы»."));
+              return;
+            }
+            if(!profiles.server.isCurrent(request))return;
             const imported = next.servers.find(server => server.id === ids[0]);
             if (imported) openServerDraft(imported);
           }).catch(error => notify(String(error), true));
-          setActiveTab("servers");
+          if (!driveTarget) setActiveTab("servers");
         }}/>}
         {/* Messages sit above the journal, clear of the buttons at the top right. */}
         <div className="toastLane">

@@ -11,6 +11,7 @@ async page => {
       switch(command){
         case 'get_config':return config;
         case 'save_settings':config.settings=args.settings;return config;
+        case 'save_application_settings':config.settings={...config.settings,...args.patch};return config;
         case 'tunnel_status':return {state:'running',state_emoji:'',ssh_engine:'embedded',server_id:'demo',server_name:'Demo',ssh_route:['Demo'],app_version:'0.3.46',proxy_id:'local',proxy_name:'Local',proxy_host:'127.0.0.1',proxy_port:1080,pid:null,started_at:null,ip:'',country_code:'',country_name:'',country_flag:'',rx_total:0,tx_total:0,last_error:'',dns:config.settings.dns,checks:{running:false,report:null}};
         case 'redirect_status':return window.__macGuard;
         case 'start_redirect':window.__macGuard.running=true;window.__macGuard.application_guard={active:true,ready:true};return 'OK';
@@ -28,7 +29,7 @@ async page => {
   await page.getByRole('button',{name:'Приложения',exact:true}).click();
   const checkbox=page.getByRole('checkbox',{name:'Сохранять защиту приложений после выхода',exact:true});
   if(await checkbox.isChecked())throw new Error('Legacy config silently enables Mac guard');
-  await checkbox.check();await page.getByRole('button',{name:'Сохранить выбор',exact:true}).click();
+  await checkbox.check();await page.getByText('Изменения применены',{exact:true}).waitFor();
   if(!(await page.evaluate(()=>window.__macGuardConfig.settings.macos_app_guard)))throw new Error('Mac guard preference not saved');
   await page.getByRole('button',{name:'Включить перехват',exact:true}).click();
   await page.getByText('Расширение подтвердило сохранённые правила',{exact:true}).waitFor();
@@ -37,7 +38,7 @@ async page => {
   await page.locator('.appsPanel').screenshot({path:'output/playwright/macos-guard-applications.png'});
   await page.getByRole('button',{name:'Остановить защиту приложений',exact:true}).click();
   if(await page.evaluate(()=>window.__macGuardStops)!==1)throw new Error('Explicit Stop not sent');
-  await checkbox.uncheck();await page.getByRole('button',{name:'Сохранить выбор',exact:true}).click();
+  await checkbox.uncheck();await page.waitForFunction(()=>window.__macGuardConfig.settings.macos_app_guard===false);
   if(await page.evaluate(()=>window.__macGuardConfig.settings.macos_app_guard))throw new Error('Opt-out not saved after Stop');
   await page.evaluate(()=>{localStorage.setItem('secret-tunnel.language','en');localStorage.setItem('secret-tunnel.appearance','dark');});
   await page.reload();await page.getByRole('button',{name:'Apps',exact:true}).click();

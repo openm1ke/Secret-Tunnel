@@ -1,29 +1,29 @@
 @import url("fonts.css");
 
 :root {
-  --ink: #0f2b33;
-  --ink-2: #284852;
-  --muted: #5b7279;
-  --mist: #eef3f2;
-  --paper: #fbfcfc;
-  --line: #cfdcda;
-  --line-soft: #e1e9e8;
-  --teal: #0e7c7b;
-  --teal-bright: #1fb3a6;
-  --teal-wash: #dcefec;
+  --ink: #202b3a;
+  --ink-2: #445267;
+  --muted: #5f6c7e;
+  --mist: #f5f6f8;
+  --paper: #ffffff;
+  --line: #d9dfe8;
+  --line-soft: #e8ecf1;
+  --teal: #48698f;
+  --teal-bright: #668ab6;
+  --teal-wash: #e9eff7;
   --amber: #f2a541;
   --amber-ink: #8a5300;
   --amber-wash: #fdf0db;
   --red: #b42318;
-  --action: #0f2b33;
+  --action: #344d6d;
   --on-action: #ffffff;
   --on-accent: #ffffff;
-  --diagram: #0f2b33;
-  --terminal: #0f2b33;
+  --diagram: #24354a;
+  --terminal: #182332;
   --on-amber: #382604;
   --highlight: #ffe2a8;
   --radius: 14px;
-  --display: "Unbounded", "Golos Text", system-ui, sans-serif;
+  --display: var(--text);
   --text: "Golos Text", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
   --page: min(1180px, calc(100vw - 40px));
@@ -32,24 +32,24 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ink: #e9f4f3;
-  --ink-2: #c1d6d5;
-  --muted: #a0b9b8;
-  --mist: #101e23;
-  --paper: #172a2f;
-  --line: #3b5559;
-  --line-soft: #2a4247;
-  --teal: #78dfd1;
-  --teal-wash: #233f41;
+  --ink: #e5eaf2;
+  --ink-2: #c2cedf;
+  --muted: #a6b4c7;
+  --mist: #141a23;
+  --paper: #1c2532;
+  --line: #3b495e;
+  --line-soft: #2b384a;
+  --teal: #a9bfdd;
+  --teal-wash: #293a50;
   --amber: #ffc875;
   --amber-ink: #ffd38e;
   --amber-wash: #3b2e20;
   --red: #ffa8a2;
-  --action: #2a5457;
-  --on-action: #f1f9f8;
-  --on-accent: #102b2b;
-  --diagram: #0b171c;
-  --terminal: #0b171c;
+  --action: #a9bfdd;
+  --on-action: #172437;
+  --on-accent: #172437;
+  --diagram: #182332;
+  --terminal: #111a28;
   --highlight: #67491e;
 }
 
@@ -121,12 +121,12 @@ pre code { background: none; padding: 0; color: inherit; font-size: 13.5px; }
 .route { background: var(--diagram); border-radius: 22px; padding: clamp(14px, 2.6vw, 30px); color: #d7e6e4; }
 .route svg { width: 100%; height: auto; display: block; }
 .route .tall { display: none; }
-.route figcaption { margin-top: 12px; font-size: 15px; color: #9fb7b4; display: flex; gap: 22px; flex-wrap: wrap; }
+.route figcaption { margin-top: 12px; font-size: 15px; color: #acbbcf; display: flex; gap: 22px; flex-wrap: wrap; }
 .route figcaption span { display: inline-flex; align-items: center; gap: 8px; }
 .route figcaption i { width: 26px; height: 4px; border-radius: 2px; background: var(--teal-bright); }
 .route figcaption i.direct { background: repeating-linear-gradient(90deg, var(--amber) 0 7px, transparent 7px 12px); }
 .route text { font-family: var(--text); }
-.route .node rect { fill: #163b45; stroke: #2d5a64; }
+.route .node rect { fill: #24354a; stroke: #40516a; }
 .route .node.exit rect { stroke: var(--teal-bright); }
 .route .node text { fill: #eaf4f3; font-size: 17px; font-weight: 600; }
 .route .node .sub { fill: #8fb0ad; font-size: 13px; font-weight: 400; }
@@ -292,27 +292,27 @@ body[data-login="root"] .guide .nonroot { display: none; }
 /* Commands with a copy button */
 pre.cmd { position: relative; padding-right: 122px; }
 .cmdbox { position: relative; }
-.cmdbox .copy { position: absolute; top: 8px; right: 8px; border: 0; border-radius: 7px; padding: 6px 11px; font: 600 13px var(--text); background: #284852; color: #e8f2f1; cursor: pointer; }
+.cmdbox .copy { position: absolute; top: 8px; right: 8px; border: 0; border-radius: 7px; padding: 6px 11px; font: 600 13px var(--text); background: #344d6d; color: #e8f2f1; cursor: pointer; }
 .cmdbox .copy:hover { background: var(--teal); color: var(--on-accent); }
 .cmdbox .copy.done { background: var(--teal); color: var(--on-accent); }
 pre.cmd .v-ip, pre.cmd .v-login, pre.cmd .v-akeys { color: #ffd68a; }
 
 /* Terminal pictures */
-figure.term { margin: 0; background: #0b2229; border-radius: 12px; overflow: hidden; box-shadow: 0 18px 40px -26px rgba(15, 43, 51, 0.7); }
-.term-bar { display: flex; align-items: center; gap: 7px; padding: 9px 12px; background: #163b45; color: #9fb7b4; font-size: 13px; }
-.term-bar i { width: 11px; height: 11px; border-radius: 50%; background: #2d5a64; }
+figure.term { margin: 0; background: #182332; border-radius: 12px; overflow: hidden; box-shadow: 0 18px 40px -26px rgba(15, 43, 51, 0.7); }
+.term-bar { display: flex; align-items: center; gap: 7px; padding: 9px 12px; background: #24354a; color: #acbbcf; font-size: 13px; }
+.term-bar i { width: 11px; height: 11px; border-radius: 50%; background: #40516a; }
 .term-bar span { margin-left: 8px; }
 body[data-os="win"] .term-bar i { display: none; }
 body[data-os="win"] .term-bar span { margin-left: 0; }
 .term-bar .t-mac, .term-bar .t-win, .term-bar .t-linux { display: none; }
 body[data-os="mac"] .term-bar .t-mac, body[data-os="win"] .term-bar .t-win, body[data-os="linux"] .term-bar .t-linux { display: inline; }
 figure.term pre { background: none; border-radius: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
-figure.term .p { color: #6f8f8c; }
+figure.term .p { color: #acbbcf; }
 figure.term .c { color: #fff; }
-figure.term .o { color: #9fb7b4; }
-figure.term .you { color: #fff; background: #284852; padding: 1px 5px; border-radius: 4px; }
-figure.term .srv { color: #7fe3d5; font-weight: 600; }
-figure.term .ok { color: #7fe3d5; font-weight: 600; }
+figure.term .o { color: #acbbcf; }
+figure.term .you { color: #fff; background: #344d6d; padding: 1px 5px; border-radius: 4px; }
+figure.term .srv { color: #bdd0eb; font-weight: 600; }
+figure.term .ok { color: #bdd0eb; font-weight: 600; }
 figure.term .say { font: italic 500 13px var(--text); color: var(--amber); white-space: nowrap; }
 
 /* App screenshots with numbered marks */
@@ -356,6 +356,12 @@ table.explain td:first-child { width: 42%; font-weight: 500; }
   table.explain td:first-child { width: auto; }
 }
 
-/* 0.4 brand palette shared by landing, guide, knowledge and releases. */
-:root { --ink:#202b3a; --ink-2:#445267; --muted:#5f6c7e; --mist:#f5f6f8; --paper:#fff; --line:#d9dfe8; --line-soft:#e8ecf1; --teal:#48698f; --teal-bright:#668ab6; --teal-wash:#e9eff7; --action:#344d6d; --diagram:#24354a; --terminal:#182332; --display:var(--text); }
-:root[data-theme="dark"] { --ink:#e5eaf2; --ink-2:#c2cedf; --muted:#a6b4c7; --mist:#141a23; --paper:#1c2532; --line:#3b495e; --line-soft:#2b384a; --teal:#a9bfdd; --teal-bright:#bdcfe7; --teal-wash:#293a50; --action:#a9bfdd; --on-action:#172437; --diagram:#182332; --terminal:#111a28; }
+
+/* Keep the landing theme picker identical to the documentation controls. */
+.theme-control { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+@media (max-width: 430px) { .theme-control { font-size: 0; gap: 0; } .theme-control .appearance { max-width: 112px; } }
+/* Intrinsic table/code widths must not widen a narrow documentation column. */
+.kb main > *, article.doc > * { min-width: 0; }
+article.doc { overflow-wrap: anywhere; }
+article.doc table { display: block; overflow-x: auto; }
+article.doc li { min-width: 0; }

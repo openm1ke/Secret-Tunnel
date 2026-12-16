@@ -15,7 +15,7 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
   const openServerDraft = editor.server.open;
   const { updateServer, choosePrivateKey, checksAgent, checkingServer, serverCheck, showServerHost, setShowServerHost } = editor;
   return (
-    <div className="split">
+    <div className="split serverProfiles">
       <section className="panel listPanel">
         <header className="panelHead">
           <h2>{t("Серверы")}</h2>
@@ -42,7 +42,7 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
         </div>
       </section>
 
-      <section className="panel">
+      <section className="panel serverEditor">
         <header className="panelHead">
           <h2>{serverDraft.name || t("Новый сервер")}</h2>
           {serverDraft.id && serverDraft.id === config.selected_server_id ? <span className="chip good">{t("Используется для подключения")}</span>
@@ -52,7 +52,6 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
         </header>
         <div className="formGrid">
           <label><span>{t("Название")}</span><input value={serverDraft.name} onChange={(event) => updateServer("name", event.target.value)} placeholder={t("Франция")} /></label>
-          <label><span>ID</span><input value={serverDraft.id} onChange={(event) => updateServer("id", event.target.value)} placeholder="fr" /></label>
           <label>
             <span>{t("Адрес сервера")}</span>
             <div className="secretField">
@@ -74,6 +73,7 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
               {config.servers.filter((server) => server.id !== serverDraft.id).map((server) => <option key={server.id} value={server.id}>{server.name}</option>)}
             </select>
           </label>
+          <label><span>ID</span><input value={serverDraft.id} onChange={(event) => updateServer("id", event.target.value)} placeholder="fr" /></label>
           {serverDraft.jump_server_id && (
             <p className="wide fieldNote">{t("Маршрут: ")}{serverChain(serverDraft, config.servers)?.join(" → ") ?? t("проверьте цепочку SSH")}{t(". Агент нужен только на последнем сервере.")}</p>
           )}

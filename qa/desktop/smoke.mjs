@@ -127,14 +127,27 @@ try {
     await assert.rejects(() => ipc('save_server', {server:{...config.servers[0], port:0}}));
     assert.deepEqual(await fs.readFile(path.join(root,'config.json')), before);
   });
+  await scenario('application-patch-preserves-other-native-settings', async () => {
+    const before = await ipc('get_config');
+    const updated = await ipc('save_application_settings', {patch:{redirect_processes:['dev.secrettunnel.qa.uninstalled']}});
+    assert.deepEqual(updated.settings.redirect_processes,['dev.secrettunnel.qa.uninstalled']);
+    for (const [key,value] of Object.entries(before.settings)) {
+      if(key!=='redirect_processes')assert.deepEqual(updated.settings[key],value,`Unexpected change: ${key}`);
+    }
+    await assert.rejects(() => ipc('save_application_settings',{patch:{dns:{}}}));
+    await ipc('save_application_settings',{patch:{redirect_processes:before.settings.redirect_processes}});
+  });
   await scenario('language-theme-and-reload', async () => {
     await nav('Настройки');
     await script('const s=document.querySelector("select[aria-label=Язык]");s.value="en";s.dispatchEvent(new Event("change",{bubbles:true}));');
     await until(() => script('return document.documentElement.lang === "en";'));
-    await script('const s=document.querySelector(".settingsPanel fieldset select:not([aria-label])");s.value="light";s.dispatchEvent(new Event("change",{bubbles:true}));');
+    await script('const s=document.querySelector(".appearanceFields select:not([aria-label])");s.value="light";s.dispatchEvent(new Event("change",{bubbles:true}));');
     await until(() => script('return document.documentElement.dataset.theme === "light";'));
     await script('window.__qa_page_before_reload = true;');
     await request('POST','/refresh',{});
+    // WKWebView replaces the automation bridge during navigation. A query sent
+    // into the old document can lose its callback; readiness is still asserted below.
+    await delay(500);
     await until(() => script('return !window.__qa_page_before_reload && !!document.querySelector("nav.tabs") && document.documentElement.lang === "en" && document.documentElement.dataset.theme === "light";'));
     assert.equal(await script('return document.documentElement.dataset.theme;'), 'light');
     assert.equal((await ipc('get_config')).servers[0].name, 'QA saved server');

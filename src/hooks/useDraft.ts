@@ -41,5 +41,16 @@ export function useDraft<T>(initial: T) {
     setValue(canonical);
   }, [isCurrent]);
 
-  return { value, snapshot, isCurrent, open, update, reconcile, saved };
+  // A panel may save its own fields without discarding drafts in another panel.
+  const savedFields = useCallback((request: DraftSnapshot<T>, canonical: T, keys: (keyof T)[]) => {
+    if (!isCurrent(request, true)) return;
+    const next = { ...current.current.value };
+    for (const key of keys) {
+      if (equal(next[key], request.value[key])) next[key] = canonical[key];
+    }
+    current.current = { ...current.current, value: next, dirty: !equal(next, canonical), revision: current.current.revision + 1 };
+    setValue(next);
+  }, [isCurrent]);
+
+  return { value, snapshot, isCurrent, open, update, reconcile, saved, savedFields };
 }

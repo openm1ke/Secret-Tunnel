@@ -35,7 +35,8 @@
         "src/hooks/useDesktopState.ts#useDesktopState",
         "src/hooks/useProfileEditors.ts#useProfileEditors",
         "src/appModel.ts",
-        "src-tauri/src/lib.rs#save_settings"
+        "src-tauri/src/lib.rs#save_settings",
+        "src-tauri/src/lib.rs#save_application_settings"
       ],
       "flow": "Panels → desktop hooks → Tauri commands → native state. Draft ownership stays in profile editors.",
       "watch": [
@@ -43,6 +44,7 @@
         "src-tauri/src/lib.rs",
         "scripts/check-*-ui.js",
         "scripts/check-profile-editors*",
+        "scripts/check-workspace-layout.js",
         "qa/desktop/smoke.mjs"
       ],
       "checks": [
@@ -262,6 +264,7 @@
       "summary": "Encrypted Drive, folder catalog, queues and storage quota",
       "entry": [
         "src/FilesPanel.tsx#FilesPanel",
+        "src/DriveAccessHelp.tsx#DriveAccessHelp",
         "src-tauri/src/desktop_files.rs#drive_page",
         "src-tauri/src/desktop_files/upload.rs",
         "src-tauri/src/drive_catalog.rs",

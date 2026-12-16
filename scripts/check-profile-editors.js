@@ -27,6 +27,7 @@ async page => {
       if(command==='delete_proxy') {f.config.proxies=f.config.proxies.filter(p=>p.id!==args.id);if(f.config.selected_proxy_id===args.id)f.config.selected_proxy_id=f.config.proxies[0]?.id || '';output=clone(f.config);}
       if(command==='select_server') {f.config.selected_server_id=args.id;output=clone(f.config);}
       if(command==='select_proxy') {f.config.selected_proxy_id=args.id;output=clone(f.config);}
+      if(command==='save_application_settings') {f.config.settings={...f.config.settings,...clone(args.patch)};output=clone(f.config);}
       if(command==='save_settings') {f.config.settings=clone(args.settings);output=clone(f.config);}
       if(command==='default_settings') output={...clone(f.config.settings),reconnect_delay_seconds:3,ipinfo_token:'',auto_reconnect:false};
       if(command==='test_server') output='fixture SSH passed';
@@ -37,7 +38,9 @@ async page => {
       if(command==='plugin:dialog|open') output='/demo/chosen.key';
       if(command==='desktop_files_available') output=true;
       if(command==='tunnel_status') output=f.statusOverride || {state:'stopped',app_version:'0.3.43',ssh_engine:'embedded',ssh_route:[],ip:'',country_code:'',country_name:'',rx_total:0,tx_total:0,last_error:'',checks:{running:false,report:null}};
-      if(['get_logs','traffic_history','scan_installed_applications','session_history','speedtest_history'].includes(command))output=[];
+      if(command==='scan_installed_applications')output=f.apps || [];
+      if(['get_logs','traffic_history','session_history','speedtest_history'].includes(command))output=[];
+      if(['start_redirect','restart_redirect'].includes(command))output='applied';
       if(command==='redirect_status')output=f.redirectOverride || {running:false,starting:false,platform:'windows',requires_administrator:true,supports_system_ssh:true,supports_domains:true,administrator:false,component_available:false,last_error:''};
       if(command==='application_icons')output={};
       if(command==='update_status')output={running:false,ready:false,error:''};
@@ -290,6 +293,26 @@ async page => {
     await page.getByRole('alert').waitFor();assert(await page.getByLabel('Парольная фраза ключа',{exact:true}).inputValue()==='','failed phrase remained');
     await page.getByLabel('Парольная фраза ключа',{exact:true}).fill('  fixture 🔑 phrase  ');await page.getByRole('button',{name:'Разблокировать ключ',exact:true}).click();
     await page.getByText('Ключ разблокирован до закрытия приложения',{exact:true}).waitFor();
+  });
+  await caseOf('app choices auto-apply without saving an unrelated DNS draft',async()=>{
+    await reset();await nav('Настройки').click();
+    const dns=page.getByRole('combobox',{name:'DNS через туннель',exact:true});
+    await dns.selectOption('9.9.9.9');
+    await page.evaluate(()=>{window.__editorFixture.apps=[{id:'demo',name:'Demo App',executable:'C:\\Demo.exe',patterns:['demo.exe'],source:'manual'}];});
+    await nav('Приложения').click();
+    await page.getByRole('checkbox',{name:'Направлять Demo App через туннель',exact:true}).check();
+    await page.getByText('Изменения применены',{exact:true}).waitFor();
+    assert(await page.evaluate(()=>window.__editorFixture.config.settings.redirect_processes.includes('demo.exe')),'selection was not saved');
+    assert(await page.evaluate(()=>window.__editorFixture.config.settings.dns?.resolver!=='9.9.9.9'),'app save applied unrelated DNS draft');
+    await nav('Настройки').click();assert(await dns.inputValue()==='9.9.9.9','app save discarded DNS draft');
+  });
+  await caseOf('app auto-apply failure stays visible and can be retried',async()=>{
+    await reset();await page.evaluate(()=>{window.__editorFixture.apps=[{id:'demo',name:'Demo App',executable:'C:\\Demo.exe',patterns:['demo.exe'],source:'manual'}];window.__editorFixture.failures.save_application_settings=true;});
+    await nav('Приложения').click();await page.getByRole('checkbox',{name:'Направлять Demo App через туннель',exact:true}).check();
+    await page.getByText('Не удалось применить изменения',{exact:true}).waitFor();
+    assert(!(await page.evaluate(()=>window.__editorFixture.config.settings.redirect_processes.includes('demo.exe'))),'failed save reported as applied');
+    await page.getByRole('button',{name:'Повторить применение',exact:true}).click();await page.getByText('Изменения применены',{exact:true}).waitFor();
+    assert(await page.evaluate(()=>window.__editorFixture.config.settings.redirect_processes.includes('demo.exe')),'retry did not save');
   });
   assert(errors.length===0,errors.join('\n'));
   return {passed:passed.length,scenarios:passed,native:'mocked; no user configuration or networking touched'};

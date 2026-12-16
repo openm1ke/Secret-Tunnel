@@ -1720,6 +1720,26 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
     Ok(config)
 }
 
+// Save only application-routing fields: a pending DNS/settings draft must not
+// be implicitly applied by a checkbox on another screen.
+fn application_settings_patch(current: &AppSettings, patch: serde_json::Value) -> Result<AppSettings, String> {
+    let allowed = ["redirect_processes", "priority_udp_processes", "app_added_at",
+        "windows_route_mode", "windows_app_guard", "macos_app_guard", "windows_system_dns", "ssh_engine"];
+    let patch = patch.as_object().ok_or("Некорректные настройки приложений")?;
+    let mut value = serde_json::to_value(current).map_err(|e| e.to_string())?;
+    for (key, entry) in patch {
+        if !allowed.contains(&key.as_str()) { return Err("Недопустимое поле настроек приложений".into()); }
+        value[key] = entry.clone();
+    }
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn save_application_settings(patch: serde_json::Value, state: State<'_, AppState>) -> Result<AppConfig, String> {
+    let current = load_config()?.settings;
+    save_settings(application_settings_patch(&current, patch)?, state)
+}
+
 #[tauri::command]
 fn default_settings() -> AppSettings {
     AppSettings::default()
@@ -3360,6 +3380,7 @@ pub fn run() {
             delete_proxy,
             select_proxy,
             save_settings,
+            save_application_settings,
             tray::set_ui_language,
             default_settings,
             reset_config,
@@ -3427,6 +3448,17 @@ fn shutdown(state: &AppState) {
 
 #[cfg(test)]
 mod recovery_storage_tests {
+    #[test]
+    fn application_patch_preserves_dns_and_rejects_unrelated_or_invalid_fields() {
+        let current = super::AppSettings::default();
+        let next = super::application_settings_patch(&current, serde_json::json!({"redirect_processes":["demo.exe"]})).unwrap();
+        assert_eq!(next.redirect_processes, vec!["demo.exe"]);
+        assert_eq!(serde_json::to_value(&next.dns).unwrap(), serde_json::to_value(&current.dns).unwrap());
+        assert_eq!(next.reconnect_delay_seconds, current.reconnect_delay_seconds);
+        assert!(super::application_settings_patch(&current, serde_json::json!({"dns":{}})).is_err());
+        assert!(super::application_settings_patch(&current, serde_json::json!({"redirect_processes":true})).is_err());
+    }
+
     #[test]
     fn discord_updaters_are_scoped_to_the_selected_installation() {
         use super::app_redirect::include_discord_updaters;

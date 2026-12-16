@@ -65,7 +65,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
     <p className={`privacyFreshness${!fresh ? " privacyCaution" : ""}`} role="status">{!fresh ? t("Нет свежих данных от приложения")
       : t("Состояние обновлено {0} с назад", Math.floor(age / 1000))}</p>
     {fresh && <RecoveryStatus recovery={status.recovery}/>}
-    <div className="privacyGrid">
+    <div className="privacyGrid privacyOverview">
       <Card title={t("Туннель SSH")} value={!fresh ? t("Нет свежих данных") : connected ? t("Подключён") : t("Не подключён")}
         note={connected ? route || t("Маршрут SSH не подтверждён телеметрией") : t("Подключите туннель, чтобы проверить действующий маршрут.")}/>
       <Card title={t("Перехват приложений")} value={!fresh ? t("Нет свежих данных") : interception ? t("Работает") : t("Выключен")}
@@ -80,6 +80,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
           ? t("Правила сохраняются после выхода. Системный DNS macOS не входит в эту защиту.") : t("Состояние службы Windows. Это не результат внешнего теста утечек.")
           : t("При остановке перехвата трафик может пойти напрямую. Проверьте возможности защиты вашей платформы.")}/>
     </div>
+    <div className="privacyChecksRow">
     <section className="privacyCard privacyDns">
       <h3>{t("Шифрование DNS")}</h3>
       <dl><div><dt>{t("Устройство → VPS")}</dt><dd>{dns ? t("Захваченный DNS внутри SSH") : t("Не проверено")}</dd></div>
@@ -101,6 +102,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, rxBps, txBps
       })}</div>
       <p>{t("Пробы идут через SOCKS. Успешный ответ не доказывает отсутствие DNS/IP-утечек или захват выбранного приложения.")}</p>
     </section>
+    </div>
     <div className="privacyGrid">
       <section className="privacyCard"><Encryption label={t("Основной SSH")} security={security}/></section>
       <section className="privacyCard"><h3>{t("Отдельный SSH для UDP")}</h3><p className="privacyValue">{!connected ? t("Нет данных в этом сеансе") : status.priority_udp_ssh?.separate ? t("Работает") : t("Основной SSH")}</p>

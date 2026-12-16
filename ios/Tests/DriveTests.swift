@@ -22,7 +22,7 @@ final class DriveTests:XCTestCase {
         let root=dir.appendingPathComponent("ios-client",isDirectory:true)
         func call(_ request:[String:Any])throws->[String:Any]{
             let raw=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-            let value=jsonObject(RustCore.drive(config,request:raw,root:root.path))
+            let value=jsonObject(typedDrive(config,request:raw,root:root.path))
             if let error=value["error"] as? String {XCTFail(error);throw SetupFailure(error)}
             return value
         }
@@ -45,7 +45,7 @@ final class DriveTests:XCTestCase {
         let after=try call(["op":"page"])
         XCTAssertTrue(after["queue"] is NSNull)
         XCTAssertEqual((after["files"] as? [[String:Any]])?.count,files.count+2)
-        XCTAssertEqual(jsonObject(RustCore.driveProgress())["busy"] as? Bool,false)
+        XCTAssertEqual(jsonObject(typedDriveProgress())["busy"] as? Bool,false)
 
         // Add only a disposable QA profile, to inspect the normal Files screen.
         let settings=TunnelSettings(host:"127.0.0.1",port:try XCTUnwrap(endpoint["port"] as? Int),

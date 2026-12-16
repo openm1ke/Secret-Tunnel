@@ -1,12 +1,15 @@
 //! Durable transfer intent and recovery policy shared by all native adapters.
 //! Platforms own credentials and background leases; this file never persists either.
+use super::api::{
+    DriveError, ErrorCode, RecoveryCommand as Control, RecoveryPhase, RecoveryStatus,
+};
 use super::*;
 use serde::Serialize;
 use std::time::Instant;
 
-const STATE_ERROR: &str = "Не удалось прочитать или сохранить очередь восстановления.";
-const PAUSED: &str = "Передача остановлена";
-const CONFLICT: &str = "Завершите или отмените текущую очередь.";
+const STATE_ERROR: ErrorCode = ErrorCode::RecoveryState;
+const PAUSED: ErrorCode = ErrorCode::Cancelled;
+const CONFLICT: ErrorCode = ErrorCode::QueueConflict;
 const LIMIT: u64 = 8 * 1024 * 1024;
 static JOURNAL: Mutex<()> = Mutex::new(());
 static RUNNER: Mutex<()> = Mutex::new(());
@@ -28,28 +31,8 @@ struct Intent {
 struct Active {
     root: PathBuf,
     cancel: Arc<AtomicBool>,
-    phase: &'static str,
+    phase: RecoveryPhase,
     attempt: usize,
-}
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Control {
-    Read {},
-    Begin {
-        server: String,
-        request: Value,
-    },
-    Running {
-        server: String,
-        #[serde(default)]
-        downloads: bool,
-    },
-    Pause {},
-    Suspend {},
-    Clear {},
-    Network {
-        available: bool,
-    },
 }
 fn download(request: &Value) -> bool {
     request["op"]
@@ -57,7 +40,7 @@ fn download(request: &Value) -> bool {
         .unwrap_or_default()
         .contains("downloads")
 }
-fn validate(request: &Value) -> Result<(), String> {
+fn validate(request: &Value) -> Result<(), DriveError> {
     let allowed: &[&str] = match request["op"].as_str() {
         Some("enqueue") => &["op", "sources", "folder"],
         Some("enqueue_downloads") => &["op", "files"],
@@ -80,14 +63,14 @@ fn validate(request: &Value) -> Result<(), String> {
             Ok(())
         }
         Request::EnqueueDownloads { files } if !files.is_empty() && files.len() <= 256 => Ok(()),
-        Request::RunQueue | Request::RunDownloads => Ok(()),
+        Request::RunQueue {} | Request::RunDownloads {} => Ok(()),
         _ => Err(STATE_ERROR.into()),
     }
 }
 fn path(root: &Path) -> PathBuf {
     root.join("queue-recovery.json")
 }
-fn load(root: &Path) -> Result<Option<Intent>, String> {
+fn load(root: &Path) -> Result<Option<Intent>, DriveError> {
     let file = match File::open(path(root)) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -107,7 +90,7 @@ fn load(root: &Path) -> Result<Option<Intent>, String> {
     validate(&intent.request)?;
     Ok(Some(intent))
 }
-fn sync_dir(root: &Path) -> Result<(), String> {
+fn sync_dir(root: &Path) -> Result<(), DriveError> {
     #[cfg(not(unix))]
     let _ = root;
     #[cfg(unix)]
@@ -116,8 +99,8 @@ fn sync_dir(root: &Path) -> Result<(), String> {
         .map_err(|_| STATE_ERROR)?;
     Ok(())
 }
-fn save(root: &Path, intent: &Intent) -> Result<(), String> {
-    private_dir(root)?;
+fn save(root: &Path, intent: &Intent) -> Result<(), DriveError> {
+    private_dir(root).map_err(|_| DriveError::from(STATE_ERROR))?;
     let bytes = serde_json::to_vec(intent).map_err(|_| STATE_ERROR)?;
     if bytes.len() as u64 > LIMIT {
         return Err(STATE_ERROR.into());
@@ -128,14 +111,14 @@ fn save(root: &Path, intent: &Intent) -> Result<(), String> {
     file.persist(path(root)).map_err(|_| STATE_ERROR)?;
     sync_dir(root)
 }
-fn remove(root: &Path) -> Result<(), String> {
+fn remove(root: &Path) -> Result<(), DriveError> {
     match fs::remove_file(path(root)) {
         Ok(()) => sync_dir(root),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err(STATE_ERROR.into()),
     }
 }
-fn increment(intent: &mut Intent) -> Result<(), String> {
+fn increment(intent: &mut Intent) -> Result<(), DriveError> {
     intent.generation = intent.generation.checked_add(1).ok_or(STATE_ERROR)?;
     Ok(())
 }
@@ -148,92 +131,98 @@ fn stop(root: &Path) {
 }
 /// JSON control API; bounded metadata contains profile IDs and sandbox paths only.
 pub fn control(root: &str, request: &str) -> String {
-    let result = (|| -> Result<Value, String> {
-        let root = Path::new(root);
-        if !root.is_absolute() {
-            return Err(STATE_ERROR.into());
-        }
-        let command: Control = serde_json::from_str(request).map_err(|_| STATE_ERROR)?;
-        let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
-        match command {
-            Control::Network { available } => {
-                ONLINE.store(available, Ordering::Relaxed);
-                return Ok(json!({}));
-            }
-            Control::Clear {} => {
-                stop(root);
-                remove(root)?;
-                return Ok(Value::Null);
-            }
-            Control::Read {} => {}
-            Control::Begin { server, request } => {
-                validate(&request)?;
-                if server.trim().is_empty() || server.len() > 1024 {
-                    return Err(STATE_ERROR.into());
-                }
-                let selection =
-                    Sha256::digest(serde_json::to_vec(&request).map_err(|_| STATE_ERROR)?)
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect::<String>();
-                let mut next = if let Some(old) = load(root)? {
-                    if old.server != server || download(&old.request) != download(&request) {
-                        return Err(CONFLICT.into());
-                    }
-                    // A replay of enqueue after a crash must keep the acknowledged phase.
-                    // A different selection must never silently replace pending files.
-                    if request["op"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .starts_with("enqueue")
-                        && old.request != request
-                        && old.selection_sha256.as_deref() != Some(selection.as_str())
-                    {
-                        return Err(CONFLICT.into());
-                    }
-                    old
-                } else {
-                    Intent {
-                        version: 1,
-                        server,
-                        enabled: true,
-                        request,
-                        generation: 0,
-                        selection_sha256: Some(selection),
-                    }
-                };
-                increment(&mut next)?;
-                next.enabled = true;
-                save(root, &next)?;
-                stop(root);
-            }
-            Control::Running { server, downloads } => {
-                let mut next = load(root)?.ok_or(STATE_ERROR)?;
-                if next.server != server || download(&next.request) != downloads {
-                    return Err(CONFLICT.into());
-                }
-                next.request = json!({"op":if downloads {"run_downloads"} else {"run_queue"}});
-                save(root, &next)?;
-            }
-            Control::Pause {} | Control::Suspend {} => {
-                stop(root);
-                if let Some(mut next) = load(root)? {
-                    if matches!(command, Control::Pause {}) {
-                        next.enabled = false;
-                    }
-                    increment(&mut next)?;
-                    save(root, &next)?;
-                }
-            }
-        }
-        Ok(serde_json::to_value(load(root)?).map_err(|_| STATE_ERROR)?)
-    })();
+    let result = serde_json::from_str::<Control>(request)
+        .map_err(|_| DriveError::from(STATE_ERROR))
+        .and_then(|command| control_typed(Path::new(root), command));
     match result {
         Ok(v) => v.to_string(),
-        Err(e) => json!({"error":e}).to_string(),
+        Err(e) => json!({"error":e.message}).to_string(),
     }
 }
-fn current(root: &Path, generation: u64, cancel: &AtomicBool) -> Result<Intent, String> {
+pub(super) fn control_typed(root: &Path, command: Control) -> Result<Value, DriveError> {
+    if !root.is_absolute() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
+    match command {
+        Control::Network { available } => {
+            ONLINE.store(available, Ordering::Relaxed);
+            return Ok(json!({}));
+        }
+        Control::Clear {} => {
+            stop(root);
+            remove(root)?;
+            return Ok(Value::Null);
+        }
+        Control::Read {} => {}
+        Control::Begin { server, request } => {
+            let request = serde_json::to_value(request).map_err(|_| STATE_ERROR)?;
+            validate(&request)?;
+            if server.trim().is_empty() || server.len() > 1024 {
+                return Err(STATE_ERROR.into());
+            }
+            let selection = Sha256::digest(serde_json::to_vec(&request).map_err(|_| STATE_ERROR)?)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            let mut next = if let Some(old) = load(root)? {
+                if old.server != server || download(&old.request) != download(&request) {
+                    return Err(CONFLICT.into());
+                }
+                // A replay of enqueue after a crash must keep the acknowledged phase.
+                // A different selection must never silently replace pending files.
+                if request["op"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("enqueue")
+                    && old.request != request
+                    && serde_json::from_value::<api::TransferPlan>(old.request.clone())
+                        .ok()
+                        .and_then(|v| serde_json::to_value(v).ok())
+                        .as_ref()
+                        != Some(&request)
+                    && old.selection_sha256.as_deref() != Some(selection.as_str())
+                {
+                    return Err(CONFLICT.into());
+                }
+                old
+            } else {
+                Intent {
+                    version: 1,
+                    server,
+                    enabled: true,
+                    request,
+                    generation: 0,
+                    selection_sha256: Some(selection),
+                }
+            };
+            increment(&mut next)?;
+            next.enabled = true;
+            save(root, &next)?;
+            stop(root);
+        }
+        Control::Running { server, downloads } => {
+            let mut next = load(root)?.ok_or(STATE_ERROR)?;
+            if next.server != server || download(&next.request) != downloads {
+                return Err(CONFLICT.into());
+            }
+            next.request = json!({"op":if downloads {"run_downloads"} else {"run_queue"}});
+            save(root, &next)?;
+        }
+        Control::Pause {} | Control::Suspend {} => {
+            stop(root);
+            if let Some(mut next) = load(root)? {
+                if matches!(command, Control::Pause {}) {
+                    next.enabled = false;
+                }
+                increment(&mut next)?;
+                save(root, &next)?;
+            }
+        }
+    }
+    Ok(serde_json::to_value(load(root)?).map_err(|_| STATE_ERROR)?)
+}
+fn current(root: &Path, generation: u64, cancel: &AtomicBool) -> Result<Intent, DriveError> {
     if cancel.load(Ordering::SeqCst) {
         return Err(PAUSED.into());
     }
@@ -248,7 +237,7 @@ fn acknowledge(
     generation: u64,
     cancel: &AtomicBool,
     complete: bool,
-) -> Result<(), String> {
+) -> Result<(), DriveError> {
     let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
     let mut intent = current(root, generation, cancel)?;
     if complete {
@@ -259,19 +248,21 @@ fn acknowledge(
         save(root, &intent)
     }
 }
-fn phase(name: &'static str, attempt: usize) {
+fn phase(name: RecoveryPhase, attempt: usize) {
     if let Some(active) = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         active.phase = name;
         active.attempt = attempt;
     }
 }
-pub(super) fn status() -> Value {
+pub(super) fn status() -> Option<RecoveryStatus> {
     ACTIVE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .map(|a| json!({"phase":a.phase,"attempt":a.attempt}))
-        .unwrap_or(Value::Null)
+        .map(|a| RecoveryStatus {
+            phase: a.phase,
+            attempt: a.attempt,
+        })
 }
 struct Running;
 impl Drop for Running {
@@ -285,7 +276,7 @@ fn wait(
     cancel: &AtomicBool,
     delay: Duration,
     attempt: usize,
-) -> Result<(), String> {
+) -> Result<(), DriveError> {
     {
         let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
         current(root, generation, cancel)?;
@@ -303,9 +294,9 @@ fn wait(
         }
         phase(
             if online {
-                "retrying"
+                RecoveryPhase::Retrying
             } else {
-                "waiting_network"
+                RecoveryPhase::WaitingNetwork
             },
             attempt,
         );
@@ -315,62 +306,66 @@ fn wait(
 /// Blocking worker API. The key must remain unlocked for this call's lifetime.
 /// Generation fences prevent an old worker from undoing pause, suspend or resume.
 pub fn transfer(config: &str, root: &str, generation: u64) -> String {
-    let result = (|| -> Result<Value, String> {
-        let _runner = RUNNER.try_lock().map_err(|_| CONFLICT)?;
-        let root = Path::new(root);
-        if !root.is_absolute() {
-            return Err(STATE_ERROR.into());
-        }
-        // Validate trust and credentials format before spending the retry budget.
-        serde_json::from_str::<Endpoint>(config)
-            .map_err(|_| STATE_ERROR)?
-            .target()?;
-        let cancel = Arc::new(AtomicBool::new(false));
-        {
-            let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
-            current(root, generation, &cancel)?;
-            *ACTIVE.lock().map_err(|_| STATE_ERROR)? = Some(Active {
-                root: root.into(),
-                cancel: cancel.clone(),
-                phase: "running",
-                attempt: 0,
-            });
-        }
-        let _active = Running;
-        run(
-            root,
-            generation,
-            &cancel,
-            |request| {
-                let raw = super::execute_controlled(
-                    config,
-                    &request.to_string(),
-                    root.to_str().ok_or(STATE_ERROR)?,
-                    cancel.clone(),
-                );
-                let value: Value = serde_json::from_str(&raw).map_err(|_| STATE_ERROR)?;
-                if let Some(error) = value["error"].as_str() {
-                    Err(error.to_owned())
-                } else {
-                    Ok(value)
-                }
-            },
-            Duration::from_secs(2),
-        )
-    })();
+    let result = transfer_result(config, Path::new(root), generation);
     match result {
         Ok(v) => v.to_string(),
-        Err(e) => json!({"error":e}).to_string(),
+        Err(e) => json!({"error":e.message}).to_string(),
     }
+}
+pub(super) fn transfer_result(
+    config: &str,
+    root: &Path,
+    generation: u64,
+) -> Result<Value, DriveError> {
+    let _runner = RUNNER.try_lock().map_err(|_| CONFLICT)?;
+    if !root.is_absolute() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    serde_json::from_str::<Endpoint>(config)
+        .map_err(|_| ErrorCode::InvalidEndpoint)?
+        .target()
+        .map_err(DriveError::endpoint)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
+        current(root, generation, &cancel)?;
+        *ACTIVE.lock().map_err(|_| STATE_ERROR)? = Some(Active {
+            root: root.into(),
+            cancel: cancel.clone(),
+            phase: RecoveryPhase::Running,
+            attempt: 0,
+        });
+    }
+    let _active = Running;
+    run(
+        root,
+        generation,
+        &cancel,
+        |request| {
+            let raw = super::execute_controlled(
+                config,
+                &request.to_string(),
+                root.to_str().ok_or(STATE_ERROR)?,
+                cancel.clone(),
+            );
+            let value: Value = serde_json::from_str(&raw).map_err(|_| STATE_ERROR)?;
+            if let Some(error) = value["error"].as_str() {
+                Err(DriveError::operation(error.to_owned()))
+            } else {
+                Ok(value)
+            }
+        },
+        Duration::from_secs(2),
+    )
 }
 fn run(
     root: &Path,
     generation: u64,
     cancel: &AtomicBool,
-    mut call: impl FnMut(Value) -> Result<Value, String>,
+    mut call: impl FnMut(Value) -> Result<Value, DriveError>,
     backoff: Duration,
-) -> Result<Value, String> {
-    let mut last = PAUSED.to_owned();
+) -> Result<Value, DriveError> {
+    let mut last: DriveError = PAUSED.into();
     for attempt in 0..4 {
         wait(
             root,
@@ -383,8 +378,8 @@ fn run(
             },
             attempt,
         )?;
-        phase("running", attempt);
-        let result = (|| -> Result<Value, String> {
+        phase(RecoveryPhase::Running, attempt);
+        let result = (|| -> Result<Value, DriveError> {
             let intent = {
                 let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
                 current(root, generation, cancel)?
@@ -541,7 +536,7 @@ mod tests {
                 "run_queue" => {
                     runs += 1;
                     if runs < 3 {
-                        Err("connection lost".into())
+                        Err(DriveError::operation("connection lost".into()))
                     } else {
                         Ok(json!({"ok":true}))
                     }
@@ -568,7 +563,7 @@ mod tests {
             &AtomicBool::new(false),
             |_| {
                 calls += 1;
-                Err("offline".into())
+                Err(DriveError::operation("offline".into()))
             },
             Duration::ZERO
         )
@@ -587,7 +582,7 @@ mod tests {
             &AtomicBool::new(false),
             |_| {
                 cmd(root, json!({"op":"suspend"}));
-                Err("system suspended".into())
+                Err(DriveError::operation("system suspended".into()))
             },
             Duration::ZERO,
         );
@@ -611,7 +606,7 @@ mod tests {
                 assert_eq!(q["op"], "run_downloads");
                 calls += 1;
                 if calls == 1 {
-                    Err("drop".into())
+                    Err(DriveError::operation("drop".into()))
                 } else {
                     Ok(json!({}))
                 }
@@ -630,7 +625,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_str::<Value>(&raw).unwrap()["error"],
-            PAUSED
+            DriveError::from(PAUSED).message
         );
         let dir = root();
         let generation = begin(dir.path());

@@ -1,0 +1,67 @@
+{
+  "scope": "Typed Drive API v1; no release or version bump",
+  "version": "0.4.4",
+  "contract": {
+    "commands_and_catalog_changes": 27,
+    "response_cases": 20,
+    "error_codes": 9
+  },
+  "rust": {
+    "core_ring_pass": 112,
+    "core_aws_lc_pass": 112,
+    "desktop_files_pass": 77,
+    "desktop_files_ignored": 24,
+    "boundary_python_pass": 7,
+    "navigation_python_pass": 17
+  },
+  "android": {
+    "device": "Android 14 API 34 arm64 emulator",
+    "unit_per_flavor": {
+      "mobile": {
+        "tests": 58,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "tv": {
+        "tests": 58,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    },
+    "live_initial_total": 11,
+    "live_initial_pass": 7,
+    "live_initial_conditional_skip": 4,
+    "final_recovery_total": 8,
+    "final_recovery_pass": 4,
+    "final_recovery_conditional_skip": 4,
+    "restart": {
+      "partial_cipher_bytes_at_kill": 196608,
+      "seconds_to_relaunch": 2.7852869580092374,
+      "seconds_until_restored_and_verified": 15.290323958004592,
+      "sha256_and_both_files_verified": true
+    }
+  },
+  "ios": {
+    "device": "iOS 27.2 Simulator",
+    "clean_total": 36,
+    "clean_pass": 19,
+    "clean_conditional_skip": 17,
+    "live_total": 15,
+    "live_pass": 11,
+    "live_conditional_skip": 4,
+    "restart": {
+      "partial_cipher_bytes_at_kill": 196608,
+      "seconds_to_partial": 3.973984417010797,
+      "seconds_until_intent_removed": 9.248483790986938,
+      "sha256_verified_by_xctest": true
+    }
+  },
+  "fixture": "Disposable local Ubuntu user and signed agent 0.4.4; no production server changes",
+  "limits": [
+    "No physical-device Doze or iOS BGProcessing verification",
+    "No public release or full cross-platform CI",
+    "JSON remains JNI/C transport; internal network engine retains legacy Value behind checked typed boundary"
+  ]
+}

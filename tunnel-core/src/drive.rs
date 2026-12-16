@@ -27,6 +27,8 @@ use std::{
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 type Target = (ssh::EmbeddedServer, ssh::EmbeddedOptions);
+#[path = "drive/api.rs"]
+pub mod api;
 #[path = "drive/batch.rs"]
 mod batch;
 #[path = "drive/downloads.rs"]
@@ -92,24 +94,24 @@ impl Endpoint {
         ))
     }
 }
-#[derive(Deserialize)]
+#[derive(serde::Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Request {
+pub enum Request {
     Enqueue {
         sources: Vec<PathBuf>,
         folder: Option<ObjectId>,
     },
-    RunQueue,
+    RunQueue {},
     EnqueueDownloads {
-        files: Vec<downloads::Entry>,
+        files: Vec<api::DownloadFile>,
     },
-    RunDownloads,
-    DiscardDownloads,
-    LocalQueue,
-    DiscardQueue,
-    Page,
-    Setup,
-    Bind,
+    RunDownloads {},
+    DiscardDownloads {},
+    LocalQueue {},
+    DiscardQueue {},
+    Page {},
+    Setup {},
+    Bind {},
     Edit {
         edit: layout::Edit,
     },
@@ -121,8 +123,8 @@ enum Request {
         version: Option<ObjectId>,
         revision: ObjectSpec,
     },
-    Resume,
-    Discard,
+    Resume {},
+    Discard {},
     Save {
         id: ObjectId,
         expected: ObjectSpec,
@@ -134,14 +136,17 @@ enum Request {
     },
     Export {
         destination: PathBuf,
-        #[serde(deserialize_with = "secret")]
+        #[serde(deserialize_with = "secret", serialize_with = "serialize_secret")]
         passphrase: SecretString,
     },
     Import {
         source: PathBuf,
-        #[serde(deserialize_with = "secret")]
+        #[serde(deserialize_with = "secret", serialize_with = "serialize_secret")]
         passphrase: SecretString,
     },
+}
+fn serialize_secret<S: serde::Serializer>(value: &SecretString, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(value.expose_secret())
 }
 fn secret<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SecretString, D::Error> {
     String::deserialize(d).map(SecretString::from)
@@ -179,7 +184,7 @@ pub fn progress() -> String {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let recovery = recovery::status();
-    match job.as_ref(){Some(j)=>json!({"recovery":recovery,"busy":true,"done":j.done.load(Ordering::Relaxed),"total":j.total.load(Ordering::Relaxed),"queue":j.queue.lock().unwrap_or_else(|e|e.into_inner()).clone()}).to_string(),None=>json!({"busy":!recovery.is_null(),"recovery":recovery}).to_string()}
+    match job.as_ref(){Some(j)=>json!({"recovery":recovery,"busy":true,"done":j.done.load(Ordering::Relaxed),"total":j.total.load(Ordering::Relaxed),"queue":j.queue.lock().unwrap_or_else(|e|e.into_inner()).clone()}).to_string(),None=>json!({"busy":recovery.is_some(),"recovery":recovery}).to_string()}
 }
 pub fn cancel() {
     if let Some(j) = JOB
@@ -263,48 +268,65 @@ fn execute_route_controlled(
     local: Option<pq::Identity>,
     cancel: Arc<AtomicBool>,
 ) -> String {
-    let result = (|| -> Result<Value, String> {
-        if cancel.load(Ordering::SeqCst) {
-            return Err("Передача остановлена".into());
-        }
-        validate_route(&target)?;
-        let req: Request = serde_json::from_str(request)
-            .map_err(|_| "Не удалось прочитать параметры файловой операции.")?;
-        let root = PathBuf::from(root);
-        if !root.is_absolute() {
-            return Err(ERROR.into());
-        }
-        private_dir(&root)?;
-        let job = Arc::new(Job {
-            scope: scope(&target),
-            cancel,
-            done: AtomicU64::new(0),
-            total: AtomicU64::new(0),
-            queue: Mutex::new(Value::Null),
-        });
-        {
-            let mut active = JOB
-                .get_or_init(|| Mutex::new(None))
-                .lock()
-                .map_err(|_| ERROR)?;
-            if active.is_some() {
-                return Err("Дождитесь завершения файловой операции.".into());
-            }
-            *active = Some(job.clone());
-        }
-        let _guard = Guard;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|_| ERROR)?;
-        runtime.block_on(run(target, req, root, job, local))
-    })();
+    if cancel.load(Ordering::SeqCst) {
+        return json!({"error":api::DriveError::from(api::ErrorCode::Cancelled).message})
+            .to_string();
+    }
+    let result = serde_json::from_str::<Request>(request)
+        .map_err(|_| api::DriveError::from(api::ErrorCode::InvalidRequest))
+        .and_then(|req| execute_request_on_route(target, req, Path::new(root), local, cancel));
     match result {
-        Ok(value) => value.to_string(),
-        Err(error) => json!({"error":error}).to_string(),
+        Ok(v) => v.to_string(),
+        Err(e) => json!({"error":e.message}).to_string(),
     }
 }
+fn execute_request_on_route(
+    target: Target,
+    req: Request,
+    root: &Path,
+    local: Option<pq::Identity>,
+    cancel: Arc<AtomicBool>,
+) -> Result<Value, api::DriveError> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(api::ErrorCode::Cancelled.into());
+    }
+    validate_route(&target).map_err(api::DriveError::endpoint)?;
+    let root = PathBuf::from(root);
+    if !root.is_absolute() {
+        return Err(api::ErrorCode::InvalidRequest.into());
+    }
+    private_dir(&root).map_err(api::DriveError::operation)?;
+    let job = Arc::new(Job {
+        scope: scope(&target),
+        cancel,
+        done: AtomicU64::new(0),
+        total: AtomicU64::new(0),
+        queue: Mutex::new(Value::Null),
+    });
+    {
+        let mut active = JOB
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .map_err(|_| api::ErrorCode::Internal)?;
+        if active.is_some() {
+            return Err(api::ErrorCode::Busy.into());
+        }
+        *active = Some(job.clone());
+    }
+    let _guard = Guard;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|_| api::ErrorCode::Internal)?;
+    let cancellation = job.cancel.clone();
+    let result = runtime.block_on(run(target, req, root, job, local));
+    if cancellation.load(Ordering::SeqCst) {
+        return Err(api::ErrorCode::Cancelled.into());
+    }
+    result.map_err(api::DriveError::operation)
+}
+
 fn validate_route(target: &Target) -> Result<(), String> {
     let safe = |s: &ssh::EmbeddedServer| {
         !s.host.trim().is_empty()
@@ -490,12 +512,12 @@ async fn run(
     private_dir(&dir)?;
     // Recovery must distinguish an acknowledged queue from an interrupted enqueue
     // without depending on network availability or reading private file names.
-    if matches!(request, Request::LocalQueue) {
+    if matches!(request, Request::LocalQueue {}) {
         return Ok(
             json!({"queued":dir.join("batch.age").is_file(),"pending":dir.join("pending.json").is_file()}),
         );
     }
-    if matches!(request, Request::Setup) {
+    if matches!(request, Request::Setup {}) {
         let (exit, out, _) = ssh::run_on_server(
             target.0,
             target.1,
@@ -517,7 +539,7 @@ async fn run(
         return Ok(report);
     }
     let owner = identity(&target, &dir).await?.or(local);
-    if matches!(request, Request::Bind | Request::Import { .. }) {
+    if matches!(request, Request::Bind {} | Request::Import { .. }) {
         if owner.is_some() {
             return Err("Доступ по SSH уже настроен. Обновите список.".into());
         }
@@ -557,7 +579,7 @@ async fn run(
         identity(&target, &dir).await?;
         return Ok(json!({"key_info":info(&candidate)}));
     }
-    if let Request::Page = request {
+    if let Request::Page {} = request {
         let dir2 = dir.clone();
         return connected(target, job, move |client| {
             let page = page(client, owner.as_ref())?;
@@ -588,11 +610,13 @@ async fn run(
         Request::Enqueue { sources, folder } => {
             batch::enqueue(target, job, dir, owner, sources, folder).await
         }
-        Request::RunQueue => batch::run(target, job, dir, owner).await,
-        Request::EnqueueDownloads { files } => downloads::enqueue(&dir, &owner, files),
-        Request::RunDownloads => downloads::run(target, job, dir, owner).await,
-        Request::DiscardDownloads => downloads::discard(&dir, &owner),
-        Request::DiscardQueue => {
+        Request::RunQueue {} => batch::run(target, job, dir, owner).await,
+        Request::EnqueueDownloads { files } => {
+            downloads::enqueue(&dir, &owner, files.into_iter().map(Into::into).collect())
+        }
+        Request::RunDownloads {} => downloads::run(target, job, dir, owner).await,
+        Request::DiscardDownloads {} => downloads::discard(&dir, &owner),
+        Request::DiscardQueue {} => {
             if dir.join("pending.json").exists() {
                 return Err("Сначала отмените текущую отправку.".into());
             }
@@ -656,7 +680,7 @@ async fn run(
             })
             .await
         }
-        Request::Discard => {
+        Request::Discard {} => {
             if let Ok(f) = File::open(dir.join("pending.json")) {
                 let p: Pending = serde_json::from_reader(f).map_err(|_| ERROR)?;
                 connected(target, job, move |client| {
@@ -728,7 +752,7 @@ async fn run(
                 .map_err(|_| ERROR)?;
             send(target, job, dir, owner, pending).await
         }
-        Request::Resume => {
+        Request::Resume {} => {
             let pending: Pending = serde_json::from_reader(
                 File::open(dir.join("pending.json"))
                     .map_err(|_| "Нет приостановленной отправки.")?,

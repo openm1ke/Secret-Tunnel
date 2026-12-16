@@ -18,7 +18,7 @@ class DriveRecoveryTest {
         return JSONObject(file.readText()).also {assertEquals("127.0.0.1",it.getString("host"));assertTrue(it.getString("user").startsWith("stdriveqa"))}
     }
     private fun call(config:JSONObject,root:File,q:JSONObject):JSONObject {
-        val result=JSONObject(NativeBridge.drive(config.toString(),q.toString(),root.path))
+        val result=DriveApi.execute(config.toString(),root.path,DriveCommand.decode(q)).legacy()
         assertFalse(result.optString("error"),result.has("error"));return result
     }
     private fun setup(config:JSONObject):DriveSession {
@@ -36,9 +36,9 @@ class DriveRecoveryTest {
         session.journal.clear()
         val input=File(session.inputDirectory().apply{mkdirs()},"restart-${System.currentTimeMillis()}.bin")
         input.outputStream().use{out->repeat(256){out.write(ByteArray(65536){(it%251).toByte()})}}
-        session.journal.begin(session.server,JSONObject().put("op","enqueue").put("sources",JSONArray(listOf(input.path))).put("folder",JSONObject.NULL))
+        session.journal.begin(session.server,DriveCommand.decode(JSONObject().put("op","enqueue").put("sources",JSONArray(listOf(input.path))).put("folder",JSONObject.NULL)))
         File(context.filesDir,"drive-qa/restart-name").writeText(input.name)
-        assertTrue(session.journal.read()!!.getBoolean("enabled"))
+        assertTrue(session.journal.read()!!.enabled)
     }
     @Test fun verifyPersistentJob() {
         assumeTrue("Host-orchestrated restart not requested",InstrumentationRegistry.getArguments().getString("drive-restart-phase")=="verify")
@@ -70,11 +70,11 @@ class DriveRecoveryTest {
             input.parentFile!!.mkdirs()
             input.outputStream().use{out->repeat(192){out.write(ByteArray(65536){(it%251).toByte()})}}
             expected=java.security.MessageDigest.getInstance("SHA-256").digest(input.readBytes())
-            activity.onActivity{session.run("QA transfer",request)}
+            activity.onActivity{session.run("QA transfer",DriveCommand.decode(request))}
             var dropped=false
             while(session.busy && android.os.SystemClock.elapsedRealtime()<deadline) {
-                val progress=JSONObject(NativeBridge.driveProgress(false))
-                if(!dropped && progress.optLong("done")>65536) {
+                val progress=DriveApi.progress(session.root.path)
+                if(!dropped && progress.done>65536) {
                     java.net.Socket("127.0.0.1",32023).use {it.getOutputStream().write("drop\n".toByteArray());it.getInputStream().read()}
                     dropped=true
                     activity.onActivity{it.finish()}

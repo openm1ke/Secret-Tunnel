@@ -52,7 +52,7 @@ class DriveTransferService:Service() {
         fun start(context:Context) {context.startForegroundService(Intent(context,DriveTransferService::class.java))}
         fun recover(context:Context) {
             val session=DriveSession.get(context)
-            if(!session.busy && runCatching{session.journal.read()?.optBoolean("enabled")==true}.getOrDefault(false))start(context)
+            if(!session.busy && runCatching{session.journal.read()?.enabled==true}.getOrDefault(false))start(context)
         }
     }
 }

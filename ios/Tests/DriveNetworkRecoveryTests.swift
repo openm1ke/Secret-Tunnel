@@ -32,7 +32,7 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let input=root.appendingPathComponent("imports/"+DriveModel.inputID(p.id)+"/"+name)
         try FileManager.default.createDirectory(at:input.deletingLastPathComponent(),withIntermediateDirectories:true)
         try Data((0..<(16*1024*1024)).map{UInt8($0%251)}).write(to:input)
-        try journal.begin(server:p.id,request:["op":"enqueue","sources":[input.path],"folder":NSNull()])
+        try journal.begin(server:p.id,request:try DriveCommand.decode(["op":"enqueue","sources":[input.path],"folder":NSNull()]))
         try JSONSerialization.data(withJSONObject:["profile":p.id,"name":name]).write(to:Shared.container.appendingPathComponent("qa-restart.json"))
     }
     @MainActor func testVerifyProcessRestart() async throws {
@@ -46,14 +46,14 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let root=Shared.container.appendingPathComponent("drive-v1")
         XCTAssertFalse(model.busy);XCTAssertNil(DriveRecoveryStore(root:root).read(),model.message)
         let config=try p.settings.rustConfig(keyPath:Shared.keyURL(for:p).path)
-        let value=await Task.detached{jsonObject(RustCore.drive(config,request:"{\"op\":\"page\"}",root:root.path))}.value
+        let value=await Task.detached{jsonObject(typedDrive(config,request:"{\"op\":\"page\"}",root:root.path))}.value
         let files=try XCTUnwrap(value["files"] as? [[String:Any]])
         let matching=files.filter{$0["name"] as? String==marker["name"]}
         XCTAssertEqual(matching.count,1)
         let file=try XCTUnwrap(matching.first);let output=root.appendingPathComponent("qa-restart-output")
         try? FileManager.default.removeItem(at:output)
         let q=String(decoding:try JSONSerialization.data(withJSONObject:["op":"save","id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"destination":output.path]),as:UTF8.self)
-        let downloaded=await Task.detached{jsonObject(RustCore.drive(config,request:q,root:root.path))}.value
+        let downloaded=await Task.detached{jsonObject(typedDrive(config,request:q,root:root.path))}.value
         XCTAssertNil(downloaded["error"])
         XCTAssertEqual(SHA256.hash(data:try Data(contentsOf:output)),SHA256.hash(data:Data((0..<(16*1024*1024)).map{UInt8($0%251)})))
         try FileManager.default.removeItem(at:output)
@@ -64,7 +64,7 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let config=try p.settings.rustConfig(keyPath:Shared.keyURL(for:p).path)
         func call(_ request:[String:Any])async throws->[String:Any] {
             let q=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-            let value=await Task.detached{jsonObject(RustCore.drive(config,request:q,root:root.path))}.value
+            let value=await Task.detached{jsonObject(typedDrive(config,request:q,root:root.path))}.value
             if let error=value["error"] as? String {throw SetupFailure(error)};return value
         }
         if try await call(["op":"page"])["needs_key"] as? Bool==true {_ = try await call(["op":"bind"])}
@@ -72,10 +72,10 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let input=root.appendingPathComponent("imports/"+DriveModel.inputID(p.id)+"/ios-network-"+UUID().uuidString+".bin")
         try FileManager.default.createDirectory(at:input.deletingLastPathComponent(),withIntermediateDirectories:true)
         let expected=Data((0..<(12*1024*1024)).map{UInt8($0%251)});try expected.write(to:input)
-        model.run(["op":"enqueue","sources":[input.path],"folder":NSNull()],label:"QA transfer")
+        model.run(try DriveCommand.decode(["op":"enqueue","sources":[input.path],"folder":NSNull()]),label:"QA transfer")
         let deadline=Date(timeIntervalSinceNow:180);var dropped=false
         while model.busy && Date()<deadline {
-            let progress=jsonObject(RustCore.driveProgress())
+            let progress=jsonObject(typedDriveProgress())
             if !dropped && ((progress["done"] as? NSNumber)?.int64Value ?? 0)>65536 {try drop();dropped=true}
             try await Task.sleep(nanoseconds:100_000_000)
         }
@@ -95,7 +95,7 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let config=try p.settings.rustConfig(keyPath:Shared.keyURL(for:p).path)
         func call(_ request:[String:Any]) async throws -> [String:Any] {
             let json=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-            let result=await Task.detached{jsonObject(RustCore.drive(config,request:json,root:root.path))}.value
+            let result=await Task.detached{jsonObject(typedDrive(config,request:json,root:root.path))}.value
             XCTAssertNil(result["error"],String(describing:result));return result
         }
         if try await call(["op":"page"])["needs_key"] as? Bool == true {_ = try await call(["op":"bind"])}
@@ -109,10 +109,10 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let file=try XCTUnwrap(files.first{$0["name"] as? String==input.lastPathComponent})
         let small=try XCTUnwrap(files.first{$0["name"] as? String==extra.lastPathComponent})
         try FileManager.default.removeItem(at:input);try FileManager.default.removeItem(at:extra)
-        model.run(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":input.lastPathComponent],["id":try XCTUnwrap(small["id"]),"expected":try XCTUnwrap(small["expected"]),"name":extra.lastPathComponent]]],label:"QA download")
+        model.run(try DriveCommand.decode(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":input.lastPathComponent],["id":try XCTUnwrap(small["id"]),"expected":try XCTUnwrap(small["expected"]),"name":extra.lastPathComponent]]]),label:"QA download")
         let deadline=Date(timeIntervalSinceNow:180);var dropped=false
         while model.busy && Date()<deadline {
-            let progress=jsonObject(RustCore.driveProgress())
+            let progress=jsonObject(typedDriveProgress())
             if !dropped && ((progress["done"] as? NSNumber)?.int64Value ?? 0)>65536 {try drop();dropped=true}
             try await Task.sleep(nanoseconds:100_000_000)
         }
@@ -130,16 +130,16 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let config=try p.settings.rustConfig(keyPath:Shared.keyURL(for:p).path)
         func call(_ request:[String:Any]) async throws -> [String:Any] {
             let json=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-            let value=await Task.detached{jsonObject(RustCore.drive(config,request:json,root:root.path))}.value
+            let value=await Task.detached{jsonObject(typedDrive(config,request:json,root:root.path))}.value
             if let error=value["error"] as? String{throw SetupFailure(error)};return value
         }
         _ = try await call(["op":"discard_downloads"])
         let page=try await call(["op":"page"]);let rows=try XCTUnwrap(page["files"] as? [[String:Any]])
         let file=try XCTUnwrap(rows.first{($0["name"] as? String ?? "").hasPrefix("qa-download-source-")})
-        model.run(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]],label:"QA suspend")
+        model.run(try DriveCommand.decode(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]]),label:"QA suspend")
         let deadline=Date(timeIntervalSinceNow:180);var suspended=false
         while model.busy && Date()<deadline {
-            if !suspended && ((jsonObject(RustCore.driveProgress())["done"] as? NSNumber)?.int64Value ?? 0)>65536 {model.suspendForSystem();suspended=true}
+            if !suspended && ((jsonObject(typedDriveProgress())["done"] as? NSNumber)?.int64Value ?? 0)>65536 {model.suspendForSystem();suspended=true}
             try await Task.sleep(nanoseconds:100_000_000)
         }
         XCTAssertTrue(suspended);XCTAssertFalse(model.busy);XCTAssertEqual(journal.read()?.enabled,true)
@@ -157,14 +157,14 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let config=try p.settings.rustConfig(keyPath:Shared.keyURL(for:p).path)
         func call(_ request:[String:Any]) async throws -> [String:Any] {
             let json=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-            let value=await Task.detached{jsonObject(RustCore.drive(config,request:json,root:root.path))}.value
+            let value=await Task.detached{jsonObject(typedDrive(config,request:json,root:root.path))}.value
             if let error=value["error"] as? String{throw SetupFailure(error)};return value
         }
         _ = try await call(["op":"discard_downloads"])
         let page=try await call(["op":"page"]);let rows=try XCTUnwrap(page["files"] as? [[String:Any]])
         let file=try XCTUnwrap(rows.first{($0["name"] as? String ?? "").hasPrefix("qa-download-source-")})
         let request:[String:Any]=["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]]
-        let journal=DriveRecoveryStore(root:root);try journal.clear();try journal.begin(server:p.id,request:request)
+        let journal=DriveRecoveryStore(root:root);try journal.clear();try journal.begin(server:p.id,request:try DriveCommand.decode(request))
     }
     @MainActor func testVerifyDownloadRestart() async throws {
         let f=try fixture()
@@ -175,7 +175,7 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         XCTAssertNil(DriveRecoveryStore(root:root).read(),model.message)
         let p=try XCTUnwrap(Shared.profiles.first{$0.id==model.server})
         let config=try p.settings.rustConfig(keyPath:Shared.keyURL(for:p).path)
-        let page=await Task.detached{jsonObject(RustCore.drive(config,request:"{\"op\":\"page\"}",root:root.path))}.value
+        let page=await Task.detached{jsonObject(typedDrive(config,request:"{\"op\":\"page\"}",root:root.path))}.value
         let downloads=try XCTUnwrap(page["downloads"] as? [String:Any]);let rows=try XCTUnwrap(downloads["entries"] as? [[String:Any]])
         XCTAssertEqual(rows.count,1);XCTAssertEqual(rows.first?["done"] as? Bool,true)
         let output=URL(fileURLWithPath:try XCTUnwrap(rows.first?["destination"] as? String))
@@ -187,16 +187,16 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         let config=try p.settings.rustConfig(keyPath:Shared.keyURL(for:p).path)
         func call(_ request:[String:Any]) async throws -> [String:Any] {
             let json=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-            let value=await Task.detached{jsonObject(RustCore.drive(config,request:json,root:root.path))}.value
+            let value=await Task.detached{jsonObject(typedDrive(config,request:json,root:root.path))}.value
             if let error=value["error"] as? String{throw SetupFailure(error)};return value
         }
         _ = try await call(["op":"discard_downloads"])
         let page=try await call(["op":"page"]);let rows=try XCTUnwrap(page["files"] as? [[String:Any]])
         let file=try XCTUnwrap(rows.first{($0["name"] as? String ?? "").hasPrefix("qa-download-source-")})
-        model.run(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]],label:"QA pause")
+        model.run(try DriveCommand.decode(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]]),label:"QA pause")
         let deadline=Date(timeIntervalSinceNow:180);var paused=false
         while model.busy && Date()<deadline {
-            if !paused && ((jsonObject(RustCore.driveProgress())["done"] as? NSNumber)?.int64Value ?? 0)>65536 {model.cancel();paused=true}
+            if !paused && ((jsonObject(typedDriveProgress())["done"] as? NSNumber)?.int64Value ?? 0)>65536 {model.cancel();paused=true}
             try await Task.sleep(nanoseconds:100_000_000)
         }
         XCTAssertTrue(paused);XCTAssertFalse(model.busy);XCTAssertEqual(journal.read()?.enabled,false)

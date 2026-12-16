@@ -1,12 +1,12 @@
 use secret_tunnel_files::crypto::{self, pq};
 use secret_tunnel_files::{self, Client, Error, Failure, ObjectId, ObjectSpec};
-use serde::Serialize;
+use serde::{Serialize, Deserialize};
 use std::io::{self, Read, Write};
 #[path = "drive_layout.rs"]
 pub mod layout;
 use layout::Edit;
 const KEY_MISSING: &str = "Сначала создайте или восстановите ключ файлов.";
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct KeyInfo {
     pub fingerprint: String,
     pub server_only: bool,
@@ -49,7 +49,7 @@ pub struct DriveCatalog {
     pub can_upload: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct DriveEntry {
     #[serde(skip)]
     pub authenticated: Option<crypto::DriveMetadata>,

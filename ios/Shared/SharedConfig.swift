@@ -121,6 +121,7 @@ enum RustCore {
     static func drive(_ config:String, request:String, root:String) -> String {
         take(config.withCString { c in request.withCString { r in root.withCString { st_ios_drive(c,r,$0) } } })
     }
+    static func driveApi(_ config:String,root:String,request:String)->String {take(config.withCString {c in root.withCString {r in request.withCString {st_ios_drive_api(c,r,$0)}}})}
     static func driveControl(_ root:String, request:String)->String {take(root.withCString {r in request.withCString {st_ios_drive_control(r,$0)}})}
     static func driveTransfer(_ config:String,root:String,generation:UInt64)->String {take(config.withCString {c in root.withCString {st_ios_drive_transfer(c,$0,generation)}})}
     static func driveTunnelActive(_ active:Bool){st_ios_drive_tunnel_active(active ? 1 : 0)}

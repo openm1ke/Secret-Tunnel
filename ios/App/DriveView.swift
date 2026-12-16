@@ -29,78 +29,73 @@ import CryptoKit
     private var ticker: Task<Void,Never>?
     var preparing: Task<[URL],Error>?
     private var stopRequested=false
-    func run(_ request:[String:Any], label:String, after:URL?=nil, cleanup:URL?=nil) {
-        guard !busy,let selected=Shared.profiles.first(where:{$0.id==server}) else {return}
-        let config: String
-        let json: String
-        do {
-            config=try selected.settings.rustConfig(keyPath:Shared.keyURL(for:selected).path)
-            json=String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-        } catch {message=error.localizedDescription;return}
-        stopRequested=false;suspended=false;busy=true;message=label;progress=""
-        let root=root.path
-        let inputID=Self.inputID(selected.id)
-        let transferServer=selected.id
+    @Published var failureCode:DriveErrorCode?
+    func run(_ request:DriveCommand,label:String,after:URL?=nil,cleanup:URL?=nil) {
+        guard !busy,let selected=Shared.profiles.first(where:{$0.id==server}) else{return}
+        let config:String
+        do {config=try selected.settings.rustConfig(keyPath:Shared.keyURL(for:selected).path)}
+        catch {message=error.localizedDescription;return}
+        stopRequested=false;suspended=false;busy=true;message=label;progress="";failureCode=nil
+        let root=root.path;let inputID=Self.inputID(selected.id);let transferServer=selected.id
         ticker=Task {while !Task.isCancelled {
             try? await Task.sleep(nanoseconds:750_000_000)
-            let p=jsonObject(RustCore.driveProgress(cancel:stopRequested))
-            if let state=p["recovery"] as? [String:Any] {
-                if state["phase"] as? String=="waiting_network" {message=tr("Ожидаем сеть. Очередь сохранена.")}
-                else if state["phase"] as? String=="retrying" {message=tr("Связь прервана. Повтор {0} из {1}",state["attempt"] as? Int ?? 0,3)}
+            guard let p=try? DriveApi.progress(root,cancel:stopRequested) else{continue}
+            if let state=p.recovery {
+                if state.phase == .waitingNetwork {message=tr("Ожидаем сеть. Очередь сохранена.")}
+                else if state.phase == .retrying {message=tr("Связь прервана. Повтор {0} из {1}",state.attempt,3)}
             }
-            let total=(p["total"] as? NSNumber)?.int64Value ?? 0
-            if total>0 {progress=tr("Передано {0} из {1}",Self.bytes((p["done"] as? NSNumber)?.int64Value ?? 0),Self.bytes(total))}
-            if let queue=p["queue"] as? [String:Any] {
-                progress=tr("Завершено {0} из {1}",queue["completed"] as? Int ?? 0,queue["count"] as? Int ?? 0)+"\n"+(queue["name"] as? String ?? "")+"\n"+progress
-            }
+            if p.total>0 {progress=tr("Передано {0} из {1}",Self.bytes(Int64(clamping:p.done)),Self.bytes(Int64(clamping:p.total)))}
+            if let q=p.queue {progress=tr("Завершено {0} из {1}",q.completed,q.count)+"\n"+q.name+"\n"+progress}
         }}
-        transferring=["enqueue","run_queue","enqueue_downloads","run_downloads"].contains(request["op"] as? String ?? "")
+        transferring=request.operation.transfer
         if transferring && UIApplication.shared.applicationState == .active {
             backgroundID=UIApplication.shared.beginBackgroundTask(withName:"Drive") { [weak self] in
                 Task { @MainActor in self?.suspendForSystem() }
             }
         }
         execution=Task {
-            let raw:String
-            if transferring {
-                do {
+            var succeeded=false
+            do {
+                let output:DriveOutput
+                if transferring {
                     let generation=try recovery.begin(server:transferServer,request:request)
                     if stopRequested {if suspended {try recovery.suspend()}else{try recovery.pause()}}
                     _ = network
-                    raw=await Task.detached(priority:.utility){RustCore.driveTransfer(config,root:root,generation:generation)}.value
-                } catch {raw=String(decoding:(try? JSONSerialization.data(withJSONObject:["error":error.localizedDescription])) ?? Data(),as:UTF8.self)}
-            } else { raw=await Task.detached(priority:.userInitiated){RustCore.drive(config,request:json,root:root)}.value }
-            if let cleanup {try? FileManager.default.removeItem(at:cleanup)}
-            let result=jsonObject(raw)
-            if result["error"]==nil && (request["op"] as? String=="discard" || (request["op"] as? String=="discard_downloads" && (recovery.read()?.request["op"] as? String ?? "").contains("downloads"))) {try? recovery.clear()}
-            if let error=result["error"] as? String {
-                if request["op"] as? String == "page" {page=nil}
-                message=tr(error)
-                if ["enqueue","run_queue","discard","enqueue_downloads","run_downloads"].contains(request["op"] as? String ?? "") {
-                    let recovered=await Task.detached(priority:.userInitiated){jsonObject(RustCore.drive(config,request:"{\"op\":\"page\"}",root:root))}.value
-                    if recovered["error"]==nil {page=recovered}
+                    output=try await Task.detached(priority:.utility){try DriveApi.transfer(config,root:root,generation:generation)}.value
+                } else {output=try await Task.detached(priority:.userInitiated){try DriveApi.execute(config,root:root,command:request)}.value}
+                succeeded=true
+                if request.operation == .discard || (request.operation == .discardDownloads && recovery.read()?.request.operation.download==true) {try recovery.clear()}
+                if let after {exportURL=after;message=tr("Файл готов к сохранению.")}
+                else if case let .page(value)=output,request.operation == .page {page=value.legacy;message=""}
+                else {
+                    let latest=try await Task.detached(priority:.userInitiated){try DriveApi.execute(config,root:root,command:.page)}.value
+                    guard case let .page(value)=latest else{throw DriveFailure(.internalFailure,"Не удалось обработать ответ Drive.")}
+                    page=value.legacy;message=tr(stopRequested ? "Передача остановлена":"Готово")
+                }
+            }catch {
+                succeeded=false;failureCode=(error as? DriveFailure)?.code;message=tr(error.localizedDescription)
+                if request.operation == .page {page=nil}
+                if [.enqueue,.runQueue,.discard,.enqueueDownloads,.runDownloads].contains(request.operation) {
+                    let latest=try? await Task.detached(priority:.userInitiated){try DriveApi.execute(config,root:root,command:.page)}.value
+                    if case let .page(value)=latest {page=value.legacy}
                 }
                 if let after {try? FileManager.default.removeItem(at:after)}
-            } else if let after {exportURL=after;message=tr("Файл готов к сохранению.")}
-            else if request["op"] as? String == "page" {page=result;message=""}
-            else {
-                let latest=await Task.detached(priority:.userInitiated){jsonObject(RustCore.drive(config,request:"{\"op\":\"page\"}",root:root))}.value
-                if let error=latest["error"] as? String {page=nil;message=tr(error)}
-                else {page=latest;message=tr(stopRequested ? "Передача остановлена":"Готово")}
             }
-            if let page, page["queue"] is NSNull, recovery.read()==nil {try? FileManager.default.removeItem(at:URL(fileURLWithPath:root).appendingPathComponent("imports/"+inputID))}
+            if let cleanup {try? FileManager.default.removeItem(at:cleanup)}
+            if let page,page["queue"] is NSNull,recovery.read()==nil {try? FileManager.default.removeItem(at:URL(fileURLWithPath:root).appendingPathComponent("imports/"+inputID))}
             ticker?.cancel();ticker=nil;busy=false;transferring=false;execution=nil
             if backgroundID != .invalid {UIApplication.shared.endBackgroundTask(backgroundID);backgroundID = .invalid}
-            backgroundCompletion?(result["error"]==nil);backgroundCompletion=nil
+            backgroundCompletion?(succeeded);backgroundCompletion=nil
             if recovery.read()?.enabled==true {DriveBackground.schedule()}
         }
     }
-    func refresh(){run(["op":"page"],label:tr("Читаем каталог…"))}
-    func edit(_ change:[String:Any]){
+    func refresh(){run(.page,label:tr("Читаем каталог…"))}
+    func edit(_ change:DriveChange){
         guard let revision=page?["revision"] as? [String:Any] else{return}
-        run(["op":"edit","edit":["revision":revision,"change":change]],label:tr("Сохраняем изменения…"))
+        do {run(.edit(revision:try DriveSpec(revision),change:change),label:tr("Сохраняем изменения…"))}
+        catch {message=error.localizedDescription}
     }
-    func cancel(){try? recovery.pause();stopRequested=true;preparing?.cancel();_=RustCore.driveProgress(cancel:true)}
+    func cancel(){try? recovery.pause();stopRequested=true;preparing?.cancel();_=try? DriveApi.progress(root.path,cancel:true)}
     func suspendForSystem() {
         guard transferring else{return}
         suspended=true;stopRequested=true;try? recovery.suspend()
@@ -184,7 +179,7 @@ struct DriveView: View {
                 } else if let page=model.page {
                     contents(page)
                 } else {
-                    action(tr("Настроить файлы")){model.run(["op":"setup"],label:tr("Настраиваем файлы на сервере…"))}
+                    action(tr("Настроить файлы")){model.run(.setup,label:tr("Настраиваем файлы на сервере…"))}
                     Text(tr("Если агент устарел, обновите его в настройках сервера. Для Drive не нужны публичные порты.")).font(.footnote)
                     if let profile=Shared.profiles.first(where:{$0.id==model.server}) {
                         SSHRouteKeysView(settings:profile.settings)
@@ -198,19 +193,7 @@ struct DriveView: View {
         .onChange(of:model.server){_ in model.page=nil;model.folder=nil;model.trash=false;query="";model.refresh()}
         .onChange(of:model.exportURL){url in if url != nil {exportOpen=true}}
         .fileImporter(isPresented:$importOpen,allowedContentTypes:[.data],allowsMultipleSelection:!importingBackup&&versionTarget==nil){result in imported(result)}
-        .sheet(isPresented:$downloadPicker){
-            NavigationView {
-                List(visible.indices,id:\.self){i in
-                    let f=visible[i];let id=f["id"] as? String ?? ""
-                    Button {if selectedDownloads.contains(id){selectedDownloads.remove(id)}else{selectedDownloads.insert(id)}} label:{
-                        HStack{Image(systemName:selectedDownloads.contains(id) ? "checkmark.circle.fill":"circle");Text(f["name"] as? String ?? id)}
-                    }
-                }.navigationTitle(tr("Скачать файлы")).toolbar{
-                    ToolbarItem(placement:.cancellationAction){Button(tr("Отмена")){downloadPicker=false}}
-                    ToolbarItem(placement:.confirmationAction){Button(tr("Скачать")){let chosen=visible.filter{selectedDownloads.contains($0["id"] as? String ?? "")};downloadPicker=false;download(chosen)}.disabled(selectedDownloads.isEmpty)}
-                }
-            }
-        }
+        .sheet(isPresented:$downloadPicker){downloadPickerContent}
         .sheet(isPresented:$folderPicker){
             DriveFolderPicker {result in folderPicker=false;imported(result)}
         }
@@ -231,7 +214,7 @@ struct DriveView: View {
                         let phrase=password;password="";passwordOpen=false
                         if backupExport {
                             let url=DriveModel.scratch("secret-tunnel-files-key.age")
-                            model.run(["op":"export","passphrase":phrase,"destination":url.path],label:tr("Сохраняем резервную копию…"),after:url)
+                            model.run(.export(destination:url.path,passphrase:phrase),label:tr("Сохраняем резервную копию…"),after:url)
                         }else {importPhrase=phrase;importingBackup=true;importOpen=true}
                     }.disabled(password.count<12)
                 }.navigationTitle(tr("Ключ файлов")).toolbar{ToolbarItem(placement:.cancellationAction){Button(tr("Отмена")){passwordOpen=false}}}
@@ -242,8 +225,8 @@ struct DriveView: View {
                 TextField(tr("Название"),text:$inputName)
                 Button(tr("Сохранить")){
                     let name=inputName;nameOpen=false
-                    if let id=renameTarget {model.edit(["op":renameFolder ? "rename_folder":"rename_file","id":id,"name":name])}
-                    else {model.edit(["op":"create","name":name,"parent":model.folder as Any? ?? NSNull()])}
+                    if let id=renameTarget {model.edit(renameFolder ? .renameFolder(id:id,name:name):.renameFile(id:id,name:name))}
+                    else {model.edit(.create(parent:model.folder,name:name))}
                 }.disabled(inputName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }.navigationTitle(tr(renameTarget==nil ? "Новая папка":"Переименовать")).toolbar{ToolbarItem(placement:.cancellationAction){Button(tr("Отмена")){nameOpen=false}}}}
         }
@@ -261,7 +244,7 @@ struct DriveView: View {
                             Text(DriveModel.bytes((file["bytes"] as? NSNumber)?.int64Value ?? 0))
                             Text(date(file)).font(.caption)
                             Button(tr("Сохранить")){save(file)}
-                            Button(tr("Восстановить")){if let current=history{model.edit(["op":"restore_version","id":current,"version":id]);history=nil}}
+                            Button(tr("Восстановить")){if let current=history{model.edit(.restoreVersion(id:current,version:id));history=nil}}
                         }
                     }
                 }
@@ -270,15 +253,15 @@ struct DriveView: View {
         .alert(tr(confirm ?? ""),isPresented:Binding(get:{confirm != nil},set:{if !$0{confirm=nil}})){
             Button(tr("Отмена"),role:.cancel){confirm=nil}
             Button(tr("Продолжить"),role:deleteTarget == nil ? nil : .destructive){
-                if confirm=="Очистить скачивания" {model.run(["op":"discard_downloads"],label:tr("Удаляем локальные копии…"))}
-                else if let id=deleteTarget,let revision=model.page?["revision"] {
-                    model.run(["op":"purge","id":id,"revision":revision],label:tr("Удаляем файл…"))
-                }else{model.run(["op":"bind"],label:tr("Настраиваем доступ по SSH…"))}
+                if confirm=="Очистить скачивания" {model.run(.discardDownloads,label:tr("Удаляем локальные копии…"))}
+                else if let id=deleteTarget,let revision=model.page?["revision"] as? [String:Any] {
+                    if let spec=try? DriveSpec(revision) {model.run(.purge(id:id,revision:spec),label:tr("Удаляем файл…"))}
+                }else{model.run(.bind,label:tr("Настраиваем доступ по SSH…"))}
                 confirm=nil;deleteTarget=nil
             }
         } message:{Text(tr(confirm=="Очистить скачивания" ? "Локальные копии и незавершённые скачивания будут удалены. Файлы на сервере сохранятся." : deleteTarget == nil ? "Для пустого Drive создадим ключ. Если файлы уже загружены, сначала перенесите резервную копию ключа.":"Восстановить файл будет невозможно."))}
         .confirmationDialog(tr("Удалить очередь"),isPresented:$discardQueue,titleVisibility:.visible){
-            Button(tr("Удалить очередь"),role:.destructive){model.run(["op":"discard"],label:tr("Отменяем отправку…"))}
+            Button(tr("Удалить очередь"),role:.destructive){model.run(.discard,label:tr("Отменяем отправку…"))}
         }
     }
     @ViewBuilder private func contents(_ page:[String:Any])->some View{
@@ -299,7 +282,7 @@ struct DriveView: View {
             if let queue=page["queue"] as? [String:Any] {
                 Text(tr("Очередь загрузки")).font(.headline)
                 Text(tr("Завершено {0} из {1}",queue["completed"] as? Int ?? 0,queue["count"] as? Int ?? 0))
-                action(tr("Продолжить очередь")){model.run(["op":"run_queue"],label:tr("Отправка в Drive…"))}
+                action(tr("Продолжить очередь")){model.run(.runQueue,label:tr("Отправка в Drive…"))}
                 action(tr("Удалить очередь")){discardQueue=true}
                 DisclosureGroup(tr("Файлы в очереди · {0}",queue["count"] as? Int ?? 0)){
                     let entries=queue["entries"] as? [[String:Any]] ?? []
@@ -308,8 +291,8 @@ struct DriveView: View {
             }
             if page["pending"] as? [String:Any] != nil && page["queue"] is NSNull {
                 Text(tr("Есть приостановленная отправка."))
-                action(tr("Продолжить")){model.run(["op":"resume"],label:tr("Отправка в Drive…"))}
-                action(tr("Отменить отправку")){model.run(["op":"discard"],label:tr("Отменяем отправку…"))}
+                action(tr("Продолжить")){model.run(.resume,label:tr("Отправка в Drive…"))}
+                action(tr("Отменить отправку")){model.run(.discard,label:tr("Отменяем отправку…"))}
             }
             if !model.trash{
                 Text(model.folder.flatMap{folders[$0]?["name"] as? String} ?? tr("Мои файлы")).font(.title2.bold())
@@ -328,7 +311,7 @@ struct DriveView: View {
                         Menu {
                             Button(tr("Переименовать")){renameTarget=id;renameFolder=true;inputName=folders[id]?["name"] as? String ?? "";nameOpen=true}
                             Button(tr("Переместить")){moving=id;movingFolder=true}
-                            Button(tr("Удалить")){model.edit(["op":"remove_folder","id":id])}
+                            Button(tr("Удалить")){model.edit(.removeFolder(id:id))}
                         }label:{Image(systemName:"ellipsis.circle").frame(width:48,height:48)}
                     }
                 }
@@ -349,7 +332,7 @@ struct DriveView: View {
                     Spacer()
                     Menu {
                         if model.trash {
-                            Button(tr("Восстановить")){model.edit(["op":"restore","ids":[id]])}
+                            Button(tr("Восстановить")){model.edit(.restore(ids:[id]))}
                             Button(tr("Удалить навсегда"),role:.destructive){deleteTarget=id;confirm="Удалить навсегда"}
                         }else{
                             Button(tr("Сохранить")){save(file)}
@@ -357,7 +340,7 @@ struct DriveView: View {
                             Button(tr("Переместить")){moving=id;movingFolder=false}
                             Button(tr("Загрузить новую версию")){versionTarget=id;importingBackup=false;importOpen=true}
                             Button(tr("Версии")){history=id}
-                            Button(tr("В корзину"),role:.destructive){model.edit(["op":"trash","ids":[id]])}
+                            Button(tr("В корзину"),role:.destructive){model.edit(.trash(ids:[id]))}
                         }
                     }label:{Image(systemName:"ellipsis.circle").frame(width:48,height:48)}.accessibilityLabel(tr("Действия"))
                 }.padding(14).background(palette.surface).cornerRadius(12)
@@ -367,28 +350,42 @@ struct DriveView: View {
     private func action(_ label:String,_ perform:@escaping()->Void)->some View {
         Button(action:perform){Text(label).frame(maxWidth:.infinity,minHeight:24)}.buttonStyle(MobileButtonStyle(palette:palette)).disabled(model.busy)
     }
+    private var downloadPickerContent:some View {
+            NavigationView {
+                List(visible.indices,id:\.self){i in
+                    let f=visible[i];let id=f["id"] as? String ?? ""
+                    Button {if selectedDownloads.contains(id){selectedDownloads.remove(id)}else{selectedDownloads.insert(id)}} label:{
+                        HStack{Image(systemName:selectedDownloads.contains(id) ? "checkmark.circle.fill":"circle");Text(f["name"] as? String ?? id)}
+                    }
+                }.navigationTitle(tr("Скачать файлы")).toolbar{
+                    ToolbarItem(placement:.cancellationAction){Button(tr("Отмена")){downloadPicker=false}}
+                    ToolbarItem(placement:.confirmationAction){Button(tr("Скачать")){let chosen=visible.filter{selectedDownloads.contains($0["id"] as? String ?? "")};downloadPicker=false;download(chosen)}.disabled(selectedDownloads.isEmpty)}
+                }
+            }
+    }
     private func moveChoice(_ folder:String?,_ label:String)->some View{
         Button(label){
             guard let id=moving else{return}
-            if movingFolder {model.edit(["op":"move_folder","id":id,"parent":folder as Any? ?? NSNull()])}
-            else {model.edit(["op":"move_files","ids":[id],"parent":folder as Any? ?? NSNull()])}
+            if movingFolder {model.edit(.moveFolder(id:id,parent:folder))}
+            else {model.edit(.moveFiles(ids:[id],parent:folder))}
             moving=nil
         }.frame(minHeight:48)
     }
     private func save(_ file:[String:Any]){download([file])}
     private func download(_ files:[[String:Any]]){
-        let entries=files.compactMap{f->[String:Any]? in
-            guard let id=f["id"],let expected=f["expected"] else{return nil}
-            return ["id":id,"expected":expected,"name":f["name"] as? String ?? "file"]
+        let entries=files.compactMap{f->DriveDownload? in
+            guard let id=f["id"] as? String,let expected=f["expected"] as? [String:Any],let spec=try? DriveSpec(expected) else{return nil}
+            return DriveDownload(id:id,expected:spec,name:f["name"] as? String ?? "file")
         }
         guard !entries.isEmpty else{return}
-        model.run(["op":"enqueue_downloads","files":entries],label:tr("Скачиваем файлы…"))
+        model.run(.enqueueDownloads(files:entries),label:tr("Скачиваем файлы…"))
     }
+
     @ViewBuilder private func downloads(_ page:[String:Any])->some View {
         if let q=page["downloads"] as? [String:Any],let rows=q["entries"] as? [[String:Any]],!rows.isEmpty {
             Text(tr("Скачивания на устройство")).font(.headline)
             Text(tr("Завершено {0} из {1}",q["completed"] as? Int ?? 0,q["count"] as? Int ?? 0))
-            if (q["completed"] as? Int ?? 0)<rows.count {action(tr("Продолжить скачивание")){model.run(["op":"run_downloads"],label:tr("Скачиваем файлы…"))}}
+            if (q["completed"] as? Int ?? 0)<rows.count {action(tr("Продолжить скачивание")){model.run(.runDownloads,label:tr("Скачиваем файлы…"))}}
             ForEach(rows.indices,id:\.self){i in
                 let row=rows[i]
                 VStack(alignment:.leading){
@@ -408,7 +405,7 @@ struct DriveView: View {
         let inputID=DriveModel.inputID(model.server)
         let capacity=(model.page?["capacity"] as? [String:Any])?["available_bytes"] as? NSNumber
         let maximum=backup ? Int64(16384) : capacity?.int64Value ?? 512*1024*1024
-        guard let revision=model.page?["revision"] else {return}
+        guard let revision=model.page?["revision"] as? [String:Any] else {return}
         model.busy=true;model.message=tr("Подготавливаем очередь…")
         Task {
             do {
@@ -463,11 +460,11 @@ struct DriveView: View {
                 model.preparing=nil
                 model.busy=false
                 if backup {
-                    model.run(["op":"import","source":paths[0].path,"passphrase":phrase],label:tr("Восстанавливаем ключ…"),cleanup:paths[0])
+                    model.run(.import(source:paths[0].path,passphrase:phrase),label:tr("Восстанавливаем ключ…"),cleanup:paths[0])
                 }else if let version {
-                    model.run(["op":"upload","source":paths[0].path,"name":paths[0].lastPathComponent,"folder":folder as Any? ?? NSNull(),"version":version,"revision":revision],label:tr("Отправка в Drive…"),cleanup:paths[0])
+                    model.run(.upload(source:paths[0].path,name:paths[0].lastPathComponent,folder:folder,version:version,revision:try DriveSpec(revision)),label:tr("Отправка в Drive…"),cleanup:paths[0])
                 }else {
-                    model.run(["op":"enqueue","sources":paths.map(\.path),"folder":folder as Any? ?? NSNull()],label:tr("Отправка в Drive…"))
+                    model.run(.enqueue(sources:paths.map(\.path),folder:folder),label:tr("Отправка в Drive…"))
                 }
             }catch{model.preparing=nil;model.busy=false;model.message=error.localizedDescription}
         }

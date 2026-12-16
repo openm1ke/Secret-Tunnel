@@ -11,6 +11,16 @@ pub(super) struct Entry {
     #[serde(default)]
     done: bool,
 }
+impl From<super::api::DownloadFile> for Entry {
+    fn from(file: super::api::DownloadFile) -> Self {
+        Self {
+            id: file.id,
+            expected: file.expected,
+            name: file.name,
+            done: false,
+        }
+    }
+}
 #[derive(serde::Serialize, Deserialize)]
 struct Queue {
     version: u8,

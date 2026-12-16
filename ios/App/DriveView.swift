@@ -39,7 +39,8 @@ import CryptoKit
         } catch {message=error.localizedDescription;return}
         stopRequested=false;suspended=false;busy=true;message=label;progress=""
         let root=root.path
-        let inputID=Self.inputID(server)
+        let inputID=Self.inputID(selected.id)
+        let transferServer=selected.id
         ticker=Task {while !Task.isCancelled {
             try? await Task.sleep(nanoseconds:750_000_000)
             let p=jsonObject(RustCore.driveProgress(cancel:stopRequested))
@@ -63,11 +64,11 @@ import CryptoKit
             let raw:String
             if transferring {
                 do {
-                    let generation=try recovery.begin(server:server,request:request)
+                    let generation=try recovery.begin(server:transferServer,request:request)
                     if stopRequested {if suspended {try recovery.suspend()}else{try recovery.pause()}}
                     _ = network
                     raw=await Task.detached(priority:.utility){RustCore.driveTransfer(config,root:root,generation:generation)}.value
-                } catch {raw="{\"error\":\"Could not save Drive recovery state\"}"}
+                } catch {raw=String(decoding:(try? JSONSerialization.data(withJSONObject:["error":error.localizedDescription])) ?? Data(),as:UTF8.self)}
             } else { raw=await Task.detached(priority:.userInitiated){RustCore.drive(config,request:json,root:root)}.value }
             if let cleanup {try? FileManager.default.removeItem(at:cleanup)}
             let result=jsonObject(raw)

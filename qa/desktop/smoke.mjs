@@ -145,6 +145,9 @@ try {
     await until(() => script('return document.documentElement.dataset.theme === "light";'));
     await script('window.__qa_page_before_reload = true;');
     await request('POST','/refresh',{});
+    // WKWebView replaces the automation bridge during navigation. A query sent
+    // into the old document can lose its callback; readiness is still asserted below.
+    await delay(500);
     await until(() => script('return !window.__qa_page_before_reload && !!document.querySelector("nav.tabs") && document.documentElement.lang === "en" && document.documentElement.dataset.theme === "light";'));
     assert.equal(await script('return document.documentElement.dataset.theme;'), 'light');
     assert.equal((await ipc('get_config')).servers[0].name, 'QA saved server');

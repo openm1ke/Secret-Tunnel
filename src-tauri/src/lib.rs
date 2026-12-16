@@ -31,27 +31,27 @@ fn background_command(program: &str) -> Command {
 }
 
 #[cfg(feature = "embedded-ssh")]
-mod embedded_ssh;
+use secret_tunnel_core::embedded_ssh;
 #[cfg(feature = "embedded-ssh")]
-mod server_monitor;
+use secret_tunnel_core::server_monitor;
 #[cfg(feature = "embedded-ssh")]
-mod ssh_terminal;
-mod connection_checks;
+use secret_tunnel_core::ssh_terminal;
+use secret_tunnel_core::connection_checks;
 #[cfg(any(windows, test))]
 mod startup_trace;
-mod dns_policy;
+use secret_tunnel_core::dns_policy;
 mod windows_dns_guard;
 #[cfg(windows)]
 mod windows_recovery;
 #[cfg(all(windows, feature = "embedded-ssh"))]
 mod windows_tun;
-pub mod connection_observations;
+pub use secret_tunnel_core::connection_observations;
 mod speedtest;
 mod updater;
 #[cfg(any(windows, test))]
 mod windows_update;
 #[cfg_attr(not(feature = "embedded-ssh"), allow(dead_code))]
-mod agent_update;
+use secret_tunnel_core::agent_update;
 mod icon_png;
 mod stats;
 #[cfg(windows)]
@@ -102,7 +102,6 @@ pub fn application_catalog() -> Result<Vec<InstalledApp>, String> {
 }
 mod traffic_relay;
 
-mod udp_protocol;
 mod setup_wizard;
 mod terminal_viewer;
 mod key_unlock;
@@ -3730,10 +3729,23 @@ mod recovery_storage_tests {
 }
 
 #[cfg(feature="desktop-files")]
-mod drive_catalog;
+use secret_tunnel_core::drive_catalog;
 #[cfg(feature="desktop-files")]
-mod drive_key_crypto;
+use secret_tunnel_core::drive_key_crypto;
 
 #[cfg(feature="desktop-files")]
-#[path="../../tunnel-core/src/drive.rs"]
-mod mobile_drive;
+use secret_tunnel_core::drive as mobile_drive;
+
+#[cfg(all(test,feature="embedded-ssh"))]
+mod shared_core_boundary_tests {
+    #[test]
+    fn desktop_uses_the_library_engine_and_usage_registry() {
+        use std::any::TypeId;
+        assert_eq!(TypeId::of::<crate::embedded_ssh::EmbeddedOptions>(),
+            TypeId::of::<secret_tunnel_core::embedded_ssh::EmbeddedOptions>());
+        assert_eq!(TypeId::of::<crate::embedded_ssh::app_usage::Counter>(),
+            TypeId::of::<secret_tunnel_core::embedded_ssh::app_usage::Counter>());
+        assert!(std::ptr::fn_addr_eq(crate::embedded_ssh::recent_payload as fn(std::time::Duration)->bool,
+            secret_tunnel_core::embedded_ssh::recent_payload as fn(std::time::Duration)->bool));
+    }
+}

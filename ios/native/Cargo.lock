@@ -2403,6 +2403,7 @@ dependencies = [
  "secret-tunnel-mux",
  "secret-tunnel-profile-transfer",
  "secret-tunnel-release-trust",
+ "secret-tunnel-session-control",
  "serde",
  "serde_json",
  "sha2",
@@ -2481,6 +2482,10 @@ dependencies = [
  "serde_json",
  "sha2",
 ]
+
+[[package]]
+name = "secret-tunnel-session-control"
+version = "0.1.0"
 
 [[package]]
 name = "self_cell"

@@ -2,8 +2,9 @@
 
 Сначала `python3 scripts/dev.py context AREA`, затем узкий запрос к графу:
 `python3 scripts/codegraph.py query 'DnsPolicy stream-mux'`. Для точных ссылок
-на символы используйте Serena или rust-analyzer. Перед изменением общего файла
-проверьте `#[path]` в tunnel-core: он компилируется несколькими клиентами.
+на символы используйте Serena или rust-analyzer. Общие сетевые файлы принадлежат tunnel-core; desktop, Android и iOS
+используют библиотеку. Не включайте её исходники повторно через #[path].
+Проверка границ: `python3 scripts/check-core-boundary.py`.
 
 В проекте установлены два проверенных скилла:
 

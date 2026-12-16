@@ -7,8 +7,8 @@ use secret_tunnel_files::crypto::{pq, secrecy::ExposeSecret};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 const DOMAIN: &[u8] = b"secret-tunnel/drive/ssh-wrap/v1";
-pub(crate) const BAD: &str = "Ключ SSH не открывает этот Drive. Проверьте ключ конечного сервера, адрес, порт и пользователя.";
-pub(crate) const INVALID: &str = "Не удалось прочитать защищённый ключ Drive. Проверьте права на ~/.config/secret-tunnel/drive-key-v1.json и целостность файла.";
+pub const BAD: &str = "Ключ SSH не открывает этот Drive. Проверьте ключ конечного сервера, адрес, порт и пользователя.";
+pub const INVALID: &str = "Не удалось прочитать защищённый ключ Drive. Проверьте права на ~/.config/secret-tunnel/drive-key-v1.json и целостность файла.";
 const UNSUPPORTED: &str =
     "Для доступа к Drive по SSH нужен файловый ключ Ed25519, ECDSA или RSA от 2048 бит.";
 #[derive(Serialize, Deserialize)]
@@ -42,7 +42,7 @@ fn wrapping_key(
     Ok(aead::LessSafeKey::new(key.into()))
 }
 
-pub(crate) fn seal(ssh: &PrivateKey, scope: &str, owner: &pq::Identity) -> Result<Vec<u8>, String> {
+pub fn seal(ssh: &PrivateKey, scope: &str, owner: &pq::Identity) -> Result<Vec<u8>, String> {
     let rng = SystemRandom::new();
     let mut salt = [0; 32];
     let mut nonce = [0; 12];
@@ -65,7 +65,7 @@ pub(crate) fn seal(ssh: &PrivateKey, scope: &str, owner: &pq::Identity) -> Resul
     .map_err(|_| INVALID.into())
 }
 
-pub(crate) fn open(ssh: &PrivateKey, scope: &str, blob: &[u8]) -> Result<pq::Identity, String> {
+pub fn open(ssh: &PrivateKey, scope: &str, blob: &[u8]) -> Result<pq::Identity, String> {
     if blob.len() > 2048 {
         return Err(INVALID.into());
     }

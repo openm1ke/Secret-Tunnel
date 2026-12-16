@@ -76,7 +76,7 @@ pub struct Snapshot {
 pub struct Checks(Mutex<Snapshot>);
 
 #[cfg(windows)]
-pub(crate) enum RecoveryResult {
+pub enum RecoveryResult {
     Confirmed,
     UdpUnconfirmed,
     Failed,
@@ -84,7 +84,7 @@ pub(crate) enum RecoveryResult {
 
 impl Checks {
     #[cfg(windows)]
-    pub(crate) fn recovery_result(&self, supports_udp: bool) -> Option<RecoveryResult> {
+    pub fn recovery_result(&self, supports_udp: bool) -> Option<RecoveryResult> {
         let snapshot = self.0.lock().unwrap();
         let report = snapshot.report.as_ref()?;
         if !matches!(report.tcp, Outcome::Passed { .. }) {
@@ -315,11 +315,11 @@ fn check_policy_dns(proxy: SocketAddr, policy: &DnsPolicy) -> (Outcome, Outcome)
 }
 
 /// Connectivity only; timestamps are random cookies, never used to set a clock.
-pub(crate) fn ntp_probe_query(nonce: [u8; 8]) -> Vec<u8> {
+pub fn ntp_probe_query(nonce: [u8; 8]) -> Vec<u8> {
     let mut packet = vec![0; 48]; packet[0] = 0x23;
     packet[40..48].copy_from_slice(&nonce); packet
 }
-pub(crate) fn ntp_probe_succeeded(reply: &[u8], query: &[u8]) -> bool {
+pub fn ntp_probe_succeeded(reply: &[u8], query: &[u8]) -> bool {
     reply.len() >= 48 && query.len() == 48 && reply[0] & 7 == 4
         && matches!((reply[0] >> 3) & 7, 3 | 4) && reply[0] >> 6 != 3
         && (1..=15).contains(&reply[1]) && reply[24..32] == query[40..48]
@@ -375,14 +375,14 @@ fn udp_reply(proxy: SocketAddr, target: SocketAddr, query: &[u8], deadline: Inst
     }
 }
 
-pub(crate) fn dns_probe_query(id: [u8; 2]) -> Vec<u8> {
+pub fn dns_probe_query(id: [u8; 2]) -> Vec<u8> {
     let mut query = Vec::from(id);
     query.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
     query.extend_from_slice(QUESTION);
     query
 }
 
-pub(crate) fn dns_probe_matches(reply: &[u8], query: &[u8]) -> bool {
+pub fn dns_probe_matches(reply: &[u8], query: &[u8]) -> bool {
     reply.len() >= 12
         && reply.get(..2) == query.get(..2)
         && reply[2] & 0xf8 == 0x80
@@ -391,7 +391,7 @@ pub(crate) fn dns_probe_matches(reply: &[u8], query: &[u8]) -> bool {
             .is_some_and(|question| question.eq_ignore_ascii_case(QUESTION))
 }
 
-pub(crate) fn dns_probe_succeeded(reply: &[u8], query: &[u8]) -> bool {
+pub fn dns_probe_succeeded(reply: &[u8], query: &[u8]) -> bool {
     dns_probe_matches(reply, query)
         && reply[2] & 2 == 0 && reply[3] & 15 == 0 && has_ipv4_answer(reply)
 }

@@ -11,8 +11,7 @@ mod policy;
 mod share;
 #[cfg(all(unix, feature = "share-https"))]
 mod share_https;
-#[path = "../../src-tauri/src/udp_protocol.rs"]
-mod udp_protocol;
+use secret_tunnel_mux::udp_protocol;
 
 use multiplex::Mode;
 

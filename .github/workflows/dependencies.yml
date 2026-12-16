@@ -35,6 +35,8 @@ jobs:
           fi
           cargo-audit --version
       - run: python3 -m unittest discover -s scripts/tests -p test_dependency_policy.py -v
+      - run: python3 scripts/check-core-boundary.py
+      - run: python3 -m unittest discover -s scripts/tests -p test_core_boundary.py -v
       - run: python3 scripts/check-dependencies.py --audit
       - run: npm ci
       - run: npm audit --audit-level=low

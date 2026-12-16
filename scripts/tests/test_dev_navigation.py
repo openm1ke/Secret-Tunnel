@@ -66,7 +66,7 @@ class Coverage(unittest.TestCase):
         self.assertFalse(unknown)
 
     def test_shared_source_requires_core_not_just_desktop(self):
-        selected, _ = dev.selected_checks(self.catalog, ['src-tauri/src/embedded_ssh.rs'])
+        selected, _ = dev.selected_checks(self.catalog, ['tunnel-core/src/embedded_ssh.rs'])
         self.assertIn('core', selected)
         self.assertIn('desktop', selected)
 
@@ -109,7 +109,7 @@ class Coverage(unittest.TestCase):
     def test_context_lists_inherited_local_instructions(self):
         repo = dev.Repository()
         guides = repo.guidance(repo.catalog['areas']['dns'])
-        for path in ['src/AGENTS.md', 'src-tauri/AGENTS.md', 'stream-mux/AGENTS.md',
+        for path in ['src/AGENTS.md', 'stream-mux/AGENTS.md',
                      'udp-agent/AGENTS.md', 'android/AGENTS.md', 'ios/AGENTS.md',
                      'tunnel-core/AGENTS.md']:
             self.assertIn(path, guides)

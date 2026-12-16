@@ -1,0 +1,28 @@
+{
+  "baseline": {
+    "samples_ns": [
+      357.0225,
+      223.61229,
+      215.16729,
+      216.72625,
+      219.709375,
+      216.5875,
+      224.335
+    ],
+    "median_ns": 219.709375
+  },
+  "candidate": {
+    "samples_ns": [
+      312.900205,
+      220.340835,
+      221.447915,
+      216.925205,
+      217.715205,
+      216.80896,
+      241.210835
+    ],
+    "median_ns": 220.340835
+  },
+  "candidate_over_baseline": 1.0028740694383205,
+  "scope": "SOCKS UDP codec, 200000 x 1200-byte encode/parse per sample, seven interleaved pairs. Debug dependencies, optimized harness; no SSH/network performance claim."
+}

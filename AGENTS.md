@@ -7,8 +7,8 @@ For development, start with the local map instead of reading whole large files:
 python3 scripts/dev.py areas
 python3 scripts/dev.py context dns
 python3 scripts/codegraph.py query "DnsPolicy stream-mux"
-python3 scripts/dev.py symbols diagnose_server --path src-tauri/
-python3 scripts/dev.py read src-tauri/src/embedded_ssh.rs --symbol diagnose_server_with_options
+python3 scripts/dev.py symbols diagnose_server --path tunnel-core/
+python3 scripts/dev.py read tunnel-core/src/embedded_ssh.rs --symbol diagnose_server_with_options
 python3 scripts/dev.py checks --changed
 ```
 
@@ -26,8 +26,9 @@ when needed. Do not treat this map as a compiler call graph.
 ## Shared boundaries
 
 - `src/`: React UI → hooks → Tauri IPC in `src-tauri/src/lib.rs`.
-- `src-tauri/src/embedded_ssh.rs` and other files are compiled by `tunnel-core`
-  through `#[path]`; edits affect Android/iOS too. Check the `ssh` feature map.
+- `tunnel-core` owns shared SSH/SOCKS/DNS/Drive sources. Desktop, Android and iOS
+  consume the library. Do not include core Rust files with #[path] in adapters;
+  run `python3 scripts/check-core-boundary.py`. Check the `ssh` feature map.
 - `stream-mux` is the STMUX003 wire/flow/QoS contract shared by client and agent.
 - `file-core` owns file crypto/protocol/store; adapters must preserve host trust
   and the identity used to decrypt existing Drive data.

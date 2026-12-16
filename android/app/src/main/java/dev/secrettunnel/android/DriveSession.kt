@@ -61,7 +61,7 @@ internal class DriveSession(context: Context) {
     fun run(label: String, request: JSONObject, input: (() -> Unit)? = null, export: Pair<File,String>? = null) {
         if (busy || server.isEmpty()) return
         val id = server
-        val transfer=request.optString("op") in setOf("enqueue","run_queue")
+        val transfer=request.optString("op") in setOf("enqueue","run_queue","enqueue_downloads","run_downloads")
         cancelled.set(false); busy = true; transferring=transfer; message = label; notifyChange()
         if (transfer) {
             try { DriveTransferService.start(context) } catch (e:Exception) {
@@ -88,6 +88,13 @@ internal class DriveSession(context: Context) {
                                     check(!v.has("error")){v.optString("error")};return v
                                 }
                                 val state=journal.read() ?: error(tr("Передача остановлена"))
+                                val download=state.getJSONObject("request").getString("op").contains("downloads")
+                                if(download) {
+                                    if(state.getJSONObject("request").getString("op")=="enqueue_downloads") {
+                                        call(state.getJSONObject("request"));check(!cancelled.get()){tr("Передача остановлена")};journal.running(id,true)
+                                    }
+                                    call(JSONObject().put("op","run_downloads"))
+                                } else {
                                 if(state.getJSONObject("request").optString("op")=="enqueue") {
                                     val local=call(JSONObject().put("op","local_queue"))
                                     if(!local.optBoolean("queued")) call(state.getJSONObject("request"))
@@ -96,6 +103,7 @@ internal class DriveSession(context: Context) {
                                 }
                                 val local=call(JSONObject().put("op","local_queue"))
                                 if(local.optBoolean("queued"))call(JSONObject().put("op","run_queue")) else JSONObject()
+                                }
                             }
                             journal.clear();break
                         } catch(e:Exception) {
@@ -114,7 +122,7 @@ internal class DriveSession(context: Context) {
                     JSONObject(NativeBridge.drive(it.toString(), request.toString(), root.path))
                 }
                 check(!value.has("error")) { value.optString("error") }
-                if(request.optString("op")=="discard")journal.clear()
+                if(request.optString("op")=="discard" || (request.optString("op")=="discard_downloads" && journal.read()?.getJSONObject("request")?.optString("op")?.contains("downloads")==true))journal.clear()
                 if (request.optString("op") == "page") { page = value; message = "" }
                 else if (export != null) { readyExport = export; message = tr("Файл готов к сохранению.") }
                 else {
@@ -129,7 +137,7 @@ internal class DriveSession(context: Context) {
                 if(transfer)runCatching{journal.pause()}
                 message = ConnectionMessages.describe(error.message ?: tr("Не удалось выполнить файловую операцию."))
                 export?.first?.delete()
-                if(request.optString("op") in setOf("enqueue","run_queue","discard"))runCatching{
+                if(request.optString("op") in setOf("enqueue","run_queue","discard","enqueue_downloads","run_downloads"))runCatching{
                     page=store.withSshConfig(store.route(id)){JSONObject(NativeBridge.drive(it.toString(),JSONObject().put("op","page").toString(),root.path))}
                 }
             } finally {

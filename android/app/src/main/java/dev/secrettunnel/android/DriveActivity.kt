@@ -39,9 +39,9 @@ class DriveActivity : LocalizedActivity() {
         override fun run() {
             if (session.busy) runCatching {
                 val p = JSONObject(NativeBridge.driveProgress(false))
-                if (p.optLong("total") > 0) status?.text = tr("Отправлено {0} из {1}", bytes(p.optLong("done")), bytes(p.optLong("total")))
+                if (p.optLong("total") > 0) status?.text = tr("Передано {0} из {1}", bytes(p.optLong("done")), bytes(p.optLong("total")))
                 p.optJSONObject("queue")?.let { q->
-                    status?.text=tr("Завершено {0} из {1}",q.optInt("completed"),q.optInt("count"))+"\n"+q.optString("name")+"\n"+tr("Отправлено {0} из {1}",bytes(p.optLong("done")),bytes(p.optLong("total")))
+                    status?.text=tr("Завершено {0} из {1}",q.optInt("completed"),q.optInt("count"))+"\n"+q.optString("name")+"\n"+tr("Передано {0} из {1}",bytes(p.optLong("done")),bytes(p.optLong("total")))
                 }
             }
             main.postDelayed(this, 750)
@@ -69,7 +69,7 @@ class DriveActivity : LocalizedActivity() {
         session.changed=null
         if(isFinishing&&!session.transferring){session.abandoned=true;if(session.busy)session.pause()}
         if(!isChangingConfigurations)backupPhrase=""
-        if(!isChangingConfigurations&&!session.busy){session.readyExport?.first?.delete();session.readyExport=null;session.waitingExport?.first?.delete();session.waitingExport=null}
+        if(!isChangingConfigurations&&!session.busy){session.readyExport?.first?.let{if(!isDownload(it))it.delete()};session.readyExport=null;session.waitingExport?.first?.let{if(!isDownload(it))it.delete()};session.waitingExport=null}
         super.onDestroy()
     }
     private fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -110,13 +110,14 @@ class DriveActivity : LocalizedActivity() {
             add(text(tr("Очередь сохранена на устройстве.")))
             add(button(tr("Продолжить очередь")) {session.resumeSaved()})
         }
-        if(session.busy){add(ProgressBar(this));add(button(tr("Остановить"),true){session.pause()});return}
+        if(session.busy){add(ProgressBar(this));add(button(tr("Приостановить"),true){session.pause()});return}
         val page=session.page
         if(page==null){
             add(button(tr("Настроить файлы")){session.run(tr("Настраиваем файлы на сервере…"),JSONObject().put("op","setup"))})
             add(button(tr("Проверить ключи SSH")){unlock()})
             return
         }
+        downloads(page)
         val cap=page.optJSONObject("capacity")
         add(text(tr("Занято {0} из {1}",bytes(page.optLong("reserved_bytes")),bytes(page.optLong("limit_bytes")))))
         if(cap!=null)add(text(tr("Доступно для загрузки · {0}",bytes(cap.optLong("available_bytes")))))
@@ -180,6 +181,11 @@ class DriveActivity : LocalizedActivity() {
             .filter{session.trash||nullable(it,"folder")==session.folder}
             .filter{session.query.isEmpty()||it.optString("name").contains(session.query,true)}
             .sortedBy{it.optString("name").lowercase()}
+        if(rows.isNotEmpty()&&!session.trash)add(button(tr("Скачать файлы")){
+            val selected=BooleanArray(rows.size)
+            AlertDialog.Builder(this).setTitle(tr("Скачать файлы")).setMultiChoiceItems(rows.map{it.optString("name")}.toTypedArray(),selected){_,i,on->selected[i]=on}
+                .setNegativeButton(tr("Отмена"),null).setPositiveButton(tr("Скачать")){_,_->val chosen=rows.filterIndexed{i,_->selected[i]};if(chosen.isNotEmpty())download(chosen)}.show()
+        })
         if(rows.isEmpty())add(text(tr("Файлов пока нет.")))
         for(file in rows){
             val row=column()
@@ -247,10 +253,26 @@ class DriveActivity : LocalizedActivity() {
             }
         }.show()
     }
-    private fun save(file:JSONObject){
-        val target=File.createTempFile("drive-save-",".tmp",cacheDir).apply{delete()}
-        val name=file.optString("name").takeUnless{it.isEmpty()||it=="null"}?:"file"
-        session.run(tr("Получаем и расшифровываем файл…"),JSONObject().put("op","save").put("id",file.getString("id")).put("expected",file.getJSONObject("expected")).put("destination",target.path),export=target to name)
+    private fun isDownload(file:File)=file.canonicalPath.startsWith(session.root.canonicalPath+File.separator)
+    private fun save(file:JSONObject)=download(listOf(file))
+    private fun download(files:List<JSONObject>){
+        val entries=org.json.JSONArray()
+        files.forEach{f->entries.put(JSONObject().put("id",f.getString("id")).put("expected",f.getJSONObject("expected")).put("name",f.optString("name").takeUnless{it.isBlank()||it=="null"}?:"file"))}
+        session.run(tr("Скачиваем файлы…"),JSONObject().put("op","enqueue_downloads").put("files",entries))
+    }
+    private fun downloads(page:JSONObject){
+        val q=page.optJSONObject("downloads")?:return
+        val rows=q.optJSONArray("entries")?:return
+        if(rows.length()==0)return
+        add(text(tr("Скачивания на устройство"),21f))
+        add(text(tr("Завершено {0} из {1}",q.optInt("completed"),q.optInt("count"))))
+        if(q.optInt("completed")<q.optInt("count"))add(button(tr("Продолжить скачивание")){session.run(tr("Скачиваем файлы…"),JSONObject().put("op","run_downloads"))})
+        for(i in 0 until rows.length()){
+            val row=rows.getJSONObject(i)
+            add(text(row.getString("name")+" · "+if(row.optBoolean("done"))tr("Готово")else tr("В очереди")))
+            if(row.optBoolean("done"))add(button(tr("Сохранить копию")){session.readyExport=File(row.getString("destination")) to row.getString("name");offerExport()})
+        }
+        add(button(tr("Очистить скачивания")){confirm(tr("Очистить скачивания"),tr("Локальные копии и незавершённые скачивания будут удалены. Файлы на сервере сохранятся.")){session.run(tr("Удаляем локальные копии…"),JSONObject().put("op","discard_downloads"))}})
     }
     private fun password(export:Boolean){
         val input=EditText(this).apply{inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;isSaveEnabled=false;hint=tr("Пароль резервной копии")}
@@ -275,11 +297,11 @@ class DriveActivity : LocalizedActivity() {
         super.onActivityResult(request,result,data)
         if(request==12){
             val export=session.waitingExport?:return;session.waitingExport=null
-            if(result!=Activity.RESULT_OK){export.first.delete();return}
-            val uri=data?.data?:run{export.first.delete();return}
+            if(result!=Activity.RESULT_OK){if(!isDownload(export.first))export.first.delete();return}
+            val uri=data?.data?:run{if(!isDownload(export.first))export.first.delete();return}
             Thread{
                 val error=runCatching{contentResolver.openOutputStream(uri,"wt").use{out->checkNotNull(out);export.first.inputStream().use{it.copyTo(out)}}}.exceptionOrNull()
-                export.first.delete()
+                if(!isDownload(export.first))export.first.delete()
                 main.post{session.message=if(error==null)tr("Файл сохранён.")else tr("Не удалось сохранить файл.");render()}
             }.start();return
         }

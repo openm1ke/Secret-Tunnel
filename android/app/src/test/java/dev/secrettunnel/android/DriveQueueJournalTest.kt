@@ -27,4 +27,17 @@ class DriveQueueJournalTest {
             assertNull(DriveQueueJournal(file).read())
         }finally{dir.deleteRecursively()}
     }
+    @Test fun downloadQueueRetainsPauseAndPhaseAcrossRestart() {
+        val dir=Files.createTempDirectory("drive-download-journal").toFile()
+        try {
+            val file=dir.resolve("job.json");val journal=DriveQueueJournal(file)
+            journal.begin("qa",JSONObject().put("op","enqueue_downloads").put("files",org.json.JSONArray()))
+            journal.pause();journal.running("qa",true)
+            assertFalse(DriveQueueJournal(file).read()!!.getBoolean("enabled"))
+            assertEquals("run_downloads",journal.read()!!.getJSONObject("request").getString("op"))
+            assertThrows(IllegalStateException::class.java){journal.begin("qa",JSONObject().put("op","enqueue"))}
+            journal.begin("qa",JSONObject().put("op","run_downloads"))
+            assertTrue(journal.read()!!.getBoolean("enabled"))
+        }finally{dir.deleteRecursively()}
+    }
 }

@@ -26,10 +26,12 @@ struct DriveRecoveryStore {
         if FileManager.default.fileExists(atPath:file.path) && read()==nil {throw CocoaError(.fileReadCorruptFile)}
         if let old=read() {
             guard old.server==server else {throw CocoaError(.fileWriteFileExists)}
-            try write(server:server,request:old.request,enabled:true)
+            let download=(request["op"] as? String ?? "").contains("downloads")
+            guard (old.request["op"] as? String ?? "").contains("downloads")==download else {throw CocoaError(.fileWriteFileExists)}
+            try write(server:server,request:request["op"] as? String == "enqueue_downloads" ? request : old.request,enabled:true)
         } else {try write(server:server,request:request,enabled:true)}
     }
-    func running(server:String)throws {try write(server:server,request:["op":"run_queue"],enabled:read()?.enabled ?? false)}
+    func running(server:String,downloads:Bool=false)throws {try write(server:server,request:["op":downloads ? "run_downloads":"run_queue"],enabled:read()?.enabled ?? false)}
     func pause()throws {if let job=read(){try write(server:job.server,request:job.request,enabled:false)}}
     func clear()throws {if FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}}
 }

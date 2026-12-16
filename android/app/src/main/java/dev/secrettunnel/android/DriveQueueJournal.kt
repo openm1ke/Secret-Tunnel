@@ -9,7 +9,7 @@ internal class DriveQueueJournal(private val file:File) {
         if(!file.exists())return null
         val value=JSONObject(file.readText())
         check(value.getInt("version")==1 && value.getString("server").isNotBlank() &&
-            value.getJSONObject("request").getString("op") in setOf("enqueue","run_queue")) {"Invalid Drive recovery state"}
+            value.getJSONObject("request").getString("op") in setOf("enqueue","run_queue","enqueue_downloads","run_downloads")) {"Invalid Drive recovery state"}
         return value
     }
     @Synchronized private fun write(value:JSONObject) {
@@ -22,10 +22,13 @@ internal class DriveQueueJournal(private val file:File) {
         val previous=read()
         if(previous!=null) {
             check(previous.getString("server")==server){tr("Завершите очередь на другом сервере.")}
+            val incoming=request.getString("op").contains("downloads")
+            check(previous.getJSONObject("request").getString("op").contains("downloads")==incoming){tr("Завершите или отмените текущую очередь.")}
+            if(request.getString("op")=="enqueue_downloads")previous.put("request",request)
             previous.put("enabled",true);write(previous)
         } else write(JSONObject().put("version",1).put("server",server).put("enabled",true).put("request",request))
     }
-    @Synchronized fun running(server:String) = write(JSONObject().put("version",1).put("server",server).put("enabled",read()?.optBoolean("enabled") ?: false).put("request",JSONObject().put("op","run_queue")))
+    @Synchronized fun running(server:String, downloads:Boolean=false) = write(JSONObject().put("version",1).put("server",server).put("enabled",read()?.optBoolean("enabled") ?: false).put("request",JSONObject().put("op",if(downloads)"run_downloads" else "run_queue")))
     @Synchronized fun pause() {read()?.let{write(it.put("enabled",false))}}
     @Synchronized fun clear() {check(!file.exists()||file.delete())}
 }

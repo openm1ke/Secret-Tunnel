@@ -271,6 +271,7 @@
         "file-core/src/store.rs#Store",
         "file-core/src/space.rs",
         "tunnel-core/src/drive.rs",
+        "tunnel-core/src/drive/downloads.rs",
         "android/app/src/main/java/dev/secrettunnel/android/DriveActivity.kt",
         "android/app/src/main/java/dev/secrettunnel/android/DriveSession.kt",
         "android/app/src/main/java/dev/secrettunnel/android/DriveTransferService.kt",

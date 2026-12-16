@@ -25,7 +25,7 @@ def errors(root):
         seen.add(manifest)
         if (root/'src-tauri') in manifest.parents:
             failures.append('core depends on desktop package');continue
-        for name,dep in dependencies(tomllib.loads(manifest.read_text())):
+        for name,dep in dependencies(tomllib.loads(manifest.read_text(encoding="utf-8"))):
             package=dep.get('package',name) if isinstance(dep,dict) else name
             if package=='tauri' or package.startswith(('tauri-','wry','gtk','objc2-app-kit')):
                 failures.append(f'UI dependency in core graph: {package}')
@@ -39,14 +39,14 @@ def errors(root):
         for pair in re.findall(r'#\[path\s*=\s*"([^"]+)"\]|include!\(\s*"([^"]+)"',source):
             yield pair[0] or pair[1]
     for path in sources(core):
-        for name in imports(path.read_text()):
+        for name in imports(path.read_text(encoding="utf-8")):
             if not (path.parent/name).resolve().is_relative_to(core):
                 failures.append(f'external Rust source in {path.relative_to(root)}: {name}')
     for path in sources(root/'src-tauri'):
-        for name in imports(path.read_text()):
+        for name in imports(path.read_text(encoding="utf-8")):
             if (path.parent/name).resolve().is_relative_to(core):
                 failures.append(f'desktop recompiles core source: {path.relative_to(root)}')
-    manifest=tomllib.loads((root/'src-tauri/Cargo.toml').read_text())
+    manifest=tomllib.loads((root/'src-tauri/Cargo.toml').read_text(encoding='utf-8'))
     if 'secret-tunnel-core' not in manifest.get('dependencies',{}):
         failures.append('desktop must consume secret-tunnel-core as a library')
     return failures

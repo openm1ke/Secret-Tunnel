@@ -46,6 +46,8 @@ class BindingsTests(unittest.TestCase):
         self.assertIn('site/catalog/hosting-v1.json', names)
         self.assertIn('scripts/setup-file-services.py', names)
         self.assertFalse(any(n.startswith(('src-tauri/', 'src/', 'android/app/src/androidTest/')) or '.local.' in n for n in names))
-        self.assertNotIn('tunnel-core/examples/bench_drive_results.rs', names)
+        self.assertIn('android/native/src/lib.rs', names)
+        self.assertIn('ios/native/src/lib.rs', names)
+        self.assertTrue(set(names) <= tracked)
 
 if __name__ == '__main__': unittest.main()

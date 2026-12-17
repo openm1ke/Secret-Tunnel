@@ -8,7 +8,11 @@ C declarations. Set `CARGO_TARGET_DIR` to reuse a build cache. Fetch dependencie
 once before an offline check. This is a source SDK, not a published crate, binary
 AAR or XCFramework; native libraries still need platform builds and signing.
 
-Only Git-tracked files in the core path-dependency closure, literal embedded
+Android JNI and iOS C adapter sources/manifests are included alongside the core.
+The isolated check also compiles their Rust crates (iOS on macOS only); Kotlin
+Keystore/VpnService and Swift Keychain/NetworkExtension wrappers remain in the app.
+
+Only Git-tracked files in the core/adapter path-dependency closure, literal embedded
 assets and explicit consumer contracts are included. Untracked files, local QA
 credentials, app settings, target caches and UI trees are excluded. The archive's
 SDK-MANIFEST.json records the source commit, dirty state and each input hash.

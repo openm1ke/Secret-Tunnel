@@ -308,7 +308,8 @@
         "ios/App/Drive*.swift",
         "udp-agent/src/file*",
         "udp-agent/src/download*",
-        "scripts/*file*"
+        "scripts/*file*",
+        "benchmarks/transfer-controller/**"
       ],
       "checks": [
         "ui",
@@ -726,7 +727,8 @@
         "scripts/check-core-boundary.py",
         "scripts/tests/test_core_boundary.py",
         "benchmarks/core-boundary/**",
-        "scripts/check-core-isolation.py"
+        "scripts/check-core-isolation.py",
+        ".github/workflows/platform-builds.yml"
       ],
       "checks": [
         "navigation",
@@ -774,7 +776,8 @@
         "tools/bindings/**",
         "scripts/generate-core-bindings.py",
         "scripts/package-core-sdk.py",
-        "scripts/tests/test_core_bindings.py"
+        "scripts/tests/test_core_bindings.py",
+        "android/app/src/**/java/dev/secrettunnel/android/Core*.kt"
       ],
       "checks": [
         "core",

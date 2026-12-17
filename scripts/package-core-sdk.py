@@ -33,7 +33,7 @@ def checked_path(root, path):
 
 
 def inputs(root, tracked):
-    pending = [root / 'tunnel-core/Cargo.toml']; crates = set()
+    pending = [root / p for p in ('tunnel-core/Cargo.toml', 'android/native/Cargo.toml', 'ios/native/Cargo.toml')]; crates = set()
     while pending:
         manifest = checked_path(root, pending.pop())
         if manifest.parent in crates:
@@ -89,7 +89,11 @@ def package(output, check=False):
                     dest = Path(tmp) / item.name
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(archive.extractfile(item).read())
-            subprocess.run(['cargo', 'check', '--manifest-path', str(Path(tmp) / 'tunnel-core/Cargo.toml'), '--locked', '--offline'], check=True, cwd=tmp)
+            for manifest_path in ('tunnel-core/Cargo.toml', 'android/native/Cargo.toml', 'ios/native/Cargo.toml'):
+                # iOS-only exports need Apple's target; the portable core/JNI checks run everywhere.
+                if manifest_path.startswith('ios/') and platform.system() != 'Darwin':
+                    continue
+                subprocess.run(['cargo', 'check', '--manifest-path', str(Path(tmp) / manifest_path), '--locked', '--offline'], check=True, cwd=tmp)
             if platform.system() == 'Darwin':
                 subprocess.run(['swiftc', '-typecheck', '-swift-version', '5', '-import-objc-header', 'ios/native/include/secret_tunnel_ios.h',
                                 'ios/Shared/CoreModels.generated.swift', 'ios/Shared/CoreNativeWire.generated.swift', 'ios/Shared/CoreError.swift',

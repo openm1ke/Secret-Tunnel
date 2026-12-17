@@ -1,20 +1,23 @@
-## Secret Tunnel 0.4.5
+## Secret Tunnel 0.4.6
 
-Типизированный Drive на Android и iOS:
+События Drive и согласованное состояние мобильных очередей:
 
-- Команды, ответы, прогресс и восстановление очередей используют общий версионированный контракт Rust. Мобильные клиенты проверяют тип ответа и получают стабильные коды ошибок.
-- Сохранены загрузка и скачивание, папки, версии, корзина, перенос ключа и экспорт файлов. Ключи, зашифрованные файлы и существующие журналы очередей сохраняют совместимость.
-- Неизвестные команды, лишние поля и неподдерживаемые версии отклоняются без вывода секретных параметров в ошибке.
-- Исправлено продолжение старой очереди загрузки без необязательного поля папки; внутреннее состояние скачивания не попадает в новый запрос выбора файлов.
+- Android и iOS получают полный снимок очереди из Rust: прогресс, ожидание сети, повтор, паузу и завершение. Периодический опрос прогресса интерфейсом убран.
+- Частые обновления объединяются до 10 доставок в секунду. В простое подписка спит; уже ожидающее уведомление не будит worker на каждом сетевом блоке.
+- Экран и файловая служба Android используют одну упорядоченную подписку. Изменения сети поступают через системные callbacks; временные входные файлы удаляются при завершении worker.
+- Запоздавший worker не меняет состояние новой или приостановленной очереди, даже если после очистки номер поколения снова равен 1.
+- Ключи, файлы и существующие журналы очередей сохраняют совместимость. Дополнительные настройки для включения событий не нужны.
 
-На Android Emulator и iOS Simulator проверены обрыв SSH, пауза, системная приостановка и перезапуск процесса. В обоих случаях скачивание продолжилось после остановки на 192 КиБ, целостность подтверждена SHA-256. Это улучшение контракта и надёжности интеграции; ускорение SSH не заявляется.
+Проверены настоящие JNI/C-подписки, передача и скачивание при обрыве SSH, ручная пауза, системная приостановка и восстановление с проверкой целостности на Android Emulator и iOS Simulator. Прошли 118 тестов Rust на каждом криптобэкенде, 59 JVM-тестов на каждом Android flavor и 77 desktop Files-тестов. Отдельный сетевой iOS-прогон: 10 PASS / 4 условных пропуска; Android: 8 PASS / 4 условных пропуска.
 
-**Ограничения:** Android Doze и фоновые ограничения iOS на физических устройствах требуют отдельной проверки. После принудительного закрытия iOS-приложения его нужно открыть снова. Публичная IPA не выпускается.
+**Ограничения:** фоновые ограничения и энергопотребление на физических устройствах требуют отдельной проверки. Измеренное увеличение пропускной способности SSH не заявляется. Публичная IPA не выпускается.
 
-Обновите приложение и серверный агент до **0.4.5**. Выпуск включает Windows x64 setup/portable, macOS universal DMG/ZIP, Android, Android TV и Linux-агент.
+Обновите приложение и серверный агент до **0.4.6**. Выпуск включает Windows x64 setup/portable, macOS universal DMG/ZIP, Android, Android TV и Linux-агент.
 
 ## English
 
-Typed Drive API for Android and iOS: commands, outputs, progress, recovery state and stable error codes now share a versioned Rust contract. Existing encrypted files, keys and queue journal v1 remain compatible. Unknown commands, extra fields and unsupported versions are rejected without echoing secret input. Old upload intent without an optional folder resumes correctly; internal download completion flags stay out of public requests.
+Rust Drive queue events for Android and iOS replace periodic progress polling with complete snapshots. Native and UI delivery use bounded latest-value slots; frequent progress is coalesced and pending updates do not wake workers for every network chunk. Android Activity and foreground service share an ordered subscription, use connectivity callbacks, and clean inputs at worker completion.
 
-SSH interruption, pause, suspension and process restart passed on Android Emulator and iOS Simulator with SHA-256 integrity verification. Physical-device background scheduling remains separate QA. No SSH speed gain is claimed. Update applications and the server agent to **0.4.5**. No public iOS IPA.
+Generation and in-memory epoch fences protect paused or recreated queues from stale workers. Existing encrypted files, keys, journal v1 and SSH host verification remain compatible. Native JNI/C subscriptions, SSH interruption, pause, suspension, recovery and file integrity passed on Android Emulator and iOS Simulator. Physical-device background scheduling and power usage remain separate QA; no measured SSH throughput improvement is claimed.
+
+Update applications and the server agent to **0.4.6**. No public iOS IPA.

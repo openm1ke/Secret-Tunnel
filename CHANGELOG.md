@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.6 — 2026-12-17
+
+- Deliver complete Rust Drive queue snapshots to Android and iOS instead of polling progress. Coalesce frequent progress, keep idle subscriptions asleep, and avoid waking workers for every chunk while a delivery is pending.
+- Share one ordered Android native subscription between Activity and foreground service; replace the service network tick with connectivity callbacks and clean staged inputs when their worker finishes.
+- Fence stale recovery status with both generation and an in-memory epoch, including queue clear/recreate. Preserve existing journal v1, encrypted files, keys and SSH host verification.
+- Keep JNI/C callback contexts alive until unsubscribe completes; bound both native and UI delivery with latest-value slots. Verify real SSH interruption, progress, pause, recovery and integrity on mobile simulators, plus shared contract and lifecycle regressions.
+
 ## 0.4.5 — 2026-12-17
 
 - Introduce a versioned typed Rust Drive API shared by Android and iOS: commands, results, errors, queue progress and recovery intent. Preserve all existing file actions and checked catalogue rendering.

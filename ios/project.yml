@@ -125,6 +125,8 @@ targets:
         buildPhase: resources
       - path: ../tunnel-core/fixtures/session-api/session-contract.json
         buildPhase: resources
+      - path: ../tunnel-core/fixtures/recovery-policy/recovery-contract.json
+        buildPhase: resources
       - path: ../release-trust/fixtures
         buildPhase: resources
     dependencies:

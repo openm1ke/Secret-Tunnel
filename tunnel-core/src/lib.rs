@@ -32,3 +32,5 @@ pub mod drive_key_crypto;
 pub mod drive;
 
 pub mod session_api;
+
+pub mod recovery_policy;

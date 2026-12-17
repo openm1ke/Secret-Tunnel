@@ -232,3 +232,106 @@ data class DriveSnapshot(
         }
     }
 }
+
+enum class CoreRetryAction(val wire:String) {
+    HEALTHY("healthy"),
+    WAIT("wait"),
+    RECONNECT_SSH("reconnect_ssh"),
+    RESTART_ENGINE("restart_engine"),
+    NEEDS_USER("needs_user");
+    companion object {fun fromWire(value:String):CoreRetryAction=entries.firstOrNull{it.wire==value}?:error("Invalid CoreRetryAction")}
+}
+
+data class CoreRetryState(
+    val failures:Int,
+    val nextAttemptAt:Long,
+    val needsUser:Boolean,
+    val healthySince:Long?
+) {
+    fun json():JSONObject=JSONObject().put("failures",failures).put("next_attempt_at",nextAttemptAt).put("needs_user",needsUser).put("healthy_since",healthySince?.let { it } ?: JSONObject.NULL)
+    companion object {
+        fun decode(raw:String):CoreRetryState=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreRetryState {
+            return CoreRetryState(
+                CoreWire.integer(v,"failures",Int.MAX_VALUE.toLong()).toInt(),
+                CoreWire.integer(v,"next_attempt_at",Long.MAX_VALUE),
+                CoreWire.boolean(v,"needs_user"),
+                if(!v.has("healthy_since")||v.isNull("healthy_since")) null else CoreWire.integer(v,"healthy_since",Long.MAX_VALUE)
+            )
+        }
+    }
+}
+
+data class CoreRetryDecision(
+    val state:CoreRetryState,
+    val action:CoreRetryAction,
+    val delayMs:Long
+) {
+    fun json():JSONObject=JSONObject().put("state",state.json()).put("action",action.wire).put("delay_ms",delayMs)
+    companion object {
+        fun decode(raw:String):CoreRetryDecision=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreRetryDecision {
+            return CoreRetryDecision(
+                CoreRetryState.decode(v.getJSONObject("state")),
+                CoreRetryAction.fromWire(CoreWire.string(v,"action")),
+                CoreWire.integer(v,"delay_ms",Long.MAX_VALUE)
+            )
+        }
+    }
+}
+
+enum class CoreWakeCause(val wire:String) {
+    MONITOR_PAUSE("monitor_pause"),
+    ANDROID_IDLE("android_idle");
+    companion object {fun fromWire(value:String):CoreWakeCause=entries.firstOrNull{it.wire==value}?:error("Invalid CoreWakeCause")}
+}
+
+data class CoreWakeResume(
+    val cause:CoreWakeCause,
+    val durationMs:Long
+) {
+    fun json():JSONObject=JSONObject().put("cause",cause.wire).put("duration_ms",durationMs)
+    companion object {
+        fun decode(raw:String):CoreWakeResume=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreWakeResume {
+            return CoreWakeResume(
+                CoreWakeCause.fromWire(CoreWire.string(v,"cause")),
+                CoreWire.integer(v,"duration_ms",Long.MAX_VALUE)
+            )
+        }
+    }
+}
+
+data class CoreWakeState(
+    val lastCompleted:Long?,
+    val idleSince:Long?,
+    val pending:CoreWakeResume?
+) {
+    fun json():JSONObject=JSONObject().put("last_completed",lastCompleted?.let { it } ?: JSONObject.NULL).put("idle_since",idleSince?.let { it } ?: JSONObject.NULL).put("pending",pending?.let { it.json() } ?: JSONObject.NULL)
+    companion object {
+        fun decode(raw:String):CoreWakeState=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreWakeState {
+            return CoreWakeState(
+                if(!v.has("last_completed")||v.isNull("last_completed")) null else CoreWire.integer(v,"last_completed",Long.MAX_VALUE),
+                if(!v.has("idle_since")||v.isNull("idle_since")) null else CoreWire.integer(v,"idle_since",Long.MAX_VALUE),
+                if(!v.has("pending")||v.isNull("pending")) null else CoreWakeResume.decode(v.getJSONObject("pending"))
+            )
+        }
+    }
+}
+
+data class CoreWakeDecision(
+    val state:CoreWakeState,
+    val resume:CoreWakeResume?
+) {
+    fun json():JSONObject=JSONObject().put("state",state.json()).put("resume",resume?.let { it.json() } ?: JSONObject.NULL)
+    companion object {
+        fun decode(raw:String):CoreWakeDecision=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreWakeDecision {
+            return CoreWakeDecision(
+                CoreWakeState.decode(v.getJSONObject("state")),
+                if(!v.has("resume")||v.isNull("resume")) null else CoreWakeResume.decode(v.getJSONObject("resume"))
+            )
+        }
+    }
+}

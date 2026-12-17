@@ -546,3 +546,11 @@ pub extern "C" fn st_ios_session_observe(callback:Option<extern "C" fn(*const c_
 }
 #[no_mangle]
 pub extern "C" fn st_ios_session_unobserve(handle:u64){session_api::events::stop(handle);}
+
+#[no_mangle]
+pub extern "C" fn st_ios_recovery_policy(request: *const c_char) -> *mut c_char {
+    output(std::panic::catch_unwind(|| match input(request) {
+        Ok(raw) => secret_tunnel_core::recovery_policy::dispatch(&raw),
+        Err(_) => secret_tunnel_core::recovery_policy::dispatch("{}"),
+    }).unwrap_or_else(|_| secret_tunnel_core::recovery_policy::dispatch("{}")))
+}

@@ -1,0 +1,55 @@
+{
+  "branch": "codex/core-recovery-policy",
+  "base": "c288ad5dc06a329c4c86faa9cebba7214a548e15",
+  "release": false,
+  "scope": "Pure retry/stability and sleep-gap policy moved to Rust; Android production delegates; iOS C consumer tested, PacketTunnel reconnect loop remains separate.",
+  "rust": {
+    "ring_library_pass": 139,
+    "aws_lc_library_pass": 139,
+    "new_policy_tests_pass": 10,
+    "clippy_existing_warnings": 7,
+    "clippy_new_warnings": 0
+  },
+  "android": {
+    "jvm_mobile_pass": 48,
+    "jvm_tv_pass": 48,
+    "policy_tests_moved_from_jvm_to_jni": 14,
+    "actual_jni_pass": 16,
+    "native_abis": [
+      "armeabi-v7a",
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "mobile_and_tv_lint": "PASS",
+    "ELF_16KiB": "PASS",
+    "sdk": 34
+  },
+  "ios": {
+    "environment": "iOS 27.2 Simulator / SDK 27.3",
+    "core_recovery_c_tests_pass": 5,
+    "contract_regressions_pass": 2,
+    "fresh_rust_archive": "PASS",
+    "new_production_reconnect_loop": false
+  },
+  "sdk": "Extracted core/JNI/C crates and Swift consumer check PASS; includes recovery models and consumer.",
+  "navigation": {
+    "map_areas": 18,
+    "navigation_tests_pass": 17,
+    "boundary_tests_pass": 7,
+    "binding_generator_tests_pass": 5,
+    "feature_map_and_graph_refreshed": true
+  },
+  "notes": [
+    "Fresh-worktree Gradle preflight initially lacked npm terminal dependencies and native libraries; installed locked npm dependencies and built JNI before final checks.",
+    "A small final consistency fix makes explicit healthy/delay observations return needs_user while a terminal error is latched. Native libraries were rebuilt and suites rerun afterwards."
+  ],
+  "limits": [
+    "No new physical-device Doze, NetworkExtension, Windows capture or live SSH fault claim for this slice.",
+    "Legacy startup string classification remains an explicit compatibility boundary.",
+    "iOS provider and desktop controller integration is still a subsequent stage."
+  ],
+  "artifacts": {
+    "SecretTunnel-tv-debug.apk": "d3b9b8351cf3511e2f0d104de789363ffb9e72f6e0b7e4e9098a4afc6e6e6fa4",
+    "SecretTunnel-debug.apk": "85dc4177eb3989a08432a23fff8e338d4c95b713da6fb643fcc4a2dcfdf9ff41"
+  }
+}

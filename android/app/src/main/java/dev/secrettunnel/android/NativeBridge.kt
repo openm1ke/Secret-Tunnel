@@ -15,6 +15,7 @@ object NativeBridge:CoreNativeTransport {
         loadError?.let { throw IllegalStateException("Не удалось загрузить SSH: ${it.message}", it) }
     }
 
+    override external fun recoveryPolicy(request:String):String
     override external fun sessionApi(request:String,service:Any?):String
     override external fun sessionObserve(callback:Any):Long
     override external fun sessionUnobserve(handle:Long)

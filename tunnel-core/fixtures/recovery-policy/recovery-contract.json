@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "backoff-boundary-waits",
+      "request": {
+        "version": 1,
+        "action": {
+          "policy": "retry",
+          "state": {
+            "failures": 1,
+            "next_attempt_at": 1000,
+            "needs_user": false,
+            "healthy_since": null
+          },
+          "event": {
+            "op": "poll",
+            "now": 999,
+            "ssh": false,
+            "engine": false
+          }
+        }
+      },
+      "expected": {
+        "version": 1,
+        "status": "ok",
+        "value": {
+          "kind": "retry",
+          "data": {
+            "state": {
+              "failures": 1,
+              "next_attempt_at": 1000,
+              "needs_user": false,
+              "healthy_since": null
+            },
+            "action": "wait",
+            "delay_ms": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "backoff-expiry-reconnects",
+      "request": {
+        "version": 1,
+        "action": {
+          "policy": "retry",
+          "state": {
+            "failures": 1,
+            "next_attempt_at": 1000,
+            "needs_user": false,
+            "healthy_since": null
+          },
+          "event": {
+            "op": "poll",
+            "now": 1000,
+            "ssh": false,
+            "engine": false
+          }
+        }
+      },
+      "expected": {
+        "version": 1,
+        "status": "ok",
+        "value": {
+          "kind": "retry",
+          "data": {
+            "state": {
+              "failures": 1,
+              "next_attempt_at": 1000,
+              "needs_user": false,
+              "healthy_since": null
+            },
+            "action": "reconnect_ssh",
+            "delay_ms": 1000
+          }
+        }
+      }
+    },
+    {
+      "name": "long-pause-wakes",
+      "request": {
+        "version": 1,
+        "action": {
+          "policy": "wake",
+          "state": {
+            "last_completed": 0,
+            "idle_since": null,
+            "pending": null
+          },
+          "event": {
+            "op": "observe",
+            "now": 28800000,
+            "idle": false,
+            "can_resume": true
+          }
+        }
+      },
+      "expected": {
+        "version": 1,
+        "status": "ok",
+        "value": {
+          "kind": "wake",
+          "data": {
+            "state": {
+              "last_completed": 0,
+              "idle_since": null,
+              "pending": null
+            },
+            "resume": {
+              "cause": "monitor_pause",
+              "duration_ms": 28800000
+            }
+          }
+        }
+      }
+    }
+  ]
+}

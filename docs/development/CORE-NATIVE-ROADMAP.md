@@ -52,3 +52,7 @@ native-client work. Use `python3 scripts/dev.py context core-api` for entry poin
 use `python3 scripts/generate-core-bindings.py --check` to detect DTO drift.
 Physical-device Doze/BGProcessing/Packet Tunnel and live Windows interception QA
 remain separate checks. No version, tag, public release or production VPS changed.
+
+Next active stage: [shared retry and suspension policy](CORE-RECOVERY-POLICY.md),
+branch `codex/core-recovery-policy`. PR #16 was merged as `c288ad5` after all
+17 checks passed or were intentionally skipped; no release was started.

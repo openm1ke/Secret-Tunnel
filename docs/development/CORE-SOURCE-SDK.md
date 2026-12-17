@@ -20,7 +20,7 @@ No signing or authenticity claim is made by this local manifest.
 
 `python3 scripts/generate-core-bindings.py` reads selected Rust declarations and
 `tools/bindings/contract.json`. It generates Kotlin/Swift error, DNS, session and
-Drive queue/progress models, strict codecs, a Kotlin native transport interface,
+Drive queue/progress and recovery-policy models, strict codecs, a Kotlin native transport interface,
 C ABI declarations and Swift owned-string calls. Run `--check` in CI to reject
 stale output. Selected declarations use a deliberately restricted parser; adding
 unsupported wire syntax/types must fail and requires reviewed generator support.

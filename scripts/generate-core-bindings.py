@@ -198,7 +198,7 @@ def swift_bridge(contract):
 
 
 def outputs(contract):
-    for path in ('tunnel-core/src/session_api.rs','tunnel-core/src/drive/api.rs'):
+    for path in ('tunnel-core/src/session_api.rs','tunnel-core/src/drive/api.rs','tunnel-core/src/recovery_policy.rs'):
         match=re.search(r'pub const VERSION:\s*u16\s*=\s*(\d+)',(ROOT/path).read_text(encoding='utf-8'))
         if not match or int(match[1])!=contract['version']:raise ValueError('Update versioned binding metadata for '+path)
     all_models=models(contract);kt,h=bridge(contract)

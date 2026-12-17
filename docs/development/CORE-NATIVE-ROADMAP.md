@@ -52,3 +52,49 @@ native-client work. Use `python3 scripts/dev.py context core-api` for entry poin
 use `python3 scripts/generate-core-bindings.py --check` to detect DTO drift.
 Physical-device Doze/BGProcessing/Packet Tunnel and live Windows interception QA
 remain separate checks. No version, tag, public release or production VPS changed.
+
+Next active stage: [shared retry and suspension policy](CORE-RECOVERY-POLICY.md),
+branch `codex/core-recovery-policy`. PR #16 was merged as `c288ad5` after all
+17 checks passed or were intentionally skipped; no release was started.
+
+The active recovery branch now connects the shared policy to desktop and iOS
+Packet Tunnel. See CORE-RECOVERY-POLICY.md for lifecycle ownership, test receipts
+and the still-open cold-VM diagnostic-channel timeout. Public releases remain off.
+
+## Recovery integration acceptance and next work
+
+The recovery implementation at `e778ea2` passed Android/TV builds and the native
+Windows backend/GUI checks. Android run: 50148402892; Windows job: 154639161007
+in run 50148402779. The macOS hosted job was never acquired (runner capacity);
+the later full Intel retry was explicitly cancelled to respect the current
+Android/Windows-only build scope. Do not describe that overall CI run as green.
+Local iOS compilation/lifecycle and core checks remain recorded in
+CORE-RECOVERY-POLICY.md; physical NetworkExtension acceptance is still separate.
+No version bump, release tag or public release is authorized. Use the independent
+`platform-builds.yml` workflow for requested Android/Windows candidates. Avoid
+starting full platform CI merely to repeat checks already completed for the same
+runtime source; documentation-only acceptance commits can use `[skip ci]`.
+
+Remaining extraction work, in suggested order:
+
+1. Replace the legacy SSH startup string-classification boundary with typed
+   causes from engine to platform adapters. Keep trust/auth failures terminal,
+   retain original diagnostic causes and test cancellation/network races.
+2. Add typed terminal, server-monitor and agent-update commands/events with
+   cancellation and bounded output. Keep PTY rendering, UI and OS credential
+   prompts in adapters; share protocol, parsing and error semantics in Rust.
+3. Consolidate diagnostics/privacy observations into a typed snapshot/event
+   contract. Separate measured tunnel/DNS facts from actual OS interception and
+   fail-closed evidence; never infer protection from SOCKS readiness alone.
+4. Extend generated bindings from current DTOs/ABI declarations to the remaining
+   command surface; provide reproducible versioned binary SDK bundles and small
+   Kotlin/Swift consumers. Existing source SDK and generated DTOs are complete,
+   not a claim that every feature has a native command contract yet.
+5. Run native-device acceptance before replacing more UI: Android Doze/background,
+   iOS Packet Tunnel/background and real Windows sleep/network/interception.
+   These are verification gates, not OS code that should move into Rust.
+
+A minimal native UI pilot can follow one complete typed vertical slice. Rewriting
+all screens is not a prerequisite for the shared core and is not authorized by
+this extraction stage. The cold-VM diagnostic SSH channel timeout remains an
+independent reliability investigation rather than an accepted recovery fix.

@@ -1,0 +1,67 @@
+{
+  "branch": "codex/core-recovery-policy",
+  "release": false,
+  "baseline_ci": {
+    "source": "8c3fe8a8aaa7f714cb5b94ac7b8dc6d9e2e00d10",
+    "ci_run": "https://github.com/openm1ke/Secret-Tunnel/actions/runs/50141088593",
+    "ci": "SUCCESS",
+    "android_run": "https://github.com/openm1ke/Secret-Tunnel/actions/runs/50141088719",
+    "android": "SUCCESS"
+  },
+  "integration_local": {
+    "core_ring": 144,
+    "core_aws_lc": 144,
+    "session_control": 8,
+    "desktop_backend": 77,
+    "ios_lifecycle": 11,
+    "ios_core_policy_c": 5,
+    "android_jni": 16,
+    "android_mobile_jvm": 48,
+    "android_tv_jvm": 48,
+    "new_clippy_warnings": 0,
+    "existing_clippy_warnings": 7
+  },
+  "desktop_schedule_parity": {
+    "base_ms": [
+      0,
+      1,
+      1000,
+      2000,
+      30000,
+      60000
+    ],
+    "failures_per_base": 100,
+    "stable_health_resets": true,
+    "result": "PASS"
+  },
+  "ios_live": {
+    "environment": "iOS 27.2 Simulator / SDK 27.3; loopback relay to disposable Ubuntu",
+    "actual_ssh_and_socks": true,
+    "utun_and_engine": "replaced in live harness; real provider compiled separately",
+    "baseline_recovery_seconds": 10.791484292,
+    "delayed_agent_scenario_recovery_seconds": 23.242359333,
+    "initial_delayed_capabilities_seconds": 5,
+    "initial_transient_failures_seen": 1,
+    "manual_recovery_ticks": false,
+    "fixture_agent_version": "0.4.5",
+    "phase_restore": "independent SOCKS5 05 00 returned after newer Rust generation",
+    "stop": "SOCKS listener closed; provider state stopped"
+  },
+  "known_failures": [
+    "Cold local-VM diagnostic SSH channel opening exceeded 4 seconds; first attempt and a subsequent three-attempt series failed. Root cause not established; warmed OpenSSH control isolates the live acceptance scenario.",
+    "A deferred network callback allowed duplicate bootstrap attempts in an intermediate revision. Added single-in-flight ownership; final 16 iOS checks pass.",
+    "First Android install was before Package Manager readiness. Waited for sys.boot_completed; final native suite passes."
+  ],
+  "sdk": "Extracted core/JNI/C crates and Foundation Swift consumer including provider loop pass; no Tauri/UI tree required.",
+  "map": "Entry points and local graph refreshed; native compilation remains authoritative over graph parser warnings.",
+  "limits": [
+    "No physical NetworkExtension, utun/hev recovery or leak-capture proof from Simulator.",
+    "Network path change during a blocking SSH attempt retains the existing deadline; stale path readiness is rejected.",
+    "Legacy startup string classification remains an explicit boundary.",
+    "No production server, version, tag or public release changed."
+  ],
+  "android_apk_sha256": {
+    "SecretTunnel-tv-debug.apk": "a817cea437b467851204e6a003b6e752666b51acc1c32245e8084329a7e9c6c8",
+    "SecretTunnel-debug.apk": "e671ea2b0da49d20c04d3762b12e08b0a92050eb9f6f983c5b8e7c0cc42e0bf2"
+  }
+}

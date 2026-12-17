@@ -3,7 +3,8 @@ compile_error!("qa-webdriver is debug-only and must never be enabled in a releas
 #[cfg(any(test, feature = "qa-webdriver"))]
 mod qa_webdriver;
 
-use secret_tunnel_session_control::{Controller, Phase};
+use secret_tunnel_session_control::{PolicyController as Controller, Phase};
+use secret_tunnel_core::desktop_recovery::DesktopRetry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -651,7 +652,7 @@ fn default_reconnect_delay_seconds() -> u16 {
 struct AppState {
     redirect: Mutex<platform_redirect::RedirectState>,
     runtime: Mutex<Option<TunnelRuntime>>,
-    control: Controller<AppConfig>,
+    control: Controller<AppConfig, DesktopRetry>,
     cached_status: Mutex<TunnelStatus>,
     #[cfg(windows)]
     recovery: Mutex<Option<(u64, windows_recovery::Status)>>,

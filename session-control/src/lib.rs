@@ -1,6 +1,6 @@
 //! Desired session state, independent of a UI poll or network operation.
-pub mod storage;
 pub mod failover;
+pub mod storage;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,17 +32,66 @@ pub struct Snapshot<P> {
     pub error: String,
     pub retry_in_ms: u64,
 }
-struct State<P> {
-    snapshot: Snapshot<P>,
-    in_flight: bool,
-    retry_at: Instant,
+/// Native owners may inject the shared engine's policy without a dependency cycle.
+pub trait RetryPolicy: Default + Send {
+    fn reset(&mut self);
+    fn published(&mut self, now: Instant);
+    fn healthy(&mut self, now: Instant);
+    fn failed(
+        &mut self,
+        generation: u64,
+        retry: Option<Duration>,
+        now: Instant,
+    ) -> Option<Duration>;
+}
+/// Compatibility default for consumers that have not adopted the engine reducer.
+#[derive(Default)]
+pub struct LegacyRetry {
     failures: u32,
     running_since: Option<Instant>,
 }
-pub struct Controller<P> {
-    state: Mutex<State<P>>,
+impl RetryPolicy for LegacyRetry {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+    fn published(&mut self, now: Instant) {
+        self.running_since = Some(now);
+    }
+    fn healthy(&mut self, now: Instant) {
+        if self
+            .running_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= Duration::from_secs(10))
+        {
+            self.failures = 0;
+        }
+    }
+    fn failed(&mut self, generation: u64, retry: Option<Duration>, _: Instant) -> Option<Duration> {
+        self.running_since = None;
+        self.failures = self.failures.saturating_add(1);
+        retry.map(|base| {
+            let base = base.as_millis().min(30000) as u64;
+            let delay = base
+                .saturating_mul(1u64 << self.failures.min(6).saturating_sub(1))
+                .min(30000);
+            let jitter = generation
+                .wrapping_mul(37)
+                .wrapping_add(self.failures as u64 * 17)
+                % 251;
+            Duration::from_millis(delay + jitter)
+        })
+    }
 }
-impl<P: Clone> Default for Controller<P> {
+struct State<P, R> {
+    snapshot: Snapshot<P>,
+    in_flight: bool,
+    retry_at: Instant,
+    policy: R,
+}
+pub struct PolicyController<P, R: RetryPolicy> {
+    state: Mutex<State<P, R>>,
+}
+pub type Controller<P> = PolicyController<P, LegacyRetry>;
+impl<P: Clone, R: RetryPolicy> Default for PolicyController<P, R> {
     fn default() -> Self {
         Self {
             state: Mutex::new(State {
@@ -55,17 +104,23 @@ impl<P: Clone> Default for Controller<P> {
                 },
                 in_flight: false,
                 retry_at: Instant::now(),
-                failures: 0,
-                running_since: None,
+                policy: R::default(),
             }),
         }
     }
 }
-impl<P: Clone> Controller<P> {
+impl<P: Clone, R: RetryPolicy> PolicyController<P, R> {
     pub fn snapshot(&self) -> Snapshot<P> {
-        let state=self.state.lock().unwrap();
-        let mut snapshot=state.snapshot.clone();
-        snapshot.retry_in_ms=if snapshot.phase==Phase::Reconnecting {state.retry_at.saturating_duration_since(Instant::now()).as_millis() as u64} else {0};
+        let state = self.state.lock().unwrap();
+        let mut snapshot = state.snapshot.clone();
+        snapshot.retry_in_ms = if snapshot.phase == Phase::Reconnecting {
+            state
+                .retry_at
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64
+        } else {
+            0
+        };
         snapshot
     }
     pub fn request(&self, plan: P) -> bool {
@@ -78,8 +133,7 @@ impl<P: Clone> Controller<P> {
         state.snapshot.phase = Phase::Starting;
         state.snapshot.error.clear();
         state.in_flight = false;
-        state.failures = 0;
-        state.running_since = None;
+        state.policy.reset();
         state.retry_at = Instant::now();
         true
     }
@@ -90,7 +144,7 @@ impl<P: Clone> Controller<P> {
         state.snapshot.phase = Phase::Stopping;
         state.snapshot.error.clear();
         state.in_flight = false;
-        state.running_since = None;
+        state.policy.reset();
     }
     pub fn stopped(&self) {
         let mut state = self.state.lock().unwrap();
@@ -124,18 +178,15 @@ impl<P: Clone> Controller<P> {
         state.in_flight = false;
         state.snapshot.phase = Phase::Running;
         state.snapshot.error.clear();
-        state.running_since = Some(Instant::now());
+        state.policy.published(Instant::now());
         true
     }
 
     /// Publishing a process which immediately exits must not reset its backoff.
     pub fn healthy(&self, generation: u64, now: Instant) {
         let mut state = self.state.lock().unwrap();
-        if state.snapshot.generation == generation
-            && state.snapshot.phase == Phase::Running
-            && state.running_since.is_some_and(|since| now.saturating_duration_since(since) >= Duration::from_secs(10))
-        {
-            state.failures = 0;
+        if state.snapshot.generation == generation && state.snapshot.phase == Phase::Running {
+            state.policy.healthy(now);
         }
     }
     pub fn failed(&self, generation: u64, error: String, retry: Option<Duration>, now: Instant) {
@@ -144,16 +195,9 @@ impl<P: Clone> Controller<P> {
             return;
         }
         state.in_flight = false;
-        state.running_since = None;
         state.snapshot.error = error;
-        state.failures = state.failures.saturating_add(1);
-        if let Some(base) = retry {
-            // Bounded backoff + deterministic small jitter; never a blocking sleep.
-            let base = base.as_millis().min(30000) as u64;
-            let delay =
-                (base.saturating_mul(1u64 << state.failures.min(6).saturating_sub(1))).min(30000);
-            let jitter = (generation.wrapping_mul(37) + state.failures as u64 * 17) % 251;
-            state.retry_at = now + Duration::from_millis(delay + jitter);
+        if let Some(delay) = state.policy.failed(generation, retry, now) {
+            state.retry_at = now + delay;
             state.snapshot.phase = Phase::Reconnecting;
         } else {
             state.snapshot.plan = None;
@@ -198,13 +242,23 @@ mod tests {
         control.request(());
         let start = Instant::now();
         let generation = control.attempt(start).unwrap().generation;
-        control.failed(generation, "first failure".into(), Some(Duration::from_secs(1)), start);
+        control.failed(
+            generation,
+            "first failure".into(),
+            Some(Duration::from_secs(1)),
+            start,
+        );
         control.attempt(start + Duration::from_secs(2)).unwrap();
         control.publish(generation, || {});
-        let published = control.state.lock().unwrap().running_since.unwrap();
+        let published = control.state.lock().unwrap().policy.running_since.unwrap();
         control.healthy(generation, published + Duration::from_secs(1));
         let failed = published + Duration::from_secs(2);
-        control.failed(generation, "second failure".into(), Some(Duration::from_secs(1)), failed);
+        control.failed(
+            generation,
+            "second failure".into(),
+            Some(Duration::from_secs(1)),
+            failed,
+        );
         assert!(control.attempt(failed + Duration::from_secs(2)).is_none());
         assert!(control.attempt(failed + Duration::from_secs(3)).is_some());
     }
@@ -215,16 +269,26 @@ mod tests {
         control.request(());
         let start = Instant::now();
         let generation = control.attempt(start).unwrap().generation;
-        control.failed(generation, "first failure".into(), Some(Duration::from_secs(1)), start);
+        control.failed(
+            generation,
+            "first failure".into(),
+            Some(Duration::from_secs(1)),
+            start,
+        );
         control.attempt(start + Duration::from_secs(2)).unwrap();
         control.publish(generation, || {});
-        let published = control.state.lock().unwrap().running_since.unwrap();
+        let published = control.state.lock().unwrap().policy.running_since.unwrap();
         control.healthy(generation + 1, published + Duration::from_secs(60));
-        assert_eq!(control.state.lock().unwrap().failures, 1);
+        assert_eq!(control.state.lock().unwrap().policy.failures, 1);
         control.healthy(generation, published + Duration::from_secs(10));
-        assert_eq!(control.state.lock().unwrap().failures, 0);
+        assert_eq!(control.state.lock().unwrap().policy.failures, 0);
         let failed = published + Duration::from_secs(11);
-        control.failed(generation, "later failure".into(), Some(Duration::from_secs(1)), failed);
+        control.failed(
+            generation,
+            "later failure".into(),
+            Some(Duration::from_secs(1)),
+            failed,
+        );
         assert!(control.attempt(failed + Duration::from_secs(2)).is_some());
     }
     #[test]

@@ -65,6 +65,8 @@ android.sourceSets.getByName("test").resources.srcDir(rootProject.file("../tunne
 android.sourceSets.getByName("test").resources.srcDir(rootProject.file("../tunnel-core/fixtures/session-api"))
 android.sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../tunnel-core/fixtures/drive-api").path)
 
+android.sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../tunnel-core/fixtures/recovery-policy").path)
+
 abstract class CopyHelpAssets : DefaultTask() {
     @get:InputFiles abstract val helpFiles: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty

@@ -20,7 +20,7 @@ No signing or authenticity claim is made by this local manifest.
 
 `python3 scripts/generate-core-bindings.py` reads selected Rust declarations and
 `tools/bindings/contract.json`. It generates Kotlin/Swift error, DNS, session and
-Drive queue/progress models, strict codecs, a Kotlin native transport interface,
+Drive queue/progress and recovery-policy models, strict codecs, a Kotlin native transport interface,
 C ABI declarations and Swift owned-string calls. Run `--check` in CI to reject
 stale output. Selected declarations use a deliberately restricted parser; adding
 unsupported wire syntax/types must fail and requires reviewed generator support.
@@ -38,3 +38,7 @@ OS socket protection, Keystore/Keychain, VPN permission, foreground/background
 leases, file pickers and interception remain platform responsibilities. Session
 readiness and an applied DNS policy do not independently prove leak protection.
 Physical-device sleep, Doze and NetworkExtension tests remain separate gates.
+
+The Foundation-only ProviderRecoveryLoop source is included as a consumer.
+NetworkExtension/hev side effects are injected; the actual provider remains an
+iOS target and is not part of the Foundation-only SDK typecheck.

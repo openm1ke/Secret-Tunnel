@@ -232,3 +232,60 @@ struct DriveSnapshot:Codable {
         guard version==1 else {throw DecodingError.dataCorrupted(.init(codingPath:decoder.codingPath,debugDescription:"Unsupported snapshot version"))}
     }
 }
+
+enum CoreRetryAction:String,Codable,CaseIterable {
+    case healthy="healthy"
+    case wait="wait"
+    case reconnectSsh="reconnect_ssh"
+    case restartEngine="restart_engine"
+    case needsUser="needs_user"
+}
+
+struct CoreRetryState:Codable {
+    let failures:Int
+    let nextAttemptAt:UInt64
+    let needsUser:Bool
+    let healthySince:UInt64?
+    enum CodingKeys:String,CodingKey {case failures,nextAttemptAt,needsUser,healthySince}
+    init(failures:Int,nextAttemptAt:UInt64,needsUser:Bool,healthySince:UInt64? = nil) {
+        self.failures=failures
+        self.nextAttemptAt=nextAttemptAt
+        self.needsUser=needsUser
+        self.healthySince=healthySince
+    }
+    init(from decoder:Decoder)throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        failures=try c.decode(Int.self,forKey:.failures)
+        guard failures>=0 else {throw DecodingError.dataCorrupted(.init(codingPath:decoder.codingPath,debugDescription:"Negative unsigned counter"))}
+        nextAttemptAt=try c.decode(UInt64.self,forKey:.nextAttemptAt)
+        needsUser=try c.decode(Bool.self,forKey:.needsUser)
+        healthySince=try c.decodeIfPresent(UInt64.self,forKey:.healthySince)
+    }
+}
+
+struct CoreRetryDecision:Codable {
+    let state:CoreRetryState
+    let action:CoreRetryAction
+    let delayMs:UInt64
+}
+
+enum CoreWakeCause:String,Codable,CaseIterable {
+    case monitorPause="monitor_pause"
+    case androidIdle="android_idle"
+}
+
+struct CoreWakeResume:Codable {
+    let cause:CoreWakeCause
+    let durationMs:UInt64
+}
+
+struct CoreWakeState:Codable {
+    let lastCompleted:UInt64?
+    let idleSince:UInt64?
+    let pending:CoreWakeResume?
+}
+
+struct CoreWakeDecision:Codable {
+    let state:CoreWakeState
+    let resume:CoreWakeResume?
+}

@@ -233,6 +233,15 @@
     "recovery": {
       "summary": "Reconnect, backup routes, network changes and sleep",
       "entry": [
+        "tunnel-core/src/desktop_recovery.rs#DesktopRetry",
+        "session-control/src/lib.rs#PolicyController",
+        "ios/Shared/ProviderRecoveryLoop.swift",
+        "ios/PacketTunnel/PacketTunnelProvider.swift",
+        "tunnel-core/src/recovery_policy.rs#RetryState",
+        "tunnel-core/src/recovery_policy.rs#WakeState",
+        "tunnel-core/src/recovery_policy.rs#dispatch",
+        "android/app/src/main/java/dev/secrettunnel/android/CoreRecovery.kt",
+        "ios/Shared/CoreRecovery.swift",
         "session-control/src/lib.rs",
         "session-control/src/failover.rs",
         "src-tauri/src/windows_recovery.rs",
@@ -240,14 +249,25 @@
         "android/app/src/main/java/dev/secrettunnel/android/UnderlyingNetworkTracker.kt",
         "ios/Shared/TunnelNetworkPolicy.swift"
       ],
-      "flow": "Platform network/resume signals → generation/session policy → reconnect or backup route. UI readiness must follow observable transport readiness.",
+      "flow": "Native monotonic network/sleep signals → shared Rust retry/wake reducer → serialized iOS lifecycle or desktop generation controller. Stop cancels stale completion; OS capture and lifetime remain native.",
       "watch": [
         "session-control/**",
         "src-tauri/src/windows_recovery.rs",
         "android/app/src/main/java/dev/secrettunnel/android/*Policy.kt",
         "android/app/src/main/java/dev/secrettunnel/android/*Network*",
         "android/app/src/main/java/dev/secrettunnel/android/ConnectionAttempt.kt",
-        "ios/Shared/TunnelNetworkPolicy.swift"
+        "ios/Shared/TunnelNetworkPolicy.swift",
+        "tunnel-core/src/recovery_policy.rs",
+        "android/app/src/**/java/dev/secrettunnel/android/*Recovery*",
+        "android/app/src/**/java/dev/secrettunnel/android/ResumePolicy*",
+        "ios/Shared/CoreRecovery.swift",
+        "ios/Tests/CoreRecoveryTests.swift",
+        "tunnel-core/fixtures/recovery-policy/**",
+        "tunnel-core/src/desktop_recovery.rs",
+        "ios/Shared/ProviderRecoveryLoop.swift",
+        "ios/Tests/ProviderRecoveryLoopTests.swift",
+        "ios/PacketTunnel/PacketTunnelProvider.swift",
+        "ios/Tests/ProviderRecoveryLiveTests.swift"
       ],
       "checks": [
         "routing",
@@ -255,7 +275,8 @@
         "desktop",
         "android",
         "ios",
-        "live-network"
+        "live-network",
+        "core-bindings"
       ],
       "related": [
         "ssh",
@@ -266,7 +287,8 @@
       "guidance": [
         "android/AGENTS.md",
         "ios/AGENTS.md",
-        "src-tauri/AGENTS.md"
+        "src-tauri/AGENTS.md",
+        "docs/development/CORE-RECOVERY-POLICY.md"
       ]
     },
     "files": {
@@ -761,7 +783,8 @@
         "ios/Shared/CoreSessionEvents.swift",
         "tools/bindings/contract.json",
         "scripts/generate-core-bindings.py",
-        "scripts/package-core-sdk.py"
+        "scripts/package-core-sdk.py",
+        "tunnel-core/src/recovery_policy.rs"
       ],
       "flow": "Typed commands → shared validation → OS backend → one Rust SSH engine; generation-scoped latest snapshots → JNI/C → native UI. Diagnostics projections remain compatible; SOCKS readiness is not OS protection proof.",
       "watch": [

@@ -98,3 +98,23 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_sessionUnobser
 ) {
     session_api::events::stop(handle as u64);
 }
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_recoveryPolicy(
+    mut env: JNIEnv,
+    _: JObject,
+    request: JString,
+) -> jstring {
+    let raw: String = match env.get_string(&request) {
+        Ok(value) => value.into(),
+        Err(_) => {
+            return output(
+                &mut env,
+                secret_tunnel_core::recovery_policy::dispatch("{}"),
+            )
+        }
+    };
+    let reply = std::panic::catch_unwind(|| secret_tunnel_core::recovery_policy::dispatch(&raw))
+        .unwrap_or_else(|_| secret_tunnel_core::recovery_policy::dispatch("{}"));
+    output(&mut env, reply)
+}

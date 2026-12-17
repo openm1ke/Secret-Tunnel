@@ -70,6 +70,41 @@
       "rust": "Snapshot",
       "name": "DriveSnapshot",
       "root_version": 1
+    },
+    {
+      "source": "tunnel-core/src/recovery_policy.rs",
+      "rust": "RetryAction",
+      "name": "CoreRetryAction"
+    },
+    {
+      "source": "tunnel-core/src/recovery_policy.rs",
+      "rust": "RetryState",
+      "name": "CoreRetryState"
+    },
+    {
+      "source": "tunnel-core/src/recovery_policy.rs",
+      "rust": "RetryDecision",
+      "name": "CoreRetryDecision"
+    },
+    {
+      "source": "tunnel-core/src/recovery_policy.rs",
+      "rust": "WakeCause",
+      "name": "CoreWakeCause"
+    },
+    {
+      "source": "tunnel-core/src/recovery_policy.rs",
+      "rust": "WakeResume",
+      "name": "CoreWakeResume"
+    },
+    {
+      "source": "tunnel-core/src/recovery_policy.rs",
+      "rust": "WakeState",
+      "name": "CoreWakeState"
+    },
+    {
+      "source": "tunnel-core/src/recovery_policy.rs",
+      "rust": "WakeDecision",
+      "name": "CoreWakeDecision"
     }
   ],
   "bridge": [
@@ -216,6 +251,24 @@
         ]
       ],
       "c_return": "void"
+    },
+    {
+      "kotlin": "recoveryPolicy",
+      "args": [
+        [
+          "request",
+          "string"
+        ]
+      ],
+      "return": "string",
+      "c": "st_ios_recovery_policy",
+      "c_args": [
+        [
+          "request",
+          "string"
+        ]
+      ],
+      "c_return": "string"
     }
   ],
   "callbacks": [

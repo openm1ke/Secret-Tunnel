@@ -1,0 +1,96 @@
+{
+  "stage": 4,
+  "public_release": false,
+  "runtime_source_commit": "b2059cc49a2763644e1ef12e075f8b98a76e2059",
+  "generated_contracts": {
+    "models": 12,
+    "jni_methods": 6,
+    "c_methods": 6,
+    "generator_regressions_pass": 5,
+    "drift_check": "PASS"
+  },
+  "sdk": {
+    "kind": "experimental source archive; no binary AAR/XCFramework",
+    "files": 135,
+    "source_commit": "3baf101",
+    "sha256": "f9e1c7bf121c18437ebdee92b224ccee3ce0654725c4eb1488cdbd2c2a6caa26",
+    "extracted_consumer_checks": [
+      "Rust core: PASS",
+      "Rust JNI adapter: PASS",
+      "Rust iOS C adapter: PASS",
+      "Swift API typecheck: PASS"
+    ]
+  },
+  "android": {
+    "environment": "API 34 emulator, isolated testbuild",
+    "apk_abis": [
+      "armeabi-v7a",
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "mobile_jvm_pass": 62,
+    "tv_jvm_pass": 62,
+    "jni_live_pass": 8,
+    "jni_live_phase_skips": 4,
+    "restart": {
+      "partial_cipher_bytes_at_kill": 262144,
+      "seconds_to_relaunch": 3.071739417006029,
+      "seconds_until_restored_and_verified": 13.556117207976058,
+      "sha256_and_both_files_verified": true
+    }
+  },
+  "ios": {
+    "environment": "iOS 27.2 Simulator / SDK 27.3, isolated QA bundle",
+    "live_pass": 15,
+    "live_phase_skips": 4,
+    "failures": 0,
+    "rust_archive_rebuilt_before_final_run": true,
+    "restart": {
+      "partial_cipher_bytes_at_kill": 131072,
+      "seconds_to_partial": 25.858373666997068,
+      "seconds_until_intent_removed": 14.739677500008838,
+      "pending_sha256_verification": true,
+      "sha256_verified_by_followup_xctest": true
+    }
+  },
+  "windows_candidate": {
+    "run": "https://github.com/openm1ke/Secret-Tunnel/actions/runs/50103761711",
+    "status": "SUCCESS: metadata, agent, android, windows, receipt",
+    "core_library_pass": 126,
+    "core_integration_pass": 1,
+    "desktop_backend_pass": 63,
+    "installer_regressions_pass": 5,
+    "artifact_sha256": {
+      "SecretTunnel-0.4.6-windows-x64-portable.zip": "188ae35fcd42ad47630deeb69de6ce85a13be2742479c83f9e0bce799b9cee0c",
+      "SecretTunnel-0.4.6-windows-x64-setup.exe": "8da0e0a63b05d9fc9032d80ea17160e972d71d97183fef553528296dc90ba7eb",
+      "SecretTunnel-debug.apk": "1ce0702764de4179b3576c20c78ce6fb319bf3c37b21e4eb99a8fa5f34fe5268",
+      "SecretTunnel-tv-debug.apk": "e86414f39d7d9ea2bbb3959ebbf9e9fd6f363a6dd49e890f8a8056e115da4b45"
+    }
+  },
+  "map": {
+    "areas": 18,
+    "navigation_regressions_pass": 17,
+    "boundary_regressions_pass": 7,
+    "graph_refreshed": true,
+    "note": "Graph parser warnings remain for Kotlin/C syntax; compiler and native tests are the acceptance evidence."
+  },
+  "preflight_findings": [
+    "Initial iOS pass used an older copied Rust archive; it was rebuilt, copied and the entire native suite repeated successfully.",
+    "Xcode shut down its Simulator after restart staging. The host helper now boots the selected QA Simulator before requesting the app container; the first attempt did not reach the application restart."
+  ],
+  "limits": [
+    "No physical-device Doze, BGProcessing, NetworkExtension or OS leak-capture claim.",
+    "Windows candidate build/tests do not replace a live Windows 10 interception/Guard run.",
+    "Some legacy startup/runtime errors retain operation_failed; advanced diagnostics retain a JSON projection.",
+    "Generated types cover selected common wire models; command/catalog facades and native exports still require review."
+  ],
+  "cleanup": {
+    "private_source_fixture_removed": true,
+    "ios_clean_build_without_fixture": "PASS",
+    "isolated_android_app_data_cleared": true,
+    "temporary_ssh_user_removed": true,
+    "local_relay_stopped": true,
+    "temporary_source_keys_removed": true
+  },
+  "fixture_agent_version": "0.4.5 (unchanged file wire protocol; CI separately built and tested the current agent)"
+}

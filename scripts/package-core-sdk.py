@@ -39,7 +39,7 @@ def inputs(root, tracked):
         if manifest.parent in crates:
             continue
         crates.add(manifest.parent)
-        pending.extend(manifest.parent / p / 'Cargo.toml' for p in dependencies(tomllib.loads(manifest.read_text())))
+        pending.extend(manifest.parent / p / 'Cargo.toml' for p in dependencies(tomllib.loads(manifest.read_text(encoding='utf-8'))))
     selected = {p for p in tracked if any((root / p).is_relative_to(c) for c in crates)}
     # Literal embedded runtime assets are part of the source contract, including
     # files outside crate directories. Fail rather than ship a missing input.
@@ -47,9 +47,9 @@ def inputs(root, tracked):
         if not name.endswith('.rs'):
             continue
         path = root / name
-        for asset in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', path.read_text()):
-            selected.add(str(checked_path(root, path.parent / asset).relative_to(root)))
-    contract = json.loads((root / 'tools/bindings/contract.json').read_text())
+        for asset in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', path.read_text(encoding='utf-8')):
+            selected.add(checked_path(root, path.parent / asset).relative_to(root).as_posix())
+    contract = json.loads((root / 'tools/bindings/contract.json').read_text(encoding='utf-8'))
     selected.update(contract[k] for k in ('kotlin_models', 'swift_models', 'kotlin_bridge', 'c_header', 'swift_bridge'))
     selected.update(('rust-toolchain.toml', 'LICENSE', 'tools/bindings/contract.json',
                      'scripts/generate-core-bindings.py', 'docs/development/CORE-SOURCE-SDK.md',

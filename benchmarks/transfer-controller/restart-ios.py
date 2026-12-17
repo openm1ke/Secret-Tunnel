@@ -17,6 +17,14 @@ def main():
     p.add_argument('--output',type=Path,required=True);a=p.parse_args()
     if not any(prefix in a.bundle for prefix in ('.qacontroller.','.qatypeddrive.','.qacorefinal.')):raise ValueError('Only isolated QA bundle is allowed')
     def sim(*args):return subprocess.check_output(['xcrun','simctl',*args],text=True,stderr=subprocess.STDOUT)
+    devices=json.loads(sim('list','devices','--json'))['devices']
+    device=next((d for group in devices.values() for d in group if d['udid']==a.device),None)
+    if device is None:raise ValueError('Requested QA simulator was not found')
+    # Xcode may shut down a simulator it booted after test completion. Explicitly
+    # boot the selected device before asking for its staged application container.
+    if device['state']=='Shutdown':sim('boot',a.device)
+    elif device['state'] not in ('Booted','Booting'):raise RuntimeError('QA simulator is busy: '+device['state'])
+    sim('bootstatus',a.device,'-b')
     container=Path(sim('get_app_container',a.device,a.bundle,'data').strip())
     journal=next(container.rglob('queue-recovery.json'))
     root=journal.parent

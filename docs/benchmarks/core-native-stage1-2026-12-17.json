@@ -1,0 +1,43 @@
+{
+  "source_commit": "a6e14cd1096d48ecd3e08ecbf3d0ea056235dddc",
+  "version": "0.4.6",
+  "release": false,
+  "windows_candidate_run": 50066769557,
+  "windows_candidate": "PASS: setup, portable, backend tests and checksums",
+  "additional_windows_core_ci": 50066771215,
+  "additional_windows_core_ci_status": "pending",
+  "core_ring_unit_pass": 120,
+  "android_live": {
+    "passed": 6,
+    "phase_skips": 4,
+    "failed": 0
+  },
+  "android_process_restart": {
+    "partial_cipher_bytes_at_kill": 196608,
+    "seconds_to_relaunch": 2.745742125000106,
+    "seconds_until_restored_and_verified": 13.092330291983671,
+    "sha256_and_both_files_verified": true
+  },
+  "ios_live": {
+    "passed": 10,
+    "phase_skips": 4,
+    "failed": 0
+  },
+  "ios_process_restart": {
+    "partial_cipher_bytes_at_kill": 131072,
+    "seconds_to_partial": 2.4026314999791794,
+    "seconds_until_intent_removed": 7.833730832993751,
+    "pending_sha256_verification": false,
+    "independent_sha256_test": "PASS"
+  },
+  "preflight_failures": [
+    "Disposable VM .local created as root: corrected ownership and bootstrapped storage before repeating.",
+    "First Android restart attempt invalidated by overlapping instrumentation: excluded from verdict.",
+    "Fresh Android notification permission modal prevented MainActivity resume: QA script now grants only testbuild notification permission before restart."
+  ],
+  "limits": [
+    "Emulator/Simulator; physical Doze, BGProcessing and capture not proven.",
+    "Windows candidate build is not a real Windows 10 SSH/fail-closed run.",
+    "No live production servers changed."
+  ]
+}

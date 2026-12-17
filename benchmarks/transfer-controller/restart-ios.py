@@ -15,7 +15,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--device',required=True);p.add_argument('--bundle',required=True)
     p.add_argument('--output',type=Path,required=True);a=p.parse_args()
-    if not any(prefix in a.bundle for prefix in ('.qacontroller.','.qatypeddrive.')):raise ValueError('Only isolated QA bundle is allowed')
+    if not any(prefix in a.bundle for prefix in ('.qacontroller.','.qatypeddrive.','.qacorefinal.')):raise ValueError('Only isolated QA bundle is allowed')
     def sim(*args):return subprocess.check_output(['xcrun','simctl',*args],text=True,stderr=subprocess.STDOUT)
     container=Path(sim('get_app_container',a.device,a.bundle,'data').strip())
     journal=next(container.rglob('queue-recovery.json'))

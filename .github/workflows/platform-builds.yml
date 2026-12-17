@@ -1,0 +1,255 @@
+name: Android and Windows test builds
+run-name: Test builds · ${{ github.ref_name }} · ${{ github.sha }}
+
+# Deliberately independent of release tags and production update signing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-test-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: source
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          python3 scripts/set-version.py --check "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  agent:
+    needs: metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          targets: x86_64-unknown-linux-musl
+      - name: Test encrypted server transfer
+        run: cargo test --manifest-path profile-transfer/Cargo.toml --locked
+      - name: Install the musl C compiler for DNS TLS
+        # ring compiles C/assembly for the static Linux agent. Fail here with a
+        # bounded mirror retry instead of reaching a missing-compiler error later.
+        timeout-minutes: 4
+        run: |
+          if ! command -v musl-gcc >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y musl-tools
+          fi
+          musl-gcc --version
+      - run: cargo test --manifest-path session-control/Cargo.toml --locked
+      - run: cargo test --manifest-path stream-mux/Cargo.toml --locked
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_file_*.py' -v
+      - run: cargo test --manifest-path file-core/Cargo.toml --features share --locked
+      - run: cargo test --manifest-path udp-agent/Cargo.toml --features download,share-https --locked
+      - run: cargo build --manifest-path udp-agent/Cargo.toml --features download --release --target x86_64-unknown-linux-musl --locked
+      - name: Check packaged file commands
+        run: |
+          agent=udp-agent/target/x86_64-unknown-linux-musl/release/secret-tunnel-agent
+          "$agent" --help | grep -F -- '--file-stdio-v1'
+          "$agent" --help | grep -F -- '--download-worker-v1'
+      - run: python3 udp-agent/test_echo.py udp-agent/target/x86_64-unknown-linux-musl/release/secret-tunnel-agent
+      - name: Stage the normal SSH agent before building the separate HTTPS service
+        run: |
+          mkdir -p artifacts/server
+          cp udp-agent/target/x86_64-unknown-linux-musl/release/secret-tunnel-agent artifacts/server/secret-tunnel-agent-linux-x86_64
+          cp scripts/install-server-agent.sh artifacts/server/install-server-agent.sh
+          cp scripts/setup-file-services.py artifacts/server/setup-file-services.py
+          cp udp-agent/test_echo.py artifacts/server/test_echo.py
+          sha256sum artifacts/server/secret-tunnel-agent-linux-x86_64 | cut -d ' ' -f 1 > artifacts/server/secret-tunnel-agent.sha256
+          cp LICENSE artifacts/server/LICENSE.txt
+          cp docs/SERVER-UDP-SETUP.md artifacts/server/README.md
+          cp docs/FILES-SETUP.md artifacts/server/FILES-SETUP.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-server-runtime
+          path: artifacts/server/
+          if-no-files-found: error
+          retention-days: 7
+  android:
+    needs: metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          targets: armv7-linux-androideabi,aarch64-linux-android,x86_64-linux-android
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/secret-tunnel-android
+          key: android-candidate-ndk27-${{ hashFiles('android/native/Cargo.lock', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973'
+      - run: cargo test --manifest-path tunnel-core/Cargo.toml --locked
+      - name: Fetch verified Gradle distribution with retries
+        run: |
+          archive="$RUNNER_TEMP/gradle-9.6.0-bin.zip"
+          checksum=$(sed -n 's/^distributionSha256Sum=//p' android/gradle/wrapper/gradle-wrapper.properties | tr -d '\r')
+          test -n "$checksum"
+          verified=false
+          for source in \
+            https://downloads.gradle.org/distributions/gradle-9.6.0-bin.zip \
+            https://mirrors.cloud.tencent.com/gradle/gradle-9.6.0-bin.zip; do
+            if curl --fail --silent --show-error --location --retry 2 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 180 "$source" --output "$archive"; then
+              if echo "$checksum  $archive" | sha256sum --check; then
+                verified=true
+                break
+              fi
+            fi
+          done
+          test "$verified" = true
+          unzip -q "$archive" -d "$RUNNER_TEMP/gradle-release"
+          echo "GRADLE_CMD=$RUNNER_TEMP/gradle-release/gradle-9.6.0/bin/gradle" >> "$GITHUB_ENV"
+      - name: Build isolated Android and Android TV test APKs
+        env:
+          ST_ANDROID_LOCAL_TEST: '1'
+          ANDROID_BUILD_TYPE: debug
+          ANDROID_APP_TARGET: both
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          bash scripts/build-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-android
+          path: artifacts/android/*-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+  windows:
+    needs: [metadata, agent]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: |
+            src-tauri -> target
+            routing-engine -> target
+      - uses: actions/cache@v4
+        with:
+          path: src-tauri/target/.tauri
+          key: windows-bundler-${{ hashFiles('scripts/prepare-windows-bundler.py', 'package-lock.json') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-server-runtime
+          path: src-tauri/resources/server
+      - run: choco install nasm -y --no-progress
+      - name: Build complete Windows distribution
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:PATH="C:\Program Files\NASM;$env:PATH"
+          npm ci
+          if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
+          ./scripts/prepare-windows-component.ps1 -WorkDirectory "$env:RUNNER_TEMP/secret-tunnel-components"
+          cargo test --manifest-path src-tauri/Cargo.toml --features desktop-files --lib --locked
+          if($LASTEXITCODE -ne 0){throw 'Windows tests failed'}
+          python scripts/collect-android-licenses.py src-tauri/resources/licenses --manifest src-tauri/Cargo.toml --platform x86_64-pc-windows-msvc --features desktop-files
+          if($LASTEXITCODE -ne 0){throw 'License collection failed'}
+          python scripts/prepare-windows-bundler.py
+          if($LASTEXITCODE -ne 0){throw 'Verified NSIS preparation failed'}
+          python -m unittest discover -s scripts/tests -p test_windows_installer.py -v
+          if($LASTEXITCODE -ne 0){throw 'Windows installer regression tests failed'}
+          npm run tauri -- build --features desktop-files --config src-tauri/tauri.release.conf.json --no-bundle --ci
+          if($LASTEXITCODE -ne 0){throw 'Windows compilation failed'}
+          for($attempt=1;$attempt -le 3;$attempt++){
+            npm run tauri -- bundle --features desktop-files --config src-tauri/tauri.release.conf.json --bundles nsis --ci
+            if($LASTEXITCODE -eq 0){break}
+            if($attempt -eq 3){throw 'Windows packaging failed after 3 attempts'}
+            Write-Warning "Packaging attempt $attempt failed; retrying in 10 seconds."
+            Start-Sleep -Seconds 10
+          }
+          ./scripts/package-windows.ps1 -Version $env:VERSION
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-windows
+          path: artifacts/release/
+          if-no-files-found: error
+          retention-days: 14
+  receipt:
+    needs: [metadata, android, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: candidate-*
+          merge-multiple: true
+          path: candidates
+      - name: Record source and candidate checksums
+        env:
+          SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          cd candidates
+          # The internal agent is a Windows dependency, not a separately published release.
+          find . -maxdepth 1 -type f \( -name '*.apk' -o -name '*.exe' -o -name '*.zip' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 4
+          sha256sum --check SHA256SUMS.txt
+          printf 'Test build only\nVersion: %s\nSource: %s\nRun: %s/%s/actions/runs/%s\n' \
+            "$VERSION" "$SOURCE_COMMIT" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > BUILD.txt
+          {
+            cat BUILD.txt
+            echo 'Android: isolated Secret Tunnel Test APKs (mobile + TV).'
+            echo 'Windows: setup and portable use the normal application settings; back them up before testing.'
+            echo 'No release, tag, production signature or automatic update was published.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-receipt
+          path: |
+            candidates/BUILD.txt
+            candidates/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

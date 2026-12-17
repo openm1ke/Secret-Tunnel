@@ -39,6 +39,25 @@ pub enum RetryEvent {
     Failed { now: u64, terminal: bool },
     Delay { now: u64 },
 }
+/// Platform timing profile. Mobile keeps its existing bounded schedule; desktop
+/// keeps the user's base delay, 30-second ceiling and deterministic small jitter.
+#[derive(Clone, Copy)]
+pub struct RetryTiming {
+    pub base_ms: u64,
+    pub maximum_ms: u64,
+    pub maximum_shift: u32,
+    pub jitter_seed: Option<u64>,
+}
+impl Default for RetryTiming {
+    fn default() -> Self {
+        Self {
+            base_ms: 1000,
+            maximum_ms: 15_000,
+            maximum_shift: 4,
+            jitter_seed: None,
+        }
+    }
+}
 impl RetryState {
     fn healthy(&mut self, now: u64) {
         let since = *self.healthy_since.get_or_insert(now);
@@ -55,7 +74,15 @@ impl RetryState {
             1000
         }
     }
-    pub fn apply(mut self, event: RetryEvent, max_failures: Option<usize>) -> RetryDecision {
+    pub fn apply(self, event: RetryEvent, max_failures: Option<usize>) -> RetryDecision {
+        self.apply_with_timing(event, max_failures, RetryTiming::default())
+    }
+    pub fn apply_with_timing(
+        mut self,
+        event: RetryEvent,
+        max_failures: Option<usize>,
+        timing: RetryTiming,
+    ) -> RetryDecision {
         let (now, action) = match event {
             RetryEvent::Reset => {
                 self = Self::default();
@@ -94,8 +121,17 @@ impl RetryState {
                 self.failures = self.failures.saturating_add(1);
                 self.healthy_since = None;
                 self.needs_user |= terminal || max_failures.is_some_and(|max| self.failures >= max);
-                let shift = self.failures.saturating_sub(1).min(4) as u32;
-                self.next_attempt_at = now.saturating_add((1000_u64 << shift).min(15_000));
+                let shift =
+                    (self.failures.saturating_sub(1).min(63) as u32).min(timing.maximum_shift);
+                let delay = timing
+                    .base_ms
+                    .saturating_mul(1_u64 << shift)
+                    .min(timing.maximum_ms);
+                let jitter = timing
+                    .jitter_seed
+                    .map(|seed| seed.wrapping_add((self.failures as u64).wrapping_mul(17)) % 251)
+                    .unwrap_or(0);
+                self.next_attempt_at = now.saturating_add(delay).saturating_add(jitter);
                 (
                     now,
                     if self.needs_user {

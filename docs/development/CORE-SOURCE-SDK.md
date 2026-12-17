@@ -38,3 +38,7 @@ OS socket protection, Keystore/Keychain, VPN permission, foreground/background
 leases, file pickers and interception remain platform responsibilities. Session
 readiness and an applied DNS policy do not independently prove leak protection.
 Physical-device sleep, Doze and NetworkExtension tests remain separate gates.
+
+The Foundation-only ProviderRecoveryLoop source is included as a consumer.
+NetworkExtension/hev side effects are injected; the actual provider remains an
+iOS target and is not part of the Foundation-only SDK typecheck.

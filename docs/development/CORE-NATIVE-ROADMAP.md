@@ -56,3 +56,7 @@ remain separate checks. No version, tag, public release or production VPS change
 Next active stage: [shared retry and suspension policy](CORE-RECOVERY-POLICY.md),
 branch `codex/core-recovery-policy`. PR #16 was merged as `c288ad5` after all
 17 checks passed or were intentionally skipped; no release was started.
+
+The active recovery branch now connects the shared policy to desktop and iOS
+Packet Tunnel. See CORE-RECOVERY-POLICY.md for lifecycle ownership, test receipts
+and the still-open cold-VM diagnostic-channel timeout. Public releases remain off.

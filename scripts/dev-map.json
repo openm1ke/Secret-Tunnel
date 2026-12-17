@@ -233,6 +233,10 @@
     "recovery": {
       "summary": "Reconnect, backup routes, network changes and sleep",
       "entry": [
+        "tunnel-core/src/desktop_recovery.rs#DesktopRetry",
+        "session-control/src/lib.rs#PolicyController",
+        "ios/Shared/ProviderRecoveryLoop.swift",
+        "ios/PacketTunnel/PacketTunnelProvider.swift",
         "tunnel-core/src/recovery_policy.rs#RetryState",
         "tunnel-core/src/recovery_policy.rs#WakeState",
         "tunnel-core/src/recovery_policy.rs#dispatch",
@@ -245,7 +249,7 @@
         "android/app/src/main/java/dev/secrettunnel/android/UnderlyingNetworkTracker.kt",
         "ios/Shared/TunnelNetworkPolicy.swift"
       ],
-      "flow": "Native monotonic network/sleep signals → stateless Rust retry/wake reducer → native SSH/engine actions. Terminal failures stay latched; OS capture and lifetime remain native.",
+      "flow": "Native monotonic network/sleep signals → shared Rust retry/wake reducer → serialized iOS lifecycle or desktop generation controller. Stop cancels stale completion; OS capture and lifetime remain native.",
       "watch": [
         "session-control/**",
         "src-tauri/src/windows_recovery.rs",
@@ -258,7 +262,12 @@
         "android/app/src/**/java/dev/secrettunnel/android/ResumePolicy*",
         "ios/Shared/CoreRecovery.swift",
         "ios/Tests/CoreRecoveryTests.swift",
-        "tunnel-core/fixtures/recovery-policy/**"
+        "tunnel-core/fixtures/recovery-policy/**",
+        "tunnel-core/src/desktop_recovery.rs",
+        "ios/Shared/ProviderRecoveryLoop.swift",
+        "ios/Tests/ProviderRecoveryLoopTests.swift",
+        "ios/PacketTunnel/PacketTunnelProvider.swift",
+        "ios/Tests/ProviderRecoveryLiveTests.swift"
       ],
       "checks": [
         "routing",

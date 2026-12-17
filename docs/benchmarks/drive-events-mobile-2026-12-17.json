@@ -1,0 +1,83 @@
+{
+  "branch": "codex/drive-events",
+  "base_version": "0.4.5",
+  "contract": {
+    "snapshot_states": 9,
+    "coalescing_max_progress_hz": 10,
+    "idle_delivery": "Condvar; no periodic timer or journal polling",
+    "native_subscriptions_limit": 16
+  },
+  "rust": {
+    "ring_pass": 118,
+    "aws_lc_pass": 118,
+    "desktop_files_pass": 77,
+    "desktop_files_ignored": 24
+  },
+  "ios": {
+    "device": "iOS 27.2 Simulator",
+    "clean_total": 38,
+    "clean_pass": 21,
+    "clean_skip": 17,
+    "live_total": 14,
+    "live_pass": 10,
+    "live_skip": 4,
+    "live_scenarios": [
+      "C callback subscription and close",
+      "shared snapshot decode",
+      "upload SSH loss and integrity",
+      "download SSH loss and integrity",
+      "pause and manual resume",
+      "system suspension and automatic resume"
+    ]
+  },
+  "android": {
+    "device": "Android 14 API 34 arm64 emulator",
+    "unit": {
+      "mobile": {
+        "tests": 59,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "tv": {
+        "tests": 59,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      }
+    },
+    "live_total": 12,
+    "live_pass": 8,
+    "live_conditional_skip": 4,
+    "live_scenarios": [
+      "JNI initial snapshot, pause, re-subscribe and close",
+      "typed API and journal compatibility",
+      "upload SSH loss with closed screen and retry event",
+      "download SSH loss with closed screen",
+      "manual pause and resume",
+      "system suspension and automatic recovery"
+    ],
+    "artifacts": {
+      "SecretTunnel-debug.apk": {
+        "bytes": 45852080,
+        "sha256": "88bacfaf5d3fadf2122ceba6ff70bb5b3110a0073f77cd289e68ed271578f2eb"
+      },
+      "SecretTunnel-tv-debug.apk": {
+        "bytes": 45868545,
+        "sha256": "63f96d5d6855f9e11a2e88cf6a6f8cb94119d8465edb10fe0de5ef0d4944981e"
+      }
+    }
+  },
+  "fixture": "Disposable local Ubuntu user, pinned SSH key and signed agent 0.4.5; production servers unchanged",
+  "limits": [
+    "Physical-device Doze and iOS background scheduling are not verified",
+    "No public release or version bump",
+    "No proven SSH throughput or battery improvement is claimed",
+    "Snapshot revisions are not a persistent event log"
+  ],
+  "qa_notes": [
+    "Network faults run sequentially between platforms",
+    "Initial broad iOS run used a Drive fixture where monitor and seeded-file fixtures were expected; final targeted Drive and clean suites passed",
+    "Initial Android instrumentation used a mismatched package variant; final app and test APKs were rebuilt together with ST_ANDROID_LOCAL_TEST=1 and passed"
+  ]
+}

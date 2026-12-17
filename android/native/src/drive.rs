@@ -109,3 +109,22 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_driveApi(
     let out=match result{Ok(Ok(s))=>s,_=>secret_tunnel_core::drive::api::response(Err(secret_tunnel_core::drive::api::ErrorCode::Internal.into()))};
     env.new_string(out).map(|s|s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_driveObserve(mut env:JNIEnv,_:JObject,root:JString,callback:JObject)->jni::sys::jlong {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+        let root:String=env.get_string(&root).ok()?.into();
+        let vm=env.get_java_vm().ok()?;let callback=env.new_global_ref(callback).ok()?;
+        secret_tunnel_core::drive::events::start(std::path::Path::new(&root),move |snapshot|{
+            let Ok(raw)=serde_json::to_string(&snapshot) else{return false;};
+            let Ok(mut env)=vm.attach_current_thread() else{return false;};
+            let Ok(value)=env.new_string(raw) else{return false;};
+            let ok=env.call_method(callback.as_obj(),"onDriveSnapshot","(Ljava/lang/String;)V",&[jni::objects::JValue::Object(&value)]).is_ok();
+            if !ok{let _=env.exception_clear();}ok
+        }).ok().and_then(|id|i64::try_from(id).ok())
+    })).ok().flatten().unwrap_or(0)
+}
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_driveUnobserve(_:JNIEnv,_:JObject,handle:jni::sys::jlong){
+    if let Ok(id)=u64::try_from(handle){secret_tunnel_core::drive::events::stop(id);}
+}

@@ -10,6 +10,17 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         XCTAssertEqual(value["host"] as? String,"127.0.0.1")
         XCTAssertTrue((value["user"] as? String ?? "").hasPrefix("stdriveqa"));return value
     }
+    @MainActor private func downloadSource(root:URL,call:([String:Any])async throws->[String:Any])async throws->[String:Any] {
+        var page=try await call(["op":"page"])
+        if page["needs_key"] as? Bool == true {_ = try await call(["op":"bind"]);page=try await call(["op":"page"])}
+        if let file=(page["files"] as? [[String:Any]])?.first(where:{($0["name"] as? String ?? "").hasPrefix("qa-download-source-")}){return file}
+        let input=root.appendingPathComponent("qa-download-source-"+UUID().uuidString+".bin")
+        try Data((0..<(12*1024*1024)).map{UInt8($0%251)}).write(to:input)
+        defer{try? FileManager.default.removeItem(at:input)}
+        _ = try await call(["op":"enqueue","sources":[input.path],"folder":NSNull()]);_ = try await call(["op":"run_queue"])
+        page=try await call(["op":"page"])
+        return try XCTUnwrap((page["files"] as? [[String:Any]])?.first{$0["name"] as? String==input.lastPathComponent})
+    }
     @MainActor private func profile(_ fixture:[String:Any])throws->SavedServerProfile {
         let settings=TunnelSettings(host:"127.0.0.1",port:try XCTUnwrap(fixture["port"] as? Int),user:try XCTUnwrap(fixture["user"] as? String),hostKeySHA256:try XCTUnwrap(fixture["host_key_sha256"] as? String))
         try Shared.addProfile(settings,key:Data(try XCTUnwrap(fixture["private_key"] as? String).utf8),name:"QA Recovery")
@@ -75,8 +86,8 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         model.run(try DriveCommand.decode(["op":"enqueue","sources":[input.path],"folder":NSNull()]),label:"QA transfer")
         let deadline=Date(timeIntervalSinceNow:180);var dropped=false
         while model.busy && Date()<deadline {
-            let progress=jsonObject(typedDriveProgress())
-            if !dropped && ((progress["done"] as? NSNumber)?.int64Value ?? 0)>65536 {try drop();dropped=true}
+            let progress=model.snapshot?.state == .running ? model.snapshot?.progress:nil
+            if !dropped && (progress?.done ?? 0)>65536 {try drop();dropped=true}
             try await Task.sleep(nanoseconds:100_000_000)
         }
         XCTAssertTrue(dropped);XCTAssertFalse(model.busy,model.message);XCTAssertNil(journal.read(),model.message)
@@ -112,8 +123,8 @@ final class DriveNetworkRecoveryTests:XCTestCase {
         model.run(try DriveCommand.decode(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":input.lastPathComponent],["id":try XCTUnwrap(small["id"]),"expected":try XCTUnwrap(small["expected"]),"name":extra.lastPathComponent]]]),label:"QA download")
         let deadline=Date(timeIntervalSinceNow:180);var dropped=false
         while model.busy && Date()<deadline {
-            let progress=jsonObject(typedDriveProgress())
-            if !dropped && ((progress["done"] as? NSNumber)?.int64Value ?? 0)>65536 {try drop();dropped=true}
+            let progress=model.snapshot?.state == .running ? model.snapshot?.progress:nil
+            if !dropped && (progress?.done ?? 0)>65536 {try drop();dropped=true}
             try await Task.sleep(nanoseconds:100_000_000)
         }
         XCTAssertTrue(dropped);XCTAssertFalse(model.busy,model.message);XCTAssertNil(journal.read(),model.message)
@@ -133,13 +144,12 @@ final class DriveNetworkRecoveryTests:XCTestCase {
             let value=await Task.detached{jsonObject(typedDrive(config,request:json,root:root.path))}.value
             if let error=value["error"] as? String{throw SetupFailure(error)};return value
         }
+        let file=try await downloadSource(root:root,call:call)
         _ = try await call(["op":"discard_downloads"])
-        let page=try await call(["op":"page"]);let rows=try XCTUnwrap(page["files"] as? [[String:Any]])
-        let file=try XCTUnwrap(rows.first{($0["name"] as? String ?? "").hasPrefix("qa-download-source-")})
         model.run(try DriveCommand.decode(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]]),label:"QA suspend")
         let deadline=Date(timeIntervalSinceNow:180);var suspended=false
         while model.busy && Date()<deadline {
-            if !suspended && ((jsonObject(typedDriveProgress())["done"] as? NSNumber)?.int64Value ?? 0)>65536 {model.suspendForSystem();suspended=true}
+            if !suspended && (model.snapshot?.state == .running ? model.snapshot?.progress.done ?? 0:0)>65536 {model.suspendForSystem();suspended=true}
             try await Task.sleep(nanoseconds:100_000_000)
         }
         XCTAssertTrue(suspended);XCTAssertFalse(model.busy);XCTAssertEqual(journal.read()?.enabled,true)
@@ -160,9 +170,8 @@ final class DriveNetworkRecoveryTests:XCTestCase {
             let value=await Task.detached{jsonObject(typedDrive(config,request:json,root:root.path))}.value
             if let error=value["error"] as? String{throw SetupFailure(error)};return value
         }
+        let file=try await downloadSource(root:root,call:call)
         _ = try await call(["op":"discard_downloads"])
-        let page=try await call(["op":"page"]);let rows=try XCTUnwrap(page["files"] as? [[String:Any]])
-        let file=try XCTUnwrap(rows.first{($0["name"] as? String ?? "").hasPrefix("qa-download-source-")})
         let request:[String:Any]=["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]]
         let journal=DriveRecoveryStore(root:root);try journal.clear();try journal.begin(server:p.id,request:try DriveCommand.decode(request))
     }
@@ -190,13 +199,12 @@ final class DriveNetworkRecoveryTests:XCTestCase {
             let value=await Task.detached{jsonObject(typedDrive(config,request:json,root:root.path))}.value
             if let error=value["error"] as? String{throw SetupFailure(error)};return value
         }
+        let file=try await downloadSource(root:root,call:call)
         _ = try await call(["op":"discard_downloads"])
-        let page=try await call(["op":"page"]);let rows=try XCTUnwrap(page["files"] as? [[String:Any]])
-        let file=try XCTUnwrap(rows.first{($0["name"] as? String ?? "").hasPrefix("qa-download-source-")})
         model.run(try DriveCommand.decode(["op":"enqueue_downloads","files":[["id":try XCTUnwrap(file["id"]),"expected":try XCTUnwrap(file["expected"]),"name":try XCTUnwrap(file["name"])]]]),label:"QA pause")
         let deadline=Date(timeIntervalSinceNow:180);var paused=false
         while model.busy && Date()<deadline {
-            if !paused && ((jsonObject(typedDriveProgress())["done"] as? NSNumber)?.int64Value ?? 0)>65536 {model.cancel();paused=true}
+            if !paused && (model.snapshot?.state == .running ? model.snapshot?.progress.done ?? 0:0)>65536 {model.cancel();paused=true}
             try await Task.sleep(nanoseconds:100_000_000)
         }
         XCTAssertTrue(paused);XCTAssertFalse(model.busy);XCTAssertEqual(journal.read()?.enabled,false)

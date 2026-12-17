@@ -32,6 +32,9 @@ internal class DriveSession(context: Context) {
     @Volatile var transferring = false
     var message = ""
     var changed: (() -> Unit)? = null
+    var serviceChanged: (() -> Unit)? = null
+    var snapshot:DriveSnapshot?=null
+    private var operationLabel=""
     val cancelled=java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var suspended=false
     var abandoned=false
@@ -41,8 +44,35 @@ internal class DriveSession(context: Context) {
     var versionTarget: String? = null
     var backupPhrase = ""
     private val main = Handler(Looper.getMainLooper())
+    private val observers=linkedMapOf<Any,()->Unit>()
+    private var events:DriveEvents?=null
+    // Activity and service share one ordered source; independent streams must not
+    // overwrite a newer session snapshot with a late revision from another worker.
+    @androidx.annotation.MainThread
+    fun observe(changed:()->Unit):AutoCloseable {
+        val token=Any();observers[token]=changed
+        try {
+            if(events==null){snapshot=null;events=DriveEvents(root.path){value->
+                snapshot=value;observers.values.toList().forEach{it()}
+            }}else changed()
+        }catch(error:Exception){observers.remove(token);throw error}
+        return AutoCloseable{
+            observers.remove(token)
+            if(observers.isEmpty()){events?.close();events=null}
+        }
+    }
+    fun progressText():String {
+        val value=snapshot?:return message
+        val p=value.progress
+        if(!p.busy)return message
+        if(value.state==DriveQueueState.PAUSED||value.state==DriveQueueState.SUSPENDED)return tr("Передача остановлена")
+        if(value.state==DriveQueueState.WAITING_NETWORK)return tr("Ожидаем сеть. Очередь сохранена.")
+        if(value.state==DriveQueueState.RETRYING)return tr("Связь прервана. Повтор {0} из {1}",p.recovery?.attempt?:0,3)
+        val text=if(p.total>0)tr("Передано {0} из {1}",android.text.format.Formatter.formatShortFileSize(context,p.done),android.text.format.Formatter.formatShortFileSize(context,p.total)) else ""
+        return p.queue?.let{tr("Завершено {0} из {1}",it.completed,it.count)+"\n"+it.name+"\n"+text}?:text.ifEmpty{operationLabel}
+    }
     fun inputDirectory(id:String=server)=File(root,"imports/"+java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString(""){ "%02x".format(it) })
-    private fun notifyChange() { main.post { changed?.invoke() } }
+    private fun notifyChange() { main.post { changed?.invoke();serviceChanged?.invoke() } }
     val journal = DriveQueueJournal(File(root, "queue-recovery.json"))
     fun pause() {
         suspended=false;cancelled.set(true);journal.pause()
@@ -62,11 +92,11 @@ internal class DriveSession(context: Context) {
             run(tr("Восстанавливаем очередь…"),job.request)
         }
     }
-    fun run(label: String, request: DriveCommand, input: (() -> Unit)? = null, export: Pair<File,String>? = null) {
-        if (busy || server.isEmpty()) return
+    fun run(label: String, request: DriveCommand, input: (() -> Unit)? = null, export: Pair<File,String>? = null, cleanup:(()->Unit)?=null) {
+        if (busy || server.isEmpty()) {cleanup?.invoke();return}
         val id = server
         val transfer=request.operation.transfer
-        suspended=false;cancelled.set(false); busy = true; transferring=transfer; message = label; notifyChange()
+        suspended=false;cancelled.set(false); busy = true; transferring=transfer; message = label; operationLabel=label; snapshot=null; notifyChange()
         if (transfer) {
             try { DriveTransferService.start(context) } catch (e:Exception) {
                 busy=false;transferring=false;message=e.message.orEmpty();notifyChange();return
@@ -108,7 +138,7 @@ internal class DriveSession(context: Context) {
             } finally {
                 val last=page
                 if(last!=null&&last.isNull("queue")&&journal.read()==null)inputDirectory(id).deleteRecursively()
-                transferring=false; busy = false; if(abandoned){readyExport?.first?.delete();readyExport=null}; notifyChange() }
+                cleanup?.invoke();transferring=false; busy = false; if(abandoned){readyExport?.first?.delete();readyExport=null}; notifyChange() }
         }.start()
     }
     companion object {

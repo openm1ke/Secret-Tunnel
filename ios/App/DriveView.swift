@@ -26,10 +26,26 @@ import CryptoKit
         var excluded=path; var values=URLResourceValues();values.isExcludedFromBackup=true;try? excluded.setResourceValues(values)
         return path
     }()
-    private var ticker: Task<Void,Never>?
+    private var events:DriveEvents?
+    @Published var snapshot:DriveSnapshot?
     var preparing: Task<[URL],Error>?
     private var stopRequested=false
     @Published var failureCode:DriveErrorCode?
+    private var operationLabel=""
+    private func observe()throws {
+        guard events==nil else{return}
+        events=try DriveEvents(root:root.path){[weak self] value in
+            guard let self else{return}
+            self.snapshot=value
+            let p=value.progress
+            if value.state == .running && !self.stopRequested {self.message=self.operationLabel}
+            if value.state == .waitingNetwork {self.message=tr("Ожидаем сеть. Очередь сохранена.")}
+            else if value.state == .retrying {self.message=tr("Связь прервана. Повтор {0} из {1}",p.recovery?.attempt ?? 0,3)}
+            var text=p.total>0 ? tr("Передано {0} из {1}",Self.bytes(Int64(clamping:p.done)),Self.bytes(Int64(clamping:p.total))) : ""
+            if let q=p.queue {text=tr("Завершено {0} из {1}",q.completed,q.count)+"\n"+q.name+"\n"+text}
+            self.progress=text
+        }
+    }
     func run(_ request:DriveCommand,label:String,after:URL?=nil,cleanup:URL?=nil) {
         guard !busy,let selected=Shared.profiles.first(where:{$0.id==server}) else{return}
         let config:String
@@ -37,16 +53,8 @@ import CryptoKit
         catch {message=error.localizedDescription;return}
         stopRequested=false;suspended=false;busy=true;message=label;progress="";failureCode=nil
         let root=root.path;let inputID=Self.inputID(selected.id);let transferServer=selected.id
-        ticker=Task {while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds:750_000_000)
-            guard let p=try? DriveApi.progress(root,cancel:stopRequested) else{continue}
-            if let state=p.recovery {
-                if state.phase == .waitingNetwork {message=tr("Ожидаем сеть. Очередь сохранена.")}
-                else if state.phase == .retrying {message=tr("Связь прервана. Повтор {0} из {1}",state.attempt,3)}
-            }
-            if p.total>0 {progress=tr("Передано {0} из {1}",Self.bytes(Int64(clamping:p.done)),Self.bytes(Int64(clamping:p.total)))}
-            if let q=p.queue {progress=tr("Завершено {0} из {1}",q.completed,q.count)+"\n"+q.name+"\n"+progress}
-        }}
+        operationLabel=label
+        do {try observe()}catch{busy=false;message=error.localizedDescription;return}
         transferring=request.operation.transfer
         if transferring && UIApplication.shared.applicationState == .active {
             backgroundID=UIApplication.shared.beginBackgroundTask(withName:"Drive") { [weak self] in
@@ -83,7 +91,7 @@ import CryptoKit
             }
             if let cleanup {try? FileManager.default.removeItem(at:cleanup)}
             if let page,page["queue"] is NSNull,recovery.read()==nil {try? FileManager.default.removeItem(at:URL(fileURLWithPath:root).appendingPathComponent("imports/"+inputID))}
-            ticker?.cancel();ticker=nil;busy=false;transferring=false;execution=nil
+            busy=false;transferring=false;execution=nil
             if backgroundID != .invalid {UIApplication.shared.endBackgroundTask(backgroundID);backgroundID = .invalid}
             backgroundCompletion?(succeeded);backgroundCompletion=nil
             if recovery.read()?.enabled==true {DriveBackground.schedule()}
@@ -102,7 +110,7 @@ import CryptoKit
         if backgroundID != .invalid {UIApplication.shared.endBackgroundTask(backgroundID);backgroundID = .invalid}
         DriveBackground.schedule()
     }
-    var hasRecovery:Bool {recovery.read() != nil}
+    var hasRecovery:Bool {snapshot?.pending ?? (recovery.read() != nil)}
     var automaticRecovery:Bool {recovery.read()?.enabled==true}
     func recover(manual:Bool=false) {
         guard !busy,let job=recovery.read(),job.enabled || manual else{return}
@@ -165,7 +173,7 @@ struct DriveView: View {
         VStack(alignment:.leading,spacing:14) {
             Picker(tr("Сервер"),selection:$model.server){ForEach(Shared.profiles){p in Text(p.name).tag(p.id)}}
                 .disabled(model.busy)
-            if model.hasRecovery && !model.busy {
+            if !model.busy && model.hasRecovery {
                 Text(tr("Очередь сохранена на устройстве."))
                 action(tr("Продолжить очередь")){model.recover(manual:true)}
             }

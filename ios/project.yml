@@ -121,6 +121,8 @@ targets:
       - path: Tests
       - path: ../tunnel-core/fixtures/drive-api/drive-api-contract.json
         buildPhase: resources
+      - path: ../tunnel-core/fixtures/drive-api/drive-events-contract.json
+        buildPhase: resources
       - path: ../release-trust/fixtures
         buildPhase: resources
     dependencies:

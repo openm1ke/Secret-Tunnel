@@ -1,0 +1,220 @@
+[
+  {
+    "version": 1,
+    "revision": 0,
+    "state": "idle",
+    "server": null,
+    "generation": 3,
+    "pending": false,
+    "automatic": false,
+    "error": null,
+    "progress": {
+      "busy": false,
+      "done": 0,
+      "total": 0,
+      "queue": null,
+      "recovery": null
+    }
+  },
+  {
+    "version": 1,
+    "revision": 1,
+    "state": "queued",
+    "server": "qa",
+    "generation": 3,
+    "pending": true,
+    "automatic": true,
+    "error": null,
+    "progress": {
+      "busy": false,
+      "done": 65536,
+      "total": 1048576,
+      "queue": {
+        "completed": 0,
+        "count": 2,
+        "name": "пример.bin",
+        "completed_bytes": 0,
+        "total_bytes": 1048576,
+        "direction": "download"
+      },
+      "recovery": null
+    }
+  },
+  {
+    "version": 1,
+    "revision": 2,
+    "state": "running",
+    "server": "qa",
+    "generation": 3,
+    "pending": true,
+    "automatic": true,
+    "error": null,
+    "progress": {
+      "busy": true,
+      "done": 65536,
+      "total": 1048576,
+      "queue": {
+        "completed": 0,
+        "count": 2,
+        "name": "пример.bin",
+        "completed_bytes": 0,
+        "total_bytes": 1048576,
+        "direction": "download"
+      },
+      "recovery": {
+        "phase": "running",
+        "attempt": 1
+      }
+    }
+  },
+  {
+    "version": 1,
+    "revision": 3,
+    "state": "retrying",
+    "server": "qa",
+    "generation": 3,
+    "pending": true,
+    "automatic": true,
+    "error": null,
+    "progress": {
+      "busy": true,
+      "done": 65536,
+      "total": 1048576,
+      "queue": {
+        "completed": 0,
+        "count": 2,
+        "name": "пример.bin",
+        "completed_bytes": 0,
+        "total_bytes": 1048576,
+        "direction": "download"
+      },
+      "recovery": {
+        "phase": "retrying",
+        "attempt": 1
+      }
+    }
+  },
+  {
+    "version": 1,
+    "revision": 4,
+    "state": "waiting_network",
+    "server": "qa",
+    "generation": 3,
+    "pending": true,
+    "automatic": true,
+    "error": null,
+    "progress": {
+      "busy": true,
+      "done": 65536,
+      "total": 1048576,
+      "queue": {
+        "completed": 0,
+        "count": 2,
+        "name": "пример.bin",
+        "completed_bytes": 0,
+        "total_bytes": 1048576,
+        "direction": "download"
+      },
+      "recovery": {
+        "phase": "waiting_network",
+        "attempt": 1
+      }
+    }
+  },
+  {
+    "version": 1,
+    "revision": 5,
+    "state": "paused",
+    "server": "qa",
+    "generation": 3,
+    "pending": true,
+    "automatic": false,
+    "error": null,
+    "progress": {
+      "busy": false,
+      "done": 65536,
+      "total": 1048576,
+      "queue": {
+        "completed": 0,
+        "count": 2,
+        "name": "пример.bin",
+        "completed_bytes": 0,
+        "total_bytes": 1048576,
+        "direction": "download"
+      },
+      "recovery": null
+    }
+  },
+  {
+    "version": 1,
+    "revision": 6,
+    "state": "suspended",
+    "server": "qa",
+    "generation": 3,
+    "pending": true,
+    "automatic": true,
+    "error": null,
+    "progress": {
+      "busy": false,
+      "done": 65536,
+      "total": 1048576,
+      "queue": {
+        "completed": 0,
+        "count": 2,
+        "name": "пример.bin",
+        "completed_bytes": 0,
+        "total_bytes": 1048576,
+        "direction": "download"
+      },
+      "recovery": null
+    }
+  },
+  {
+    "version": 1,
+    "revision": 7,
+    "state": "completed",
+    "server": "qa",
+    "generation": 3,
+    "pending": false,
+    "automatic": false,
+    "error": null,
+    "progress": {
+      "busy": false,
+      "done": 65536,
+      "total": 1048576,
+      "queue": {
+        "completed": 2,
+        "count": 2,
+        "name": "пример.bin",
+        "completed_bytes": 0,
+        "total_bytes": 1048576,
+        "direction": "download"
+      },
+      "recovery": null
+    }
+  },
+  {
+    "version": 1,
+    "revision": 8,
+    "state": "failed",
+    "server": "qa",
+    "generation": 3,
+    "pending": true,
+    "automatic": false,
+    "error": "operation_failed",
+    "progress": {
+      "busy": false,
+      "done": 65536,
+      "total": 1048576,
+      "queue": {
+        "completed": 0,
+        "count": 2,
+        "name": "пример.bin",
+        "completed_bytes": 0,
+        "total_bytes": 1048576,
+        "direction": "download"
+      },
+      "recovery": null
+    }
+  }
+]

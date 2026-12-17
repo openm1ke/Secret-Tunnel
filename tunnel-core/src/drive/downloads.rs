@@ -138,8 +138,7 @@ pub(super) async fn run(
             }
             stopped(&j).map_err(|_| "Передача остановлена")?;
             let e = q.entries[n].clone();
-            *j.queue.lock().unwrap_or_else(|e| e.into_inner()) =
-                json!({"count":q.entries.len(),"completed":n,"name":e.name,"direction":"download"});
+            j.queue(json!({"count":q.entries.len(),"completed":n,"name":e.name,"direction":"download"}));
             receive(client, &d, &e, &owner, &j)?;
             q.entries[n].done = true;
             q.save(&d, &owner)?;
@@ -201,7 +200,7 @@ fn receive<R: Read, W: Write>(
     }
     f.seek(io::SeekFrom::Start(offset)).map_err(|_| ERROR)?;
     job.total.store(e.expected.bytes, Ordering::Relaxed);
-    job.done.store(offset, Ordering::Relaxed);
+    job.done.store(offset, Ordering::Relaxed);job.publish();
     while offset < e.expected.bytes {
         stopped(job).map_err(|_| "Передача остановлена")?;
         let want = (e.expected.bytes - offset).min(buffer.len() as u64) as usize;
@@ -215,7 +214,7 @@ fn receive<R: Read, W: Write>(
         f.sync_data().map_err(|_| ERROR)?;
         hash.update(&buffer[..n]);
         offset += n as u64;
-        job.done.store(offset, Ordering::Relaxed);
+        job.done.store(offset, Ordering::Relaxed);job.publish();
     }
     if <[u8; 32]>::from(hash.finalize()) != e.expected.sha256 {
         drop(f);
@@ -266,6 +265,7 @@ mod tests {
     use std::os::unix::net::UnixStream;
     fn job() -> Job {
         Job {
+            events:events::hub(Path::new("/test-download-events")),
             scope: "test".into(),
             cancel: Arc::new(AtomicBool::new(false)),
             done: AtomicU64::new(0),

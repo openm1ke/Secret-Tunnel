@@ -17,7 +17,9 @@ Complete in order; record evidence before moving to the next stage:
    fault recovery. See TYPED-CORE-ERRORS.md and core-typed-errors receipt.
 3. **Tunnel/DNS contract.** Shared typed commands and a bounded state/event API,
    consumed by both mobile adapters. Report confirmed facts separately from OS
-   protection and never equate SOCKS readiness with leak protection. Current: pending.
+   protection and never equate SOCKS readiness with leak protection. Current:
+   implemented; native start/DNS/stop and Android worker-exit/reconnect checks pass.
+   See TUNNEL-DNS-API.md and the session-api receipt.
 4. **Bindings and SDK.** Generate/check Kotlin and Swift contracts from one source;
    package core with required runtime assets and an isolated consumer build.
    Preserve native lifetime/cancellation guarantees. Current: pending.

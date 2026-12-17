@@ -114,6 +114,8 @@ impl From<CommandError> for String {
 #[derive(Clone, Default)]
 pub struct EmbeddedOptions {
     #[doc(hidden)]
+    pub on_exit:Option<Arc<dyn Fn()+Send+Sync>>,
+    #[doc(hidden)]
     pub host_key_rejected: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Interactive shells use SSH keepalive failure detection without a short idle timeout.
     pub terminal_session: bool,
@@ -1016,6 +1018,12 @@ pub fn start_priority_udp_transport(
         })
 }
 
+struct ExitNotification(Option<Arc<dyn Fn()+Send+Sync>>);
+impl ExitNotification {
+    fn notify(&mut self) {if let Some(callback)=self.0.take(){let _=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||callback()));}}
+}
+impl Drop for ExitNotification {fn drop(&mut self){self.notify();}}
+
 fn start_embedded_worker(
     listener: Option<SocksReservation>,
     server: EmbeddedServer,
@@ -1032,6 +1040,7 @@ fn start_embedded_worker(
     let (ready_tx, ready_rx) = mpsc::channel();
     let (outcome_tx, outcome) = mpsc::channel();
     let join = thread::spawn(move || {
+        let mut exit=ExitNotification(options.on_exit.clone());
         let mut builder = tokio::runtime::Builder::new_multi_thread();
         if options.protect_socket.is_some() || listener.is_none() {
             builder.worker_threads(2);
@@ -1039,6 +1048,7 @@ fn start_embedded_worker(
         let runtime = match builder.enable_all().build() {
             Ok(runtime) => runtime,
             Err(error) => {
+                exit.notify();
                 let _ = outcome_tx.send(Err(error.to_string()));
                 return;
             }
@@ -1052,6 +1062,8 @@ fn start_embedded_worker(
                 result=run_embedded_tunnel(listener,server,stop_rx,tunnel_counters,ready_tx,logs,options,startup) => result,
             }
         });
+        // Publish terminal state before Runtime::drop can wait for blocking tasks.
+        exit.notify();
         let _ = outcome_tx.send(result);
     });
 

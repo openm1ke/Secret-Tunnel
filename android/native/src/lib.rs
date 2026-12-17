@@ -18,49 +18,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-#[derive(Deserialize)]
-struct Config {
-    #[serde(default)]
-    dns: secret_tunnel_core::dns_policy::DnsPolicy,
-    #[serde(default = "android_name")]
-    name: String,
-    host: String,
-    port: u16,
-    user: String,
-    key_path: String,
-    host_key_sha256: String,
-    #[serde(default)]
-    socks_port: u16,
-    #[serde(default)]
-    ssh_jumps: Vec<JumpConfig>,
-    check_agent: Option<bool>,
-    #[serde(default)]
-    device_key_path: String,
-    #[serde(default)]
-    new_session: bool,
-    #[serde(default)]
-    max_connections: usize,
-    #[serde(default)]
-    udp_receive_window: Option<FlowWindow>,
-    #[serde(default)]
-    agent_udp_receive_window: Option<FlowWindow>,
-    #[serde(default)]
-    ssh_tuning: embedded_ssh::SshTuning,
-    #[serde(default)]
-    priority_udp_ssh: bool,
-}
-
-fn android_name() -> String { "Android".into() }
-
-#[derive(Deserialize)]
-struct JumpConfig {
-    name: String,
-    host: String,
-    port: u16,
-    user: String,
-    key_path: String,
-    host_key_sha256: String,
-}
+use secret_tunnel_core::session_api::{self, Config, JumpConfig};
 
 #[derive(Deserialize)]
 struct ProbeConfig {
@@ -70,29 +28,10 @@ struct ProbeConfig {
     ssh_jumps: Vec<JumpConfig>,
 }
 
-fn ssh_jumps(jumps: Vec<JumpConfig>) -> Result<Vec<EmbeddedJump>, String> {
-    if jumps.len() > embedded_ssh::MAX_SSH_JUMPS {
-        return Err("Слишком много промежуточных SSH-серверов".into());
-    }
-    jumps.into_iter().map(|jump| {
-        if jump.host.trim().is_empty() || jump.user.trim().is_empty() || jump.port == 0
-            || jump.key_path.is_empty() || jump.host_key_sha256.is_empty()
-        {
-            return Err(format!("Настройте адрес, ключ и отпечаток сервера «{}»", jump.name));
-        }
-        Ok(EmbeddedJump {
-            server: EmbeddedServer {
-                name: jump.name,
-                host: jump.host,
-                port: jump.port,
-                user: jump.user,
-                key_path: jump.key_path,
-                strict_host_key_checking: "yes".into(),
-            },
-            host_key_sha256: Some(jump.host_key_sha256),
-        })
-    }).collect()
+fn ssh_jumps(jumps:Vec<JumpConfig>)->Result<Vec<EmbeddedJump>,String> {
+    session_api::jumps(jumps).map_err(|error|error.message)
 }
+
 #[derive(Default)]
 struct State {
     tunnel: Option<Session>,
@@ -253,7 +192,11 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_transferUnlock
 }
 fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), String> {
     let raw: String = env.get_string(&config).map_err(|e| e.to_string())?.into();
-    let cfg: Config = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let cfg=Config::parse(&raw,"Android").map_err(|error|error.message)?;
+    start_config(env,cfg,&service)
+}
+fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),String> {
+    if cfg.name.is_empty(){cfg.name="Android".into();}
     if cfg.host.trim().is_empty()
         || cfg.user.trim().is_empty()
         || cfg.port == 0
@@ -288,6 +231,7 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
         }
     }
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    session_api::source().begin(generation,cfg.new_session,cfg.dns.clone());
     if cfg.new_session {
         logs().lock().unwrap().clear();
     }
@@ -319,6 +263,7 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
         let observation_scope = state().lock().unwrap().observations.begin_session(observation_route, false);
         let options = EmbeddedOptions {
             host_key_rejected: None,
+            on_exit:Some(Arc::new(move||session_api::source().failed(generation,session_api::ErrorCode::OperationFailed))),
             terminal_session: false,
             security_observer: None,
             dns: cfg.dns,
@@ -360,7 +305,10 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
         let mut session = Session { primary, priority: None, priority_error: None };
         if let Some(router) = priority_router {
             let result = if session.primary.priority_udp_port().is_some() {
-                embedded_ssh::start_priority_udp_transport(server, logs(), options, &cancelled)
+                {
+                    let mut priority_options=options;priority_options.on_exit=None;
+                    embedded_ssh::start_priority_udp_transport(server, logs(), priority_options, &cancelled)
+                }
             } else {
                 Err("Локальный SOCKS для второго SSH недоступен".into())
             };
@@ -380,8 +328,10 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
     })();
     let mut s = state().lock().map_err(|e| e.to_string())?;
     s.starting = false;
+    if GENERATION.load(Ordering::SeqCst)!=generation {session_api::source().finish_stop(GENERATION.load(Ordering::SeqCst));}
     match result {
         Ok(tunnel) if GENERATION.load(Ordering::SeqCst) == generation => {
+            session_api::source().connected(generation,tunnel.primary.dns_policy());
             s.tunnel = Some(tunnel);
             s.socks_port = cfg.socks_port;
             s.checks = Default::default();
@@ -393,6 +343,7 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
             Err("Запуск отменён".into())
         }
         Err(error) => {
+            session_api::source().failed(generation,session_api::ErrorCode::OperationFailed);
             s.error = error.clone();
             secret_tunnel_core::log_line(&logs(), format!("SSH: {error}"));
             Err(error)
@@ -423,16 +374,14 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_cancel(
     _env: JNIEnv,
     _this: JObject,
 ) {
-    GENERATION.fetch_add(1, Ordering::SeqCst);
+    let generation=GENERATION.fetch_add(1, Ordering::SeqCst)+1;
+    session_api::source().stopping(generation);
 }
-#[no_mangle]
-pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_stop(
-    _env: JNIEnv,
-    _this: JObject,
-) {
-    GENERATION.fetch_add(1, Ordering::SeqCst);
+fn stop_native() {
+    let generation=GENERATION.fetch_add(1, Ordering::SeqCst)+1;
+    session_api::source().stopping(generation);
     let tunnel = {
-        let mut s = state().lock().unwrap();
+        let mut s = state().lock().unwrap_or_else(|e|e.into_inner());
         s.checks = Default::default();
         s.socks_port = 0;
         s.observations.end_session();
@@ -448,12 +397,12 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_stop(
         let transport = tunnel.stop();
         state().lock().unwrap().transport = Some(transport);
     }
+    if !state().lock().unwrap_or_else(|e|e.into_inner()).starting {session_api::source().finish_stop(generation);}
+
 }
 #[no_mangle]
-pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(
-    mut env: JNIEnv,
-    _this: JObject,
-) -> jstring {
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_stop(_:JNIEnv,_:JObject){stop_native();}
+fn status_value()->serde_json::Value {
     let mut s = state().lock().unwrap();
     if let Some(error) = s.tunnel.as_ref().and_then(|t| t.primary.try_wait()) {
         s.error = error;
@@ -498,10 +447,12 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(
     });
     let checks = if running { s.checks.snapshot() } else { Default::default() };
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
-    let value=json!({"ssh_security":s.tunnel.as_ref().filter(|_|running).map(|t|t.primary.ssh_security()),"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()}).to_string();
-    output(&mut env, value)
+    let value=json!({"ssh_security":s.tunnel.as_ref().filter(|_|running).map(|t|t.primary.ssh_security()),"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()});
+    session_api::source().totals(GENERATION.load(Ordering::SeqCst),totals.0,totals.1);
+    value
 }
-
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(mut env:JNIEnv,_:JObject)->jstring {output(&mut env,status_value().to_string())}
 #[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_checkConnection(
     mut env: JNIEnv,
@@ -763,3 +714,11 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_registerKey(
 }
 
 mod drive;
+
+fn check_config(mut cfg:Config)->Result<String,String> {
+    if cfg.name.is_empty(){cfg.name="Android".into();}
+    cfg.validate(false).map_err(|error|error.message)?;
+    embedded_ssh::diagnose_server_with_options(EmbeddedServer {name:cfg.name,host:cfg.host,port:cfg.port,user:cfg.user,key_path:cfg.key_path,strict_host_key_checking:"yes".into()},EmbeddedOptions {host_key_sha256:Some(cfg.host_key_sha256),jumps:ssh_jumps(cfg.ssh_jumps)?,ssh_tuning:cfg.ssh_tuning,dns:cfg.dns,..Default::default()},cfg.check_agent.unwrap_or(true))
+}
+
+mod session;

@@ -129,6 +129,20 @@ class MainActivity:LocalizedActivity() {
     private val main=Handler(Looper.getMainLooper())
     private val meter=TrafficMeter()
     private var privacyView:PrivacyStatusView?=null
+    private var coreEvents:CoreSessionEvents?=null
+    private var corePhase:CorePhase?=null
+    private var coreGeneration = -1L
+    private fun observeCoreSession(){
+        if(coreEvents!=null)return
+        coreEvents=runCatching{CoreSessionEvents {snapshot->
+            val changed=corePhase!=snapshot.phase||coreGeneration!=snapshot.generation
+            corePhase=snapshot.phase;coreGeneration=snapshot.generation
+            lastStatus.put("running",snapshot.phase==CorePhase.CONNECTED)
+                .put("starting",snapshot.phase==CorePhase.CONNECTING||snapshot.phase==CorePhase.RECONNECTING)
+                .put("rx",snapshot.rx).put("tx",snapshot.tx)
+            if(changed){main.removeCallbacks(poll);main.post(poll)}
+        }}.getOrNull()
+    }
     private var lastStatusSampleAt:Long?=null
     private var lastStatus=JSONObject()
     private var previousConnectionFailure: PreviousConnectionFailure? = null
@@ -154,7 +168,7 @@ class MainActivity:LocalizedActivity() {
         override fun run(){
             try{
                 if (TunnelVpnService.nativeStatusAvailable) {
-                    lastStatus=JSONObject(NativeBridge.status());lastStatusSampleAt=SystemClock.elapsedRealtime()
+                    lastStatus=TunnelApi.status().details;lastStatusSampleAt=SystemClock.elapsedRealtime()
                 }
                 val rx=lastStatus.optLong("rx");val tx=lastStatus.optLong("tx")
                 val rate=meter.sample(SystemClock.elapsedRealtime(),rx,tx)
@@ -259,8 +273,8 @@ class MainActivity:LocalizedActivity() {
         super.onStop()
     }
 
-    override fun onResume(){super.onResume();DriveTransferService.recover(applicationContext);if(startupFailed||!::store.isInitialized||isFinishing)return;main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
-    override fun onPause(){main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
+    override fun onResume(){super.onResume();DriveTransferService.recover(applicationContext);if(startupFailed||!::store.isInitialized||isFinishing)return;observeCoreSession();main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
+    override fun onPause(){coreEvents?.close();coreEvents=null;main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
     override fun onSaveInstanceState(out:Bundle){
         if(!::store.isInitialized){super.onSaveInstanceState(out);return}
         out.putString("page",page);out.putString("editingId",editingId);out.putString("importId",importId);out.putString("pendingProxy",pendingProxy);out.putString("search",searchQuery)
@@ -492,7 +506,7 @@ class MainActivity:LocalizedActivity() {
         checkConnectionButton=button(tr("Проверить соединение")){
             val error=NativeBridge.checkConnection()
             if(error.isNotBlank())toast(error)
-            else { lastStatus=JSONObject(NativeBridge.status());lastStatusSampleAt=SystemClock.elapsedRealtime();refreshConnectionHealth() }
+            else { lastStatus=TunnelApi.status().details;lastStatusSampleAt=SystemClock.elapsedRealtime();refreshConnectionHealth() }
         }.also{health.addView(it,spaced(8))}
         health.addView(button(tr("Приватность")){go("privacy")},spaced(8))
         health.addView(label(tr("Проверки TCP, UDP и DNS идут через SOCKS. Они не подтверждают захват приложений или отсутствие системных DNS-утечек. В режиме DoT UDP проверяется отдельным пакетом NTP."),12,false,palette.muted),spaced(6))

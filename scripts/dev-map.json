@@ -99,7 +99,8 @@
         "dns",
         "mux",
         "keys",
-        "recovery"
+        "recovery",
+        "core-api"
       ],
       "guidance": [
         "src-tauri/AGENTS.md",
@@ -258,7 +259,8 @@
       "related": [
         "ssh",
         "interception",
-        "observability"
+        "observability",
+        "core-api"
       ],
       "guidance": [
         "android/AGENTS.md",
@@ -632,7 +634,8 @@
         "ssh",
         "dns",
         "files",
-        "recovery"
+        "recovery",
+        "core-api"
       ],
       "guidance": [
         "android/AGENTS.md",
@@ -738,6 +741,54 @@
       ],
       "guidance": [
         "docs/development/README.md"
+      ]
+    },
+    "core-api": {
+      "summary": "Typed Rust contracts, tunnel/DNS snapshots and native event adapters",
+      "entry": [
+        "tunnel-core/src/session_api.rs#Config",
+        "tunnel-core/src/session_api.rs#Source",
+        "tunnel-core/src/session_api.rs#dispatch",
+        "android/native/src/session.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelApi.kt",
+        "ios/Shared/TunnelApi.swift",
+        "tunnel-core/src/drive/api.rs",
+        "tunnel-core/src/drive/error.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/CoreSessionEvents.kt",
+        "ios/Shared/CoreSessionEvents.swift"
+      ],
+      "flow": "Typed commands → shared validation → OS backend → one Rust SSH engine; generation-scoped latest snapshots → JNI/C → native UI. Diagnostics projections remain compatible; SOCKS readiness is not OS protection proof.",
+      "watch": [
+        "tunnel-core/src/session_api.rs",
+        "tunnel-core/src/drive/api.rs",
+        "tunnel-core/src/drive/error.rs",
+        "android/native/src/session.rs",
+        "ios/native/**",
+        "android/app/src/**/java/dev/secrettunnel/android/*Api*",
+        "ios/Shared/*Api*",
+        "ios/Shared/Core*"
+      ],
+      "checks": [
+        "core",
+        "core-boundary",
+        "core-isolation",
+        "android",
+        "ios",
+        "desktop"
+      ],
+      "related": [
+        "ssh",
+        "dns",
+        "files",
+        "mobile"
+      ],
+      "guidance": [
+        "tunnel-core/AGENTS.md",
+        "android/AGENTS.md",
+        "ios/AGENTS.md",
+        "docs/development/CORE-NATIVE-ROADMAP.md",
+        "docs/development/TYPED-CORE-ERRORS.md",
+        "docs/development/TUNNEL-DNS-API.md"
       ]
     }
   }

@@ -62,6 +62,7 @@ android.sourceSets.getByName("main").assets.directories.add(rootProject.file("..
 android.sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../release-trust/fixtures").path)
 
 android.sourceSets.getByName("test").resources.srcDir(rootProject.file("../tunnel-core/fixtures/drive-api"))
+android.sourceSets.getByName("test").resources.srcDir(rootProject.file("../tunnel-core/fixtures/session-api"))
 android.sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../tunnel-core/fixtures/drive-api").path)
 
 abstract class CopyHelpAssets : DefaultTask() {

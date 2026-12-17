@@ -6,6 +6,19 @@ import os.log
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let log = OSLog(subsystem: "dev.secrettunnel.ios", category: "tunnel")
     private var hevThread: Thread?
+    private var coreEvents:CoreSessionEvents?
+    private let coreEventsLock=NSLock()
+    private func observeCore(){
+        var lastPhase:CorePhase?;var lastGeneration:UInt64?
+        let next=try? CoreSessionEvents { [weak self] value in
+            guard let self else{return}
+            guard lastPhase != value.phase || lastGeneration != value.generation else{return}
+            lastPhase=value.phase;lastGeneration=value.generation
+            os_log("Rust lifecycle %{public}@ generation %llu",log:self.log,value.phase.rawValue,value.generation)
+        }
+        coreEventsLock.lock();let old=coreEvents;coreEvents=next;coreEventsLock.unlock();old?.close()
+    }
+    private func closeCore(){coreEventsLock.lock();let old=coreEvents;coreEvents=nil;coreEventsLock.unlock();old?.close()}
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         let settings = Shared.loadSettings()
@@ -19,8 +32,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 try SSHKeyAccess.unlockProvider(config:config,options:options)
             }
             catch { SSHKeyAccess.endSession(); return completionHandler(fail(error.localizedDescription)) }
+            observeCore()
             let error = RustCore.start(config)
             if !error.isEmpty {
+                closeCore()
                 SSHKeyAccess.endSession()
                 os_log("SSH start failed: %{public}@", log: log, type: .error, error)
                 return completionHandler(fail(error))
@@ -30,12 +45,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             setTunnelNetworkSettings(TunnelNetworkPolicy.networkSettings(server: entry)) { [self] error in
                 if let error {
                     RustCore.stop()
+                    closeCore()
                     SSHKeyAccess.endSession()
                     return completionHandler(error)
                 }
                 let fd = st_find_utun_fd()
                 guard fd >= 0 else {
                     RustCore.stop()
+                    closeCore()
                     SSHKeyAccess.endSession()
                     return completionHandler(fail("Не найден дескриптор utun"))
                 }
@@ -53,13 +70,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         diagnosticsTimer = nil
         hev_socks5_tunnel_quit()
         RustCore.stop()
+        closeCore()
         SSHKeyAccess.endSession()
         completionHandler()
     }
 
     /// The app polls status (traffic totals, errors, log tail) through provider messages.
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
-        var status = jsonObject(RustCore.status())
+        var status = RustCore.statusValue()
         var tx = 0, txBytes = 0, rx = 0, rxBytes = 0
         hev_socks5_tunnel_stats(&tx, &txBytes, &rx, &rxBytes)
         status["tun_tx_bytes"] = txBytes
@@ -103,7 +121,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func logDiagnostics() {
         var txPackets = 0, txBytes = 0, rxPackets = 0, rxBytes = 0
         hev_socks5_tunnel_stats(&txPackets, &txBytes, &rxPackets, &rxBytes)
-        let status = jsonObject(RustCore.status())
+        let status = RustCore.statusValue()
         os_log("TUN stats: tx %d pkts/%d B, rx %d pkts/%d B; SSH rx %{public}@ tx %{public}@ running %{public}@ error %{public}@; memory %.1f MB",
                log: log, txPackets, txBytes, rxPackets, rxBytes,
                "\(status["rx"] ?? 0)", "\(status["tx"] ?? 0)", "\(status["running"] ?? false)", "\(status["error"] ?? "")",

@@ -34,6 +34,11 @@ char *st_ios_drive_progress(int cancel);
 // Keep context alive until unobserve returns. Callback must only enqueue UI work.
 uint64_t st_ios_drive_observe(const char *root, void (*callback)(const char *, void *), void *context);
 void st_ios_drive_unobserve(uint64_t handle);
+// Versioned session commands. Response strings are owned and use st_ios_free.
+char *st_ios_session_api(const char *request);
+// Borrowed UTF-8 on a Rust worker; enqueue only. Unobserve joins callbacks.
+uint64_t st_ios_session_observe(void (*callback)(const char *, void *), void *context);
+void st_ios_session_unobserve(uint64_t handle);
 void st_ios_free(char *value);
 // Run on a worker thread. Returned string must be released with st_ios_free.
 char *st_ios_hosting(const char *request, const char *cache_dir, int vpn_active);

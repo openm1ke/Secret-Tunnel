@@ -113,12 +113,6 @@ enum DrivePhase:String,Decodable {case running,retrying,waitingNetwork="waiting_
 struct DriveRecoveryStatus:Decodable {let phase:DrivePhase;let attempt:Int}
 struct DriveQueueProgress:Decodable {let completed:Int;let count:Int;let name:String;let completedBytes:UInt64;let totalBytes:UInt64;let direction:String?}
 struct DriveProgress:Decodable {let busy:Bool;let done:UInt64;let total:UInt64;let queue:DriveQueueProgress?;let recovery:DriveRecoveryStatus?}
-enum DriveErrorCode:String,Decodable,CaseIterable {case invalidRequest="invalid_request",unsupportedVersion="unsupported_version",invalidEndpoint="invalid_endpoint",busy,cancelled,queueConflict="queue_conflict",recoveryState="recovery_state",operationFailed="operation_failed",internalFailure="internal",networkUnavailable="network_unavailable",timeout,sshUnavailable="ssh_unavailable",sshAuthentication="ssh_authentication",hostKeyRejected="host_key_rejected",keyUnavailable="key_unavailable",keyMismatch="key_mismatch",agentIncompatible="agent_incompatible",setupRequired="setup_required",notFound="not_found",conflict,quotaExceeded="quota_exceeded",incomplete,integrity,storage,permissionDenied="permission_denied"}
-struct DriveFailure:Error,LocalizedError,Decodable {
-    let code:DriveErrorCode;let message:String
-    init(_ code:DriveErrorCode,_ message:String){self.code=code;self.message=message}
-    var errorDescription:String?{message}
-}
 struct DriveFile:Decodable {let id:String;let name:String?;let expected:DriveSpec?}
 struct DrivePage:Decodable {
     let files:[DriveFile];let revision:DriveSpec?;let needsKey:Bool;let canUpload:Bool

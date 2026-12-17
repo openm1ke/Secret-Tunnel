@@ -30,3 +30,5 @@ pub mod drive_catalog;
 #[doc(hidden)]
 pub mod drive_key_crypto;
 pub mod drive;
+
+pub mod session_api;

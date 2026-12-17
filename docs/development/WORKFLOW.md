@@ -57,6 +57,33 @@ APKs need the signing keystore. Check debug resources with
 
 `--ignored` tests in `speedtest.rs` measure a live tunnel on `127.0.0.1:1080`; run them only on purpose.
 
+## Android and Windows test builds
+
+Use **Actions → Android and Windows test builds → Run workflow**, selecting the
+branch to test. CLI equivalent:
+
+```sh
+gh workflow run platform-builds.yml --ref <branch>
+gh run list --workflow platform-builds.yml --limit 3
+```
+
+This manual workflow builds Android mobile + TV and Windows x64 setup + portable.
+It does not build macOS, bump versions, create tags or publish GitHub Releases.
+All jobs check out the same resolved commit; the Windows bundle includes an agent
+built from that commit. The final `candidate-receipt` contains `BUILD.txt` and
+SHA-256 checksums for the four downloadable packages. Artifacts expire after 14 days
+(the internal agent dependency after 7). Download packages from the run's Artifacts.
+Checksums identify the candidate; they are not production update signatures.
+
+Android APKs are debug builds named **Secret Tunnel Test**, with a separate
+`.testbuild` application ID. They can coexist with the installed release, but use
+separate settings and keys. CI debug signing keys can differ between runs; if an
+update reports a signature mismatch, export test settings and remove only the test
+app before reinstalling. These builds do not measure release UI performance.
+Windows packages use the usual settings directory: back it up before testing, or
+run portable with an isolated APPDATA. Running this workflow does not modify any
+live server; manually updating an agent is a separate operation.
+
 ## Versions and releases
 
 - Apps and the server agent share **one version**. Change it only with

@@ -84,7 +84,7 @@ class DriveRecoveryTest {
                 }
                 Thread.sleep(100)
             }
-            assertTrue("No retry snapshot",snapshots.any{it.state==DriveQueueState.RETRYING})
+            assertTrue("No retry snapshot; busy=${session.busy}; message=${session.message}; states=${snapshots.map{it.state}.distinct()}; done=${snapshots.maxOfOrNull{it.progress.done}}",snapshots.any{it.state==DriveQueueState.RETRYING})
             assertTrue("No mid-upload fault injected: ${session.message}",dropped)
             assertFalse("Transfer did not finish",session.busy)
             assertNull("Recovery intent remains: ${session.message}",session.journal.read())

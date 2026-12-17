@@ -117,7 +117,7 @@ class DriveDownloadRecoveryTest {
                 if(!paused&&(snapshots.lastOrNull()?.takeIf{it.state==DriveQueueState.RUNNING&&it.server==session.server}?.progress?.done?:0)>65536){activity.onActivity{session.pause()};paused=true}
                 Thread.sleep(100)
             }
-            assertTrue("No partial receive before pause",paused);assertFalse(session.busy)
+            assertTrue("No partial receive before pause; busy=${session.busy}; message=${session.message}; states=${snapshots.map{it.state}.distinct()}; done=${snapshots.maxOfOrNull{it.progress.done}}",paused);assertFalse(session.busy)
             assertFalse(session.journal.read()!!.enabled)
             activity.onActivity{session.restore()};Thread.sleep(1000);assertFalse("Paused queue auto-started",session.busy)
             activity.onActivity{session.resumeSaved()}

@@ -29,12 +29,12 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 type Target = (ssh::EmbeddedServer, ssh::EmbeddedOptions);
 #[path = "drive/api.rs"]
 pub mod api;
-#[path = "drive/events.rs"]
-pub mod events;
 #[path = "drive/batch.rs"]
 mod batch;
 #[path = "drive/downloads.rs"]
 mod downloads;
+#[path = "drive/events.rs"]
+pub mod events;
 #[path = "drive/recovery.rs"]
 pub mod recovery;
 const COMMAND: &str = "\"$HOME/.local/bin/secret-tunnel-agent\" --file-stdio-v1";
@@ -169,7 +169,7 @@ struct Job {
     cancel: Arc<AtomicBool>,
     done: AtomicU64,
     total: AtomicU64,
-    queue: Mutex<Value>,
+    queue: Mutex<Option<api::QueueProgress>>,
 }
 static JOB: OnceLock<Mutex<Option<Arc<Job>>>> = OnceLock::new();
 static EXTERNAL_TRAFFIC: AtomicBool = AtomicBool::new(false);
@@ -182,20 +182,44 @@ pub fn pacing_override(pace: fn(secret_tunnel_files::bandwidth::Direction, usize
     let _ = PACE_OVERRIDE.set(pace);
 }
 impl Job {
-    fn publish(&self) { self.events.counters(self.done.load(Ordering::Relaxed),self.total.load(Ordering::Relaxed)); }
-    fn queue(&self,value:Value) {
-        self.events.queue(serde_json::from_value(value.clone()).ok());
-        *self.queue.lock().unwrap_or_else(|e|e.into_inner())=value;
+    fn publish(&self) {
+        self.events.counters(
+            self.done.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        );
+    }
+    fn queue(&self, value: api::QueueProgress) {
+        self.events.queue(Some(value.clone()));
+        *self.queue.lock().unwrap_or_else(|e| e.into_inner()) = Some(value);
     }
 }
-pub fn progress() -> String {
+fn progress_snapshot() -> api::Progress {
     let job = JOB
         .get_or_init(|| Mutex::new(None))
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let recovery = recovery::status();
-    match job.as_ref(){Some(j)=>json!({"recovery":recovery,"busy":true,"done":j.done.load(Ordering::Relaxed),"total":j.total.load(Ordering::Relaxed),"queue":j.queue.lock().unwrap_or_else(|e|e.into_inner()).clone()}).to_string(),None=>json!({"busy":recovery.is_some(),"recovery":recovery}).to_string()}
+    match job.as_ref() {
+        Some(j) => api::Progress {
+            busy: true,
+            done: j.done.load(Ordering::Relaxed),
+            total: j.total.load(Ordering::Relaxed),
+            queue: j.queue.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            recovery,
+        },
+        None => api::Progress {
+            busy: recovery.is_some(),
+            done: 0,
+            total: 0,
+            queue: None,
+            recovery,
+        },
+    }
 }
+pub fn progress() -> String {
+    serde_json::to_string(&progress_snapshot()).unwrap_or_else(|_| "{}".into())
+}
+
 pub fn cancel() {
     if let Some(j) = JOB
         .get_or_init(|| Mutex::new(None))
@@ -263,6 +287,7 @@ pub fn execute_on_route(
         Arc::new(AtomicBool::new(false)),
     )
 }
+#[cfg(test)]
 fn execute_controlled(config: &str, request: &str, root: &str, cancel: Arc<AtomicBool>) -> String {
     match serde_json::from_str::<Endpoint>(config)
         .map_err(|_| ERROR.to_owned())
@@ -287,7 +312,10 @@ fn execute_route_controlled(
         .map_err(|_| api::DriveError::from(api::ErrorCode::InvalidRequest))
         .and_then(|req| execute_request_on_route(target, req, Path::new(root), local, cancel));
     match result {
-        Ok(v) => v.to_string(),
+        Ok(v) => match v.legacy() {
+            Ok(v) => v.to_string(),
+            Err(e) => json!({"error":e.message}).to_string(),
+        },
         Err(e) => json!({"error":e.message}).to_string(),
     }
 }
@@ -297,7 +325,7 @@ fn execute_request_on_route(
     root: &Path,
     local: Option<pq::Identity>,
     cancel: Arc<AtomicBool>,
-) -> Result<Value, api::DriveError> {
+) -> Result<api::Output, api::DriveError> {
     if cancel.load(Ordering::SeqCst) {
         return Err(api::ErrorCode::Cancelled.into());
     }
@@ -307,14 +335,14 @@ fn execute_request_on_route(
         return Err(api::ErrorCode::InvalidRequest.into());
     }
     private_dir(&root).map_err(api::DriveError::operation)?;
-    let events=events::hub(&root);
+    let events = events::hub(&root);
     let job = Arc::new(Job {
-        events:events.clone(),
+        events: events.clone(),
         scope: scope(&target),
         cancel,
         done: AtomicU64::new(0),
         total: AtomicU64::new(0),
-        queue: Mutex::new(Value::Null),
+        queue: Mutex::new(None),
     });
     {
         let mut active = JOB
@@ -521,15 +549,16 @@ async fn run(
     root: PathBuf,
     job: Arc<Job>,
     local: Option<pq::Identity>,
-) -> Result<Value, String> {
+) -> Result<api::Output, String> {
     let dir = root.join(&job.scope);
     private_dir(&dir)?;
     // Recovery must distinguish an acknowledged queue from an interrupted enqueue
     // without depending on network availability or reading private file names.
     if matches!(request, Request::LocalQueue {}) {
-        return Ok(
-            json!({"queued":dir.join("batch.age").is_file(),"pending":dir.join("pending.json").is_file()}),
-        );
+        return Ok(api::Output::LocalQueue(api::LocalQueue {
+            queued: dir.join("batch.age").is_file(),
+            pending: dir.join("pending.json").is_file(),
+        }));
     }
     if matches!(request, Request::Setup {}) {
         let (exit, out, _) = ssh::run_on_server(
@@ -543,14 +572,11 @@ async fn run(
         if exit != 0 {
             return Err("Не удалось настроить файлы на сервере.".into());
         }
-        let report: Value = serde_json::from_str(&out).map_err(|_| ERROR)?;
-        if report["drive"] != true {
-            return Err(format!(
-                "Не удалось настроить Drive ({})",
-                report["detail"].as_str().unwrap_or("ошибка")
-            ));
+        let report: api::SetupReport = serde_json::from_str(&out).map_err(|_| ERROR)?;
+        if !report.drive {
+            return Err(format!("Не удалось настроить Drive ({})", report.detail));
         }
-        return Ok(report);
+        return Ok(api::Output::Setup(report));
     }
     let owner = identity(&target, &dir).await?.or(local);
     if matches!(request, Request::Bind {} | Request::Import { .. }) {
@@ -591,45 +617,57 @@ async fn run(
         )?;
         remote(&target, &blob).await?;
         identity(&target, &dir).await?;
-        return Ok(json!({"key_info":info(&candidate)}));
+        return Ok(api::Output::Key {
+            key_info: info(&candidate),
+        });
     }
     if let Request::Page {} = request {
         let dir2 = dir.clone();
         return connected(target, job, move |client| {
-            let page = page(client, owner.as_ref())?;
-            let mut result = serde_json::to_value(page).map_err(|_| ERROR)?;
-            result["needs_key"] = json!(owner.is_none());
-            result["downloads"] = match owner.as_ref() {
-                Some(owner) => downloads::status(&dir2, owner)?,
-                None => Value::Null,
+            let mut result = api::Page::from(page(client, owner.as_ref())?);
+            result.needs_key = owner.is_none();
+            result.downloads = owner
+                .as_ref()
+                .map(|owner| downloads::status(&dir2, owner))
+                .transpose()?;
+            result.queue = match owner.as_ref() {
+                Some(owner) => batch::Batch::load(&dir2, owner)?.map(|b| b.status()),
+                None => None,
             };
-            result["queue"] = match owner.as_ref() {
-                Some(owner) => batch::Batch::load(&dir2, owner)?
-                    .map(|b| b.status())
-                    .unwrap_or(Value::Null),
-                None => Value::Null,
-            };
-            result["pending"] = if dir2.join("pending.json").exists() {
-                serde_json::from_reader(File::open(dir2.join("pending.json")).map_err(|_| ERROR)?)
-                    .map_err(|_| ERROR)?
+            result.pending = if dir2.join("pending.json").exists() {
+                Some(
+                    serde_json::from_reader(
+                        File::open(dir2.join("pending.json")).map_err(|_| ERROR)?,
+                    )
+                    .map_err(|_| ERROR)?,
+                )
             } else {
-                Value::Null
+                None
             };
-            Ok(result)
+            Ok(api::Output::Page(Box::new(result)))
         })
         .await;
     }
     let owner = owner.ok_or(MISSING)?;
     match request {
         Request::Enqueue { sources, folder } => {
-            batch::enqueue(target, job, dir, owner, sources, folder).await
+            batch::enqueue(target, job, dir, owner, sources, folder)
+                .await
+                .map(api::Output::UploadQueue)
         }
-        Request::RunQueue {} => batch::run(target, job, dir, owner).await,
+        Request::RunQueue {} => batch::run(target, job, dir, owner)
+            .await
+            .map(api::Output::UploadQueue),
         Request::EnqueueDownloads { files } => {
             downloads::enqueue(&dir, &owner, files.into_iter().map(Into::into).collect())
+                .map(api::Output::DownloadQueue)
         }
-        Request::RunDownloads {} => downloads::run(target, job, dir, owner).await,
-        Request::DiscardDownloads {} => downloads::discard(&dir, &owner),
+        Request::RunDownloads {} => downloads::run(target, job, dir, owner)
+            .await
+            .map(api::Output::DownloadQueue),
+        Request::DiscardDownloads {} => {
+            downloads::discard(&dir, &owner).map(|_| api::Output::Success {})
+        }
         Request::DiscardQueue {} => {
             if dir.join("pending.json").exists() {
                 return Err("Сначала отмените текущую отправку.".into());
@@ -639,7 +677,7 @@ async fn run(
                 Err(e) if e.kind() == io::ErrorKind::NotFound => (),
                 Err(_) => return Err(ERROR.into()),
             }
-            Ok(json!({"ok":true}))
+            Ok(api::Output::Success {})
         }
         Request::Export {
             destination,
@@ -652,12 +690,13 @@ async fn run(
             }
             crypto::backup_identity(&owner, passphrase, &destination)
                 .map_err(catalog::transfer_error)?;
-            Ok(json!({"ok":true}))
+            Ok(api::Output::Success {})
         }
         Request::Edit { edit } => {
             connected(target, job, move |client| {
-                serde_json::to_value(catalog::catalog_on(client, Some(edit), || Ok(Some(owner)))?)
-                    .map_err(|_| ERROR.into())
+                Ok(api::Output::Page(Box::new(api::Page::from(
+                    catalog::catalog_on(client, Some(edit), || Ok(Some(owner)))?,
+                ))))
             })
             .await
         }
@@ -675,7 +714,7 @@ async fn run(
                     .map_err(catalog::transfer_error)?;
                 crypto::decrypt(File::open(path).map_err(|_| ERROR)?, &owner, &destination)
                     .map_err(catalog::transfer_error)?;
-                Ok(json!({"ok":true}))
+                Ok(api::Output::Success {})
             })
             .await
         }
@@ -690,7 +729,7 @@ async fn run(
                 client
                     .purge(revision, &ids, &tree.seal(&owner)?)
                     .map_err(catalog::transfer_error)?;
-                Ok(json!({"ok":true}))
+                Ok(api::Output::Success {})
             })
             .await
         }
@@ -712,7 +751,7 @@ async fn run(
                     Err(_) => return Err(ERROR.into()),
                 }
             }
-            Ok(json!({"ok":true}))
+            Ok(api::Output::Success {})
         }
         Request::Upload {
             source,
@@ -764,7 +803,9 @@ async fn run(
             f.as_file().sync_all().map_err(|_| ERROR)?;
             f.persist_noclobber(dir.join("pending.json"))
                 .map_err(|_| ERROR)?;
-            send(target, job, dir, owner, pending).await
+            send(target, job, dir, owner, pending)
+                .await
+                .map(|_| api::Output::Success {})
         }
         Request::Resume {} => {
             let pending: Pending = serde_json::from_reader(
@@ -774,7 +815,9 @@ async fn run(
             .map_err(|_| ERROR)?;
             crypto::DriveMetadata::open(pending.id, &pending.metadata, &owner)
                 .map_err(catalog::transfer_error)?;
-            send(target, job, dir, owner, pending).await
+            send(target, job, dir, owner, pending)
+                .await
+                .map(|_| api::Output::Success {})
         }
         _ => Err(ERROR.into()),
     }
@@ -785,14 +828,15 @@ async fn send(
     dir: PathBuf,
     owner: pq::Identity,
     p: Pending,
-) -> Result<Value, String> {
+) -> Result<(), String> {
     connected(target, job.clone(), move |client| {
         // Folder and version targets must still refer to the revision selected before upload.
         let page = page(client, Some(&owner))?;
         if page.revision != Some(p.revision) {
             return Err(layout::STALE.into());
         }
-        job.total.store(p.spec.bytes, Ordering::Relaxed);job.publish();
+        job.total.store(p.spec.bytes, Ordering::Relaxed);
+        job.publish();
         client
             .upload_with_progress(
                 p.id,
@@ -801,7 +845,8 @@ async fn send(
                 &p.metadata,
                 |n| {
                     stopped(&job)?;
-                    job.done.store(n, Ordering::Relaxed);job.publish();
+                    job.done.store(n, Ordering::Relaxed);
+                    job.publish();
                     Ok(())
                 },
             )
@@ -818,7 +863,7 @@ async fn send(
         }
         fs::remove_file(dir.join("pending.json")).map_err(|_| ERROR)?;
         fs::remove_file(dir.join("pending.age")).map_err(|_| ERROR)?;
-        Ok(json!({"ok":true}))
+        Ok(())
     })
     .await
 }

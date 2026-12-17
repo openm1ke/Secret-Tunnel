@@ -67,8 +67,22 @@ impl Queue {
             .map_err(|_| ERROR)?;
         Ok(())
     }
-    fn status(&self, dir: &Path) -> Value {
-        json!({"count":self.entries.len(),"completed":self.entries.iter().filter(|e|e.done).count(),"entries":self.entries.iter().map(|e|json!({"id":e.id,"name":e.name,"bytes":e.expected.bytes,"done":e.done,"destination":if e.done{Some(output(dir,e))}else{None}})).collect::<Vec<_>>()})
+    fn status(&self, dir: &Path) -> api::DownloadQueue {
+        api::DownloadQueue {
+            count: self.entries.len(),
+            completed: self.entries.iter().filter(|e| e.done).count(),
+            entries: self
+                .entries
+                .iter()
+                .map(|e| api::DownloadItem {
+                    id: e.id,
+                    name: e.name.clone(),
+                    bytes: e.expected.bytes,
+                    done: e.done,
+                    destination: if e.done { Some(output(dir, e)) } else { None },
+                })
+                .collect(),
+        }
     }
 }
 fn output(dir: &Path, e: &Entry) -> PathBuf {
@@ -77,14 +91,14 @@ fn output(dir: &Path, e: &Entry) -> PathBuf {
         .join("content")
         .join(&e.name)
 }
-pub(super) fn status(dir: &Path, owner: &pq::Identity) -> Result<Value, String> {
+pub(super) fn status(dir: &Path, owner: &pq::Identity) -> Result<api::DownloadQueue, String> {
     Ok(Queue::load(dir, owner)?.status(dir))
 }
 pub(super) fn enqueue(
     dir: &Path,
     owner: &pq::Identity,
     files: Vec<Entry>,
-) -> Result<Value, String> {
+) -> Result<api::DownloadQueue, String> {
     if files.is_empty() || files.len() > 256 {
         return Err("Выберите файлы для скачивания.".into());
     }
@@ -108,7 +122,7 @@ pub(super) fn enqueue(
     q.save(dir, owner)?;
     Ok(q.status(dir))
 }
-pub(super) fn discard(dir: &Path, owner: &pq::Identity) -> Result<Value, String> {
+pub(super) fn discard(dir: &Path, owner: &pq::Identity) -> Result<(), String> {
     // Read/authenticate before deleting any local queue data.
     let _ = Queue::load(dir, owner)?;
     let received = dir.join("received");
@@ -120,14 +134,14 @@ pub(super) fn discard(dir: &Path, owner: &pq::Identity) -> Result<Value, String>
         entries: vec![],
     }
     .save(dir, owner)?;
-    Ok(json!({"ok":true}))
+    Ok(())
 }
 pub(super) async fn run(
     target: Target,
     job: Arc<Job>,
     dir: PathBuf,
     owner: pq::Identity,
-) -> Result<Value, String> {
+) -> Result<api::DownloadQueue, String> {
     let mut q = Queue::load(&dir, &owner)?;
     let d = dir.clone();
     let j = job.clone();
@@ -138,7 +152,14 @@ pub(super) async fn run(
             }
             stopped(&j).map_err(|_| "Передача остановлена")?;
             let e = q.entries[n].clone();
-            j.queue(json!({"count":q.entries.len(),"completed":n,"name":e.name,"direction":"download"}));
+            j.queue(api::QueueProgress {
+                count: q.entries.len(),
+                completed: n,
+                name: e.name.clone(),
+                direction: Some("download".into()),
+                completed_bytes: 0,
+                total_bytes: 0,
+            });
             receive(client, &d, &e, &owner, &j)?;
             q.entries[n].done = true;
             q.save(&d, &owner)?;
@@ -200,7 +221,8 @@ fn receive<R: Read, W: Write>(
     }
     f.seek(io::SeekFrom::Start(offset)).map_err(|_| ERROR)?;
     job.total.store(e.expected.bytes, Ordering::Relaxed);
-    job.done.store(offset, Ordering::Relaxed);job.publish();
+    job.done.store(offset, Ordering::Relaxed);
+    job.publish();
     while offset < e.expected.bytes {
         stopped(job).map_err(|_| "Передача остановлена")?;
         let want = (e.expected.bytes - offset).min(buffer.len() as u64) as usize;
@@ -214,7 +236,8 @@ fn receive<R: Read, W: Write>(
         f.sync_data().map_err(|_| ERROR)?;
         hash.update(&buffer[..n]);
         offset += n as u64;
-        job.done.store(offset, Ordering::Relaxed);job.publish();
+        job.done.store(offset, Ordering::Relaxed);
+        job.publish();
     }
     if <[u8; 32]>::from(hash.finalize()) != e.expected.sha256 {
         drop(f);
@@ -265,12 +288,12 @@ mod tests {
     use std::os::unix::net::UnixStream;
     fn job() -> Job {
         Job {
-            events:events::hub(Path::new("/test-download-events")),
+            events: events::hub(Path::new("/test-download-events")),
             scope: "test".into(),
             cancel: Arc::new(AtomicBool::new(false)),
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
-            queue: Mutex::new(Value::Null),
+            queue: Mutex::new(None),
         }
     }
     #[test]

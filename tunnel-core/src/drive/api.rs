@@ -277,66 +277,80 @@ pub enum Action {
     Progress { cancel: bool },
 }
 
+impl From<catalog::DriveCatalog> for Page {
+    fn from(p: catalog::DriveCatalog) -> Self {
+        Self {
+            key_info: p.key_info,
+            pending_label: p.pending_label,
+            files: p.files,
+            folders: p.folders,
+            versions: p.versions,
+            trash: p.trash,
+            can_recycle: p.can_recycle,
+            revision: p.revision,
+            folder_error: p.folder_error.map(str::to_owned),
+            reserved_bytes: p.reserved_bytes,
+            limit_bytes: p.limit_bytes,
+            capacity: p.capacity,
+            can_upload: p.can_upload,
+            needs_key: false,
+            downloads: None,
+            queue: None,
+            pending: None,
+        }
+    }
+}
+impl Output {
+    /// Compatibility is a boundary projection, never the internal result type.
+    pub(super) fn legacy(self) -> Result<Value, DriveError> {
+        match self {
+            Self::Success {} => Ok(json!({"ok":true})),
+            value => {
+                let mut envelope = serde_json::to_value(value).map_err(|_| ErrorCode::Internal)?;
+                Ok(envelope
+                    .get_mut("data")
+                    .map(Value::take)
+                    .unwrap_or(Value::Null))
+            }
+        }
+    }
+}
 /// The Rust caller supplies parsed types. No string request re-encoding is needed.
 pub fn execute(endpoint: Endpoint, command: Command, root: &Path) -> Result<Output, DriveError> {
     if !root.is_absolute() {
         return Err(ErrorCode::InvalidRequest.into());
     }
     let target = endpoint.target().map_err(DriveError::endpoint)?;
-    let kind = match &command {
-        Command::Page {} | Command::Edit { .. } => "page",
-        Command::Enqueue { .. } | Command::RunQueue {} => "upload_queue",
-        Command::EnqueueDownloads { .. } | Command::RunDownloads {} => "download_queue",
-        Command::Bind {} | Command::Import { .. } => "key",
-        Command::Setup {} => "setup",
-        Command::LocalQueue {} => "local_queue",
-        _ => "success",
-    };
-    let value = super::execute_request_on_route(
+    super::execute_request_on_route(
         target,
         command,
         root,
         None,
         Arc::new(AtomicBool::new(false)),
-    )?;
-    output(kind, value)
+    )
 }
-fn output(kind: &str, value: Value) -> Result<Output, DriveError> {
-    serde_json::from_value(json!({"kind":kind,"data":value}))
-        .map_err(|_| ErrorCode::Internal.into())
-}
+
 pub fn control(root: &Path, command: RecoveryCommand) -> Result<Output, DriveError> {
     let network = matches!(command, RecoveryCommand::Network { .. });
     let value = super::recovery::control_typed(root, command)?;
     if network {
         Ok(Output::Success {})
     } else {
-        output("recovery", value)
+        Ok(Output::Recovery(value))
     }
 }
 pub fn transfer(config: &str, root: &Path, generation: u64) -> Result<Output, DriveError> {
     if generation > i64::MAX as u64 {
         return Err(ErrorCode::InvalidRequest.into());
     }
-    let value = super::recovery::transfer_result(config, root, generation)?;
-    // A previously completed upload may have no remaining encrypted queue.
-    if value.as_object().is_some_and(|o| o.is_empty()) {
-        return Ok(Output::Success {});
-    }
-    let kind = if value.get("total_bytes").is_some() {
-        "upload_queue"
-    } else {
-        "download_queue"
-    };
-    output(kind, value)
+    super::recovery::transfer_result(config, root, generation)
 }
+
 pub fn progress(cancel: bool) -> Result<Output, DriveError> {
     if cancel {
         super::cancel();
     }
-    serde_json::from_str::<Progress>(&super::progress())
-        .map(Output::Progress)
-        .map_err(|_| ErrorCode::Internal.into())
+    Ok(Output::Progress(super::progress_snapshot()))
 }
 /// Versioned wire adapter used by JNI and C. Never echo malformed input or secrets.
 pub fn dispatch(config: &str, root: &str, request: &str) -> String {
@@ -525,5 +539,42 @@ mod migration_tests {
         };
         let value = serde_json::to_value(plan).unwrap();
         assert!(value["files"][0].get("done").is_none());
+    }
+}
+
+#[cfg(test)]
+mod engine_projection_tests {
+    use super::*;
+    #[test]
+    fn typed_outputs_project_to_the_unchanged_legacy_payload() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../fixtures/drive-api/drive-api-contract.json"
+        ))
+        .unwrap();
+        for raw in fixture["responses"].as_array().unwrap() {
+            if raw["status"] != "ok" {
+                continue;
+            }
+            let result: Output = serde_json::from_value(raw["value"].clone()).unwrap();
+            let expected = if raw["value"]["kind"] == "success" {
+                json!({"ok":true})
+            } else {
+                raw["value"]["data"].clone()
+            };
+            assert_eq!(result.legacy().unwrap(), expected);
+        }
+    }
+    #[test]
+    fn successful_file_operation_cannot_be_confused_with_a_queue() {
+        assert_eq!(Output::Success {}.legacy().unwrap(), json!({"ok":true}));
+        let local = Output::LocalQueue(LocalQueue {
+            queued: false,
+            pending: true,
+        });
+        let Output::LocalQueue(state) = local else {
+            panic!()
+        };
+        assert!(state.pending);
+        assert!(!state.queued);
     }
 }

@@ -63,11 +63,28 @@ impl Batch {
             .map_err(|_| ERROR)?;
         Ok(())
     }
-    pub(super) fn status(&self) -> Value {
-        let rows:Vec<_>=self.entries.iter().enumerate().map(|(i,f)|json!({
-            "name":f.relative,"directory":f.directory,"bytes":f.bytes,"state":if i<self.next{"done"}else{"queued"}
-        })).collect();
-        json!({"entries":rows,"completed":self.next,"count":self.entries.len(),"total_bytes":self.total_bytes,"completed_bytes":self.completed_bytes})
+    pub(super) fn status(&self) -> api::UploadQueue {
+        api::UploadQueue {
+            entries: self
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(i, f)| api::UploadItem {
+                    name: f.relative.clone(),
+                    directory: f.directory,
+                    bytes: f.bytes,
+                    state: if i < self.next {
+                        api::UploadState::Done
+                    } else {
+                        api::UploadState::Queued
+                    },
+                })
+                .collect(),
+            completed: self.next,
+            count: self.entries.len(),
+            total_bytes: self.total_bytes,
+            completed_bytes: self.completed_bytes,
+        }
     }
     fn append(&mut self, path: &Path, relative: String, depth: usize) -> Result<(), String> {
         if self.entries.len() >= MAX_ENTRIES || depth > 32 {
@@ -116,7 +133,7 @@ pub(super) async fn enqueue(
     owner: pq::Identity,
     sources: Vec<PathBuf>,
     parent: Option<ObjectId>,
-) -> Result<Value, String> {
+) -> Result<api::UploadQueue, String> {
     if sources.is_empty() || sources.len() > MAX_ENTRIES {
         return Err("Выберите файлы или папку.".into());
     }
@@ -175,13 +192,20 @@ pub(super) async fn run(
     job: Arc<Job>,
     dir: PathBuf,
     owner: pq::Identity,
-) -> Result<Value, String> {
+) -> Result<api::UploadQueue, String> {
     let mut batch = Batch::load(&dir, &owner)?.ok_or("Очередь загрузки пуста.")?;
     while batch.next < batch.entries.len() {
         stopped(&job).map_err(|_| "Передача приостановлена. Продолжите очередь.")?;
         let i = batch.next;
         let item = &batch.entries[i];
-        job.queue(json!({"completed":i,"count":batch.entries.len(),"name":item.relative,"completed_bytes":batch.completed_bytes,"total_bytes":batch.total_bytes}));
+        job.queue(api::QueueProgress {
+            completed: i,
+            count: batch.entries.len(),
+            name: item.relative.clone(),
+            completed_bytes: batch.completed_bytes,
+            total_bytes: batch.total_bytes,
+            direction: None,
+        });
         job.done.store(0, Ordering::Relaxed);
         job.total.store(0, Ordering::Relaxed);
         let (prefix, name) = item

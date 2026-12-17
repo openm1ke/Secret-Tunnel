@@ -25,7 +25,8 @@
     "native-qa": "python3 scripts/desktop_qa.py all (own debug process/config; real local desktop GUI, no SSH/capture)",
     "graph-smoke": "uv run --project tools/graph --frozen python tools/graph/smoke.py; python3 scripts/semantic.py smoke (opt-in local MCP/LSP integration)",
     "core-boundary": "python3 scripts/check-core-boundary.py && python3 -m unittest discover -s scripts/tests -p test_core_boundary.py -v",
-    "core-isolation": "python3 scripts/check-core-isolation.py (compile without desktop/UI/mobile adapters)"
+    "core-isolation": "python3 scripts/check-core-isolation.py (compile without desktop/UI/mobile adapters)",
+    "core-bindings": "python3 scripts/generate-core-bindings.py --check && python3 -m unittest discover -s scripts/tests -p test_core_bindings.py -v"
   },
   "areas": {
     "desktop": {
@@ -755,7 +756,10 @@
         "tunnel-core/src/drive/api.rs",
         "tunnel-core/src/drive/error.rs",
         "android/app/src/main/java/dev/secrettunnel/android/CoreSessionEvents.kt",
-        "ios/Shared/CoreSessionEvents.swift"
+        "ios/Shared/CoreSessionEvents.swift",
+        "tools/bindings/contract.json",
+        "scripts/generate-core-bindings.py",
+        "scripts/package-core-sdk.py"
       ],
       "flow": "Typed commands → shared validation → OS backend → one Rust SSH engine; generation-scoped latest snapshots → JNI/C → native UI. Diagnostics projections remain compatible; SOCKS readiness is not OS protection proof.",
       "watch": [
@@ -766,7 +770,11 @@
         "ios/native/**",
         "android/app/src/**/java/dev/secrettunnel/android/*Api*",
         "ios/Shared/*Api*",
-        "ios/Shared/Core*"
+        "ios/Shared/Core*",
+        "tools/bindings/**",
+        "scripts/generate-core-bindings.py",
+        "scripts/package-core-sdk.py",
+        "scripts/tests/test_core_bindings.py"
       ],
       "checks": [
         "core",
@@ -774,7 +782,8 @@
         "core-isolation",
         "android",
         "ios",
-        "desktop"
+        "desktop",
+        "core-bindings"
       ],
       "related": [
         "ssh",
@@ -788,7 +797,8 @@
         "ios/AGENTS.md",
         "docs/development/CORE-NATIVE-ROADMAP.md",
         "docs/development/TYPED-CORE-ERRORS.md",
-        "docs/development/TUNNEL-DNS-API.md"
+        "docs/development/TUNNEL-DNS-API.md",
+        "docs/development/CORE-SOURCE-SDK.md"
       ]
     }
   }

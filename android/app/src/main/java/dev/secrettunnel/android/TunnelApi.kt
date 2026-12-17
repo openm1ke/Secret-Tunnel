@@ -2,20 +2,6 @@ package dev.secrettunnel.android
 
 import org.json.JSONObject
 
-internal enum class CorePhase {STOPPED,STOPPING,CONNECTING,RECONNECTING,CONNECTED,FAILED}
-internal data class CoreDnsTls(val serverName:String,val port:Int)
-internal data class CoreDnsPolicy(val resolver:String,val domains:String,val tls:CoreDnsTls?) {
-    fun json()=JSONObject().put("resolver",resolver).put("domains",domains).also {v->tls?.let{v.put("tls",JSONObject().put("server_name",it.serverName).put("port",it.port))}}
-    companion object {fun decode(v:JSONObject)=CoreDnsPolicy(v.getString("resolver"),v.getString("domains"),v.optJSONObject("tls")?.let{CoreDnsTls(it.getString("server_name"),it.getInt("port"))})}
-}
-internal data class CoreSnapshot(val revision:Long,val generation:Long,val phase:CorePhase,val rx:Long,val tx:Long,val configuredDns:CoreDnsPolicy?,val activeDns:CoreDnsPolicy?,val error:DriveErrorCode?) {
-    companion object {fun decode(raw:String):CoreSnapshot=decode(JSONObject(raw))
-        fun decode(v:JSONObject):CoreSnapshot {
-            check(v.getInt("version")==1)
-            return CoreSnapshot(v.getLong("revision"),v.getLong("generation"),CorePhase.valueOf(v.getString("phase").uppercase()),v.getLong("rx"),v.getLong("tx"),v.optJSONObject("configured_dns")?.let(CoreDnsPolicy::decode),v.optJSONObject("active_dns")?.let(CoreDnsPolicy::decode),if(v.isNull("error"))null else DriveErrorCode.valueOf(v.getString("error").uppercase()))
-        }
-    }
-}
 internal data class CoreStatus(val snapshot:CoreSnapshot,val details:JSONObject) {
     val running get()=snapshot.phase==CorePhase.CONNECTED
 }

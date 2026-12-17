@@ -26,6 +26,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check generated core contracts
+        run: |
+          python3 scripts/generate-core-bindings.py --check
+          python3 -m unittest discover -s scripts/tests -p test_core_bindings.py -v
       - id: source
         run: |
           version=$(node -p 'require("./package.json").version')

@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Both native and main-thread delivery have one latest-value slot, never a packet queue. */
 @Keep
-internal class CoreSessionEvents(private val receive:(CoreSnapshot)->Unit):AutoCloseable {
+internal class CoreSessionEvents(private val receive:(CoreSnapshot)->Unit):AutoCloseable,CoreSessionCallback {
     private val main=Handler(Looper.getMainLooper())
     private val closed=AtomicBoolean(false)
     private val scheduled=AtomicBoolean(false)
@@ -21,7 +21,7 @@ internal class CoreSessionEvents(private val receive:(CoreSnapshot)->Unit):AutoC
         handle=NativeBridge.sessionObserve(this)
         check(handle!=0L){tr("Не удалось обработать ответ ядра.")}
     }
-    @Keep fun onSessionSnapshot(raw:String) {
+    @Keep override fun onSessionSnapshot(raw:String) {
         if(closed.get())return
         val value=runCatching{CoreSnapshot.decode(raw)}.getOrNull()?:return
         latest.set(value);schedule()

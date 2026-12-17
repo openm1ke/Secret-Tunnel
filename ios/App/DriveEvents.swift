@@ -1,11 +1,6 @@
 import Foundation
 
 // A notification is a complete snapshot, so coalesced revisions need no replay.
-enum DriveQueueState:String,Decodable {case idle,queued,running,retrying,waitingNetwork="waiting_network",paused,suspended,completed,failed}
-struct DriveSnapshot:Decodable {
-    let version:Int;let revision:UInt64;let state:DriveQueueState;let server:String?;let generation:UInt64
-    let pending:Bool;let automatic:Bool;let error:DriveErrorCode?;let progress:DriveProgress
-}
 private final class DriveEventSink: @unchecked Sendable {
     private let lock=NSLock()
     private var closed=false

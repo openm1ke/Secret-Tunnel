@@ -1,6 +1,6 @@
 package dev.secrettunnel.android
 
-object NativeBridge {
+object NativeBridge:CoreNativeTransport {
     external fun configureFailover(enabled:Boolean)
     external fun failoverEvent(kind:Int,now:Long,retryable:Boolean):Int
     external fun verifyRoute():String
@@ -15,13 +15,13 @@ object NativeBridge {
         loadError?.let { throw IllegalStateException("Не удалось загрузить SSH: ${it.message}", it) }
     }
 
-    external fun sessionApi(request:String,service:Any?):String
-    external fun sessionObserve(callback:Any):Long
-    external fun sessionUnobserve(handle:Long)
+    override external fun sessionApi(request:String,service:Any?):String
+    override external fun sessionObserve(callback:Any):Long
+    override external fun sessionUnobserve(handle:Long)
     fun start(config:String,service:TunnelVpnService):String=runCatching{TunnelApi.start(config,service)}.exceptionOrNull()?.message.orEmpty()
-    external fun driveObserve(root: String, callback: Any): Long
-    external fun driveUnobserve(handle: Long)
-    external fun driveApi(config: String, root: String, request: String): String
+    override external fun driveObserve(root: String, callback: Any): Long
+    override external fun driveUnobserve(handle: Long)
+    override external fun driveApi(config: String, root: String, request: String): String
     external fun drive(config: String, request: String, root: String): String
     external fun terminalOpen(config:String, request:String):String
     external fun terminalAction(request:String):String

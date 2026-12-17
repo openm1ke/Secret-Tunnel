@@ -22,7 +22,8 @@ Complete in order; record evidence before moving to the next stage:
    See TUNNEL-DNS-API.md and the session-api receipt.
 4. **Bindings and SDK.** Generate/check Kotlin and Swift contracts from one source;
    package core with required runtime assets and an isolated consumer build.
-   Preserve native lifetime/cancellation guarantees. Current: pending.
+   Preserve native lifetime/cancellation guarantees. Current: generated contracts and
+   isolated source SDK implemented; native acceptance in progress. See CORE-SOURCE-SDK.md.
 
 For every stage update scripts/dev-map.json with new entry points, run the map
 and boundary checks, and save reproducible test receipts without secrets. Mobile

@@ -14,6 +14,13 @@ final class TunnelApiTests:XCTestCase {
             XCTAssertEqual(snapshot.activeDns != nil,snapshot.phase == .connected)
         };XCTAssertEqual(phases,Set(CorePhase.allCases.map(\.rawValue)))
     }
+    func testGeneratedUnsignedCountersRejectNegativeAndFractions()throws {
+        for raw in ["-1","1.5","18446744073709551616"] {
+            XCTAssertThrowsError(try CoreWire.decoder.decode(DriveProgress.self,from:Data("{\"busy\":true,\"done\":\(raw)}".utf8)))
+        }
+        XCTAssertThrowsError(try CoreWire.decoder.decode(DriveRecoveryStatus.self,from:Data("{\"phase\":\"running\",\"attempt\":-1}".utf8)))
+        let value=try CoreWire.decoder.decode(DriveProgress.self,from:Data("{\"busy\":true,\"done\":4294967297}".utf8));XCTAssertEqual(value.done,4294967297)
+    }
     func testMalformedAndFutureRepliesFailClosed() {
         XCTAssertThrowsError(try TunnelApi.decode("{}")){XCTAssertEqual(($0 as? DriveFailure)?.code,.internalFailure)}
         XCTAssertThrowsError(try TunnelApi.decode("{\"version\":2}")){XCTAssertEqual(($0 as? DriveFailure)?.code,.unsupportedVersion)}
@@ -36,7 +43,7 @@ final class TunnelApiTests:XCTestCase {
         let deadline=Date(timeIntervalSinceNow:20)
         while !values.contains(where:{$0.phase == .connected}) && Date()<deadline{try await Task.sleep(nanoseconds:25_000_000)}
         XCTAssertTrue(values.contains{$0.phase == .connected})
-        XCTAssertEqual(try TunnelApi.validateDns(DnsPolicy()).resolver,"1.1.1.1")
+        XCTAssertEqual(try TunnelApi.validateDns(CoreDnsPolicy(resolver:"1.1.1.1",domains:.system,tls:nil)).resolver,"1.1.1.1")
         let summary=await Task.detached{RustCore.check(raw)}.value
         XCTAssertEqual(jsonObject(summary)["ok"] as? Bool,true)
         RustCore.stop()

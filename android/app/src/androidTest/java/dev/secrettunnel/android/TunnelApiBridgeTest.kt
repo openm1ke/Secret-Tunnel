@@ -25,7 +25,7 @@ class TunnelApiBridgeTest {
             val status=TunnelApi.status();assertTrue("Unexpected phase: ${status.snapshot.phase}",status.running);assertNotNull(status.snapshot.activeDns)
             waitFor{values.any{it.phase==CorePhase.CONNECTED}}
             java.net.Socket("127.0.0.1",13092).use{socket->socket.soTimeout=5000;socket.getOutputStream().write(byteArrayOf(5,1,0));assertEquals(5,socket.getInputStream().read());assertEquals(0,socket.getInputStream().read())}
-            assertEquals("1.1.1.1",TunnelApi.validateDns(CoreDnsPolicy("1.1.1.1","system",null)).resolver)
+            assertEquals("1.1.1.1",TunnelApi.validateDns(CoreDnsPolicy("1.1.1.1",CoreDomainDns.SYSTEM,null)).resolver)
             assertTrue(TunnelApi.check(config.toString()).isNotBlank())
             java.net.Socket("127.0.0.1",32023).use{it.getOutputStream().write("drop\n".toByteArray());it.getInputStream().read()}
             // No status call wakes the failure notification: it comes from the Rust worker.

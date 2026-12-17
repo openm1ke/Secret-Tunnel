@@ -19,7 +19,8 @@
       "Rust JNI adapter: PASS",
       "Rust iOS C adapter: PASS",
       "Swift API typecheck: PASS"
-    ]
+    ],
+    "isolated_rust_check_target": "Host macOS; real Android ABI and iOS Simulator builds/tests are separate evidence above."
   },
   "android": {
     "environment": "API 34 emulator, isolated testbuild",
@@ -65,6 +66,10 @@
       "SecretTunnel-0.4.6-windows-x64-setup.exe": "8da0e0a63b05d9fc9032d80ea17160e972d71d97183fef553528296dc90ba7eb",
       "SecretTunnel-debug.apk": "1ce0702764de4179b3576c20c78ce6fb319bf3c37b21e4eb99a8fa5f34fe5268",
       "SecretTunnel-tv-debug.apk": "e86414f39d7d9ea2bbb3959ebbf9e9fd6f363a6dd49e890f8a8056e115da4b45"
+    },
+    "independent_download_check": {
+      "sha256_matches_ci_receipt": 4,
+      "portable_and_apk_crc_pass": 3
     }
   },
   "map": {

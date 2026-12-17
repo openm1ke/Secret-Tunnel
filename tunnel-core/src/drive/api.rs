@@ -131,12 +131,12 @@ pub enum RecoveryPhase {
     Retrying,
     WaitingNetwork,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RecoveryStatus {
     pub phase: RecoveryPhase,
     pub attempt: usize,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct QueueProgress {
     pub completed: usize,
     pub count: usize,
@@ -148,7 +148,7 @@ pub struct QueueProgress {
     #[serde(default)]
     pub direction: Option<String>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Progress {
     pub busy: bool,
     #[serde(default)]

@@ -35,21 +35,9 @@ class DriveActivity : LocalizedActivity() {
         set(value) { session.backupPhrase = value }
     private var status: TextView? = null
     private val main = Handler(Looper.getMainLooper())
-    private val tick = object: Runnable {
-        override fun run() {
-            if (session.busy) runCatching {
-                val p=DriveApi.progress(session.root.path)
-                when(p.recovery?.phase) {
-                    DrivePhase.WAITING_NETWORK->{session.message=tr("Ожидаем сеть. Очередь сохранена.");status?.text=session.message}
-                    DrivePhase.RETRYING->{session.message=tr("Связь прервана. Повтор {0} из {1}",p.recovery.attempt,3);status?.text=session.message}
-                    else->Unit
-                }
-                if(p.total>0)status?.text=tr("Передано {0} из {1}",bytes(p.done),bytes(p.total))
-                p.queue?.let{q->status?.text=tr("Завершено {0} из {1}",q.completed,q.count)+"\n"+q.name+"\n"+tr("Передано {0} из {1}",bytes(p.done),bytes(p.total))}
-
-            }
-            main.postDelayed(this, 750)
-        }
+    private var events:AutoCloseable?=null
+    private fun showProgress(){
+        if(session.busy){status?.text=session.progressText();status?.visibility=View.VISIBLE}
     }
     private fun dp(value:Int) = (value * resources.displayMetrics.density).toInt()
     override fun onCreate(state:Bundle?) {
@@ -67,8 +55,8 @@ class DriveActivity : LocalizedActivity() {
         if(session.page==null&&!session.busy)session.refresh()
     }
     override fun onRetainNonConfigurationInstance():Any=session
-    override fun onResume(){super.onResume(); main.post(tick)}
-    override fun onPause(){main.removeCallbacks(tick);super.onPause()}
+    override fun onResume(){super.onResume(); events=runCatching{session.observe{showProgress()}}.getOrElse{session.message=it.message.orEmpty();render();null}}
+    override fun onPause(){events?.close();events=null;super.onPause()}
     override fun onDestroy(){
         session.changed=null
         if(isFinishing&&!session.transferring){session.abandoned=true;if(session.busy)session.pause()}
@@ -336,10 +324,7 @@ class DriveActivity : LocalizedActivity() {
                     }
                 }
             }catch(e:Exception){staging.delete();throw e}
-        })
-        // The native worker owns its own encrypted spool. Delete input after it returns.
-        fun cleanup(){if(session.busy)main.postDelayed({cleanup()},500)else staging.delete()}
-        main.postDelayed({cleanup()},500)
+        },cleanup={staging.delete()})
     }
 
     private fun enqueueDocuments(uris:List<Uri>,tree:Boolean){

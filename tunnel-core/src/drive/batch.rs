@@ -181,7 +181,7 @@ pub(super) async fn run(
         stopped(&job).map_err(|_| "Передача приостановлена. Продолжите очередь.")?;
         let i = batch.next;
         let item = &batch.entries[i];
-        *job.queue.lock().unwrap_or_else(|e| e.into_inner()) = json!({"completed":i,"count":batch.entries.len(),"name":item.relative,"completed_bytes":batch.completed_bytes,"total_bytes":batch.total_bytes});
+        job.queue(json!({"completed":i,"count":batch.entries.len(),"name":item.relative,"completed_bytes":batch.completed_bytes,"total_bytes":batch.total_bytes}));
         job.done.store(0, Ordering::Relaxed);
         job.total.store(0, Ordering::Relaxed);
         let (prefix, name) = item

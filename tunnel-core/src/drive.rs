@@ -29,6 +29,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 type Target = (ssh::EmbeddedServer, ssh::EmbeddedOptions);
 #[path = "drive/api.rs"]
 pub mod api;
+#[path = "drive/events.rs"]
+pub mod events;
 #[path = "drive/batch.rs"]
 mod batch;
 #[path = "drive/downloads.rs"]
@@ -162,6 +164,7 @@ impl Read for Cancellable<'_> {
     }
 }
 struct Job {
+    events: Arc<events::Hub>,
     scope: String,
     cancel: Arc<AtomicBool>,
     done: AtomicU64,
@@ -177,6 +180,13 @@ pub fn tunnel_active(active: bool) {
 }
 pub fn pacing_override(pace: fn(secret_tunnel_files::bandwidth::Direction, usize) -> usize) {
     let _ = PACE_OVERRIDE.set(pace);
+}
+impl Job {
+    fn publish(&self) { self.events.counters(self.done.load(Ordering::Relaxed),self.total.load(Ordering::Relaxed)); }
+    fn queue(&self,value:Value) {
+        self.events.queue(serde_json::from_value(value.clone()).ok());
+        *self.queue.lock().unwrap_or_else(|e|e.into_inner())=value;
+    }
 }
 pub fn progress() -> String {
     let job = JOB
@@ -196,10 +206,11 @@ pub fn cancel() {
         j.cancel.store(true, Ordering::Relaxed);
     }
 }
-struct Guard;
+struct Guard(Arc<events::Hub>);
 impl Drop for Guard {
     fn drop(&mut self) {
         *JOB.get().unwrap().lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.0.job(false);
     }
 }
 fn scope(target: &Target) -> String {
@@ -296,7 +307,9 @@ fn execute_request_on_route(
         return Err(api::ErrorCode::InvalidRequest.into());
     }
     private_dir(&root).map_err(api::DriveError::operation)?;
+    let events=events::hub(&root);
     let job = Arc::new(Job {
+        events:events.clone(),
         scope: scope(&target),
         cancel,
         done: AtomicU64::new(0),
@@ -313,7 +326,8 @@ fn execute_request_on_route(
         }
         *active = Some(job.clone());
     }
-    let _guard = Guard;
+    events.job(true);
+    let _guard = Guard(events);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -778,7 +792,7 @@ async fn send(
         if page.revision != Some(p.revision) {
             return Err(layout::STALE.into());
         }
-        job.total.store(p.spec.bytes, Ordering::Relaxed);
+        job.total.store(p.spec.bytes, Ordering::Relaxed);job.publish();
         client
             .upload_with_progress(
                 p.id,
@@ -787,7 +801,7 @@ async fn send(
                 &p.metadata,
                 |n| {
                     stopped(&job)?;
-                    job.done.store(n, Ordering::Relaxed);
+                    job.done.store(n, Ordering::Relaxed);job.publish();
                     Ok(())
                 },
             )

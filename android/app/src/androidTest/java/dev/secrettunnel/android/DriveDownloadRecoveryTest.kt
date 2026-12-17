@@ -11,6 +11,9 @@ import org.json.JSONArray
 import java.io.File
 
 class DriveDownloadRecoveryTest {
+    private var events:DriveEvents?=null
+    private val snapshots=java.util.concurrent.CopyOnWriteArrayList<DriveSnapshot>()
+    @org.junit.After fun closeEvents(){events?.close()}
     private val context get()=InstrumentationRegistry.getInstrumentation().targetContext
     private fun fixture():JSONObject {
         val file=File(context.filesDir,"drive-qa/server.json")
@@ -26,7 +29,7 @@ class DriveDownloadRecoveryTest {
         SettingsStore(context,id).apply{importKey(File(config.getString("key_path")).readBytes());fingerprint=config.getString("host_key_sha256")}
         store.saveServer(ServerProfile(id,"QA Downloads",config.getString("host"),config.getInt("port"),config.getString("user")))
         store.saveProxy(ProxyProfile(id,"QA Downloads",id,1080));store.activeProxyId=id
-        return DriveSession.get(context).also{it.server=id}
+        return DriveSession.get(context).also{it.server=id;events=DriveEvents(it.root.path){value->snapshots.add(value)}}
     }
     private fun prepare(config:JSONObject,session:DriveSession):JSONObject {
         val page=call(config,session.root,JSONObject().put("op","page"))
@@ -61,8 +64,8 @@ class DriveDownloadRecoveryTest {
             activity.onActivity{session.run("QA download",DriveCommand.decode(request))}
             var dropped=false
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline){
-                val progress=DriveApi.progress(session.root.path)
-                if(!dropped&&progress.done>65536){
+                val progress=snapshots.lastOrNull()?.takeIf{it.state==DriveQueueState.RUNNING&&it.server==session.server}?.progress
+                if(!dropped&&(progress?.done?:0)>65536){
                     java.net.Socket("127.0.0.1",32023).use{it.getOutputStream().write("drop\n".toByteArray());it.getInputStream().read()}
                     dropped=true;activity.onActivity{it.finish()}
                 };Thread.sleep(100)
@@ -80,7 +83,7 @@ class DriveDownloadRecoveryTest {
             activity.onActivity{session.run("QA system suspend",DriveCommand.decode(request))}
             var suspended=false
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline){
-                if(!suspended&&DriveApi.progress(session.root.path).done>65536){activity.onActivity{session.suspendForSystem()};suspended=true}
+                if(!suspended&&(snapshots.lastOrNull()?.takeIf{it.state==DriveQueueState.RUNNING&&it.server==session.server}?.progress?.done?:0)>65536){activity.onActivity{session.suspendForSystem()};suspended=true}
                 Thread.sleep(100)
             }
             assertTrue(suspended);assertFalse(session.busy)
@@ -111,7 +114,7 @@ class DriveDownloadRecoveryTest {
             activity.onActivity{session.run("QA pause",DriveCommand.decode(request))}
             var paused=false
             while(session.busy&&android.os.SystemClock.elapsedRealtime()<deadline){
-                if(!paused&&DriveApi.progress(session.root.path).done>65536){activity.onActivity{session.pause()};paused=true}
+                if(!paused&&(snapshots.lastOrNull()?.takeIf{it.state==DriveQueueState.RUNNING&&it.server==session.server}?.progress?.done?:0)>65536){activity.onActivity{session.pause()};paused=true}
                 Thread.sleep(100)
             }
             assertTrue("No partial receive before pause",paused);assertFalse(session.busy)

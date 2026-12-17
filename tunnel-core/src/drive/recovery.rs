@@ -29,6 +29,9 @@ struct Intent {
     selection_sha256: Option<String>,
 }
 struct Active {
+    epoch: u64,
+    generation: u64,
+    events: Arc<super::events::Hub>,
     root: PathBuf,
     cancel: Arc<AtomicBool>,
     phase: RecoveryPhase,
@@ -109,15 +112,30 @@ fn save(root: &Path, intent: &Intent) -> Result<(), DriveError> {
     file.write_all(&bytes).map_err(|_| STATE_ERROR)?;
     file.as_file().sync_all().map_err(|_| STATE_ERROR)?;
     file.persist(path(root)).map_err(|_| STATE_ERROR)?;
-    sync_dir(root)
+    sync_dir(root)?;
+    super::events::hub(root).intent(Some((&intent.server, intent.generation, intent.enabled)));
+    Ok(())
 }
 fn remove(root: &Path) -> Result<(), DriveError> {
     match fs::remove_file(path(root)) {
-        Ok(()) => sync_dir(root),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(STATE_ERROR.into()),
+        Ok(()) => sync_dir(root)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(STATE_ERROR.into()),
     }
+    super::events::hub(root).intent(None);
+    Ok(())
 }
+pub(super) fn seed_events(root: &Path, hub: &super::events::Hub) -> Result<(), DriveError> {
+    let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
+    let intent = load(root)?;
+    hub.intent(
+        intent
+            .as_ref()
+            .map(|i| (i.server.as_str(), i.generation, i.enabled)),
+    );
+    Ok(())
+}
+
 fn increment(intent: &mut Intent) -> Result<(), DriveError> {
     intent.generation = intent.generation.checked_add(1).ok_or(STATE_ERROR)?;
     Ok(())
@@ -152,6 +170,7 @@ pub(super) fn control_typed(root: &Path, command: Control) -> Result<Value, Driv
         Control::Clear {} => {
             stop(root);
             remove(root)?;
+            super::events::hub(root).requested(super::events::QueueState::Idle);
             return Ok(Value::Null);
         }
         Control::Read {} => {}
@@ -218,6 +237,11 @@ pub(super) fn control_typed(root: &Path, command: Control) -> Result<Value, Driv
                 increment(&mut next)?;
                 save(root, &next)?;
             }
+            super::events::hub(root).requested(if matches!(command, Control::Pause {}) {
+                super::events::QueueState::Paused
+            } else {
+                super::events::QueueState::Suspended
+            });
         }
     }
     Ok(serde_json::to_value(load(root)?).map_err(|_| STATE_ERROR)?)
@@ -252,6 +276,9 @@ fn phase(name: RecoveryPhase, attempt: usize) {
     if let Some(active) = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         active.phase = name;
         active.attempt = attempt;
+        active
+            .events
+            .phase(active.generation, active.epoch, name, attempt);
     }
 }
 pub(super) fn status() -> Option<RecoveryStatus> {
@@ -264,10 +291,11 @@ pub(super) fn status() -> Option<RecoveryStatus> {
             attempt: a.attempt,
         })
 }
-struct Running;
+struct Running(Arc<super::events::Hub>);
 impl Drop for Running {
     fn drop(&mut self) {
         *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.0.runner(false);
     }
 }
 fn wait(
@@ -326,18 +354,25 @@ pub(super) fn transfer_result(
         .target()
         .map_err(DriveError::endpoint)?;
     let cancel = Arc::new(AtomicBool::new(false));
+    let events = super::events::hub(root);
     {
         let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
-        current(root, generation, &cancel)?;
+        let intent = current(root, generation, &cancel)?;
+        events.intent(Some((&intent.server, intent.generation, intent.enabled)));
         *ACTIVE.lock().map_err(|_| STATE_ERROR)? = Some(Active {
+            epoch: events.epoch(),
+            generation,
+            events: events.clone(),
             root: root.into(),
             cancel: cancel.clone(),
             phase: RecoveryPhase::Running,
             attempt: 0,
         });
     }
-    let _active = Running;
-    run(
+    let epoch = events.epoch();
+    events.runner(true);
+    let _active = Running(events.clone());
+    let result = run(
         root,
         generation,
         &cancel,
@@ -356,7 +391,11 @@ pub(super) fn transfer_result(
             }
         },
         Duration::from_secs(2),
-    )
+    );
+    if !matches!(&result,Err(e) if e.code==ErrorCode::Cancelled) {
+        events.finish(generation, epoch, result.as_ref().err().map(|e| e.code));
+    }
+    result
 }
 fn run(
     root: &Path,
@@ -424,6 +463,8 @@ fn run(
         intent.enabled = false;
         increment(&mut intent)?;
         save(root, &intent)?;
+        let events = super::events::hub(root);
+        events.finish(intent.generation, events.epoch(), Some(last.code));
     }
     Err(last)
 }

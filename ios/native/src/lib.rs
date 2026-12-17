@@ -551,3 +551,21 @@ pub extern "C" fn st_ios_drive_api(config:*const c_char,root:*const c_char,reque
  }));
  output(result.unwrap_or_else(|_|secret_tunnel_core::drive::api::response(Err(secret_tunnel_core::drive::api::ErrorCode::Internal.into()))))
 }
+
+/// The UTF-8 snapshot is borrowed for the callback duration. Stop joins callbacks.
+/// The platform must copy it before returning and keep context alive until stop.
+#[no_mangle]
+pub extern "C" fn st_ios_drive_observe(root:*const c_char,callback:Option<extern "C" fn(*const c_char,*mut std::ffi::c_void)>,context:*mut std::ffi::c_void)->u64 {
+    std::panic::catch_unwind(||{
+        let Ok(root)=input(root) else{return 0;};let Some(callback)=callback else{return 0;};
+        // Opaque context is never dereferenced by Rust. The caller owns its lifetime.
+        let context=context as usize;
+        secret_tunnel_core::drive::events::start(std::path::Path::new(&root),move |snapshot|{
+            let Ok(raw)=serde_json::to_string(&snapshot) else{return false;};
+            let Ok(value)=CString::new(raw) else{return false;};
+            callback(value.as_ptr(),context as *mut std::ffi::c_void);true
+        }).unwrap_or(0)
+    }).unwrap_or(0)
+}
+#[no_mangle]
+pub extern "C" fn st_ios_drive_unobserve(handle:u64){secret_tunnel_core::drive::events::stop(handle);}

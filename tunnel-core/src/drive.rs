@@ -33,6 +33,9 @@ pub mod api;
 mod batch;
 #[path = "drive/downloads.rs"]
 mod downloads;
+#[path = "drive/error.rs"]
+pub mod error;
+type DriveResult<T> = Result<T, api::DriveError>;
 #[path = "drive/events.rs"]
 pub mod events;
 #[path = "drive/recovery.rs"]
@@ -243,12 +246,13 @@ fn scope(target: &Target) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-fn private_dir(path: &Path) -> Result<(), String> {
-    fs::create_dir_all(path).map_err(|_| ERROR)?;
+fn private_dir(path: &Path) -> DriveResult<()> {
+    fs::create_dir_all(path).map_err(api::DriveError::from)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|_| ERROR)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(api::DriveError::from)?;
     }
     Ok(())
 }
@@ -334,7 +338,7 @@ fn execute_request_on_route(
     if !root.is_absolute() {
         return Err(api::ErrorCode::InvalidRequest.into());
     }
-    private_dir(&root).map_err(api::DriveError::operation)?;
+    private_dir(&root)?;
     let events = events::hub(&root);
     let job = Arc::new(Job {
         events: events.clone(),
@@ -366,7 +370,7 @@ fn execute_request_on_route(
     if cancellation.load(Ordering::SeqCst) {
         return Err(api::ErrorCode::Cancelled.into());
     }
-    result.map_err(api::DriveError::operation)
+    result
 }
 
 fn validate_route(target: &Target) -> Result<(), String> {
@@ -386,18 +390,22 @@ fn validate_route(target: &Target) -> Result<(), String> {
     Ok(())
 }
 
-async fn remote(target: &Target, data: &[u8]) -> Result<Option<Vec<u8>>, String> {
+async fn remote(target: &Target, data: &[u8]) -> DriveResult<Option<Vec<u8>>> {
     let cmd=format!("python3 -I -c 'import sys; exec(compile(sys.stdin.buffer.read({}),\"drive-key\",\"exec\"))'",SCRIPT.len());
-    let (exit, out, _) = ssh::run_on_server(
+    let (exit, out, _) = ssh::run_on_server_typed(
         target.0.clone(),
         target.1.clone(),
         &cmd,
         [SCRIPT, data].concat(),
         Duration::from_secs(20),
     )
-    .await?;
+    .await
+    .map_err(api::DriveError::from)?;
     if exit != 0 || out.is_empty() || out.len() > 2048 {
-        return Err(binding::INVALID.into());
+        return Err(api::DriveError::new(
+            api::ErrorCode::Integrity,
+            binding::INVALID,
+        ));
     }
     if data.is_empty() && out == "none" {
         return Ok(None);
@@ -409,33 +417,37 @@ async fn remote(target: &Target, data: &[u8]) -> Result<Option<Vec<u8>>, String>
     }
     Ok(Some(out.into_bytes()))
 }
-async fn identity(target: &Target, dir: &Path) -> Result<Option<pq::Identity>, String> {
+async fn identity(target: &Target, dir: &Path) -> DriveResult<Option<pq::Identity>> {
     let blob = remote(target, &[]).await?;
     let pin = dir.join("pin");
     let Some(blob) = blob else {
         if pin.exists() {
-            return Err("Защищённый ключ Drive на сервере изменился или удалён. Проверьте сервер и резервную копию.".into());
+            return Err(api::DriveError::new(api::ErrorCode::Integrity,"Защищённый ключ Drive на сервере изменился или удалён. Проверьте сервер и резервную копию."));
         }
         return Ok(None);
     };
-    let identity = binding::open(
-        &ssh::identity::load(Path::new(&target.0.key_path))?,
+    let identity = binding::open_typed(
+        &ssh::identity::load(Path::new(&target.0.key_path))
+            .map_err(|_| api::DriveError::from(api::ErrorCode::KeyUnavailable))?,
         &scope(target),
         &blob,
     )?;
     let hash = Sha256::digest(&blob);
     if pin.exists() {
-        if fs::read(&pin).map_err(|_| ERROR)? != hash[..] {
-            return Err(binding::INVALID.into());
+        if fs::read(&pin).map_err(api::DriveError::from)? != hash[..] {
+            return Err(api::DriveError::new(
+                api::ErrorCode::Integrity,
+                binding::INVALID,
+            ));
         }
     } else {
         let mut f = File::options()
             .write(true)
             .create_new(true)
             .open(pin)
-            .map_err(|_| ERROR)?;
-        f.write_all(&hash).map_err(|_| ERROR)?;
-        f.sync_all().map_err(|_| ERROR)?;
+            .map_err(api::DriveError::from)?;
+        f.write_all(&hash).map_err(api::DriveError::from)?;
+        f.sync_all().map_err(api::DriveError::from)?;
     }
     Ok(Some(identity))
 }
@@ -487,9 +499,9 @@ type Files = Client<Io<tokio::io::ReadHalf<Channel>>, Io<tokio::io::WriteHalf<Ch
 async fn connected<T: Send + 'static>(
     target: Target,
     job: Arc<Job>,
-    f: impl FnOnce(&mut Files) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    ssh::with_command_stream(target.0, target.1, COMMAND, |stream| async move {
+    f: impl FnOnce(&mut Files) -> DriveResult<T> + Send + 'static,
+) -> DriveResult<T> {
+    ssh::with_command_stream_typed(target.0, target.1, COMMAND, |stream| async move {
         let handle = tokio::runtime::Handle::current();
         let (r, w) = tokio::io::split(stream);
         tokio::task::spawn_blocking(move || {
@@ -509,7 +521,7 @@ async fn connected<T: Send + 'static>(
             f(&mut client)
         })
         .await
-        .map_err(|_| ERROR)?
+        .map_err(|_| api::DriveError::from(api::ErrorCode::Internal))?
     })
     .await
 }
@@ -530,8 +542,8 @@ fn info(owner: &pq::Identity) -> KeyInfo {
         ssh: true,
     }
 }
-fn page(client: &mut Files, owner: Option<&pq::Identity>) -> Result<DriveCatalog, String> {
-    let mut result = catalog::catalog_on(client, None, || Ok(owner.cloned()))?;
+fn page(client: &mut Files, owner: Option<&pq::Identity>) -> DriveResult<DriveCatalog> {
+    let mut result = catalog::catalog_on_typed(client, None, || Ok(owner.cloned()))?;
     result.key_info = owner.map(info);
     Ok(result)
 }
@@ -549,7 +561,7 @@ async fn run(
     root: PathBuf,
     job: Arc<Job>,
     local: Option<pq::Identity>,
-) -> Result<api::Output, String> {
+) -> DriveResult<api::Output> {
     let dir = root.join(&job.scope);
     private_dir(&dir)?;
     // Recovery must distinguish an acknowledged queue from an interrupted enqueue
@@ -561,57 +573,84 @@ async fn run(
         }));
     }
     if matches!(request, Request::Setup {}) {
-        let (exit, out, _) = ssh::run_on_server(
+        let (exit, out, _) = ssh::run_on_server_typed(
             target.0,
             target.1,
             "python3 -I - setup",
             crate::agent_update::FILES_BOOTSTRAP.as_bytes().to_vec(),
             Duration::from_secs(45),
         )
-        .await?;
+        .await
+        .map_err(api::DriveError::from)?;
         if exit != 0 {
-            return Err("Не удалось настроить файлы на сервере.".into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::SetupRequired,
+                "Не удалось настроить файлы на сервере.",
+            ));
         }
-        let report: api::SetupReport = serde_json::from_str(&out).map_err(|_| ERROR)?;
+        let report: api::SetupReport = serde_json::from_str(&out).map_err(api::DriveError::from)?;
         if !report.drive {
-            return Err(format!("Не удалось настроить Drive ({})", report.detail));
+            return Err(format!("Не удалось настроить Drive ({})", report.detail).into());
         }
         return Ok(api::Output::Setup(report));
     }
     let owner = identity(&target, &dir).await?.or(local);
     if matches!(request, Request::Bind {} | Request::Import { .. }) {
         if owner.is_some() {
-            return Err("Доступ по SSH уже настроен. Обновите список.".into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::Conflict,
+                "Доступ по SSH уже настроен. Обновите список.",
+            ));
         }
         if dir.join("pending.json").exists() {
-            return Err("Завершите или отмените отправку.".into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::QueueConflict,
+                "Завершите или отмените отправку.",
+            ));
         }
         let candidate = match request {
-            Request::Import { source, passphrase } => {
-                crypto::restore_identity(File::open(source).map_err(|_| ERROR)?, passphrase)
-                    .map_err(|_| "Проверьте пароль и файл резервной копии.")?
-            }
+            Request::Import { source, passphrase } => crypto::restore_identity(
+                File::open(source).map_err(api::DriveError::from)?,
+                passphrase,
+            )
+            .map_err(|_| {
+                api::DriveError::new(
+                    api::ErrorCode::KeyMismatch,
+                    "Проверьте пароль и файл резервной копии.",
+                )
+            })?,
             _ => pq::Identity::generate(),
         };
         let copy = candidate.clone();
         connected(target.clone(), job.clone(), move |client| {
-            let info = client.info().map_err(catalog::transfer_error)?;
+            let info = client.info().map_err(api::DriveError::file)?;
             if !info.drive || !info.folders {
-                return Err("FILES_SETUP_REQUIRED".into());
+                return Err(api::DriveError::new(
+                    api::ErrorCode::SetupRequired,
+                    "FILES_SETUP_REQUIRED",
+                ));
             }
-            let layout = client.layout().map_err(catalog::transfer_error)?;
-            let entries = catalog::read_entries(client, true, Some(&copy))?;
+            let layout = client.layout().map_err(api::DriveError::file)?;
+            let entries = catalog::read_entries_typed(client, true, Some(&copy))?;
             if !layout.is_empty() {
-                layout::Layout::open(&layout, Some(&copy))
-                    .map_err(|_| "Копия не открывает этот Drive.")?;
+                layout::Layout::open(&layout, Some(&copy)).map_err(|_| {
+                    api::DriveError::new(
+                        api::ErrorCode::KeyMismatch,
+                        "Копия не открывает этот Drive.",
+                    )
+                })?;
             } else if !entries.is_empty() && !entries.iter().any(|e| e.authenticated.is_some()) {
-                return Err(MISSING.into());
+                return Err(api::DriveError::new(
+                    api::ErrorCode::KeyUnavailable,
+                    MISSING,
+                ));
             }
             Ok(())
         })
         .await?;
         let blob = binding::seal(
-            &ssh::identity::load(Path::new(&target.0.key_path))?,
+            &ssh::identity::load(Path::new(&target.0.key_path))
+                .map_err(|_| api::DriveError::from(api::ErrorCode::KeyUnavailable))?,
             &scope(&target),
             &candidate,
         )?;
@@ -637,9 +676,9 @@ async fn run(
             result.pending = if dir2.join("pending.json").exists() {
                 Some(
                     serde_json::from_reader(
-                        File::open(dir2.join("pending.json")).map_err(|_| ERROR)?,
+                        File::open(dir2.join("pending.json")).map_err(api::DriveError::from)?,
                     )
-                    .map_err(|_| ERROR)?,
+                    .map_err(api::DriveError::from)?,
                 )
             } else {
                 None
@@ -648,7 +687,8 @@ async fn run(
         })
         .await;
     }
-    let owner = owner.ok_or(MISSING)?;
+    let owner =
+        owner.ok_or_else(|| api::DriveError::new(api::ErrorCode::KeyUnavailable, MISSING))?;
     match request {
         Request::Enqueue { sources, folder } => {
             batch::enqueue(target, job, dir, owner, sources, folder)
@@ -670,12 +710,15 @@ async fn run(
         }
         Request::DiscardQueue {} => {
             if dir.join("pending.json").exists() {
-                return Err("Сначала отмените текущую отправку.".into());
+                return Err(api::DriveError::new(
+                    api::ErrorCode::QueueConflict,
+                    "Сначала отмените текущую отправку.",
+                ));
             }
             match fs::remove_file(dir.join("batch.age")) {
                 Ok(()) => (),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                Err(_) => return Err(ERROR.into()),
+                Err(error) => return Err(error.into()),
             }
             Ok(api::Output::Success {})
         }
@@ -686,16 +729,19 @@ async fn run(
             if passphrase.expose_secret().chars().count() < 12
                 || passphrase.expose_secret().len() > 1024
             {
-                return Err("Введите пароль резервной копии длиной не менее 12 символов.".into());
+                return Err(api::DriveError::new(
+                    api::ErrorCode::InvalidRequest,
+                    "Введите пароль резервной копии длиной не менее 12 символов.",
+                ));
             }
             crypto::backup_identity(&owner, passphrase, &destination)
-                .map_err(catalog::transfer_error)?;
+                .map_err(api::DriveError::file)?;
             Ok(api::Output::Success {})
         }
         Request::Edit { edit } => {
             connected(target, job, move |client| {
                 Ok(api::Output::Page(Box::new(api::Page::from(
-                    catalog::catalog_on(client, Some(edit), || Ok(Some(owner)))?,
+                    catalog::catalog_on_typed(client, Some(edit), || Ok(Some(owner)))?,
                 ))))
             })
             .await
@@ -706,40 +752,49 @@ async fn run(
             destination,
         } => {
             connected(target, job, move |client| {
-                let temp =
-                    tempfile::tempdir_in(destination.parent().ok_or(ERROR)?).map_err(|_| ERROR)?;
+                let temp = tempfile::tempdir_in(
+                    destination.parent().ok_or(api::ErrorCode::InvalidRequest)?,
+                )
+                .map_err(api::DriveError::from)?;
                 let path = temp.path().join("received.age");
                 client
                     .download(id, expected, &path)
-                    .map_err(catalog::transfer_error)?;
-                crypto::decrypt(File::open(path).map_err(|_| ERROR)?, &owner, &destination)
-                    .map_err(catalog::transfer_error)?;
+                    .map_err(api::DriveError::file)?;
+                crypto::decrypt(
+                    File::open(path).map_err(api::DriveError::from)?,
+                    &owner,
+                    &destination,
+                )
+                .map_err(api::DriveError::file)?;
                 Ok(api::Output::Success {})
             })
             .await
         }
         Request::Purge { id, revision } => {
             connected(target, job, move |client| {
-                let bytes = client.layout().map_err(catalog::transfer_error)?;
-                if secret_tunnel_files::inspect(&bytes[..]).map_err(|_| ERROR)? != revision {
-                    return Err(layout::STALE.into());
+                let bytes = client.layout().map_err(api::DriveError::file)?;
+                if secret_tunnel_files::inspect(&bytes[..]).map_err(api::DriveError::from)?
+                    != revision
+                {
+                    return Err(api::DriveError::new(
+                        api::ErrorCode::Conflict,
+                        layout::STALE,
+                    ));
                 }
                 let mut tree = layout::Layout::open(&bytes, Some(&owner))?;
                 let ids = tree.purge(id)?;
                 client
                     .purge(revision, &ids, &tree.seal(&owner)?)
-                    .map_err(catalog::transfer_error)?;
+                    .map_err(api::DriveError::file)?;
                 Ok(api::Output::Success {})
             })
             .await
         }
         Request::Discard {} => {
             if let Ok(f) = File::open(dir.join("pending.json")) {
-                let p: Pending = serde_json::from_reader(f).map_err(|_| ERROR)?;
+                let p: Pending = serde_json::from_reader(f).map_err(api::DriveError::from)?;
                 connected(target, job, move |client| {
-                    client
-                        .abort(p.id, p.spec)
-                        .map_err(catalog::transfer_error)?;
+                    client.abort(p.id, p.spec).map_err(api::DriveError::file)?;
                     Ok(())
                 })
                 .await?;
@@ -748,7 +803,7 @@ async fn run(
                 match fs::remove_file(dir.join(name)) {
                     Ok(()) => (),
                     Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                    Err(_) => return Err(ERROR.into()),
+                    Err(error) => return Err(error.into()),
                 }
             }
             Ok(api::Output::Success {})
@@ -761,16 +816,19 @@ async fn run(
             revision,
         } => {
             if dir.join("pending.json").exists() {
-                return Err("Сначала продолжите или отмените прежнюю отправку.".into());
+                return Err(api::DriveError::new(
+                    api::ErrorCode::QueueConflict,
+                    "Сначала продолжите или отмените прежнюю отправку.",
+                ));
             }
             let id = ObjectId::new_v4();
-            let mut input = File::open(&source).map_err(|_| ERROR)?;
+            let mut input = File::open(&source).map_err(api::DriveError::from)?;
             // An encryption completed just before a crash may lack its record.
             // Only remove this fixed sandbox file when no pending record exists.
             match fs::remove_file(dir.join("pending.age")) {
                 Ok(()) => (),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                Err(_) => return Err(ERROR.into()),
+                Err(error) => return Err(error.into()),
             }
             let spec = crypto::encrypt(
                 Cancellable {
@@ -780,7 +838,7 @@ async fn run(
                 &owner.to_public(),
                 &dir.join("pending.age"),
             )
-            .map_err(catalog::transfer_error)?;
+            .map_err(api::DriveError::file)?;
             let metadata = crypto::DriveMetadata::from_file(
                 id,
                 spec,
@@ -788,9 +846,9 @@ async fn run(
                 &mut input,
                 folder,
             )
-            .map_err(catalog::transfer_error)?
+            .map_err(api::DriveError::file)?
             .seal(&owner.to_public())
-            .map_err(catalog::transfer_error)?;
+            .map_err(api::DriveError::file)?;
             let pending = Pending {
                 id,
                 spec,
@@ -798,11 +856,11 @@ async fn run(
                 revision,
                 version,
             };
-            let mut f = tempfile::NamedTempFile::new_in(&dir).map_err(|_| ERROR)?;
-            serde_json::to_writer(&mut f, &pending).map_err(|_| ERROR)?;
-            f.as_file().sync_all().map_err(|_| ERROR)?;
+            let mut f = tempfile::NamedTempFile::new_in(&dir).map_err(api::DriveError::from)?;
+            serde_json::to_writer(&mut f, &pending).map_err(api::DriveError::from)?;
+            f.as_file().sync_all().map_err(api::DriveError::from)?;
             f.persist_noclobber(dir.join("pending.json"))
-                .map_err(|_| ERROR)?;
+                .map_err(api::DriveError::from)?;
             send(target, job, dir, owner, pending)
                 .await
                 .map(|_| api::Output::Success {})
@@ -812,14 +870,14 @@ async fn run(
                 File::open(dir.join("pending.json"))
                     .map_err(|_| "Нет приостановленной отправки.")?,
             )
-            .map_err(|_| ERROR)?;
+            .map_err(api::DriveError::from)?;
             crypto::DriveMetadata::open(pending.id, &pending.metadata, &owner)
-                .map_err(catalog::transfer_error)?;
+                .map_err(api::DriveError::file)?;
             send(target, job, dir, owner, pending)
                 .await
                 .map(|_| api::Output::Success {})
         }
-        _ => Err(ERROR.into()),
+        _ => Err(api::ErrorCode::Internal.into()),
     }
 }
 async fn send(
@@ -828,12 +886,15 @@ async fn send(
     dir: PathBuf,
     owner: pq::Identity,
     p: Pending,
-) -> Result<(), String> {
+) -> DriveResult<()> {
     connected(target, job.clone(), move |client| {
         // Folder and version targets must still refer to the revision selected before upload.
         let page = page(client, Some(&owner))?;
         if page.revision != Some(p.revision) {
-            return Err(layout::STALE.into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::Conflict,
+                layout::STALE,
+            ));
         }
         job.total.store(p.spec.bytes, Ordering::Relaxed);
         job.publish();
@@ -841,7 +902,7 @@ async fn send(
             .upload_with_progress(
                 p.id,
                 p.spec,
-                File::open(dir.join("pending.age")).map_err(|_| ERROR)?,
+                File::open(dir.join("pending.age")).map_err(api::DriveError::from)?,
                 &p.metadata,
                 |n| {
                     stopped(&job)?;
@@ -850,9 +911,9 @@ async fn send(
                     Ok(())
                 },
             )
-            .map_err(catalog::transfer_error)?;
+            .map_err(api::DriveError::file)?;
         if let Some(id) = p.version {
-            catalog::catalog_on(
+            catalog::catalog_on_typed(
                 client,
                 Some(layout::Edit {
                     revision: p.revision,
@@ -861,8 +922,8 @@ async fn send(
                 || Ok(Some(owner)),
             )?;
         }
-        fs::remove_file(dir.join("pending.json")).map_err(|_| ERROR)?;
-        fs::remove_file(dir.join("pending.age")).map_err(|_| ERROR)?;
+        fs::remove_file(dir.join("pending.json")).map_err(api::DriveError::from)?;
+        fs::remove_file(dir.join("pending.age")).map_err(api::DriveError::from)?;
         Ok(())
     })
     .await

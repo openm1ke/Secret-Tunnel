@@ -23,44 +23,46 @@ struct Item {
     id: Option<ObjectId>,
 }
 impl Batch {
-    pub(super) fn load(dir: &Path, owner: &pq::Identity) -> Result<Option<Self>, String> {
+    pub(super) fn load(dir: &Path, owner: &pq::Identity) -> DriveResult<Option<Self>> {
         let path = dir.join("batch.age");
         let file = match File::open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(ERROR.into()),
+            Err(error) => return Err(error.into()),
         };
         let mut bytes = vec![];
         file.take(8 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| ERROR)?;
+            .map_err(api::DriveError::from)?;
         if bytes.len() > 8 * 1024 * 1024 {
-            return Err(ERROR.into());
+            return Err(api::ErrorCode::Integrity.into());
         }
         let plain = zeroize::Zeroizing::new(
-            crypto::open_layout(&bytes, owner).map_err(catalog::transfer_error)?,
+            crypto::open_layout(&bytes, owner).map_err(api::DriveError::file)?,
         );
-        let value: Self = serde_json::from_slice(&plain).map_err(|_| ERROR)?;
+        let value: Self = serde_json::from_slice(&plain).map_err(api::DriveError::from)?;
         if value.version != 1
             || value.entries.len() > MAX_ENTRIES
             || value.next > value.entries.len()
         {
-            return Err(ERROR.into());
+            return Err(api::ErrorCode::Integrity.into());
         }
         Ok(Some(value))
     }
-    fn save(&self, dir: &Path, owner: &pq::Identity) -> Result<(), String> {
-        let plain = zeroize::Zeroizing::new(serde_json::to_vec(self).map_err(|_| ERROR)?);
+    fn save(&self, dir: &Path, owner: &pq::Identity) -> DriveResult<()> {
+        let plain =
+            zeroize::Zeroizing::new(serde_json::to_vec(self).map_err(api::DriveError::from)?);
         let sealed =
-            crypto::seal_layout(&plain, &owner.to_public()).map_err(catalog::transfer_error)?;
-        let mut f = tempfile::NamedTempFile::new_in(dir).map_err(|_| ERROR)?;
-        f.write_all(&sealed).map_err(|_| ERROR)?;
-        f.as_file().sync_all().map_err(|_| ERROR)?;
-        f.persist(dir.join("batch.age")).map_err(|_| ERROR)?;
+            crypto::seal_layout(&plain, &owner.to_public()).map_err(api::DriveError::file)?;
+        let mut f = tempfile::NamedTempFile::new_in(dir).map_err(api::DriveError::from)?;
+        f.write_all(&sealed).map_err(api::DriveError::from)?;
+        f.as_file().sync_all().map_err(api::DriveError::from)?;
+        f.persist(dir.join("batch.age"))
+            .map_err(api::DriveError::from)?;
         #[cfg(unix)]
         File::open(dir)
             .and_then(|d| d.sync_all())
-            .map_err(|_| ERROR)?;
+            .map_err(api::DriveError::from)?;
         Ok(())
     }
     pub(super) fn status(&self) -> api::UploadQueue {
@@ -86,18 +88,26 @@ impl Batch {
             completed_bytes: self.completed_bytes,
         }
     }
-    fn append(&mut self, path: &Path, relative: String, depth: usize) -> Result<(), String> {
+    fn append(&mut self, path: &Path, relative: String, depth: usize) -> DriveResult<()> {
         if self.entries.len() >= MAX_ENTRIES || depth > 32 {
-            return Err("Слишком много файлов или вложенных папок. Разделите загрузку.".into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::InvalidRequest,
+                "Слишком много файлов или вложенных папок. Разделите загрузку.",
+            ));
         }
-        let metadata =
-            fs::symlink_metadata(path).map_err(|_| "Не удалось прочитать выбранный файл.")?;
+        let metadata = fs::symlink_metadata(path).map_err(api::DriveError::from)?;
         if metadata.file_type().is_symlink() || (!metadata.is_file() && !metadata.is_dir()) {
-            return Err("Символические ссылки и специальные файлы не загружаются.".into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::InvalidRequest,
+                "Символические ссылки и специальные файлы не загружаются.",
+            ));
         }
         let directory = metadata.is_dir();
         let bytes = if directory { 0 } else { metadata.len() };
-        self.total_bytes = self.total_bytes.checked_add(bytes).ok_or(ERROR)?;
+        self.total_bytes = self
+            .total_bytes
+            .checked_add(bytes)
+            .ok_or(api::ErrorCode::Integrity)?;
         self.entries.push(Item {
             source: path.to_owned(),
             relative: relative.clone(),
@@ -107,18 +117,23 @@ impl Batch {
         });
         if directory {
             let mut children = fs::read_dir(path)
-                .map_err(|_| ERROR)?
+                .map_err(api::DriveError::from)?
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| ERROR)?;
+                .map_err(api::DriveError::from)?;
             children.sort_by_key(|e| e.file_name());
             for child in children {
-                let name = child
-                    .file_name()
-                    .into_string()
-                    .map_err(|_| "Имя файла не поддерживается.")?;
+                let name = child.file_name().into_string().map_err(|_| {
+                    api::DriveError::new(
+                        api::ErrorCode::InvalidRequest,
+                        "Имя файла не поддерживается.",
+                    )
+                })?;
                 let clean = catalog::safe_name(&name, ObjectId::nil());
                 if clean != name {
-                    return Err("Имя файла содержит недопустимые знаки.".into());
+                    return Err(api::DriveError::new(
+                        api::ErrorCode::InvalidRequest,
+                        "Имя файла содержит недопустимые знаки.",
+                    ));
                 }
                 self.append(&child.path(), format!("{relative}/{name}"), depth + 1)?;
             }
@@ -133,12 +148,18 @@ pub(super) async fn enqueue(
     owner: pq::Identity,
     sources: Vec<PathBuf>,
     parent: Option<ObjectId>,
-) -> Result<api::UploadQueue, String> {
+) -> DriveResult<api::UploadQueue> {
     if sources.is_empty() || sources.len() > MAX_ENTRIES {
-        return Err("Выберите файлы или папку.".into());
+        return Err(api::DriveError::new(
+            api::ErrorCode::InvalidRequest,
+            "Выберите файлы или папку.",
+        ));
     }
     if dir.join("pending.json").exists() {
-        return Err("Сначала продолжите или отмените прежнюю отправку.".into());
+        return Err(api::DriveError::new(
+            api::ErrorCode::QueueConflict,
+            "Сначала продолжите или отмените прежнюю отправку.",
+        ));
     }
     let mut batch = Batch::load(&dir, &owner)?.unwrap_or(Batch {
         version: 1,
@@ -150,19 +171,25 @@ pub(super) async fn enqueue(
         completed_bytes: 0,
     });
     if batch.parent != parent {
-        return Err("Завершите очередь перед загрузкой в другую папку.".into());
+        return Err(api::DriveError::new(
+            api::ErrorCode::QueueConflict,
+            "Завершите очередь перед загрузкой в другую папку.",
+        ));
     }
     for path in sources {
         if !path.is_absolute() {
-            return Err(ERROR.into());
+            return Err(api::ErrorCode::Integrity.into());
         }
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
-            .ok_or(ERROR)?
+            .ok_or(api::ErrorCode::Integrity)?
             .to_owned();
         if catalog::safe_name(&name, ObjectId::nil()) != name {
-            return Err("Имя файла содержит недопустимые знаки.".into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::InvalidRequest,
+                "Имя файла содержит недопустимые знаки.",
+            ));
         }
         batch.append(&path, name, 0)?;
     }
@@ -170,7 +197,10 @@ pub(super) async fn enqueue(
     connected(target, job, move |client| {
         let p = page(client, Some(&owner))?;
         if p.folder_error.is_some() || parent.is_some_and(|id| !p.folders.contains_key(&id)) {
-            return Err(layout::STALE.into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::Conflict,
+                layout::STALE,
+            ));
         }
         // Account for per-file headers and encrypted names before starting.
         let needed = remaining
@@ -180,7 +210,10 @@ pub(super) async fn enqueue(
             .map(|c| c.available_bytes)
             .unwrap_or(p.limit_bytes.saturating_sub(p.reserved_bytes));
         if needed > available {
-            return Err("На сервере недостаточно квоты для загрузки.".into());
+            return Err(api::DriveError::new(
+                api::ErrorCode::QuotaExceeded,
+                "На сервере недостаточно квоты для загрузки.",
+            ));
         }
         batch.save(&dir, &owner)?;
         Ok(batch.status())
@@ -192,10 +225,10 @@ pub(super) async fn run(
     job: Arc<Job>,
     dir: PathBuf,
     owner: pq::Identity,
-) -> Result<api::UploadQueue, String> {
+) -> DriveResult<api::UploadQueue> {
     let mut batch = Batch::load(&dir, &owner)?.ok_or("Очередь загрузки пуста.")?;
     while batch.next < batch.entries.len() {
-        stopped(&job).map_err(|_| "Передача приостановлена. Продолжите очередь.")?;
+        stopped(&job).map_err(|_| api::DriveError::from(api::ErrorCode::Cancelled))?;
         let i = batch.next;
         let item = &batch.entries[i];
         job.queue(api::QueueProgress {
@@ -215,14 +248,16 @@ pub(super) async fn run(
         let folder = if prefix.is_empty() {
             batch.parent
         } else {
-            Some(*batch.folders.get(prefix).ok_or(ERROR)?)
+            Some(*batch.folders.get(prefix).ok_or(api::ErrorCode::Integrity)?)
         };
         let copy = owner.clone();
         let page = connected(target.clone(), job.clone(), move |client| {
             page(client, Some(&copy))
         })
         .await?;
-        let revision = page.revision.ok_or(layout::STALE)?;
+        let revision = page
+            .revision
+            .ok_or_else(|| api::DriveError::new(api::ErrorCode::Conflict, layout::STALE))?;
         if item.directory {
             let relative = item.relative.clone();
             // The folder may already exist after a lost checkpoint acknowledgement.
@@ -236,7 +271,7 @@ pub(super) async fn run(
                 let name = name.to_owned();
                 let copy = owner.clone();
                 connected(target.clone(), job.clone(), move |client| {
-                    catalog::catalog_on(
+                    catalog::catalog_on_typed(
                         client,
                         Some(layout::Edit {
                             revision,
@@ -255,7 +290,7 @@ pub(super) async fn run(
                 .iter()
                 .find(|(_, f)| f.parent == folder && f.name == name)
                 .map(|(id, _)| *id)
-                .ok_or(ERROR)?;
+                .ok_or(api::ErrorCode::Integrity)?;
             batch.folders.insert(relative, id);
         } else {
             // Allocate an ID durably before any network write, for retries after a crash.
@@ -272,9 +307,10 @@ pub(super) async fn run(
             {
                 let pending = match File::open(dir.join("pending.json")) {
                     Ok(f) => {
-                        let p: Pending = serde_json::from_reader(f).map_err(|_| ERROR)?;
+                        let p: Pending =
+                            serde_json::from_reader(f).map_err(api::DriveError::from)?;
                         if p.id != id {
-                            return Err(ERROR.into());
+                            return Err(api::ErrorCode::Integrity.into());
                         }
                         p
                     }
@@ -287,10 +323,10 @@ pub(super) async fn run(
                                     .into(),
                             );
                         }
-                        let mut input = File::open(&item.source).map_err(|_| ERROR)?;
+                        let mut input = File::open(&item.source).map_err(api::DriveError::from)?;
                         let sealed = dir.join("pending.age");
                         if sealed.exists() {
-                            fs::remove_file(&sealed).map_err(|_| ERROR)?;
+                            fs::remove_file(&sealed).map_err(api::DriveError::from)?;
                         }
                         let spec = crypto::encrypt(
                             Cancellable {
@@ -300,13 +336,18 @@ pub(super) async fn run(
                             &owner.to_public(),
                             &sealed,
                         )
-                        .map_err(catalog::transfer_error)?;
-                        let name = item.relative.rsplit('/').next().ok_or(ERROR)?.to_owned();
+                        .map_err(api::DriveError::file)?;
+                        let name = item
+                            .relative
+                            .rsplit('/')
+                            .next()
+                            .ok_or(api::ErrorCode::Integrity)?
+                            .to_owned();
                         let metadata =
                             crypto::DriveMetadata::from_file(id, spec, name, &mut input, folder)
-                                .map_err(catalog::transfer_error)?
+                                .map_err(api::DriveError::file)?
                                 .seal(&owner.to_public())
-                                .map_err(catalog::transfer_error)?;
+                                .map_err(api::DriveError::file)?;
                         let p = Pending {
                             id,
                             spec,
@@ -314,19 +355,23 @@ pub(super) async fn run(
                             revision,
                             version: None,
                         };
-                        let mut f = tempfile::NamedTempFile::new_in(&dir).map_err(|_| ERROR)?;
-                        serde_json::to_writer(&mut f, &p).map_err(|_| ERROR)?;
-                        f.as_file().sync_all().map_err(|_| ERROR)?;
+                        let mut f =
+                            tempfile::NamedTempFile::new_in(&dir).map_err(api::DriveError::from)?;
+                        serde_json::to_writer(&mut f, &p).map_err(api::DriveError::from)?;
+                        f.as_file().sync_all().map_err(api::DriveError::from)?;
                         f.persist_noclobber(dir.join("pending.json"))
-                            .map_err(|_| ERROR)?;
+                            .map_err(api::DriveError::from)?;
                         p
                     }
-                    Err(_) => return Err(ERROR.into()),
+                    Err(error) => return Err(error.into()),
                 };
                 // Ordinary file uploads do not write the folder index and can
                 // resume after another file changes it. Verify the destination.
                 if folder.is_some_and(|id| !page.folders.contains_key(&id)) {
-                    return Err(layout::STALE.into());
+                    return Err(api::DriveError::new(
+                        api::ErrorCode::Conflict,
+                        layout::STALE,
+                    ));
                 }
                 let mut pending = pending;
                 pending.revision = revision;
@@ -349,7 +394,7 @@ pub(super) async fn run(
         batch.save(&dir, &owner)?;
     }
     let status = batch.status();
-    fs::remove_file(dir.join("batch.age")).map_err(|_| ERROR)?;
+    fs::remove_file(dir.join("batch.age")).map_err(api::DriveError::from)?;
     Ok(status)
 }
 

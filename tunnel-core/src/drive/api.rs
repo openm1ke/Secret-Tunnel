@@ -13,67 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const VERSION: u16 = 1;
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ErrorCode {
-    InvalidRequest,
-    UnsupportedVersion,
-    InvalidEndpoint,
-    Busy,
-    Cancelled,
-    QueueConflict,
-    RecoveryState,
-    OperationFailed,
-    Internal,
-}
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DriveError {
-    pub code: ErrorCode,
-    pub message: String,
-}
-impl std::fmt::Display for DriveError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.message.fmt(f)
-    }
-}
-impl std::error::Error for DriveError {}
-impl From<ErrorCode> for DriveError {
-    fn from(code: ErrorCode) -> Self {
-        let message = match code {
-            ErrorCode::InvalidRequest => "Не удалось прочитать параметры файловой операции.",
-            ErrorCode::UnsupportedVersion => {
-                "Версия API Drive не поддерживается. Обновите приложение."
-            }
-            ErrorCode::InvalidEndpoint => {
-                "Проверьте SSH-профиль и подтверждённые ключи всех узлов."
-            }
-            ErrorCode::Busy => "Дождитесь завершения файловой операции.",
-            ErrorCode::Cancelled => "Передача остановлена",
-            ErrorCode::QueueConflict => "Завершите или отмените текущую очередь.",
-            ErrorCode::RecoveryState => {
-                "Не удалось прочитать или сохранить очередь восстановления."
-            }
-            ErrorCode::OperationFailed => super::ERROR,
-            ErrorCode::Internal => "Не удалось обработать ответ Drive.",
-        };
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-}
-impl DriveError {
-    pub fn endpoint(_message: String) -> Self {
-        ErrorCode::InvalidEndpoint.into()
-    }
-    pub fn operation(message: String) -> Self {
-        Self {
-            code: ErrorCode::OperationFailed,
-            message,
-        }
-    }
-}
+pub use super::error::{DriveError, ErrorCode};
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TransferPlan {

@@ -95,7 +95,7 @@ internal enum class DrivePhase {RUNNING,RETRYING,WAITING_NETWORK}
 internal data class DriveRecoveryStatus(val phase:DrivePhase,val attempt:Int)
 internal data class DriveQueueProgress(val completed:Int,val count:Int,val name:String)
 internal data class DriveProgress(val busy:Boolean,val done:Long,val total:Long,val queue:DriveQueueProgress?,val recovery:DriveRecoveryStatus?)
-internal enum class DriveErrorCode {INVALID_REQUEST,UNSUPPORTED_VERSION,INVALID_ENDPOINT,BUSY,CANCELLED,QUEUE_CONFLICT,RECOVERY_STATE,OPERATION_FAILED,INTERNAL}
+internal enum class DriveErrorCode {INVALID_REQUEST,UNSUPPORTED_VERSION,INVALID_ENDPOINT,BUSY,CANCELLED,QUEUE_CONFLICT,RECOVERY_STATE,OPERATION_FAILED,INTERNAL,NETWORK_UNAVAILABLE,TIMEOUT,SSH_UNAVAILABLE,SSH_AUTHENTICATION,HOST_KEY_REJECTED,KEY_UNAVAILABLE,KEY_MISMATCH,AGENT_INCOMPATIBLE,SETUP_REQUIRED,NOT_FOUND,CONFLICT,QUOTA_EXCEEDED,INCOMPLETE,INTEGRITY,STORAGE,PERMISSION_DENIED}
 internal class DriveFailure(val code:DriveErrorCode,message:String):Exception(message)
 internal class DrivePage internal constructor(private val value:JSONObject) {
     val revision=value.optJSONObject("revision")?.let(DriveSpec::decode)

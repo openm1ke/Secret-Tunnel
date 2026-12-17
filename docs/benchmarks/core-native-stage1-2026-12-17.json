@@ -5,7 +5,7 @@
   "windows_candidate_run": 50066769557,
   "windows_candidate": "PASS: setup, portable, backend tests and checksums",
   "additional_windows_core_ci": 50066771215,
-  "additional_windows_core_ci_status": "pending",
+  "additional_windows_core_ci_status": "PASS",
   "core_ring_unit_pass": 120,
   "android_live": {
     "passed": 6,

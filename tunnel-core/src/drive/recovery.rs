@@ -478,7 +478,13 @@ fn run(
                 acknowledge(root, generation, cancel, true)?;
                 return Ok(value);
             }
-            Err(error) => last = error,
+            Err(error) => {
+                let retry = error.code.retryable();
+                last = error;
+                if !retry {
+                    break;
+                }
+            }
         }
     }
     // Exhaustion pauses only this generation. OS suspension keeps automatic intent.
@@ -618,6 +624,66 @@ mod tests {
         assert_eq!(enqueued, 1);
         assert_eq!(runs, 3);
         assert!(load(root).unwrap().is_none());
+    }
+    #[test]
+    fn permanent_causes_pause_without_repeating_or_deleting_intent() {
+        for code in [
+            ErrorCode::QuotaExceeded,
+            ErrorCode::Integrity,
+            ErrorCode::KeyMismatch,
+            ErrorCode::HostKeyRejected,
+            ErrorCode::SshAuthentication,
+            ErrorCode::PermissionDenied,
+        ] {
+            let dir = root();
+            let root = dir.path();
+            let generation = begin(root);
+            let mut calls = 0;
+            let error = run(
+                root,
+                generation,
+                &AtomicBool::new(false),
+                |_| {
+                    calls += 1;
+                    Err(code.into())
+                },
+                Duration::ZERO,
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.code, code);
+            assert_eq!(calls, 1);
+            let intent = load(root).unwrap().unwrap();
+            assert!(!intent.enabled);
+            assert_eq!(intent.server, "qa");
+        }
+    }
+    #[test]
+    fn transient_codes_retry_without_inspecting_the_message() {
+        for code in [
+            ErrorCode::Timeout,
+            ErrorCode::NetworkUnavailable,
+            ErrorCode::SshUnavailable,
+        ] {
+            let dir = root();
+            let root = dir.path();
+            let generation = begin(root);
+            let mut calls = 0;
+            let error = run(
+                root,
+                generation,
+                &AtomicBool::new(false),
+                |_| {
+                    calls += 1;
+                    Err(DriveError::new(code, "arbitrary translated text"))
+                },
+                Duration::ZERO,
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.code, code);
+            assert_eq!(calls, 4);
+        }
     }
     #[test]
     fn exhaustion_is_durable_and_bounded() {

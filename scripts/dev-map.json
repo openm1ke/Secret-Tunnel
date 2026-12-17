@@ -74,7 +74,9 @@
         "tunnel-core/src/ssh_host_trust.rs#verified_route",
         "tunnel-core/src/lib.rs",
         "android/native/src/lib.rs",
-        "ios/native/src/lib.rs"
+        "ios/native/src/lib.rs",
+        "tunnel-core/src/embedded_ssh.rs#with_command_stream_typed",
+        "tunnel-core/src/embedded_ssh.rs#run_on_server_typed"
       ],
       "flow": "Platform adapter → secret-tunnel-core library → verified entry/jump SSH → agent session → STMUX003. Core owns shared sources; Tauri stays in desktop.",
       "watch": [
@@ -287,7 +289,9 @@
         "android/app/src/main/java/dev/secrettunnel/android/DriveSession.kt",
         "android/app/src/main/java/dev/secrettunnel/android/DriveTransferService.kt",
         "ios/App/DriveRecovery.swift",
-        "ios/App/DriveView.swift"
+        "ios/App/DriveView.swift",
+        "tunnel-core/src/drive/error.rs#ErrorCode",
+        "tunnel-core/src/drive/error.rs#DriveError"
       ],
       "flow": "Drive UI → platform adapter → shared catalog/encryption → verified SSH file protocol → agent store. Keep file keys and remote objects distinct.",
       "watch": [
@@ -321,7 +325,8 @@
         "file-core/AGENTS.md",
         "src-tauri/AGENTS.md",
         "docs/FILES-SETUP.md",
-        "docs/development/CORE-NATIVE-ROADMAP.md"
+        "docs/development/CORE-NATIVE-ROADMAP.md",
+        "docs/development/TYPED-CORE-ERRORS.md"
       ]
     },
     "share": {

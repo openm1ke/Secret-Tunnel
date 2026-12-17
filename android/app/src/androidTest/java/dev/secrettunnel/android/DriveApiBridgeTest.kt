@@ -28,4 +28,24 @@ class DriveApiBridgeTest {
             adapter.clear();assertNull(adapter.read());assertNotNull(DriveApi.progress(root.path))
         }finally{root.deleteRecursively()}
     }
+    @Test fun realSshCausesSurviveJni() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture=File(context.filesDir,"drive-qa/server.json")
+        org.junit.Assume.assumeTrue("Disposable loopback fixture required",fixture.isFile)
+        val config=org.json.JSONObject(fixture.readText())
+        assertEquals("127.0.0.1",config.getString("host"))
+        assertTrue(config.getString("user").startsWith("stdriveqa"))
+        val root=File(context.cacheDir,"typed-errors-${System.nanoTime()}").apply{mkdirs()}
+        try {
+            for ((field,value,code) in listOf(
+                Triple("host_key_sha256","SHA256:incorrect-test-pin",DriveErrorCode.HOST_KEY_REJECTED),
+                Triple("user","stdriveqa-nonexistent-account",DriveErrorCode.SSH_AUTHENTICATION),
+                Triple("key_path",File(root,"missing-key").path,DriveErrorCode.KEY_UNAVAILABLE))) {
+                val bad=org.json.JSONObject(config.toString()).put(field,value)
+                val error=assertThrows(DriveFailure::class.java){DriveApi.execute(bad.toString(),root.path,DriveCommand.Page)}
+                assertEquals(code,error.code)
+            }
+        }finally{root.deleteRecursively()}
+    }
+
 }

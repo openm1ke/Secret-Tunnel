@@ -27,7 +27,7 @@ struct Queue {
     entries: Vec<Entry>,
 }
 impl Queue {
-    fn load(dir: &Path, owner: &pq::Identity) -> Result<Self, String> {
+    fn load(dir: &Path, owner: &pq::Identity) -> DriveResult<Self> {
         let path = dir.join("downloads.age");
         if !path.exists() {
             return Ok(Self {
@@ -37,34 +37,36 @@ impl Queue {
         }
         let mut bytes = vec![];
         File::open(path)
-            .map_err(|_| ERROR)?
+            .map_err(api::DriveError::from)?
             .take(1024 * 1024 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| ERROR)?;
+            .map_err(api::DriveError::from)?;
         if bytes.len() > 1024 * 1024 {
-            return Err(ERROR.into());
+            return Err(api::ErrorCode::Integrity.into());
         }
         let plain = zeroize::Zeroizing::new(
-            crypto::open_layout(&bytes, owner).map_err(catalog::transfer_error)?,
+            crypto::open_layout(&bytes, owner).map_err(api::DriveError::file)?,
         );
-        let q: Self = serde_json::from_slice(&plain).map_err(|_| ERROR)?;
+        let q: Self = serde_json::from_slice(&plain).map_err(api::DriveError::from)?;
         if q.version != 1 || q.entries.len() > 256 {
-            return Err(ERROR.into());
+            return Err(api::ErrorCode::Integrity.into());
         }
         Ok(q)
     }
-    fn save(&self, dir: &Path, owner: &pq::Identity) -> Result<(), String> {
-        let plain = zeroize::Zeroizing::new(serde_json::to_vec(self).map_err(|_| ERROR)?);
+    fn save(&self, dir: &Path, owner: &pq::Identity) -> DriveResult<()> {
+        let plain =
+            zeroize::Zeroizing::new(serde_json::to_vec(self).map_err(api::DriveError::from)?);
         let bytes =
-            crypto::seal_layout(&plain, &owner.to_public()).map_err(catalog::transfer_error)?;
-        let mut f = tempfile::NamedTempFile::new_in(dir).map_err(|_| ERROR)?;
-        f.write_all(&bytes).map_err(|_| ERROR)?;
-        f.as_file().sync_all().map_err(|_| ERROR)?;
-        f.persist(dir.join("downloads.age")).map_err(|_| ERROR)?;
+            crypto::seal_layout(&plain, &owner.to_public()).map_err(api::DriveError::file)?;
+        let mut f = tempfile::NamedTempFile::new_in(dir).map_err(api::DriveError::from)?;
+        f.write_all(&bytes).map_err(api::DriveError::from)?;
+        f.as_file().sync_all().map_err(api::DriveError::from)?;
+        f.persist(dir.join("downloads.age"))
+            .map_err(api::DriveError::from)?;
         #[cfg(unix)]
         File::open(dir)
             .and_then(|f| f.sync_all())
-            .map_err(|_| ERROR)?;
+            .map_err(api::DriveError::from)?;
         Ok(())
     }
     fn status(&self, dir: &Path) -> api::DownloadQueue {
@@ -91,43 +93,52 @@ fn output(dir: &Path, e: &Entry) -> PathBuf {
         .join("content")
         .join(&e.name)
 }
-pub(super) fn status(dir: &Path, owner: &pq::Identity) -> Result<api::DownloadQueue, String> {
+pub(super) fn status(dir: &Path, owner: &pq::Identity) -> DriveResult<api::DownloadQueue> {
     Ok(Queue::load(dir, owner)?.status(dir))
 }
 pub(super) fn enqueue(
     dir: &Path,
     owner: &pq::Identity,
     files: Vec<Entry>,
-) -> Result<api::DownloadQueue, String> {
+) -> DriveResult<api::DownloadQueue> {
     if files.is_empty() || files.len() > 256 {
-        return Err("Выберите файлы для скачивания.".into());
+        return Err(api::DriveError::new(
+            api::ErrorCode::InvalidRequest,
+            "Выберите файлы для скачивания.",
+        ));
     }
     let mut q = Queue::load(dir, owner)?;
     for mut e in files {
         if catalog::safe_name(&e.name, e.id) != e.name || e.name.is_empty() {
-            return Err(ERROR.into());
+            return Err(api::ErrorCode::Integrity.into());
         }
         e.done = false;
         if let Some(old) = q.entries.iter().find(|old| old.id == e.id) {
             if old.expected != e.expected || old.name != e.name {
-                return Err(layout::STALE.into());
+                return Err(api::DriveError::new(
+                    api::ErrorCode::Conflict,
+                    layout::STALE,
+                ));
             }
         } else {
             q.entries.push(e)
         }
     }
     if q.entries.len() > 256 {
-        return Err("В очереди скачивания не более 256 файлов.".into());
+        return Err(api::DriveError::new(
+            api::ErrorCode::InvalidRequest,
+            "В очереди скачивания не более 256 файлов.",
+        ));
     }
     q.save(dir, owner)?;
     Ok(q.status(dir))
 }
-pub(super) fn discard(dir: &Path, owner: &pq::Identity) -> Result<(), String> {
+pub(super) fn discard(dir: &Path, owner: &pq::Identity) -> DriveResult<()> {
     // Read/authenticate before deleting any local queue data.
     let _ = Queue::load(dir, owner)?;
     let received = dir.join("received");
     if received.exists() {
-        fs::remove_dir_all(received).map_err(|_| ERROR)?
+        fs::remove_dir_all(received).map_err(api::DriveError::from)?
     }
     Queue {
         version: 1,
@@ -141,7 +152,7 @@ pub(super) async fn run(
     job: Arc<Job>,
     dir: PathBuf,
     owner: pq::Identity,
-) -> Result<api::DownloadQueue, String> {
+) -> DriveResult<api::DownloadQueue> {
     let mut q = Queue::load(&dir, &owner)?;
     let d = dir.clone();
     let j = job.clone();
@@ -150,7 +161,7 @@ pub(super) async fn run(
             if q.entries[n].done {
                 continue;
             }
-            stopped(&j).map_err(|_| "Передача остановлена")?;
+            stopped(&j).map_err(|_| api::DriveError::from(api::ErrorCode::Cancelled))?;
             let e = q.entries[n].clone();
             j.queue(api::QueueProgress {
                 count: q.entries.len(),
@@ -179,17 +190,23 @@ fn receive<R: Read, W: Write>(
     e: &Entry,
     owner: &pq::Identity,
     job: &Job,
-) -> Result<(), String> {
-    let status = client.status(e.id).map_err(catalog::transfer_error)?;
+) -> DriveResult<()> {
+    let status = client.status(e.id).map_err(api::DriveError::file)?;
     if !status.ready || status.spec != e.expected {
-        return Err(layout::STALE.into());
+        return Err(api::DriveError::new(
+            api::ErrorCode::Conflict,
+            layout::STALE,
+        ));
     }
     let destination = output(dir, e);
-    let parent = destination.parent().ok_or(ERROR)?;
+    let parent = destination.parent().ok_or(api::ErrorCode::Integrity)?;
     private_dir(parent)?;
-    let part = parent.parent().ok_or(ERROR)?.join("cipher.part");
+    let part = parent
+        .parent()
+        .ok_or(api::ErrorCode::Integrity)?
+        .join("cipher.part");
     if fs::symlink_metadata(&part).is_ok_and(|m| !m.is_file() || m.file_type().is_symlink()) {
-        return Err(ERROR.into());
+        return Err(api::ErrorCode::Integrity.into());
     }
     let mut f = File::options()
         .create(true)
@@ -197,43 +214,44 @@ fn receive<R: Read, W: Write>(
         .read(true)
         .write(true)
         .open(&part)
-        .map_err(|_| ERROR)?;
+        .map_err(api::DriveError::from)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         f.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|_| ERROR)?;
+            .map_err(api::DriveError::from)?;
     }
-    let mut offset = f.metadata().map_err(|_| ERROR)?.len();
+    let mut offset = f.metadata().map_err(api::DriveError::from)?.len();
     if offset > e.expected.bytes {
-        f.set_len(0).map_err(|_| ERROR)?;
+        f.set_len(0).map_err(api::DriveError::from)?;
         offset = 0
     }
     let mut hash = Sha256::new();
     let mut buffer = vec![0; secret_tunnel_files::MAX_CHUNK as usize];
     loop {
-        stopped(job).map_err(|_| "Передача остановлена")?;
-        let n = f.read(&mut buffer).map_err(|_| ERROR)?;
+        stopped(job).map_err(|_| api::DriveError::from(api::ErrorCode::Cancelled))?;
+        let n = f.read(&mut buffer).map_err(api::DriveError::from)?;
         if n == 0 {
             break;
         }
         hash.update(&buffer[..n]);
     }
-    f.seek(io::SeekFrom::Start(offset)).map_err(|_| ERROR)?;
+    f.seek(io::SeekFrom::Start(offset))
+        .map_err(api::DriveError::from)?;
     job.total.store(e.expected.bytes, Ordering::Relaxed);
     job.done.store(offset, Ordering::Relaxed);
     job.publish();
     while offset < e.expected.bytes {
-        stopped(job).map_err(|_| "Передача остановлена")?;
+        stopped(job).map_err(|_| api::DriveError::from(api::ErrorCode::Cancelled))?;
         let want = (e.expected.bytes - offset).min(buffer.len() as u64) as usize;
         let n = client
             .read(e.id, offset, &mut buffer[..want])
-            .map_err(catalog::transfer_error)?;
+            .map_err(api::DriveError::file)?;
         if n == 0 {
-            return Err(ERROR.into());
+            return Err(api::ErrorCode::NetworkUnavailable.into());
         }
-        f.write_all(&buffer[..n]).map_err(|_| ERROR)?;
-        f.sync_data().map_err(|_| ERROR)?;
+        f.write_all(&buffer[..n]).map_err(api::DriveError::from)?;
+        f.sync_data().map_err(api::DriveError::from)?;
         hash.update(&buffer[..n]);
         offset += n as u64;
         job.done.store(offset, Ordering::Relaxed);
@@ -241,13 +259,16 @@ fn receive<R: Read, W: Write>(
     }
     if <[u8; 32]>::from(hash.finalize()) != e.expected.sha256 {
         drop(f);
-        fs::remove_file(part).map_err(|_| ERROR)?;
-        return Err("Проверка целостности скачанного файла не прошла.".into());
+        fs::remove_file(part).map_err(api::DriveError::from)?;
+        return Err(api::DriveError::new(
+            api::ErrorCode::Integrity,
+            "Проверка целостности скачанного файла не прошла.",
+        ));
     }
-    stopped(job).map_err(|_| "Передача остановлена")?;
-    let temp = tempfile::tempdir_in(parent).map_err(|_| ERROR)?;
+    stopped(job).map_err(|_| api::DriveError::from(api::ErrorCode::Cancelled))?;
+    let temp = tempfile::tempdir_in(parent).map_err(api::DriveError::from)?;
     let verified = temp.path().join("verified");
-    let mut input = File::open(&part).map_err(|_| ERROR)?;
+    let mut input = File::open(&part).map_err(api::DriveError::from)?;
     crypto::decrypt(
         Cancellable {
             input: &mut input,
@@ -256,15 +277,15 @@ fn receive<R: Read, W: Write>(
         owner,
         &verified,
     )
-    .map_err(catalog::transfer_error)?;
+    .map_err(api::DriveError::file)?;
     if destination.exists() {
         // A crash may happen after publishing plaintext but before checkpointing.
-        if secret_tunnel_files::inspect(File::open(&destination).map_err(|_| ERROR)?)
-            .map_err(|_| ERROR)?
-            != secret_tunnel_files::inspect(File::open(&verified).map_err(|_| ERROR)?)
-                .map_err(|_| ERROR)?
+        if secret_tunnel_files::inspect(File::open(&destination).map_err(api::DriveError::from)?)
+            .map_err(api::DriveError::from)?
+            != secret_tunnel_files::inspect(File::open(&verified).map_err(api::DriveError::from)?)
+                .map_err(api::DriveError::from)?
         {
-            return Err(ERROR.into());
+            return Err(api::ErrorCode::Integrity.into());
         }
     } else {
         // Android app sandboxes may deny hard links. The single native Job owns
@@ -274,11 +295,11 @@ fn receive<R: Read, W: Write>(
     }
     File::open(&destination)
         .and_then(|f| f.sync_all())
-        .map_err(|_| ERROR)?;
+        .map_err(api::DriveError::from)?;
     #[cfg(unix)]
     File::open(parent)
         .and_then(|f| f.sync_all())
-        .map_err(|_| ERROR)?;
+        .map_err(api::DriveError::from)?;
     Ok(())
 }
 

@@ -318,6 +318,7 @@ fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), Stri
         let observation_route = jumps.iter().map(|j|j.server.name.clone()).chain(std::iter::once(server.name.clone())).collect();
         let observation_scope = state().lock().unwrap().observations.begin_session(observation_route, false);
         let options = EmbeddedOptions {
+            host_key_rejected: None,
             terminal_session: false,
             security_observer: None,
             dns: cfg.dns,

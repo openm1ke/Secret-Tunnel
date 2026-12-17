@@ -1,0 +1,32 @@
+{
+  "branch": "codex/drive-typed-engine",
+  "stage": 2,
+  "release": false,
+  "core_ring_pass": 124,
+  "core_aws_lc_pass": 124,
+  "desktop_files_pass": 77,
+  "live_structural_ssh_codes": "PASS: host pin rejection, explicit auth refusal and unavailable local key",
+  "android": {
+    "jvm_mobile_pass": 59,
+    "jvm_tv_pass": 59,
+    "live_pass": 7,
+    "phase_skip": 4,
+    "failed": 0,
+    "native_abis": 3
+  },
+  "ios": {
+    "live_pass": 12,
+    "phase_skip": 3,
+    "failed": 0,
+    "note": "download_restart=verify fixture from stage 1 caused its independent verification to run again; not a new process restart of this stage"
+  },
+  "boundary": "PASS",
+  "localization": "PASS",
+  "clippy_existing_lib_warnings": 7,
+  "clippy_new_lib_warnings": 0,
+  "limits": [
+    "Legacy layout/bootstrap string errors explicitly retain bounded operation_failed fallback.",
+    "No physical-device Doze/BGProcessing claim.",
+    "Windows candidate/native QA in stage 1 predates this error-stage commit; final candidate CI is still required."
+  ]
+}

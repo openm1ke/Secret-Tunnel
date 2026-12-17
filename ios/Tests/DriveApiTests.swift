@@ -30,7 +30,7 @@ final class DriveApiTests:XCTestCase {
                 default:XCTAssertFalse(try output.legacy().isEmpty)
                 }
             }
-        };XCTAssertEqual(errors,9)
+        };XCTAssertEqual(errors,DriveErrorCode.allCases.count)
     }
     func testMalformedResponsesAndRedactedSecretDescription()throws {
         XCTAssertThrowsError(try DriveApi.decode("{}")){XCTAssertEqual(($0 as? DriveFailure)?.code,.internalFailure)}
@@ -56,5 +56,30 @@ extension DriveApiTests {
         let raw=RustCore.driveApi("{}",root:root.path,request:"{\"version\":2,\"action\":{\"op\":\"progress\",\"cancel\":false}}")
         XCTAssertThrowsError(try DriveApi.decode(raw)){XCTAssertEqual(($0 as? DriveFailure)?.code,.unsupportedVersion)}
         try journal.clear();XCTAssertNil(try journal.readChecked());XCTAssertNotNil(try DriveApi.progress(root.path))
+    }
+}
+
+
+extension DriveApiTests {
+    func testRealSshCausesSurviveCBridge()throws {
+        guard let source=Bundle(for:Self.self).url(forResource:"DriveFixture.local",withExtension:"json") else{throw XCTSkip("Disposable loopback fixture required")}
+        var config=try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:source)) as? [String:Any])
+        XCTAssertEqual(config["host"] as? String,"127.0.0.1")
+        XCTAssertTrue((config["user"] as? String ?? "").hasPrefix("stdriveqa"))
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer{try? FileManager.default.removeItem(at:root)}
+        let key=root.appendingPathComponent("key")
+        try Data(try XCTUnwrap(config["private_key"] as? String).utf8).write(to:key)
+        config["key_path"]=key.path
+        let cases:[(String,String,DriveErrorCode)]=[
+            ("host_key_sha256","SHA256:incorrect-test-pin",.hostKeyRejected),
+            ("user","stdriveqa-nonexistent-account",.sshAuthentication),
+            ("key_path",root.appendingPathComponent("missing-key").path,.keyUnavailable)]
+        for (field,value,code) in cases {
+            var bad=config;bad[field]=value
+            let json=String(decoding:try JSONSerialization.data(withJSONObject:bad),as:UTF8.self)
+            XCTAssertThrowsError(try DriveApi.execute(json,root:root.path,command:.page)){XCTAssertEqual(($0 as? DriveFailure)?.code,code)}
+        }
     }
 }

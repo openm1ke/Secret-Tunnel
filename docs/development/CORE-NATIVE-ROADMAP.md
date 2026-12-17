@@ -10,10 +10,11 @@ Complete in order; record evidence before moving to the next stage:
    live upload/download fault, pause and restart checks on disposable pinned SSH.
    Keep first failures visible; a repeat is not an explanation. Current: Windows candidate build/backend PASS; Android/iOS live and process
    restart PASS. Evidence: ../benchmarks/core-native-stage1-2026-12-17.json.
-   Additional Windows core CI remains tracked separately.
+   Additional Windows core/native GUI CI also passed (run 50066771215).
 2. **Typed errors.** Preserve error causes from file/transport boundaries. Stable
    codes and explicit retry policy, no decisions based on translated strings.
-   Keep old queue journals and ciphertext compatible. Current: next implementation stage.
+   Keep old queue journals and ciphertext compatible. Current: implemented and locally validated on Rust/desktop/JNI/C, Android/iOS
+   fault recovery. See TYPED-CORE-ERRORS.md and core-typed-errors receipt.
 3. **Tunnel/DNS contract.** Shared typed commands and a bounded state/event API,
    consumed by both mobile adapters. Report confirmed facts separately from OS
    protection and never equate SOCKS readiness with leak protection. Current: pending.

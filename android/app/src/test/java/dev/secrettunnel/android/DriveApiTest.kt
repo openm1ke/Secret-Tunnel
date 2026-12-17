@@ -36,7 +36,7 @@ class DriveApiTest {
                     else->assertNotNull(output.legacy())
                 }
             }
-        };assertEquals(9,errors)
+        };assertEquals(DriveErrorCode.entries.size,errors)
     }
     @Test fun malformedOrFutureResponsesFailClosedAndSecretDescriptionIsRedacted() {
         for(raw in listOf("{}","{\"version\":1,\"status\":\"ok\",\"value\":{\"kind\":\"other\"}}")) {

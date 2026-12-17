@@ -11,6 +11,22 @@ pub const BAD: &str = "Ключ SSH не открывает этот Drive. Пр
 pub const INVALID: &str = "Не удалось прочитать защищённый ключ Drive. Проверьте права на ~/.config/secret-tunnel/drive-key-v1.json и целостность файла.";
 const UNSUPPORTED: &str =
     "Для доступа к Drive по SSH нужен файловый ключ Ed25519, ECDSA или RSA от 2048 бит.";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyError {
+    InvalidEnvelope,
+    Unsupported,
+    InvalidKey,
+    UnwrapRejected,
+}
+impl KeyError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::InvalidEnvelope => INVALID,
+            Self::Unsupported => UNSUPPORTED,
+            Self::InvalidKey | Self::UnwrapRejected => BAD,
+        }
+    }
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {
@@ -24,7 +40,7 @@ fn wrapping_key(
     private: &PrivateKey,
     salt: &[u8; 32],
     scope: &str,
-) -> Result<aead::LessSafeKey, String> {
+) -> Result<aead::LessSafeKey, KeyError> {
     let extract = hkdf::Salt::new(hkdf::HKDF_SHA256, salt);
     let data = private.key_data();
     let secret = if let Some(pair) = data.ed25519() {
@@ -34,11 +50,16 @@ fn wrapping_key(
     } else if let Some(pair) = data.rsa().filter(|k| k.key_size() >= 2048) {
         extract.extract(pair.private().d().as_bytes())
     } else {
-        return Err(UNSUPPORTED.into());
+        return Err(KeyError::Unsupported);
     };
-    let public = private.public_key().to_bytes().map_err(|_| BAD)?;
+    let public = private
+        .public_key()
+        .to_bytes()
+        .map_err(|_| KeyError::InvalidKey)?;
     let info = [DOMAIN, scope.as_bytes(), public.as_slice()];
-    let key = secret.expand(&info, &aead::AES_256_GCM).map_err(|_| BAD)?;
+    let key = secret
+        .expand(&info, &aead::AES_256_GCM)
+        .map_err(|_| KeyError::InvalidKey)?;
     Ok(aead::LessSafeKey::new(key.into()))
 }
 
@@ -48,7 +69,7 @@ pub fn seal(ssh: &PrivateKey, scope: &str, owner: &pq::Identity) -> Result<Vec<u
     let mut nonce = [0; 12];
     rng.fill(&mut salt).map_err(|_| INVALID)?;
     rng.fill(&mut nonce).map_err(|_| INVALID)?;
-    let key = wrapping_key(ssh, &salt, scope)?;
+    let key = wrapping_key(ssh, &salt, scope).map_err(|error| error.message())?;
     let mut bytes = Zeroizing::new(owner.to_string().expose_secret().as_bytes().to_vec());
     key.seal_in_place_append_tag(
         aead::Nonce::assume_unique_for_key(nonce),
@@ -66,12 +87,15 @@ pub fn seal(ssh: &PrivateKey, scope: &str, owner: &pq::Identity) -> Result<Vec<u
 }
 
 pub fn open(ssh: &PrivateKey, scope: &str, blob: &[u8]) -> Result<pq::Identity, String> {
+    open_typed(ssh, scope, blob).map_err(|error| error.message().into())
+}
+pub fn open_typed(ssh: &PrivateKey, scope: &str, blob: &[u8]) -> Result<pq::Identity, KeyError> {
     if blob.len() > 2048 {
-        return Err(INVALID.into());
+        return Err(KeyError::InvalidEnvelope);
     }
-    let envelope: Envelope = serde_json::from_slice(blob).map_err(|_| INVALID)?;
+    let envelope: Envelope = serde_json::from_slice(blob).map_err(|_| KeyError::InvalidEnvelope)?;
     if envelope.version != 1 || envelope.ciphertext.len() > 256 {
-        return Err(INVALID.into());
+        return Err(KeyError::InvalidEnvelope);
     }
     let key = wrapping_key(ssh, &envelope.salt, scope)?;
     let mut bytes = Zeroizing::new(envelope.ciphertext);
@@ -81,11 +105,11 @@ pub fn open(ssh: &PrivateKey, scope: &str, blob: &[u8]) -> Result<pq::Identity, 
             aead::Aad::from(DOMAIN),
             &mut bytes,
         )
-        .map_err(|_| BAD)?;
+        .map_err(|_| KeyError::UnwrapRejected)?;
     std::str::from_utf8(plain)
-        .map_err(|_| BAD)?
+        .map_err(|_| KeyError::InvalidEnvelope)?
         .parse()
-        .map_err(|_| BAD.into())
+        .map_err(|_| KeyError::InvalidEnvelope)
 }
 
 #[cfg(test)]

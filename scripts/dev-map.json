@@ -25,7 +25,8 @@
     "native-qa": "python3 scripts/desktop_qa.py all (own debug process/config; real local desktop GUI, no SSH/capture)",
     "graph-smoke": "uv run --project tools/graph --frozen python tools/graph/smoke.py; python3 scripts/semantic.py smoke (opt-in local MCP/LSP integration)",
     "core-boundary": "python3 scripts/check-core-boundary.py && python3 -m unittest discover -s scripts/tests -p test_core_boundary.py -v",
-    "core-isolation": "python3 scripts/check-core-isolation.py (compile without desktop/UI/mobile adapters)"
+    "core-isolation": "python3 scripts/check-core-isolation.py (compile without desktop/UI/mobile adapters)",
+    "core-bindings": "python3 scripts/generate-core-bindings.py --check && python3 -m unittest discover -s scripts/tests -p test_core_bindings.py -v"
   },
   "areas": {
     "desktop": {
@@ -74,7 +75,9 @@
         "tunnel-core/src/ssh_host_trust.rs#verified_route",
         "tunnel-core/src/lib.rs",
         "android/native/src/lib.rs",
-        "ios/native/src/lib.rs"
+        "ios/native/src/lib.rs",
+        "tunnel-core/src/embedded_ssh.rs#with_command_stream_typed",
+        "tunnel-core/src/embedded_ssh.rs#run_on_server_typed"
       ],
       "flow": "Platform adapter → secret-tunnel-core library → verified entry/jump SSH → agent session → STMUX003. Core owns shared sources; Tauri stays in desktop.",
       "watch": [
@@ -97,11 +100,13 @@
         "dns",
         "mux",
         "keys",
-        "recovery"
+        "recovery",
+        "core-api"
       ],
       "guidance": [
         "src-tauri/AGENTS.md",
-        "tunnel-core/AGENTS.md"
+        "tunnel-core/AGENTS.md",
+        "docs/development/CORE-NATIVE-ROADMAP.md"
       ]
     },
     "dns": {
@@ -255,7 +260,8 @@
       "related": [
         "ssh",
         "interception",
-        "observability"
+        "observability",
+        "core-api"
       ],
       "guidance": [
         "android/AGENTS.md",
@@ -286,7 +292,9 @@
         "android/app/src/main/java/dev/secrettunnel/android/DriveSession.kt",
         "android/app/src/main/java/dev/secrettunnel/android/DriveTransferService.kt",
         "ios/App/DriveRecovery.swift",
-        "ios/App/DriveView.swift"
+        "ios/App/DriveView.swift",
+        "tunnel-core/src/drive/error.rs#ErrorCode",
+        "tunnel-core/src/drive/error.rs#DriveError"
       ],
       "flow": "Drive UI → platform adapter → shared catalog/encryption → verified SSH file protocol → agent store. Keep file keys and remote objects distinct.",
       "watch": [
@@ -300,7 +308,8 @@
         "ios/App/Drive*.swift",
         "udp-agent/src/file*",
         "udp-agent/src/download*",
-        "scripts/*file*"
+        "scripts/*file*",
+        "benchmarks/transfer-controller/**"
       ],
       "checks": [
         "ui",
@@ -319,7 +328,9 @@
       "guidance": [
         "file-core/AGENTS.md",
         "src-tauri/AGENTS.md",
-        "docs/FILES-SETUP.md"
+        "docs/FILES-SETUP.md",
+        "docs/development/CORE-NATIVE-ROADMAP.md",
+        "docs/development/TYPED-CORE-ERRORS.md"
       ]
     },
     "share": {
@@ -625,12 +636,14 @@
         "ssh",
         "dns",
         "files",
-        "recovery"
+        "recovery",
+        "core-api"
       ],
       "guidance": [
         "android/AGENTS.md",
         "ios/AGENTS.md",
-        "tunnel-core/AGENTS.md"
+        "tunnel-core/AGENTS.md",
+        "docs/development/CORE-NATIVE-ROADMAP.md"
       ]
     },
     "copy": {
@@ -714,7 +727,8 @@
         "scripts/check-core-boundary.py",
         "scripts/tests/test_core_boundary.py",
         "benchmarks/core-boundary/**",
-        "scripts/check-core-isolation.py"
+        "scripts/check-core-isolation.py",
+        ".github/workflows/platform-builds.yml"
       ],
       "checks": [
         "navigation",
@@ -730,6 +744,64 @@
       ],
       "guidance": [
         "docs/development/README.md"
+      ]
+    },
+    "core-api": {
+      "summary": "Typed Rust contracts, tunnel/DNS snapshots and native event adapters",
+      "entry": [
+        "tunnel-core/src/session_api.rs#Config",
+        "tunnel-core/src/session_api.rs#Source",
+        "tunnel-core/src/session_api.rs#dispatch",
+        "android/native/src/session.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelApi.kt",
+        "ios/Shared/TunnelApi.swift",
+        "tunnel-core/src/drive/api.rs",
+        "tunnel-core/src/drive/error.rs",
+        "android/app/src/main/java/dev/secrettunnel/android/CoreSessionEvents.kt",
+        "ios/Shared/CoreSessionEvents.swift",
+        "tools/bindings/contract.json",
+        "scripts/generate-core-bindings.py",
+        "scripts/package-core-sdk.py"
+      ],
+      "flow": "Typed commands → shared validation → OS backend → one Rust SSH engine; generation-scoped latest snapshots → JNI/C → native UI. Diagnostics projections remain compatible; SOCKS readiness is not OS protection proof.",
+      "watch": [
+        "tunnel-core/src/session_api.rs",
+        "tunnel-core/src/drive/api.rs",
+        "tunnel-core/src/drive/error.rs",
+        "android/native/src/session.rs",
+        "ios/native/**",
+        "android/app/src/**/java/dev/secrettunnel/android/*Api*",
+        "ios/Shared/*Api*",
+        "ios/Shared/Core*",
+        "tools/bindings/**",
+        "scripts/generate-core-bindings.py",
+        "scripts/package-core-sdk.py",
+        "scripts/tests/test_core_bindings.py",
+        "android/app/src/**/java/dev/secrettunnel/android/Core*.kt"
+      ],
+      "checks": [
+        "core",
+        "core-boundary",
+        "core-isolation",
+        "android",
+        "ios",
+        "desktop",
+        "core-bindings"
+      ],
+      "related": [
+        "ssh",
+        "dns",
+        "files",
+        "mobile"
+      ],
+      "guidance": [
+        "tunnel-core/AGENTS.md",
+        "android/AGENTS.md",
+        "ios/AGENTS.md",
+        "docs/development/CORE-NATIVE-ROADMAP.md",
+        "docs/development/TYPED-CORE-ERRORS.md",
+        "docs/development/TUNNEL-DNS-API.md",
+        "docs/development/CORE-SOURCE-SDK.md"
       ]
     }
   }

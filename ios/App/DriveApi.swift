@@ -109,16 +109,6 @@ enum DriveChange:Codable {
     }
 }
 struct DriveRecoveryIntent:Decodable {let version:Int;let server:String;let enabled:Bool;let request:DriveCommand;let generation:UInt64;let selectionSha256:String?}
-enum DrivePhase:String,Decodable {case running,retrying,waitingNetwork="waiting_network"}
-struct DriveRecoveryStatus:Decodable {let phase:DrivePhase;let attempt:Int}
-struct DriveQueueProgress:Decodable {let completed:Int;let count:Int;let name:String;let completedBytes:UInt64;let totalBytes:UInt64;let direction:String?}
-struct DriveProgress:Decodable {let busy:Bool;let done:UInt64;let total:UInt64;let queue:DriveQueueProgress?;let recovery:DriveRecoveryStatus?}
-enum DriveErrorCode:String,Decodable {case invalidRequest="invalid_request",unsupportedVersion="unsupported_version",invalidEndpoint="invalid_endpoint",busy,cancelled,queueConflict="queue_conflict",recoveryState="recovery_state",operationFailed="operation_failed",internalFailure="internal"}
-struct DriveFailure:Error,LocalizedError,Decodable {
-    let code:DriveErrorCode;let message:String
-    init(_ code:DriveErrorCode,_ message:String){self.code=code;self.message=message}
-    var errorDescription:String?{message}
-}
 struct DriveFile:Decodable {let id:String;let name:String?;let expected:DriveSpec?}
 struct DrivePage:Decodable {
     let files:[DriveFile];let revision:DriveSpec?;let needsKey:Bool;let canUpload:Bool
@@ -228,7 +218,7 @@ enum DriveApi {
     }
     private static func call(_ config:String,root:String,action:Action)throws->DriveOutput {
         let json=String(decoding:try encoder.encode(Call(action:action)),as:UTF8.self)
-        return try decode(RustCore.driveApi(config,root:root,request:json))
+        return try decode(CoreNativeWire.driveApi(config,root:root,request:json))
     }
     static func execute(_ config:String,root:String,command:DriveCommand)throws->DriveOutput {try call(config,root:root,action:.execute(command))}
     static func control(_ root:String,command:DriveControl)throws->DriveOutput {try call("{}",root:root,action:.control(command))}

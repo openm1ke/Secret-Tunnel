@@ -20,44 +20,7 @@ use std::sync::{
     Arc, Mutex, OnceLock,
 };
 
-#[derive(Deserialize)]
-struct Config {
-    #[serde(default)]
-    dns: secret_tunnel_core::dns_policy::DnsPolicy,
-    #[serde(default = "ios_name")]
-    name: String,
-    host: String,
-    port: u16,
-    user: String,
-    key_path: String,
-    #[serde(default)]
-    host_key_sha256: String,
-    #[serde(default)]
-    socks_port: u16,
-    #[serde(default)]
-    ssh_jumps: Vec<JumpConfig>,
-    check_agent: Option<bool>,
-    #[serde(default)]
-    new_session: bool,
-    #[serde(default)]
-    max_connections: usize,
-    #[serde(default)]
-    ssh_tuning: embedded_ssh::SshTuning,
-}
-
-fn ios_name() -> String {
-    "iOS".into()
-}
-
-#[derive(Deserialize)]
-struct JumpConfig {
-    name: String,
-    host: String,
-    port: u16,
-    user: String,
-    key_path: String,
-    host_key_sha256: String,
-}
+use secret_tunnel_core::session_api::{self, Config, JumpConfig};
 
 #[derive(Deserialize)]
 struct ProbeConfig {
@@ -67,37 +30,8 @@ struct ProbeConfig {
     ssh_jumps: Vec<JumpConfig>,
 }
 
-fn ssh_jumps(jumps: Vec<JumpConfig>) -> Result<Vec<EmbeddedJump>, String> {
-    if jumps.len() > embedded_ssh::MAX_SSH_JUMPS {
-        return Err("Слишком много промежуточных SSH-серверов".into());
-    }
-    jumps
-        .into_iter()
-        .map(|jump| {
-            if jump.host.trim().is_empty()
-                || jump.user.trim().is_empty()
-                || jump.port == 0
-                || jump.key_path.is_empty()
-                || jump.host_key_sha256.is_empty()
-            {
-                return Err(format!(
-                    "Настройте адрес, ключ и отпечаток сервера «{}»",
-                    jump.name
-                ));
-            }
-            Ok(EmbeddedJump {
-                server: EmbeddedServer {
-                    name: jump.name,
-                    host: jump.host,
-                    port: jump.port,
-                    user: jump.user,
-                    key_path: jump.key_path,
-                    strict_host_key_checking: "yes".into(),
-                },
-                host_key_sha256: Some(jump.host_key_sha256),
-            })
-        })
-        .collect()
+fn ssh_jumps(jumps:Vec<JumpConfig>)->Result<Vec<EmbeddedJump>,String> {
+    session_api::jumps(jumps).map_err(|error|error.message)
 }
 
 fn server(cfg_name: String, host: String, port: u16, user: String, key_path: String) -> EmbeddedServer {
@@ -166,7 +100,11 @@ fn guarded(f: impl FnOnce() -> String) -> *mut c_char {
 }
 
 fn start(raw: String) -> Result<(), String> {
-    let cfg: Config = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let cfg=Config::parse(&raw,"iOS").map_err(|error|error.message)?;
+    start_config(cfg)
+}
+fn start_config(mut cfg:Config)->Result<(),String> {
+    if cfg.name.is_empty(){cfg.name="iOS".into();}
     if cfg.host.trim().is_empty() || cfg.user.trim().is_empty() || cfg.port == 0 || cfg.socks_port == 0 {
         return Err("Укажите сервер, пользователя и порты 1–65535".into());
     }
@@ -186,6 +124,7 @@ fn start(raw: String) -> Result<(), String> {
         }
     }
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    session_api::source().begin(generation,cfg.new_session,cfg.dns.clone());
     if cfg.new_session {
         if let Ok(mut l) = logs().lock() {
             l.clear();
@@ -206,6 +145,7 @@ fn start(raw: String) -> Result<(), String> {
         logs(),
         EmbeddedOptions {
             security_observer: None,
+            on_exit:Some(Arc::new(move||session_api::source().failed(generation,session_api::ErrorCode::OperationFailed))),
             dns: cfg.dns,
             host_key_sha256: Some(cfg.host_key_sha256),
             observed_host_key: Some(observed()),
@@ -249,8 +189,10 @@ fn start(raw: String) -> Result<(), String> {
     );
     let mut s = state().lock().map_err(|e| e.to_string())?;
     s.starting = false;
+    if GENERATION.load(Ordering::SeqCst)!=generation {session_api::source().finish_stop(GENERATION.load(Ordering::SeqCst));}
     match result {
         Ok(tunnel) if GENERATION.load(Ordering::SeqCst) == generation => {
+            session_api::source().connected(generation,tunnel.dns_policy());
             s.tunnel = Some(tunnel);
             Ok(())
         }
@@ -260,6 +202,7 @@ fn start(raw: String) -> Result<(), String> {
             Err("Запуск отменён".into())
         }
         Err(error) => {
+            session_api::source().failed(generation,session_api::ErrorCode::OperationFailed);
             s.error = error.clone();
             secret_tunnel_core::log_line(&logs(), format!("SSH: {error}"));
             Err(error)
@@ -277,11 +220,11 @@ pub extern "C" fn st_ios_start(config_json: *const c_char) -> *mut c_char {
 }
 
 /// Stops the tunnel (or cancels a start in progress).
-#[no_mangle]
-pub extern "C" fn st_ios_stop() {
-    GENERATION.fetch_add(1, Ordering::SeqCst);
+fn stop_native() {
+    let generation=GENERATION.fetch_add(1, Ordering::SeqCst)+1;
+    session_api::source().stopping(generation);
     let tunnel = {
-        let Ok(mut s) = state().lock() else { return };
+        let mut s=state().lock().unwrap_or_else(|e|e.into_inner());
         let t = s.tunnel.take();
         if let Some(t) = &t {
             let (rx, tx) = t.traffic_totals();
@@ -293,14 +236,16 @@ pub extern "C" fn st_ios_stop() {
     if let Some(tunnel) = tunnel {
         tunnel.stop();
     }
+    if !state().lock().unwrap_or_else(|e|e.into_inner()).starting {session_api::source().finish_stop(generation);}
+
 }
+#[no_mangle]
+pub extern "C" fn st_ios_stop(){stop_native();}
 
 /// JSON status: running, error, rx/tx byte totals, recent log lines.
-#[no_mangle]
-pub extern "C" fn st_ios_status() -> *mut c_char {
-    guarded(|| {
+fn status_value()->serde_json::Value {
         let Ok(mut s) = state().lock() else {
-            return json!({"error": "state lock"}).to_string();
+            return json!({"error": "state lock"});
         };
         if let Some(error) = s.tunnel.as_ref().and_then(|t| t.try_wait()) {
             s.error = error;
@@ -308,6 +253,7 @@ pub extern "C" fn st_ios_status() -> *mut c_char {
         let current = s.tunnel.as_ref().map(|t| t.traffic_totals()).unwrap_or_default();
         let logs = logs().lock().map(|l| l.clone()).unwrap_or_default();
         let tail: Vec<String> = logs.iter().rev().take(80).rev().cloned().collect();
+        session_api::source().totals(GENERATION.load(Ordering::SeqCst),s.totals.0.saturating_add(current.0),s.totals.1.saturating_add(current.1));
         json!({
             "running": s.tunnel.is_some() && s.error.is_empty(),
             "starting": s.starting,
@@ -320,9 +266,9 @@ pub extern "C" fn st_ios_status() -> *mut c_char {
             "observed_host_key": observed().lock().map(|o| o.clone()).unwrap_or_default(),
             "logs": tail,
         })
-        .to_string()
-    })
 }
+#[no_mangle]
+pub extern "C" fn st_ios_status()->*mut c_char {guarded(||status_value().to_string())}
 
 /// Fetches the server host key fingerprint: {"fingerprint": "..."} or {"error": "..."}.
 #[no_mangle]
@@ -569,3 +515,34 @@ pub extern "C" fn st_ios_drive_observe(root:*const c_char,callback:Option<extern
 }
 #[no_mangle]
 pub extern "C" fn st_ios_drive_unobserve(handle:u64){secret_tunnel_core::drive::events::stop(handle);}
+
+fn check_config(mut cfg:Config)->Result<String,String> {
+    if cfg.name.is_empty(){cfg.name="iOS".into();}
+    cfg.validate(false).map_err(|error|error.message)?;
+    embedded_ssh::diagnose_server_with_options(EmbeddedServer {name:cfg.name,host:cfg.host,port:cfg.port,user:cfg.user,key_path:cfg.key_path,strict_host_key_checking:"yes".into()},EmbeddedOptions {host_key_sha256:Some(cfg.host_key_sha256),jumps:ssh_jumps(cfg.ssh_jumps)?,ssh_tuning:cfg.ssh_tuning,dns:cfg.dns,..Default::default()},cfg.check_agent.unwrap_or(true))
+}
+
+struct SessionBackend;
+impl session_api::Backend for SessionBackend {
+    fn start(&mut self,config:Config)->Result<(),session_api::ApiError>{start_config(config).map_err(session_api::ApiError::operation)}
+    fn stop(&mut self){stop_native();}
+    fn status(&mut self)->session_api::Status {let details=status_value();session_api::Status {snapshot:session_api::source().snapshot(),details}}
+    fn check(&mut self,config:Config)->Result<String,session_api::ApiError>{check_config(config).map_err(session_api::ApiError::operation)}
+}
+#[no_mangle]
+pub extern "C" fn st_ios_session_api(request:*const c_char)->*mut c_char {
+    output(std::panic::catch_unwind(||match input(request){Ok(raw)=>session_api::dispatch(&raw,&mut SessionBackend),Err(_)=>session_api::response(Err(session_api::ErrorCode::InvalidRequest.into()))}).unwrap_or_else(|_|session_api::response(Err(session_api::ErrorCode::Internal.into()))))
+}
+/// Callback bytes are borrowed. Unsubscribe joins before the caller releases context.
+#[no_mangle]
+pub extern "C" fn st_ios_session_observe(callback:Option<extern "C" fn(*const c_char,*mut std::ffi::c_void)>,context:*mut std::ffi::c_void)->u64 {
+    std::panic::catch_unwind(||{
+        let Some(callback)=callback else{return 0;};let context=context as usize;
+        session_api::events::start(move|snapshot|{
+            let Ok(raw)=serde_json::to_string(&snapshot) else{return false;};let Ok(raw)=CString::new(raw) else{return false;};
+            callback(raw.as_ptr(),context as *mut std::ffi::c_void);true
+        }).unwrap_or(0)
+    }).unwrap_or(0)
+}
+#[no_mangle]
+pub extern "C" fn st_ios_session_unobserve(handle:u64){session_api::events::stop(handle);}

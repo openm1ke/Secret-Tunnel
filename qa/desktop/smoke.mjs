@@ -1,6 +1,7 @@
 // Real WKWebView/WebView2 + Rust IPC; never start SSH or enable capture here.
 import assert from 'node:assert/strict';
 import { verifyBuild } from './safety.mjs';
+import { waitForWebview } from './readiness.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -87,10 +88,8 @@ try {
   child = spawn(binary, [], {env, stdio:['ignore',log.fd,log.fd]});
   await log.close();
   await scenario('native-window-and-ipc', async () => {
-    await until(async () => {
-      assert.equal(child.exitCode, null, 'QA application exited');
-      return (await fetch(`${base}/status`, {signal:AbortSignal.timeout(1000)})).ok;
-    }, 25000);
+    report.webdriver_readiness = await waitForWebview({base,
+      isRunning:() => child.exitCode === null && child.signalCode === null});
     browser = await WebDriver.newSession({hostname:'127.0.0.1', port, path:'/', logLevel:'error',
       connectionRetryCount:0, connectionRetryTimeout:15000,
       capabilities:{browserName:'tauri', 'wdio:tauriServiceOptions':{windowLabel:'main'}}});

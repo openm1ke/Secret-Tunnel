@@ -64,10 +64,59 @@ pub struct EmbeddedJump {
     pub host_key_sha256: Option<String>,
 }
 
+/// Structural causes from route/channel setup, independent of translated text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandErrorKind {
+    Timeout,
+    Unavailable,
+    Authentication,
+    HostKey,
+    KeyUnavailable,
+}
+pub struct CommandError {
+    pub kind: CommandErrorKind,
+    pub message: String,
+}
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        Self {
+            kind: CommandErrorKind::Unavailable,
+            message,
+        }
+    }
+}
+impl From<&str> for CommandError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.message.fmt(f)
+    }
+}
+impl std::fmt::Debug for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommandError")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
+}
+impl std::error::Error for CommandError {}
+impl From<CommandError> for String {
+    fn from(error: CommandError) -> Self {
+        error.message
+    }
+}
+
 /// Platform integration without changing desktop defaults. Pinning is mandatory
 /// in the Android adapter; an empty pin observes the host key but rejects it.
 #[derive(Clone, Default)]
 pub struct EmbeddedOptions {
+    #[doc(hidden)]
+    pub on_exit:Option<Arc<dyn Fn()+Send+Sync>>,
+    #[doc(hidden)]
+    pub host_key_rejected: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Interactive shells use SSH keepalive failure detection without a short idle timeout.
     pub terminal_session: bool,
     #[doc(hidden)]
@@ -590,6 +639,7 @@ impl client::Handler for SshClient {
         if let Some(expected) = &self.options.host_key_sha256 {
             let accepted = !expected.is_empty() && expected == &fingerprint;
             if accepted { if let Some(observer) = &self.options.security_observer { observer.trust(ssh_security::Trust::Pinned); } }
+            if !accepted { if let Some(rejected) = &self.options.host_key_rejected { rejected.store(true, std::sync::atomic::Ordering::Relaxed); } }
             return Ok(accepted);
         }
         let (accepted, trust) = match self.strict_host_key_checking.as_str() {
@@ -604,6 +654,7 @@ impl client::Handler for SshClient {
             _ => (check_desktop_host_key(&self.host, self.port, &server_public_key).unwrap_or(false), ssh_security::Trust::KnownHosts),
         };
         if accepted { if let Some(observer) = &self.options.security_observer { observer.trust(trust); } }
+        if !accepted { if let Some(rejected) = &self.options.host_key_rejected { rejected.store(true, std::sync::atomic::Ordering::Relaxed); } }
         Ok(accepted)
     }
 }
@@ -967,6 +1018,12 @@ pub fn start_priority_udp_transport(
         })
 }
 
+struct ExitNotification(Option<Arc<dyn Fn()+Send+Sync>>);
+impl ExitNotification {
+    fn notify(&mut self) {if let Some(callback)=self.0.take(){let _=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||callback()));}}
+}
+impl Drop for ExitNotification {fn drop(&mut self){self.notify();}}
+
 fn start_embedded_worker(
     listener: Option<SocksReservation>,
     server: EmbeddedServer,
@@ -983,6 +1040,7 @@ fn start_embedded_worker(
     let (ready_tx, ready_rx) = mpsc::channel();
     let (outcome_tx, outcome) = mpsc::channel();
     let join = thread::spawn(move || {
+        let mut exit=ExitNotification(options.on_exit.clone());
         let mut builder = tokio::runtime::Builder::new_multi_thread();
         if options.protect_socket.is_some() || listener.is_none() {
             builder.worker_threads(2);
@@ -990,6 +1048,7 @@ fn start_embedded_worker(
         let runtime = match builder.enable_all().build() {
             Ok(runtime) => runtime,
             Err(error) => {
+                exit.notify();
                 let _ = outcome_tx.send(Err(error.to_string()));
                 return;
             }
@@ -1003,6 +1062,8 @@ fn start_embedded_worker(
                 result=run_embedded_tunnel(listener,server,stop_rx,tunnel_counters,ready_tx,logs,options,startup) => result,
             }
         });
+        // Publish terminal state before Runtime::drop can wait for blocking tasks.
+        exit.notify();
         let _ = outcome_tx.send(result);
     });
 
@@ -1955,40 +2016,79 @@ pub async fn run_on_server(
     input: Vec<u8>,
     limit: Duration,
 ) -> Result<(u32, String, String), String> {
+    run_on_server_typed(server, options, command, input, limit)
+        .await
+        .map_err(String::from)
+}
+pub async fn run_on_server_typed(
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    command: &str,
+    input: Vec<u8>,
+    limit: Duration,
+) -> Result<(u32, String, String), CommandError> {
     const OUTPUT_LIMIT: usize = 64 * 1024;
     let timeout = route_connect_timeout(&options) + limit;
     tokio::time::timeout(timeout, async {
-        let route = connect_route(&server, options).await?;
-        let channel = route.destination.channel_open_session().await.map_err(|e| e.to_string())?;
-        channel.exec(true, command).await.map_err(|e| e.to_string())?;
+        let route = connect_route_typed(&server, options, None).await?;
+        let channel = route
+            .destination
+            .channel_open_session()
+            .await
+            .map_err(|e| CommandError::from(e.to_string()))?;
+        channel
+            .exec(true, command)
+            .await
+            .map_err(|e| CommandError::from(e.to_string()))?;
         let (mut reader, writer) = channel.split();
         // SSH windows can stall either side if we send before reading output.
         let send = async {
-            writer.data_bytes(input).await.map_err(|e| e.to_string())?;
-            writer.eof().await.map_err(|e| e.to_string())
+            writer
+                .data_bytes(input)
+                .await
+                .map_err(|e| CommandError::from(e.to_string()))?;
+            writer
+                .eof()
+                .await
+                .map_err(|e| CommandError::from(e.to_string()))
         };
         let receive = async {
             let (mut stdout, mut stderr, mut status) = (Vec::new(), Vec::new(), None);
             while let Some(message) = reader.wait().await {
                 match message {
                     russh::ChannelMsg::Data { data } => {
-                        stdout.extend_from_slice(&data[..data.len().min(OUTPUT_LIMIT - stdout.len())]);
+                        stdout.extend_from_slice(
+                            &data[..data.len().min(OUTPUT_LIMIT - stdout.len())],
+                        );
                     }
                     russh::ChannelMsg::ExtendedData { data, .. } => {
-                        stderr.extend_from_slice(&data[..data.len().min(OUTPUT_LIMIT - stderr.len())]);
+                        stderr.extend_from_slice(
+                            &data[..data.len().min(OUTPUT_LIMIT - stderr.len())],
+                        );
                     }
                     russh::ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
-                    russh::ChannelMsg::Failure => return Err("Сервер отклонил запуск команды".into()),
+                    russh::ChannelMsg::Failure => {
+                        return Err("Сервер отклонил запуск команды".into())
+                    }
                     _ => {}
                 }
             }
             let status = status.ok_or("Сервер закрыл SSH-канал без кода завершения")?;
-            Ok((status, String::from_utf8_lossy(&stdout).into_owned(), String::from_utf8_lossy(&stderr).into_owned()))
+            Ok((
+                status,
+                String::from_utf8_lossy(&stdout).into_owned(),
+                String::from_utf8_lossy(&stderr).into_owned(),
+            ))
         };
         let result = tokio::try_join!(send, receive).map(|(_, result)| result);
         route.disconnect().await;
         result
-    }).await.map_err(|_| "Сервер не ответил вовремя".to_string())?
+    })
+    .await
+    .map_err(|_| CommandError {
+        kind: CommandErrorKind::Timeout,
+        message: "Сервер не ответил вовремя".into(),
+    })?
 }
 
 /// Execute a streaming command on a dedicated authenticated SSH route.
@@ -2002,16 +2102,53 @@ where
     F: FnOnce(russh::ChannelStream<client::Msg>) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    with_command_stream_typed(server, options, command, use_stream).await
+}
+
+/// Preserve domain failures from the stream callback instead of reducing them to text.
+pub async fn with_command_stream_typed<T, E, F, Fut>(
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    command: &str,
+    use_stream: F,
+) -> Result<T, E>
+where
+    E: From<CommandError>,
+    F: FnOnce(russh::ChannelStream<client::Msg>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
     let limit = route_connect_timeout(&options);
-    let route = connect_route_with_limit(&server, options, limit, None).await?;
+    let route = connect_route_typed(&server, options, Some(limit))
+        .await
+        .map_err(E::from)?;
     let result = async {
-        let channel = tokio::time::timeout(Duration::from_secs(8), async {
-            let channel = route.destination.channel_open_session().await.map_err(|e| e.to_string())?;
-            channel.exec(true, command).await.map_err(|e| e.to_string())?;
-            Ok::<_, String>(channel)
-        }).await.map_err(|_| "Сервер не открыл файловый канал SSH вовремя".to_string())??;
+        let open = tokio::time::timeout(Duration::from_secs(8), async {
+            let channel = route
+                .destination
+                .channel_open_session()
+                .await
+                .map_err(|e| CommandError {
+                    kind: CommandErrorKind::Unavailable,
+                    message: e.to_string(),
+                })?;
+            channel
+                .exec(true, command)
+                .await
+                .map_err(|e| CommandError {
+                    kind: CommandErrorKind::Unavailable,
+                    message: e.to_string(),
+                })?;
+            Ok::<_, CommandError>(channel)
+        })
+        .await
+        .map_err(|_| CommandError {
+            kind: CommandErrorKind::Timeout,
+            message: "Сервер не открыл файловый канал SSH вовремя".into(),
+        });
+        let channel = open.map_err(E::from)?.map_err(E::from)?;
         use_stream(channel.into_stream()).await
-    }.await;
+    }
+    .await;
     route.disconnect().await;
     result
 }
@@ -2086,6 +2223,14 @@ async fn authenticate_ssh(
     session: &mut client::Handle<SshClient>,
     key_pair: ssh_key::PrivateKey,
 ) -> Result<(), String> {
+    authenticate_ssh_observed(server, session, key_pair, None).await
+}
+async fn authenticate_ssh_observed(
+    server: &EmbeddedServer,
+    session: &mut client::Handle<SshClient>,
+    key_pair: ssh_key::PrivateKey,
+    progress: Option<&RouteProgress>,
+) -> Result<(), String> {
     let hash = session
         .best_supported_rsa_hash()
         .await
@@ -2100,6 +2245,9 @@ async fn authenticate_ssh(
         .map_err(|error| friendly_auth_error(server, error))?;
 
     if !auth.success() {
+        if let Some(progress) = progress {
+            progress.failed(CommandErrorKind::Authentication);
+        }
         return Err(format!(
             "Embedded SSH public key authentication failed for {}@{}. Check username, key path, authorized_keys, and key permissions.",
             server.user, server.host
@@ -2115,13 +2263,14 @@ fn route_connect_timeout(options: &EmbeddedOptions) -> Duration {
 
 /// A timeout must identify the blocked hop, without publishing keys or addresses.
 struct RouteProgress {
+    failure: std::sync::Mutex<Option<CommandErrorKind>>,
     total: usize,
     current: std::sync::Mutex<Option<(usize, String, &'static str, std::time::Instant)>>,
     trace: Option<SocksTrace>,
 }
 impl RouteProgress {
     fn new(total: usize, trace: Option<SocksTrace>) -> Self {
-        Self { total, current: Default::default(), trace }
+        Self { total, current: Default::default(), trace, failure: Default::default() }
     }
     fn enter(&self, hop: usize, name: &str, phase: &'static str) {
         *self.current.lock().unwrap() = Some((hop, name.into(), phase, std::time::Instant::now()));
@@ -2129,6 +2278,7 @@ impl RouteProgress {
             trace.event(phase, Some((hop, self.total)));
         }
     }
+    fn failed(&self, kind: CommandErrorKind) { if let Ok(mut failure)=self.failure.lock() { *failure=Some(kind); } }
     fn waiting(&self) -> String {
         let current = self.current.lock().unwrap();
         let Some((hop, name, phase, since)) = current.as_ref() else {
@@ -2143,6 +2293,47 @@ impl RouteProgress {
             _ => "подключение SSH",
         };
         format!("SSH-звено {hop}/{} ({name}). Этап: {detail}; ожидание {} мс", self.total, since.elapsed().as_millis())
+    }
+}
+
+async fn connect_route_typed(
+    server: &EmbeddedServer,
+    mut options: EmbeddedOptions,
+    limit: Option<Duration>,
+) -> Result<SshRoute, CommandError> {
+    let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    options.host_key_rejected = Some(rejected.clone());
+    let progress = RouteProgress::new(options.jumps.len() + 1, None);
+    let outcome = match limit {
+        Some(limit) => {
+            tokio::time::timeout(limit, connect_route_observed(server, options, &progress)).await
+        }
+        None => Ok(connect_route_observed(server, options, &progress).await),
+    };
+    match outcome {
+        Err(_) => {
+            Err(CommandError {
+                kind: CommandErrorKind::Timeout,
+                message: format!(
+                    "Embedded SSH connect/authentication timed out. {}",
+                    progress.waiting()
+                ),
+            })
+        }
+        Ok(Err(message)) => {
+            let kind = if rejected.load(std::sync::atomic::Ordering::Relaxed) {
+                CommandErrorKind::HostKey
+            } else {
+                progress
+                    .failure
+                    .lock()
+                    .ok()
+                    .and_then(|v| *v)
+                    .unwrap_or(CommandErrorKind::Unavailable)
+            };
+            Err(CommandError { kind, message })
+        }
+        Ok(Ok(route)) => Ok(route),
     }
 }
 
@@ -2205,6 +2396,7 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
         let hop_options = EmbeddedOptions {
             terminal_session: options.terminal_session,
             security_observer: Some(observer),
+            host_key_rejected: options.host_key_rejected.clone(),
             ssh_tuning: options.ssh_tuning.clone(),
             host_key_sha256: jump.host_key_sha256,
             protect_socket: options.protect_socket.clone(),
@@ -2214,10 +2406,10 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
         };
         let result = async {
             progress.enter(index + 1, &jump.server.name, "route_key_load");
-            let identity = load_identity(&jump.server)?;
+            let identity = load_identity(&jump.server).inspect_err(|_| { progress.failed(CommandErrorKind::KeyUnavailable); })?;
             let mut session = handshake_via(&jump.server, hop_options, sessions.last(), outer_tcp.clone(), progress, index + 1).await?;
             progress.enter(index + 1, &jump.server.name, "route_authentication");
-            authenticate_ssh(&jump.server, &mut session, identity).await?;
+            authenticate_ssh_observed(&jump.server, &mut session, identity, Some(progress)).await?;
             Ok::<_, String>(session)
         }.await;
         sessions.push(result.map_err(|error| format!("SSH-звено {} ({}): {error}", index + 1, jump.server.name))?);
@@ -2236,10 +2428,10 @@ async fn connect_route(server: &EmbeddedServer, options: EmbeddedOptions) -> Res
 
 async fn connect_route_observed(server: &EmbeddedServer, options: EmbeddedOptions, progress: &RouteProgress) -> Result<SshRoute, String> {
     progress.enter(options.jumps.len() + 1, &server.name, "route_key_load");
-    let identity = load_identity(server)?;
+    let identity = load_identity(server).inspect_err(|_| { progress.failed(CommandErrorKind::KeyUnavailable); })?;
     let mut route = route_handshake_observed(server, options, progress).await?;
     progress.enter(progress.total, &server.name, "route_authentication");
-    authenticate_ssh(server, &mut route.destination, identity).await?;
+    authenticate_ssh_observed(server, &mut route.destination, identity, Some(progress)).await?;
     Ok(route)
 }
 

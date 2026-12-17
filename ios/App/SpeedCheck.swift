@@ -37,7 +37,7 @@ final class SpeedCheck: ObservableObject {
                     defer { if simulator { RustCore.stop() } }
                     let result = try await Self.measure(port: port)
                     if simulator {
-                        let status = jsonObject(RustCore.status())
+                        let status = RustCore.statusValue()
                         guard (status["rx"] as? NSNumber)?.intValue ?? 0 >= 2_000_000,
                               (status["tx"] as? NSNumber)?.intValue ?? 0 >= 1_000_000 else {
                             throw CheckError(message: tr("Счётчики SSH не подтвердили передачу тестовых данных."))

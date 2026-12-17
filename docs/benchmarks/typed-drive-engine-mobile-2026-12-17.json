@@ -1,0 +1,52 @@
+{
+  "branch": "codex/drive-typed-engine",
+  "base_version": "0.4.6",
+  "release_scope": "not included in v0.4.6; no new release",
+  "rust": {
+    "ring_pass": 120,
+    "aws_lc_pass": 120,
+    "desktop_files_pass": 77,
+    "desktop_files_ignored": 24,
+    "isolation": "PASS",
+    "clippy_new_warnings": 0
+  },
+  "ios": {
+    "device": "iOS 27.2 Simulator",
+    "clean_total": 38,
+    "clean_pass": 21,
+    "clean_skip": 17,
+    "live_total": 14,
+    "live_pass": 10,
+    "live_skip": 4
+  },
+  "android": {
+    "device": "Android 14 API 34 arm64 Emulator",
+    "jvm_mobile_pass": 59,
+    "jvm_tv_pass": 59,
+    "live_confirmation_total": 12,
+    "live_confirmation_pass": 8,
+    "live_confirmation_skip": 4,
+    "recovery_repeat_total": 8,
+    "recovery_repeat_pass": 4,
+    "recovery_repeat_skip": 4,
+    "initial_failures": 2,
+    "initial_failure_cause": "Not established; initial cold-start run missed retry and partial-receive assertions. Diagnostic repeat and full confirmation passed; no runtime fix claimed.",
+    "artifacts": {
+      "SecretTunnel-debug.apk": {
+        "bytes": 34732717,
+        "sha256": "fbfdd67d8b1d4d216fc35bc91274a03a5f9ef384380d400a2da5257ceb4e463d"
+      },
+      "SecretTunnel-tv-debug.apk": {
+        "bytes": 34745474,
+        "sha256": "591203fc34925e3dc419417bed9caddd13dabe0ec8944eb034251c80214c99db"
+      }
+    }
+  },
+  "fixture": "Pinned disposable local Ubuntu user and signed agent 0.4.5; production unchanged",
+  "limits": [
+    "Low-level SSH/file error messages remain operation_failed; typed error causes are a follow-up",
+    "No physical-device Doze or iOS BGProcessing verification",
+    "No SSH throughput or battery improvement is claimed",
+    "Disk journal v1 and encrypted formats unchanged"
+  ]
+}

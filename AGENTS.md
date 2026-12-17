@@ -29,6 +29,8 @@ when needed. Do not treat this map as a compiler call graph.
 - `tunnel-core` owns shared SSH/SOCKS/DNS/Drive sources. Desktop, Android and iOS
   consume the library. Do not include core Rust files with #[path] in adapters;
   run `python3 scripts/check-core-boundary.py`. Check the `ssh` feature map.
+  For mobile wire models, generated bindings and the isolated source SDK, use
+  `context core-api`; run `scripts/generate-core-bindings.py --check` after Rust DTO changes.
 - `stream-mux` is the STMUX003 wire/flow/QoS contract shared by client and agent.
 - `file-core` owns file crypto/protocol/store; adapters must preserve host trust
   and the identity used to decrypt existing Drive data.

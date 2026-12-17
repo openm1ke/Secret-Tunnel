@@ -91,11 +91,7 @@ internal sealed class DriveChange(val operation:String) {
     }}
 }
 internal data class DriveRecoveryIntent(val server:String,val enabled:Boolean,val request:DriveCommand,val generation:Long)
-internal enum class DrivePhase {RUNNING,RETRYING,WAITING_NETWORK}
-internal data class DriveRecoveryStatus(val phase:DrivePhase,val attempt:Int)
-internal data class DriveQueueProgress(val completed:Int,val count:Int,val name:String)
-internal data class DriveProgress(val busy:Boolean,val done:Long,val total:Long,val queue:DriveQueueProgress?,val recovery:DriveRecoveryStatus?)
-internal enum class DriveErrorCode {INVALID_REQUEST,UNSUPPORTED_VERSION,INVALID_ENDPOINT,BUSY,CANCELLED,QUEUE_CONFLICT,RECOVERY_STATE,OPERATION_FAILED,INTERNAL}
+internal typealias DriveErrorCode = CoreErrorCode
 internal class DriveFailure(val code:DriveErrorCode,message:String):Exception(message)
 internal class DrivePage internal constructor(private val value:JSONObject) {
     val revision=value.optJSONObject("revision")?.let(DriveSpec::decode)
@@ -161,7 +157,7 @@ internal object DriveApi {
                 "local_queue"->checkNotNull(data).let{DriveOutput.LocalQueue(it.getBoolean("queued"),it.getBoolean("pending"))}
                 "success"->DriveOutput.Success
                 "recovery"->DriveOutput.Recovery(data?.let{DriveRecoveryIntent(it.getString("server"),it.getBoolean("enabled"),DriveCommand.decode(it.getJSONObject("request")),it.getLong("generation"))})
-                "progress"->checkNotNull(data).let {v->DriveOutput.Progress(DriveProgress(v.getBoolean("busy"),v.getLong("done"),v.getLong("total"),v.optJSONObject("queue")?.let{DriveQueueProgress(it.getInt("completed"),it.getInt("count"),it.getString("name"))},v.optJSONObject("recovery")?.let{DriveRecoveryStatus(DrivePhase.valueOf(it.getString("phase").uppercase()),it.getInt("attempt"))}))}
+                "progress"->DriveOutput.Progress(DriveProgress.decode(checkNotNull(data)))
                 else->throw DriveFailure(DriveErrorCode.INTERNAL,"Не удалось обработать ответ Drive.")
             }
         }catch(e:DriveFailure){throw e}catch(e:Exception){throw DriveFailure(DriveErrorCode.INTERNAL,"Не удалось обработать ответ Drive.")}

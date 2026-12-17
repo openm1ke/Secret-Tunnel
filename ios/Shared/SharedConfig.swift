@@ -135,11 +135,15 @@ enum RustCore {
         return String(cString: ptr)
     }
 
-    static func start(_ json: String) -> String { take(json.withCString { st_ios_start($0) }) }
-    static func stop() { st_ios_stop() }
-    static func status() -> String { take(st_ios_status()) }
+    static func start(_ json:String)->String {do{try TunnelApi.start(json);return ""}catch{return error.localizedDescription}}
+    static func stop(){do{try TunnelApi.stop()}catch{st_ios_stop()}}
+    static func statusValue()->[String:Any] {do{return try TunnelApi.status().details}catch{return ["error":error.localizedDescription,"running":false]}}
+    static func status()->String {String(decoding:(try? JSONSerialization.data(withJSONObject:statusValue())) ?? Data(),as:UTF8.self)}
     static func probe(_ json: String) -> String { take(json.withCString { st_ios_probe($0) }) }
-    static func check(_ json: String) -> String { take(json.withCString { st_ios_check($0) }) }
+    static func check(_ json:String)->String {
+        let value:[String:Any];do{value=["ok":true,"summary":try TunnelApi.check(json)]}catch{value=["ok":false,"error":error.localizedDescription]}
+        return String(decoding:(try? JSONSerialization.data(withJSONObject:value)) ?? Data(),as:UTF8.self)
+    }
     static func transferExport(_ json: String) -> String { take(json.withCString { st_ios_transfer_export($0) }) }
     static func transferUnlock(_ payload: String, code: String, preview: Bool) -> String {
         take(payload.withCString { payload in code.withCString { st_ios_transfer_unlock(payload, $0, preview ? 1 : 0) } })

@@ -2378,5 +2378,20 @@
   "Скачать": "Download",
   "Выберите файлы для скачивания.": "Choose files to download.",
   "В очереди скачивания не более 256 файлов.": "The download queue supports up to 256 files.",
-  "Проверка целостности скачанного файла не прошла.": "The downloaded file failed its integrity check."
+  "Проверка целостности скачанного файла не прошла.": "The downloaded file failed its integrity check.",
+  "Соединение прервано. Проверьте сеть.": "The connection was interrupted. Check your network.",
+  "Сервер не ответил вовремя.": "The server did not respond in time.",
+  "Не удалось открыть соединение SSH.": "Could not open the SSH connection.",
+  "Сервер отклонил ключ SSH. Проверьте пользователя и доступ.": "The server rejected the SSH key. Check the user and access permissions.",
+  "Ключ SSH-хоста не совпадает с подтверждённым.": "The SSH host key does not match the confirmed key.",
+  "Проверьте доступ и разблокировку ключа SSH.": "Check access to the SSH key and unlock it.",
+  "Обновите серверный агент.": "Update the server agent.",
+  "Файл не найден.": "File not found.",
+  "Данные изменились. Обновите Drive.": "The data has changed. Refresh Drive.",
+  "Не удалось проверить целостность данных.": "Could not verify data integrity.",
+  "Не удалось прочитать или записать данные.": "Could not read or write the data.",
+  "Нет доступа к файлу или каталогу.": "Access to the file or folder was denied.",
+  "Не удалось прочитать параметры подключения.": "Could not read the connection parameters.",
+  "Версия API туннеля не поддерживается. Обновите приложение.": "This tunnel API version is not supported. Update the app.",
+  "Не удалось обработать ответ ядра.": "Could not process the core response."
 }

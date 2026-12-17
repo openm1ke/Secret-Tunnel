@@ -18,6 +18,11 @@ def main():
     a=p.parse_args();pkg=a.package
     if not pkg.endswith('.testbuild'):raise ValueError('Only isolated test app is allowed')
     def adb(*args):return subprocess.check_output([a.adb,*args],text=True,stderr=subprocess.STDOUT)
+    # A fresh isolated install asks for notifications when MainActivity resumes.
+    # That modal pauses lifecycle recovery, so grant only the QA app's declared
+    # permission before timing restart (never alter the production application).
+    if int(adb('shell','getprop','ro.build.version.sdk').strip()) >= 33:
+        adb('shell','pm','grant',pkg,'android.permission.POST_NOTIFICATIONS')
     def test(method,phase):
         output=adb('shell','am','instrument','-w','-e','class','dev.secrettunnel.android.DriveDownloadRecoveryTest#'+method,'-e','download-restart-phase',phase,pkg+'.test/androidx.test.runner.AndroidJUnitRunner')
         if 'OK (1 test)' not in output:raise AssertionError(output)

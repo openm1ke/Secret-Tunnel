@@ -17,6 +17,10 @@ jobs:
         run: python3 scripts/dev.py check
       - name: Test offline indexing, bounded reads and coverage planning
         run: python3 -m unittest discover -s scripts/tests -p test_dev_navigation.py -v
+      - name: Check generated mobile contracts and source SDK inputs
+        run: |
+          python3 scripts/generate-core-bindings.py --check
+          python3 -m unittest discover -s scripts/tests -p test_core_bindings.py -v
       - name: Test graph cache freshness and boundaries
         run: python3 -m unittest discover -s scripts/tests -p test_codegraph.py -v
       - name: Verify reviewed Rust skill copies

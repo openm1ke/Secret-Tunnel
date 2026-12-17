@@ -151,13 +151,24 @@ fn stop(root: &Path) {
 pub fn control(root: &str, request: &str) -> String {
     let result = serde_json::from_str::<Control>(request)
         .map_err(|_| DriveError::from(STATE_ERROR))
-        .and_then(|command| control_typed(Path::new(root), command));
+        .and_then(|command| {
+            let network = matches!(command, Control::Network { .. });
+            let result = control_typed(Path::new(root), command)?;
+            if network {
+                Ok(json!({}))
+            } else {
+                serde_json::to_value(result).map_err(|_| STATE_ERROR.into())
+            }
+        });
     match result {
         Ok(v) => v.to_string(),
         Err(e) => json!({"error":e.message}).to_string(),
     }
 }
-pub(super) fn control_typed(root: &Path, command: Control) -> Result<Value, DriveError> {
+pub(super) fn control_typed(
+    root: &Path,
+    command: Control,
+) -> Result<Option<api::RecoveryIntent>, DriveError> {
     if !root.is_absolute() {
         return Err(ErrorCode::InvalidRequest.into());
     }
@@ -165,13 +176,13 @@ pub(super) fn control_typed(root: &Path, command: Control) -> Result<Value, Driv
     match command {
         Control::Network { available } => {
             ONLINE.store(available, Ordering::Relaxed);
-            return Ok(json!({}));
+            return Ok(None);
         }
         Control::Clear {} => {
             stop(root);
             remove(root)?;
             super::events::hub(root).requested(super::events::QueueState::Idle);
-            return Ok(Value::Null);
+            return Ok(None);
         }
         Control::Read {} => {}
         Control::Begin { server, request } => {
@@ -244,7 +255,18 @@ pub(super) fn control_typed(root: &Path, command: Control) -> Result<Value, Driv
             });
         }
     }
-    Ok(serde_json::to_value(load(root)?).map_err(|_| STATE_ERROR)?)
+    load(root)?
+        .map(|intent| {
+            Ok(api::RecoveryIntent {
+                version: intent.version,
+                server: intent.server,
+                enabled: intent.enabled,
+                request: serde_json::from_value(intent.request).map_err(|_| STATE_ERROR)?,
+                generation: intent.generation,
+                selection_sha256: intent.selection_sha256,
+            })
+        })
+        .transpose()
 }
 fn current(root: &Path, generation: u64, cancel: &AtomicBool) -> Result<Intent, DriveError> {
     if cancel.load(Ordering::SeqCst) {
@@ -336,7 +358,10 @@ fn wait(
 pub fn transfer(config: &str, root: &str, generation: u64) -> String {
     let result = transfer_result(config, Path::new(root), generation);
     match result {
-        Ok(v) => v.to_string(),
+        Ok(v) => match v.legacy() {
+            Ok(v) => v.to_string(),
+            Err(e) => json!({"error":e.message}).to_string(),
+        },
         Err(e) => json!({"error":e.message}).to_string(),
     }
 }
@@ -344,7 +369,7 @@ pub(super) fn transfer_result(
     config: &str,
     root: &Path,
     generation: u64,
-) -> Result<Value, DriveError> {
+) -> Result<api::Output, DriveError> {
     let _runner = RUNNER.try_lock().map_err(|_| CONFLICT)?;
     if !root.is_absolute() {
         return Err(ErrorCode::InvalidRequest.into());
@@ -377,18 +402,15 @@ pub(super) fn transfer_result(
         generation,
         &cancel,
         |request| {
-            let raw = super::execute_controlled(
-                config,
-                &request.to_string(),
-                root.to_str().ok_or(STATE_ERROR)?,
+            let endpoint =
+                serde_json::from_str::<Endpoint>(config).map_err(|_| ErrorCode::InvalidEndpoint)?;
+            super::execute_request_on_route(
+                endpoint.target().map_err(DriveError::endpoint)?,
+                request,
+                root,
+                None,
                 cancel.clone(),
-            );
-            let value: Value = serde_json::from_str(&raw).map_err(|_| STATE_ERROR)?;
-            if let Some(error) = value["error"].as_str() {
-                Err(DriveError::operation(error.to_owned()))
-            } else {
-                Ok(value)
-            }
+            )
         },
         Duration::from_secs(2),
     );
@@ -401,9 +423,9 @@ fn run(
     root: &Path,
     generation: u64,
     cancel: &AtomicBool,
-    mut call: impl FnMut(Value) -> Result<Value, DriveError>,
+    mut call: impl FnMut(Request) -> Result<api::Output, DriveError>,
     backoff: Duration,
-) -> Result<Value, DriveError> {
+) -> Result<api::Output, DriveError> {
     let mut last: DriveError = PAUSED.into();
     for attempt in 0..4 {
         wait(
@@ -418,7 +440,7 @@ fn run(
             attempt,
         )?;
         phase(RecoveryPhase::Running, attempt);
-        let result = (|| -> Result<Value, DriveError> {
+        let result = (|| -> Result<api::Output, DriveError> {
             let intent = {
                 let _lock = JOURNAL.lock().map_err(|_| STATE_ERROR)?;
                 current(root, generation, cancel)?
@@ -430,22 +452,24 @@ fn run(
                 .starts_with("enqueue");
             if downloads {
                 if enqueue {
-                    call(intent.request)?;
+                    call(serde_json::from_value(intent.request).map_err(|_| STATE_ERROR)?)?;
                     acknowledge(root, generation, cancel, false)?;
                 }
-                call(json!({"op":"run_downloads"}))
+                call(Request::RunDownloads {})
             } else {
-                let local = call(json!({"op":"local_queue"}))?;
+                let api::Output::LocalQueue(local) = call(Request::LocalQueue {})? else {
+                    return Err(ErrorCode::Internal.into());
+                };
                 if enqueue {
-                    if local["queued"] != true {
-                        call(intent.request)?;
+                    if !local.queued {
+                        call(serde_json::from_value(intent.request).map_err(|_| STATE_ERROR)?)?;
                     }
                     acknowledge(root, generation, cancel, false)?;
                 }
-                if local["queued"] == true || enqueue {
-                    call(json!({"op":"run_queue"}))
+                if local.queued || enqueue {
+                    call(Request::RunQueue {})
                 } else {
-                    Ok(json!({}))
+                    Ok(api::Output::Success {})
                 }
             }
         })();
@@ -454,7 +478,13 @@ fn run(
                 acknowledge(root, generation, cancel, true)?;
                 return Ok(value);
             }
-            Err(error) => last = error,
+            Err(error) => {
+                let retry = error.code.retryable();
+                last = error;
+                if !retry {
+                    break;
+                }
+            }
         }
     }
     // Exhaustion pauses only this generation. OS suspension keeps automatic intent.
@@ -568,18 +598,21 @@ mod tests {
             root,
             generation,
             &AtomicBool::new(false),
-            |request| match request["op"].as_str().unwrap() {
-                "local_queue" => Ok(json!({"queued":enqueued>0})),
-                "enqueue" => {
+            |request| match request {
+                Request::LocalQueue {} => Ok(api::Output::LocalQueue(api::LocalQueue {
+                    queued: enqueued > 0,
+                    pending: false,
+                })),
+                Request::Enqueue { .. } => {
                     enqueued += 1;
-                    Ok(json!({}))
+                    Ok(api::Output::Success {})
                 }
-                "run_queue" => {
+                Request::RunQueue {} => {
                     runs += 1;
                     if runs < 3 {
                         Err(DriveError::operation("connection lost".into()))
                     } else {
-                        Ok(json!({"ok":true}))
+                        Ok(api::Output::Success {})
                     }
                 }
                 _ => panic!(),
@@ -587,10 +620,70 @@ mod tests {
             Duration::ZERO,
         )
         .unwrap();
-        assert_eq!(result["ok"], true);
+        assert!(matches!(result, api::Output::Success {}));
         assert_eq!(enqueued, 1);
         assert_eq!(runs, 3);
         assert!(load(root).unwrap().is_none());
+    }
+    #[test]
+    fn permanent_causes_pause_without_repeating_or_deleting_intent() {
+        for code in [
+            ErrorCode::QuotaExceeded,
+            ErrorCode::Integrity,
+            ErrorCode::KeyMismatch,
+            ErrorCode::HostKeyRejected,
+            ErrorCode::SshAuthentication,
+            ErrorCode::PermissionDenied,
+        ] {
+            let dir = root();
+            let root = dir.path();
+            let generation = begin(root);
+            let mut calls = 0;
+            let error = run(
+                root,
+                generation,
+                &AtomicBool::new(false),
+                |_| {
+                    calls += 1;
+                    Err(code.into())
+                },
+                Duration::ZERO,
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.code, code);
+            assert_eq!(calls, 1);
+            let intent = load(root).unwrap().unwrap();
+            assert!(!intent.enabled);
+            assert_eq!(intent.server, "qa");
+        }
+    }
+    #[test]
+    fn transient_codes_retry_without_inspecting_the_message() {
+        for code in [
+            ErrorCode::Timeout,
+            ErrorCode::NetworkUnavailable,
+            ErrorCode::SshUnavailable,
+        ] {
+            let dir = root();
+            let root = dir.path();
+            let generation = begin(root);
+            let mut calls = 0;
+            let error = run(
+                root,
+                generation,
+                &AtomicBool::new(false),
+                |_| {
+                    calls += 1;
+                    Err(DriveError::new(code, "arbitrary translated text"))
+                },
+                Duration::ZERO,
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.code, code);
+            assert_eq!(calls, 4);
+        }
     }
     #[test]
     fn exhaustion_is_durable_and_bounded() {
@@ -644,12 +737,12 @@ mod tests {
             state["generation"].as_u64().unwrap(),
             &AtomicBool::new(false),
             |q| {
-                assert_eq!(q["op"], "run_downloads");
+                assert!(matches!(q, Request::RunDownloads {}));
                 calls += 1;
                 if calls == 1 {
                     Err(DriveError::operation("drop".into()))
                 } else {
-                    Ok(json!({}))
+                    Ok(api::Output::Success {})
                 }
             },
             Duration::ZERO,
@@ -700,7 +793,7 @@ mod tests {
                 &cancel,
                 |_| {
                     calls += 1;
-                    Ok(json!({}))
+                    Ok(api::Output::Success {})
                 },
                 Duration::ZERO
             )

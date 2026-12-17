@@ -1,0 +1,232 @@
+{
+  "version": 1,
+  "kotlin_package": "dev.secrettunnel.android",
+  "kotlin_models": "android/app/src/main/java/dev/secrettunnel/android/CoreModels.generated.kt",
+  "swift_models": "ios/Shared/CoreModels.generated.swift",
+  "kotlin_bridge": "android/app/src/main/java/dev/secrettunnel/android/CoreNativeTransport.generated.kt",
+  "c_header": "ios/native/include/secret_tunnel_core_api.generated.h",
+  "models": [
+    {
+      "source": "tunnel-core/src/drive/error.rs",
+      "rust": "ErrorCode",
+      "name": "CoreErrorCode",
+      "swift_cases": {
+        "Internal": "internalFailure"
+      }
+    },
+    {
+      "source": "stream-mux/src/dns.rs",
+      "rust": "DomainDns",
+      "name": "CoreDomainDns"
+    },
+    {
+      "source": "stream-mux/src/dns.rs",
+      "rust": "DnsTls",
+      "name": "CoreDnsTls"
+    },
+    {
+      "source": "stream-mux/src/dns.rs",
+      "rust": "DnsPolicy",
+      "name": "CoreDnsPolicy"
+    },
+    {
+      "source": "tunnel-core/src/session_api.rs",
+      "rust": "Phase",
+      "name": "CorePhase"
+    },
+    {
+      "source": "tunnel-core/src/session_api.rs",
+      "rust": "Snapshot",
+      "name": "CoreSnapshot",
+      "root_version": 1
+    },
+    {
+      "source": "tunnel-core/src/drive/api.rs",
+      "rust": "RecoveryPhase",
+      "name": "DrivePhase"
+    },
+    {
+      "source": "tunnel-core/src/drive/api.rs",
+      "rust": "RecoveryStatus",
+      "name": "DriveRecoveryStatus"
+    },
+    {
+      "source": "tunnel-core/src/drive/api.rs",
+      "rust": "QueueProgress",
+      "name": "DriveQueueProgress"
+    },
+    {
+      "source": "tunnel-core/src/drive/api.rs",
+      "rust": "Progress",
+      "name": "DriveProgress"
+    },
+    {
+      "source": "tunnel-core/src/drive/events.rs",
+      "rust": "QueueState",
+      "name": "DriveQueueState"
+    },
+    {
+      "source": "tunnel-core/src/drive/events.rs",
+      "rust": "Snapshot",
+      "name": "DriveSnapshot",
+      "root_version": 1
+    }
+  ],
+  "bridge": [
+    {
+      "kotlin": "sessionApi",
+      "args": [
+        [
+          "request",
+          "string"
+        ],
+        [
+          "service",
+          "object_nullable"
+        ]
+      ],
+      "return": "string",
+      "c": "st_ios_session_api",
+      "c_args": [
+        [
+          "request",
+          "string"
+        ]
+      ],
+      "c_return": "string"
+    },
+    {
+      "kotlin": "sessionObserve",
+      "args": [
+        [
+          "callback",
+          "object"
+        ]
+      ],
+      "return": "handle",
+      "c": "st_ios_session_observe",
+      "c_args": [
+        [
+          "callback",
+          "callback"
+        ],
+        [
+          "context",
+          "context"
+        ]
+      ],
+      "c_return": "handle"
+    },
+    {
+      "kotlin": "sessionUnobserve",
+      "args": [
+        [
+          "handle",
+          "handle"
+        ]
+      ],
+      "return": "void",
+      "c": "st_ios_session_unobserve",
+      "c_args": [
+        [
+          "handle",
+          "handle"
+        ]
+      ],
+      "c_return": "void"
+    },
+    {
+      "kotlin": "driveApi",
+      "args": [
+        [
+          "config",
+          "string"
+        ],
+        [
+          "root",
+          "string"
+        ],
+        [
+          "request",
+          "string"
+        ]
+      ],
+      "return": "string",
+      "c": "st_ios_drive_api",
+      "c_args": [
+        [
+          "config",
+          "string"
+        ],
+        [
+          "root",
+          "string"
+        ],
+        [
+          "request",
+          "string"
+        ]
+      ],
+      "c_return": "string"
+    },
+    {
+      "kotlin": "driveObserve",
+      "args": [
+        [
+          "root",
+          "string"
+        ],
+        [
+          "callback",
+          "object"
+        ]
+      ],
+      "return": "handle",
+      "c": "st_ios_drive_observe",
+      "c_args": [
+        [
+          "root",
+          "string"
+        ],
+        [
+          "callback",
+          "callback"
+        ],
+        [
+          "context",
+          "context"
+        ]
+      ],
+      "c_return": "handle"
+    },
+    {
+      "kotlin": "driveUnobserve",
+      "args": [
+        [
+          "handle",
+          "handle"
+        ]
+      ],
+      "return": "void",
+      "c": "st_ios_drive_unobserve",
+      "c_args": [
+        [
+          "handle",
+          "handle"
+        ]
+      ],
+      "c_return": "void"
+    }
+  ],
+  "callbacks": [
+    [
+      "CoreSessionCallback",
+      "onSessionSnapshot"
+    ],
+    [
+      "DriveSnapshotCallback",
+      "onDriveSnapshot"
+    ]
+  ],
+  "swift_bridge": "ios/Shared/CoreNativeWire.generated.swift"
+}

@@ -1,0 +1,54 @@
+# Rust core → native clients: remaining stages
+
+Working branch: `codex/drive-typed-engine`. No version bump, public release or live
+server deployment is part of this work. Desktop, Android and iOS keep all existing
+features; Keystore/Keychain, VPN permission and OS background leases stay native.
+
+Complete in order; record evidence before moving to the next stage:
+
+1. **Typed Drive execution acceptance.** Windows build/backend tests, Android/iOS
+   live upload/download fault, pause and restart checks on disposable pinned SSH.
+   Keep first failures visible; a repeat is not an explanation. Current: Windows candidate build/backend PASS; Android/iOS live and process
+   restart PASS. Evidence: ../benchmarks/core-native-stage1-2026-12-17.json.
+   Additional Windows core/native GUI CI also passed (run 50066771215).
+2. **Typed errors.** Preserve error causes from file/transport boundaries. Stable
+   codes and explicit retry policy, no decisions based on translated strings.
+   Keep old queue journals and ciphertext compatible. Current: implemented and locally validated on Rust/desktop/JNI/C, Android/iOS
+   fault recovery. See TYPED-CORE-ERRORS.md and core-typed-errors receipt.
+3. **Tunnel/DNS contract.** Shared typed commands and a bounded state/event API,
+   consumed by both mobile adapters. Report confirmed facts separately from OS
+   protection and never equate SOCKS readiness with leak protection. Current:
+   implemented; native start/DNS/stop and Android worker-exit/reconnect checks pass.
+   See TUNNEL-DNS-API.md and the session-api receipt.
+4. **Bindings and SDK.** Generate/check Kotlin and Swift contracts from one source;
+   package core with required runtime assets and an isolated consumer build.
+   Preserve native lifetime/cancellation guarantees. Current: implemented. Generated
+   models/ABI declarations checked in CI; extracted core/JNI/C/Swift consumers
+   pass. Both mobile platforms pass fault recovery and process-restart integrity
+   checks. See CORE-SOURCE-SDK.md and ../benchmarks/core-native-stage4-2026-12-17.json.
+
+For every stage update scripts/dev-map.json with new entry points, run the map
+and boundary checks, and save reproducible test receipts without secrets. Mobile
+simulators do not prove physical-device Doze, BGProcessing or VPN enforcement.
+
+## Final acceptance
+
+All four stages are implemented on this branch. Current native-runtime source is
+`b2059cc`; later changes are SDK tooling, QA orchestration, maps and evidence.
+The Android/Windows candidate run [50103761711](https://github.com/openm1ke/Secret-Tunnel/actions/runs/50103761711)
+passed metadata, agent, Android/TV, Windows and receipt jobs. Windows: 126 core
+library tests + 1 integration test, 63 desktop backend tests, installer fixtures.
+Intentional ignored live/benchmark tests are not counted as passes.
+
+Final mobile checks: Android 62 JVM tests per flavor; real JNI 8 PASS / 4 phase
+skips. iOS 15 PASS / 4 phase skips against the rebuilt C library. Separate staged
+process restarts completed on both platforms and downloaded files passed SHA-256.
+Android: 13.56 s from relaunch through integrity verification; iOS: 14.74 s to
+remove the recovery intent, then a separate integrity XCTest passed. These are
+local fixture timings, not throughput or physical-device background guarantees.
+
+The source SDK, generated contracts and the feature map are ready for the next
+native-client work. Use `python3 scripts/dev.py context core-api` for entry points;
+use `python3 scripts/generate-core-bindings.py --check` to detect DTO drift.
+Physical-device Doze/BGProcessing/Packet Tunnel and live Windows interception QA
+remain separate checks. No version, tag, public release or production VPS changed.

@@ -26,6 +26,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check generated core contracts
+        run: |
+          python3 scripts/generate-core-bindings.py --check
+          python3 -m unittest discover -s scripts/tests -p test_core_bindings.py -v
       - id: source
         run: |
           version=$(node -p 'require("./package.json").version')
@@ -193,6 +197,10 @@ jobs:
           npm ci
           if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
           ./scripts/prepare-windows-component.ps1 -WorkDirectory "$env:RUNNER_TEMP/secret-tunnel-components"
+          python scripts/check-core-boundary.py
+          if($LASTEXITCODE -ne 0){throw 'Core boundary check failed'}
+          cargo test --manifest-path tunnel-core/Cargo.toml --no-default-features --features ssh-aws-lc --locked
+          if($LASTEXITCODE -ne 0){throw 'Windows core tests failed'}
           cargo test --manifest-path src-tauri/Cargo.toml --features desktop-files --lib --locked
           if($LASTEXITCODE -ne 0){throw 'Windows tests failed'}
           python scripts/collect-android-licenses.py src-tauri/resources/licenses --manifest src-tauri/Cargo.toml --platform x86_64-pc-windows-msvc --features desktop-files

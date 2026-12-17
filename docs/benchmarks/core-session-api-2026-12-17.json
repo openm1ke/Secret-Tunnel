@@ -1,0 +1,19 @@
+{
+  "stage": 3,
+  "release": false,
+  "core_ring_pass": 129,
+  "core_aws_lc_pass": 129,
+  "desktop_files_pass": 77,
+  "android_jvm_mobile_pass": 61,
+  "android_jvm_tv_pass": 61,
+  "android_live_session": "PASS: actual JNI start, SOCKS5 greeting, agent preflight, local DNS validation, worker-exit notification without status polling, stop and new-generation reconnect",
+  "android_initial_failure": "Missing source.connected hook in new Android adapter: SSH started but canonical phase remained connecting. Hook added; repeated live test passed.",
+  "ios_live_session": "3 PASS: shared fixture, malformed/future responses, actual C start/agent/DNS/stop callbacks",
+  "ios_initial_failure": "Malformed reply without version classified as unsupported_version instead of internal. Decoder now distinguishes absent version; repeat passed.",
+  "limits": [
+    "Core snapshots attest to engine/session policy, not OS interception or leak capture.",
+    "Advanced diagnostics keep a compatible JSON projection.",
+    "Old native startup/runtime string errors retain operation_failed fallback.",
+    "Simulator checks do not prove physical-device background leases."
+  ]
+}

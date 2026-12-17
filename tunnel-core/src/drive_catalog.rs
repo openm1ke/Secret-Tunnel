@@ -1,6 +1,7 @@
+use crate::drive::api::{DriveError, ErrorCode};
 use secret_tunnel_files::crypto::{self, pq};
 use secret_tunnel_files::{self, Client, Error, Failure, ObjectId, ObjectSpec};
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 #[path = "drive_layout.rs"]
 pub mod layout;
@@ -69,14 +70,21 @@ pub fn read_entries<R: Read, W: Write>(
     drive: bool,
     key: Option<&pq::Identity>,
 ) -> Result<Vec<DriveEntry>, String> {
+    read_entries_typed(client, drive, key).map_err(|error| error.message)
+}
+pub fn read_entries_typed<R: Read, W: Write>(
+    client: &mut Client<R, W>,
+    drive: bool,
+    key: Option<&pq::Identity>,
+) -> Result<Vec<DriveEntry>, DriveError> {
     let mut files = Vec::new();
     let mut after = None;
     loop {
         let (page, metadata) = if drive {
-            let result = client.drive_page(after).map_err(transfer_error)?;
+            let result = client.drive_page(after).map_err(DriveError::file)?;
             (result.catalog, result.metadata)
         } else {
-            (client.list(after).map_err(transfer_error)?, Vec::new())
+            (client.list(after).map_err(DriveError::file)?, Vec::new())
         };
         if files.len() + page.files.len() > secret_tunnel_files::MAX_OBJECTS as usize {
             return Err("Агент вернул несовместимый ответ файлового сервиса.".into());
@@ -113,15 +121,27 @@ pub fn catalog_on<R: Read, W: Write>(
     edit: Option<Edit>,
     read_key: impl FnOnce() -> Result<Option<pq::Identity>, String>,
 ) -> Result<DriveCatalog, String> {
-    let info = client.info().map_err(|error| match &error {
-        Error::Io(e) if e.kind() == io::ErrorKind::TimedOut => transfer_error(error),
-        _ => "FILES_SETUP_REQUIRED".into(),
+    catalog_on_typed(client, edit, || read_key().map_err(DriveError::operation))
+        .map_err(|error| error.message)
+}
+pub fn catalog_on_typed<R: Read, W: Write>(
+    client: &mut Client<R, W>,
+    edit: Option<Edit>,
+    read_key: impl FnOnce() -> Result<Option<pq::Identity>, DriveError>,
+) -> Result<DriveCatalog, DriveError> {
+    let info = client.info().map_err(|error| {
+        let timeout = matches!(&error,Error::Io(e) if e.kind()==io::ErrorKind::TimedOut);
+        let mut failure = DriveError::file(error);
+        if !timeout {
+            failure.message = "FILES_SETUP_REQUIRED".into();
+        }
+        failure
     })?;
     if !info.catalog {
-        return Err("FILES_SETUP_REQUIRED".into());
+        return Err(ErrorCode::SetupRequired.into());
     }
     let encrypted = if info.folders {
-        client.layout().map_err(transfer_error)?
+        client.layout().map_err(DriveError::file)?
     } else {
         Vec::new()
     };
@@ -148,7 +168,7 @@ pub fn catalog_on<R: Read, W: Write>(
     let mut files = if folder_error.is_some() {
         Vec::new()
     } else {
-        read_entries(client, info.drive, key.as_ref())?
+        read_entries_typed(client, info.drive, key.as_ref())?
     };
     tree.apply(&mut files);
     let mut info = info;
@@ -166,7 +186,10 @@ pub fn catalog_on<R: Read, W: Write>(
             return Err("Обновите агент для работы с корзиной и версиями.".into());
         }
         if !info.folders || edit.revision != revision {
-            return Err(layout::STALE.into());
+            return Err(DriveError {
+                code: ErrorCode::Conflict,
+                message: layout::STALE.into(),
+            });
         }
         let trash = matches!(&edit.change, layout::Change::Trash { .. });
         tree = tree.changed(edit.change, &files)?;
@@ -174,11 +197,17 @@ pub fn catalog_on<R: Read, W: Write>(
         client
             .save_layout(revision, &updated)
             .map_err(|error| match error {
-                Error::Rejected(Failure::Conflict) => layout::STALE.to_owned(),
-                Error::Rejected(Failure::QuotaExceeded) if trash => "DRIVE_TRASH_FULL".to_owned(),
-                other => transfer_error(other),
+                Error::Rejected(Failure::Conflict) => DriveError {
+                    code: ErrorCode::Conflict,
+                    message: layout::STALE.into(),
+                },
+                Error::Rejected(Failure::QuotaExceeded) if trash => DriveError {
+                    code: ErrorCode::QuotaExceeded,
+                    message: "DRIVE_TRASH_FULL".into(),
+                },
+                other => DriveError::file(other),
             })?;
-        info = client.info().map_err(transfer_error)?;
+        info = client.info().map_err(DriveError::file)?;
         revision = secret_tunnel_files::inspect(updated.as_slice()).map_err(|_| layout::STALE)?;
         tree.apply(&mut files);
     }

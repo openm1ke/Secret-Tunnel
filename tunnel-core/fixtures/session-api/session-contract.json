@@ -1,0 +1,119 @@
+{
+  "snapshots": [
+    {
+      "version": 1,
+      "revision": 0,
+      "generation": 42,
+      "phase": "stopped",
+      "rx": 4294967297,
+      "tx": 12,
+      "configured_dns": {
+        "resolver": "94.140.14.14",
+        "domains": "selected",
+        "tls": {
+          "server_name": "dns.adguard-dns.com",
+          "port": 853
+        }
+      },
+      "active_dns": null,
+      "error": null
+    },
+    {
+      "version": 1,
+      "revision": 1,
+      "generation": 42,
+      "phase": "stopping",
+      "rx": 4294967297,
+      "tx": 12,
+      "configured_dns": {
+        "resolver": "94.140.14.14",
+        "domains": "selected",
+        "tls": {
+          "server_name": "dns.adguard-dns.com",
+          "port": 853
+        }
+      },
+      "active_dns": null,
+      "error": null
+    },
+    {
+      "version": 1,
+      "revision": 2,
+      "generation": 42,
+      "phase": "connecting",
+      "rx": 4294967297,
+      "tx": 12,
+      "configured_dns": {
+        "resolver": "94.140.14.14",
+        "domains": "selected",
+        "tls": {
+          "server_name": "dns.adguard-dns.com",
+          "port": 853
+        }
+      },
+      "active_dns": null,
+      "error": null
+    },
+    {
+      "version": 1,
+      "revision": 3,
+      "generation": 42,
+      "phase": "reconnecting",
+      "rx": 4294967297,
+      "tx": 12,
+      "configured_dns": {
+        "resolver": "94.140.14.14",
+        "domains": "selected",
+        "tls": {
+          "server_name": "dns.adguard-dns.com",
+          "port": 853
+        }
+      },
+      "active_dns": null,
+      "error": null
+    },
+    {
+      "version": 1,
+      "revision": 4,
+      "generation": 42,
+      "phase": "connected",
+      "rx": 4294967297,
+      "tx": 12,
+      "configured_dns": {
+        "resolver": "94.140.14.14",
+        "domains": "selected",
+        "tls": {
+          "server_name": "dns.adguard-dns.com",
+          "port": 853
+        }
+      },
+      "active_dns": {
+        "resolver": "94.140.14.14",
+        "domains": "selected",
+        "tls": {
+          "server_name": "dns.adguard-dns.com",
+          "port": 853
+        }
+      },
+      "error": null
+    },
+    {
+      "version": 1,
+      "revision": 5,
+      "generation": 42,
+      "phase": "failed",
+      "rx": 4294967297,
+      "tx": 12,
+      "configured_dns": {
+        "resolver": "94.140.14.14",
+        "domains": "selected",
+        "tls": {
+          "server_name": "dns.adguard-dns.com",
+          "port": 853
+        }
+      },
+      "active_dns": null,
+      "error": "timeout"
+    }
+  ]
+}

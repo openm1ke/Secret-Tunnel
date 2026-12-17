@@ -1036,6 +1036,134 @@
         "code": "internal",
         "message": "Проверочная ошибка"
       }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "network_unavailable",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "timeout",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "ssh_unavailable",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "ssh_authentication",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "host_key_rejected",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "key_unavailable",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "key_mismatch",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "agent_incompatible",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "setup_required",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "not_found",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "conflict",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "quota_exceeded",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "incomplete",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "integrity",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "storage",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "permission_denied",
+        "message": "Проверочная ошибка"
+      }
     }
   ]
 }

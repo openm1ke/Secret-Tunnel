@@ -245,7 +245,7 @@ class TunnelVpnService : VpnService() {
         // attempting SSH during Doze only burns retries against a blocked network.
         if (idle && !canResume) return
         if (wake != null && !recovery.needsUser && transportLink != null) {
-            val previousError = JSONObject(NativeBridge.status()).optString("error")
+            val previousError = TunnelApi.status().details.optString("error")
             beginRecovery("resume", wake, previousError)
             setState("Восстановление", "Возобновляем туннель после сна Android.", blocked = true)
             pauseForwarding("Туннель возобновляется после сна. Запустите тест после восстановления.")
@@ -270,7 +270,7 @@ class TunnelVpnService : VpnService() {
             return
         }
         if (recovery.needsUser) return
-        val status = JSONObject(NativeBridge.status())
+        val status = TunnelApi.status().details
         val sshReady = transportLink === link && status.optBoolean("running")
         val engineReady = TProxyIsRunning()
         if (!sshReady || !engineReady) {
@@ -505,7 +505,7 @@ class TunnelVpnService : VpnService() {
         connectedSocksPort = current.socksPort
         connectedRoute = activeRoute().map { it.profile.name }
         pathProbes.reset(SystemClock.elapsedRealtime())
-        observationSession=JSONObject(NativeBridge.status()).optLong("observation_session")
+        observationSession=TunnelApi.status().details.optLong("observation_session")
         if (sessionId == null) {
             val accounting = if (Build.VERSION.SDK_INT >= 29) AppTrafficAccounting(this, current.packages) else null
             appTraffic = accounting
@@ -561,7 +561,7 @@ class TunnelVpnService : VpnService() {
         previous?.close()
     }
     private fun startPacketEngine() {
-        val status = JSONObject(NativeBridge.status())
+        val status = TunnelApi.status().details
         val ipv6 = status.optBoolean("ipv6_supported")
         val capacity = status.optJSONObject("transport")?.optInt("limit", 256) ?: 256
         check(status.optBoolean("running")) { "SSH не готов для обработки пакетов" }

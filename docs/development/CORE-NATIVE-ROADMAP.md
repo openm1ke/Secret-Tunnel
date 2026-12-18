@@ -113,3 +113,10 @@ branch `codex/core-typed-terminal-api`. Terminal commands/frames and failure cod
 now cross JNI/C/Tauri through one versioned contract; generated mobile models,
 ACK ownership and cancellation remain in the common Rust manager. Next stages
 are monitor and update contracts, then diagnostic snapshot/binary SDK acceptance.
+
+
+Release preparation: PR #19 merged the accepted terminal API as `e57b561`.
+Version 0.4.7 consolidates PR #16–#19 and the previously unpublished 0.4.6 queue
+events. Release/publication is now explicitly authorized by the user; previous
+no-release notes above describe the scope of their individual development stages.
+Remaining extraction: monitor, agent-update, diagnostics and binary SDK acceptance.

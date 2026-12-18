@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.7 — 2026-12-18
+
+- Consolidate the unreleased 0.4.6 Drive events with the standalone shared Rust engine, typed execution/errors, generated Kotlin/Swift contracts and isolated source SDK checks.
+- Share retry and suspension policy across Android, iOS Packet Tunnel and desktop. Preserve desktop backoff/jitter, bound transient iOS startup retries, retain network settings during recovery and reject stale callbacks after Stop or route changes.
+- Preserve structural SSH startup causes through worker outcomes, JNI/C and desktop recovery. Authentication/host-key failures stop automatic retries; timeouts and transport faults keep their bounded recovery behaviour. Refine generic exit notifications without overwriting definitive or stopped generations.
+- Introduce one versioned terminal API across desktop, Android and iOS, with generated phase/size/frame models and typed failures. Preserve bounded ACK-driven output, input ordering, cancellation, renderer isolation and the rule against reconnecting/replaying shell commands.
+- Validate real disposable direct/jump PTY, Android Activity/WebView, Swift/C, isolated SDK and Android/Windows candidates. Keep physical-device sleep/Doze/NetworkExtension acceptance and cold-VM SSH channel-admission timeouts as explicit open work.
+
 ## 0.4.6 — 2026-12-17
 
 - Deliver complete Rust Drive queue snapshots to Android and iOS instead of polling progress. Coalesce frequent progress, keep idle subscriptions asleep, and avoid waking workers for every chunk while a delivery is pending.

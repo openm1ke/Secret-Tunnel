@@ -29,7 +29,7 @@ pub enum ErrorCode {
     Storage,
     PermissionDenied,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriveError {
     pub code: ErrorCode,

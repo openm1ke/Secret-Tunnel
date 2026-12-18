@@ -4,7 +4,7 @@ import Foundation
 /// during a blocking startSsh: the Rust bridge uses generation cancellation.
 protocol ProviderTunnelRuntime:AnyObject {
     func prepare()throws
-    func startSsh(initial:Bool)->String
+    func startSsh(initial:Bool)throws
     func configureNetwork(_ completion:@escaping(Error?)->Void)
     func startEngine()throws
     func engineRunning()->Bool
@@ -84,22 +84,21 @@ final class ProviderRecoveryLoop {
         if now()<policy.retry.nextAttemptAt {scheduleInitial(generation,result:result);return}
         let revision=view().pathRevision
         initialInFlight=true
-        let error=runtime.startSsh(initial:true)
+        do {try runtime.startSsh(initial:true)} catch {initialInFlight=false;retryInitial(error,generation:generation,result:result);return}
         guard current(generation) else{return}
-        if !error.isEmpty {initialInFlight=false;retryInitial(error,generation:generation,result:result);return}
-        guard view().pathRevision==revision && view().online else{initialInFlight=false;retryInitial("Сеть изменилась во время подключения.",generation:generation,result:result);return}
+        guard view().pathRevision==revision && view().online else{initialInFlight=false;retryInitial(DriveFailure(.networkUnavailable,"Сеть изменилась во время подключения."),generation:generation,result:result);return}
         runtime.configureNetwork { [weak self] error in
             guard let self else{return}
             self.worker.async { self.finishNetwork(error,generation:generation,pathRevision:revision,result:result) }
         }
     }
-    private func retryInitial(_ error:String,generation:UInt64,result:ProviderStartResult){
+    private func retryInitial(_ error:Error,generation:UInt64,result:ProviderStartResult){
         guard current(generation) else{return}
-        runtime.stopSsh();lastError=error
+        runtime.stopSsh();lastError=error.localizedDescription
         do {
             let terminal=try policy.terminal(error)
             let decision=try policy.applyRetry(["op":"failed","now":now(),"terminal":terminal],maxFailures:3)
-            if decision.state.needsUser {failInitial(error,generation:generation,result:result);return}
+            if decision.state.needsUser {failInitial(error.localizedDescription,generation:generation,result:result);return}
             report("connecting");scheduleInitial(generation,result:result)
         } catch {failInitial(error.localizedDescription,generation:generation,result:result)}
     }
@@ -209,10 +208,9 @@ final class ProviderRecoveryLoop {
                 report("reconnecting");let revision=view().pathRevision
                 runtime.stopSsh()
                 guard current(generation) else{return}
-                let error=runtime.startSsh(initial:false)
+                try runtime.startSsh(initial:false)
                 guard current(generation) else{return}
                 if view().pathRevision != revision || !view().online {runtime.stopSsh();report("waiting_network");schedule(generation,after:1000);return}
-                guard error.isEmpty else{throw failure(error)}
                 if !runtime.engineRunning(){try runtime.startEngine()}
                 guard current(generation) else{return}
                 try policy.applyWake(["op":"connected","now":now(),"idle":false])
@@ -228,7 +226,7 @@ final class ProviderRecoveryLoop {
             guard current(generation) else{return}
             lastError=error.localizedDescription
             do {
-                let terminal=try policy.terminal(lastError)
+                let terminal=try policy.terminal(error)
                 let decision=try policy.applyRetry(["op":"failed","now":now(),"terminal":terminal])
                 report(decision.state.needsUser ? "needs_user":"retrying")
                 if !decision.state.needsUser {schedule(generation,after:decision.delayMs)}

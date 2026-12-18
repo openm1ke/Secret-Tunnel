@@ -1,3 +1,4 @@
+use crate::session_api::{ApiError as StartupError, ErrorCode as StartupCode};
 #[path = "ssh_host_trust.rs"]
 mod host_trust;
 pub use host_trust::{verified_route, HostTrust};
@@ -206,6 +207,8 @@ impl EmbeddedTunnelHandle {
     pub fn ipv6_status(&self) -> Option<Ipv6Support> {
         self.ipv6
     }
+    pub fn try_wait_typed(&self) -> Option<StartupError> { self.outcome.poll_typed() }
+
     pub fn try_wait(&self) -> Option<String> {
         self.outcome.poll()
     }
@@ -235,14 +238,18 @@ impl EmbeddedTunnelHandle {
 /// Status is read by both the UI and recovery worker. The first terminal result
 /// must survive later polls after its sender has gone away.
 #[derive(Debug)]
-struct WorkerOutcome(std::sync::Mutex<(Receiver<Result<(), String>>, Option<String>)>);
+struct WorkerOutcome(std::sync::Mutex<(Receiver<Result<(), StartupError>>, Option<StartupError>)>);
 
 impl WorkerOutcome {
-    fn new(receiver: Receiver<Result<(), String>>) -> Self {
+    fn new(receiver: Receiver<Result<(), StartupError>>) -> Self {
         Self(std::sync::Mutex::new((receiver, None)))
     }
 
     fn poll(&self) -> Option<String> {
+        self.poll_typed().map(|error| error.message)
+    }
+
+    fn poll_typed(&self) -> Option<StartupError> {
         let mut state = self.0.lock().unwrap();
         if state.1.is_none() {
             state.1 = match state.0.try_recv() {
@@ -255,7 +262,6 @@ impl WorkerOutcome {
         state.1.clone()
     }
 }
-
 #[cfg(test)]
 mod worker_outcome_tests {
     use super::*;
@@ -933,26 +939,49 @@ pub fn start_with_options_cancellable(
     options: EmbeddedOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<EmbeddedTunnelHandle, String> {
-    options.ssh_tuning.validate()?;
+    start_typed_cancellable(server, proxy, logs, options, cancelled).map_err(|error| error.message)
+}
+
+/// Stable startup causes survive worker transfer; legacy APIs only render messages.
+pub fn start_typed_cancellable(
+    server: EmbeddedServer,
+    proxy: EmbeddedProxy,
+    logs: Arc<std::sync::Mutex<Vec<String>>>,
+    options: EmbeddedOptions,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<EmbeddedTunnelHandle, StartupError> {
+    options
+        .ssh_tuning
+        .validate()
+        .map_err(|e| StartupError::new(StartupCode::InvalidRequest, e))?;
     if !proxy
         .host
         .parse::<std::net::IpAddr>()
         .map(|ip| ip.is_loopback())
         .unwrap_or(false)
     {
-        return Err("Embedded SOCKS currently requires a loopback bind address".into());
+        return Err(StartupError::new(
+            StartupCode::InvalidEndpoint,
+            "Embedded SOCKS currently requires a loopback bind address",
+        ));
     }
     let address = std::net::SocketAddr::new(
-        proxy.host.parse().map_err(|e: std::net::AddrParseError| e.to_string())?,
+        proxy.host.parse().map_err(|e: std::net::AddrParseError| {
+            StartupError::new(StartupCode::InvalidEndpoint, e.to_string())
+        })?,
         proxy.port,
     );
     let mut startup = StartupTrace::new(logs.clone(), true);
-    let listener = reserve_socks(address, startup.socket(proxy.port, None, None)).map_err(|error| {
-        format!(
-            "Cannot bind embedded SOCKS listener on {}:{}: {error}",
-            proxy.host, proxy.port
-        )
-    })?;
+    let listener =
+        reserve_socks(address, startup.socket(proxy.port, None, None)).map_err(|error| {
+            StartupError::new(
+                StartupCode::Busy,
+                format!(
+                    "Cannot bind embedded SOCKS listener on {}:{}: {error}",
+                    proxy.host, proxy.port
+                ),
+            )
+        })?;
     startup.port = listener.trace.port;
     startup.stage("reserved");
     start_embedded_worker(Some(listener), server, logs, options, cancelled, startup)
@@ -1013,7 +1042,7 @@ pub fn start_priority_udp_transport(
             if !cancelled() && std::time::Instant::now() >= deadline {
                 "Второй SSH не подключился за 15 секунд".into()
             } else {
-                error
+                error.message
             }
         })
 }
@@ -1031,8 +1060,8 @@ fn start_embedded_worker(
     options: EmbeddedOptions,
     cancelled: &dyn Fn() -> bool,
     startup: StartupTrace,
-) -> Result<EmbeddedTunnelHandle, String> {
-    options.dns.validate()?;
+) -> Result<EmbeddedTunnelHandle, StartupError> {
+    options.dns.validate().map_err(|e| StartupError::new(StartupCode::InvalidRequest,e))?;
     let dns = options.dns.clone();
     let counters = Arc::new(TrafficCounters::default());
     let tunnel_counters = Arc::clone(&counters);
@@ -1049,7 +1078,7 @@ fn start_embedded_worker(
             Ok(runtime) => runtime,
             Err(error) => {
                 exit.notify();
-                let _ = outcome_tx.send(Err(error.to_string()));
+                let _ = outcome_tx.send(Err(StartupError::new(StartupCode::Internal,error.to_string())));
                 return;
             }
         };
@@ -1083,10 +1112,10 @@ fn start_embedded_worker(
         let _ = stop_tx.send(true);
         let _ = join.join();
         if cancelled() {
-            return Err("Tunnel startup cancelled".into());
+            return Err(StartupError::new(StartupCode::Cancelled,"Tunnel startup cancelled"));
         }
         if matches!(readiness, Err(mpsc::RecvTimeoutError::Timeout)) {
-            return Err("Embedded SSH/agent startup timed out after 45 seconds".into());
+            return Err(StartupError::new(StartupCode::Timeout,"Embedded SSH/agent startup timed out after 45 seconds"));
         }
         return Err(outcome
             .try_recv()
@@ -1257,7 +1286,7 @@ async fn run_embedded_tunnel(
     logs: Arc<std::sync::Mutex<Vec<String>>>,
     options: EmbeddedOptions,
     mut startup: StartupTrace,
-) -> Result<(), String> {
+) -> Result<(), StartupError> {
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let priority_udp = options.priority_udp.clone();
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
@@ -1301,22 +1330,19 @@ async fn run_embedded_tunnel(
     let connect_limit = route_connect_timeout(&options);
     let mut route_trace = startup.socket(0, None, None);
     route_trace.port = startup.port;
-    let route = connect_route_with_limit(&server, options, connect_limit, Some(route_trace)).await?;
+    let route = connect_route_startup(&server, options, Some(connect_limit), Some(route_trace)).await?;
     if let Some(note) = route_note.and_then(|note| note.lock().ok().and_then(|mut slot| slot.take())) {
         super::log_line(&logs, note);
     }
     super::log_line(&logs, "SSH и ключ проверены; проверяем серверный агент");
     startup.stage("agent_preflight");
     let tcp_interactive_bytes = ssh_tuning.tcp_interactive_bytes;
-    let (transport, agent) = start_agent_transport_qos(
-        &route.destination,
-        max_connections,
-        udp_receive_window,
-        agent_udp_receive_window,
-        cap_default_udp_receive_slots,
-        tcp_interactive_bytes,
-        ssh_tuning.tcp_receive_window_bytes,
-        dns.clone(),
+    let (transport, agent) = start_agent_transport_qos_typed(
+        &route.destination, AgentTransportConfig{
+        max_connections, udp_receive_window, agent_udp_receive_window,
+        cap_default_udp_receive_slots, tcp_interactive_bytes,
+        tcp_receive_window: ssh_tuning.tcp_receive_window_bytes, dns:dns.clone(),
+        },
     )
     .await?;
     super::log_line(&logs, agent.summary());
@@ -1394,7 +1420,7 @@ async fn run_embedded_tunnel(
                 { (accept_socks(listener.as_ref()).await, false) }
             } => {
                 let (conn, udp_only) = accepted;
-                let (stream, originator_addr, socket_trace) = conn.map_err(|error| error.to_string())?;
+                let (stream, originator_addr, socket_trace) = conn.map_err(|error| StartupError::new(StartupCode::NetworkUnavailable,error.to_string()))?;
                 let permit = match Arc::clone(&connection_limit).try_acquire_owned() {
                     Ok(permit) => permit,
                     Err(_) => { super::log_line(&logs, "SOCKS admission capacity reached"); continue; }
@@ -1428,7 +1454,7 @@ async fn run_embedded_tunnel(
                 });
             }
             _ = stop.changed() => { transport.shutdown(); route.disconnect().await; return Ok(()); }
-            _ = transport.closed() => return Err(transport.error().unwrap_or_else(|| "Transport stopped".into())),
+            _ = transport.closed() => return Err(StartupError::new(StartupCode::NetworkUnavailable,transport.error().unwrap_or_else(|| "Transport stopped".into()))),
         }
     }
 }
@@ -1476,25 +1502,58 @@ impl CapacityRejections {
     }
 }
 
+#[cfg(test)]
 async fn discover_agent(session: &client::Handle<SshClient>) -> Result<AgentCapabilities, String> {
     discover_command(session, agent::QUERY_COMMAND).await
 }
 
+#[cfg(any(test,target_os="macos",windows))]
 async fn discover_command(session: &client::Handle<SshClient>, query: &str) -> Result<AgentCapabilities, String> {
+    discover_command_typed(session,query).await.map_err(|error|error.message)
+}
+async fn discover_command_typed(
+    session: &client::Handle<SshClient>,
+    query: &str,
+) -> Result<AgentCapabilities, StartupError> {
     let channel = tokio::time::timeout(Duration::from_secs(4), session.channel_open_session())
         .await
         .map_err(|_| {
-            "AGENT_CHECK_TIMEOUT: SSH и ключ проверены; канал диагностики не ответил".to_string()
+            StartupError::new(
+                StartupCode::Timeout,
+                "AGENT_CHECK_TIMEOUT: SSH и ключ проверены; канал диагностики не ответил",
+            )
         })?
-        .map_err(|e| format!("SSH agent channel: {e}"))?;
-    let (exit, stdout, stderr) = probe_command(channel, query).await?;
-    agent::parse(exit, &stdout, &stderr)
+        .map_err(|e| {
+            StartupError::new(
+                StartupCode::SshUnavailable,
+                format!("SSH agent channel: {e}"),
+            )
+        })?;
+    let (exit, stdout, stderr) = probe_command_typed(channel, query).await?;
+    agent::parse_typed(exit, &stdout, &stderr).map_err(|error| {
+        StartupError::new(
+            match error.kind {
+                agent::DiscoveryErrorKind::ResourceLimit => StartupCode::Busy,
+                _ => StartupCode::AgentIncompatible,
+            },
+            error.message,
+        )
+    })
 }
 
+#[cfg(any(test, target_os = "macos", windows))]
 async fn probe_command(
-    mut channel: russh::Channel<client::Msg>,
+    channel: russh::Channel<client::Msg>,
     command: &str,
 ) -> Result<(Option<u32>, Vec<u8>, Vec<u8>), String> {
+    probe_command_typed(channel, command)
+        .await
+        .map_err(|error| error.message)
+}
+async fn probe_command_typed(
+    mut channel: russh::Channel<client::Msg>,
+    command: &str,
+) -> Result<(Option<u32>, Vec<u8>, Vec<u8>), StartupError> {
     let result = tokio::time::timeout(Duration::from_secs(4), async {
         channel
             .exec(true, command)
@@ -1507,22 +1566,29 @@ async fn probe_command(
             match message {
                 russh::ChannelMsg::Data { data } => {
                     if stdout.len() + stderr.len() + data.len() > agent::OUTPUT_LIMIT {
-                        return Err(agent::invalid_response());
+                        return Err(StartupError::new(
+                            StartupCode::AgentIncompatible,
+                            agent::invalid_response(),
+                        ));
                     }
                     stdout.extend_from_slice(&data);
                 }
                 russh::ChannelMsg::ExtendedData { data, .. } => {
                     if stdout.len() + stderr.len() + data.len() > agent::OUTPUT_LIMIT {
-                        return Err(agent::invalid_response());
+                        return Err(StartupError::new(
+                            StartupCode::AgentIncompatible,
+                            agent::invalid_response(),
+                        ));
                     }
                     stderr.extend_from_slice(&data);
                 }
                 russh::ChannelMsg::ExitStatus { exit_status } => exit = Some(exit_status),
                 russh::ChannelMsg::Close => break,
                 russh::ChannelMsg::Failure => {
-                    return Err(
-                        "AGENT_CHECK_FAILED: Сервер запретил запуск диагностики агента".into(),
-                    )
+                    return Err(StartupError::new(
+                        StartupCode::PermissionDenied,
+                        "AGENT_CHECK_FAILED: Сервер запретил запуск диагностики агента",
+                    ))
                 }
                 _ => {}
             }
@@ -1531,7 +1597,10 @@ async fn probe_command(
     })
     .await
     .map_err(|_| {
-        "AGENT_CHECK_TIMEOUT: SSH и ключ проверены; агент не ответил за 4 секунды".to_string()
+        StartupError::new(
+            StartupCode::Timeout,
+            "AGENT_CHECK_TIMEOUT: SSH и ключ проверены; агент не ответил за 4 секунды",
+        )
     });
     let _ = channel.close().await;
     result?
@@ -1624,15 +1693,37 @@ async fn start_agent_transport_qos(
     tcp_receive_window: usize,
     dns: DnsPolicy,
 ) -> Result<(Endpoint, AgentCapabilities), String> {
-    let discovery = discover_agent(session).await?;
+    start_agent_transport_qos_typed(session,AgentTransportConfig{max_connections,udp_receive_window,agent_udp_receive_window,cap_default_udp_receive_slots,tcp_interactive_bytes,tcp_receive_window,dns}).await.map_err(|error|error.message)
+}
+
+struct AgentTransportConfig {
+    max_connections: usize,
+    udp_receive_window: Option<FlowWindow>,
+    agent_udp_receive_window: Option<FlowWindow>,
+    cap_default_udp_receive_slots: bool,
+    tcp_interactive_bytes: Option<usize>,
+    tcp_receive_window: usize,
+    dns: DnsPolicy,
+}
+async fn start_agent_transport_qos_typed(
+    session: &client::Handle<SshClient>, config: AgentTransportConfig,
+) -> Result<(Endpoint, AgentCapabilities), StartupError> {
+    let AgentTransportConfig {max_connections,udp_receive_window,agent_udp_receive_window,cap_default_udp_receive_slots,tcp_interactive_bytes,tcp_receive_window,dns}=config;
+    let discovery = discover_command_typed(session, agent::QUERY_COMMAND).await?;
     if dns.tls.is_some() && !discovery.dns_tls {
-        return Err("AGENT_INCOMPATIBLE: Обновите агент: сервер не поддерживает DNS over TLS".into());
+        return Err(StartupError::new(
+            StartupCode::AgentIncompatible,
+            "AGENT_INCOMPATIBLE: Обновите агент: сервер не поддерживает DNS over TLS",
+        ));
     }
-    if dns.domains==crate::dns_policy::DomainDns::Selected && !discovery.domain_dns {
-        return Err("AGENT_INCOMPATIBLE: Для выбранного DNS доменных адресов SOCKS обновите серверный агент.".into());
+    if dns.domains == crate::dns_policy::DomainDns::Selected && !discovery.domain_dns {
+        return Err(StartupError::new(StartupCode::AgentIncompatible,"AGENT_INCOMPATIBLE: Для выбранного DNS доменных адресов SOCKS обновите серверный агент."));
     }
     if tcp_interactive_bytes.is_some() && !discovery.qos {
-        return Err("AGENT_INCOMPATIBLE: Для приоритета UDP обновите серверный агент.".into());
+        return Err(StartupError::new(
+            StartupCode::AgentIncompatible,
+            "AGENT_INCOMPATIBLE: Для приоритета UDP обновите серверный агент.",
+        ));
     }
     let udp_receive_window = udp_receive_window.map(|mut window| {
         if cap_default_udp_receive_slots {
@@ -1641,20 +1732,22 @@ async fn start_agent_transport_qos(
         window
     });
     if agent_udp_receive_window.is_some() && (!discovery.flow_control || !discovery.udp_config) {
-        return Err("AGENT_INCOMPATIBLE: Для настройки окна отправки UDP обновите серверный агент или выберите окно сервера по умолчанию.".into());
+        return Err(StartupError::new(StartupCode::AgentIncompatible,"AGENT_INCOMPATIBLE: Для настройки окна отправки UDP обновите серверный агент или выберите окно сервера по умолчанию."));
     }
     if [udp_receive_window, agent_udp_receive_window]
         .into_iter()
         .flatten()
         .any(|window| !discovery.flow_control || window.slots > discovery.max_udp_slots)
     {
-        return Err(format!(
+        return Err(StartupError::new(StartupCode::AgentIncompatible,format!(
             "AGENT_INCOMPATIBLE: Серверный агент не поддерживает выбранное окно UDP. Лимит агента — {} слотов.",
             discovery.max_udp_slots
-        ));
+        )));
     }
     let transport = tokio::time::timeout(Duration::from_secs(10), async {
-        let channel = open_agent_session(session).await.map_err(|e| e.to_string())?;
+        let channel = open_agent_session(session)
+            .await
+            .map_err(|e| StartupError::new(StartupCode::SshUnavailable, e.to_string()))?;
         let command = if tcp_interactive_bytes.is_some() {
             agent::QOS_COMMAND
         } else if agent_udp_receive_window.is_some() {
@@ -1671,51 +1764,96 @@ async fn start_agent_transport_qos(
         let elastic_tcp = discovery.elastic_tcp;
         channel
             .exec(true, {
-                let command=agent::command(command,elastic_tcp);
-                if discovery.domain_dns {format!("{command} {}",agent::DNS_CONFIG_FLAG)} else {command}
+                let command = agent::command(command, elastic_tcp);
+                if discovery.domain_dns {
+                    format!("{command} {}", agent::DNS_CONFIG_FLAG)
+                } else {
+                    command
+                }
             })
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| StartupError::new(StartupCode::NetworkUnavailable, e.to_string()))?;
         let mut stream = channel.into_stream();
-        if discovery.domain_dns {agent::write_dns_settings(&mut stream,dns).await.map_err(|e|e.to_string())?;}
+        if discovery.domain_dns {
+            agent::write_dns_settings(&mut stream, dns)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         if let Some(bytes) = tcp_interactive_bytes {
-            agent::write_session_settings(&mut stream,agent::SessionSettings {
-                udp_window:agent_udp_receive_window.unwrap_or(secret_tunnel_mux::UDP_WINDOW), tcp_interactive_bytes:bytes,
-            }).await.map_err(|error|error.to_string())?;
+            agent::write_session_settings(
+                &mut stream,
+                agent::SessionSettings {
+                    udp_window: agent_udp_receive_window.unwrap_or(secret_tunnel_mux::UDP_WINDOW),
+                    tcp_interactive_bytes: bytes,
+                },
+            )
+            .await
+            .map_err(|e| StartupError::new(StartupCode::NetworkUnavailable, e.to_string()))?;
         } else if let Some(window) = agent_udp_receive_window {
             agent::write_udp_window_request(&mut stream, window)
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(|e| StartupError::new(StartupCode::NetworkUnavailable, e.to_string()))?;
         }
-        let transport = Endpoint::start(stream, Role::Client, MuxConfig {
-            max_flows: max_connections,
-            // Our receive window bounds the download rate of each connection.
-            receive_window: if elastic_tcp {
-                tcp_receive_window
-            } else {
-                secret_tunnel_mux::BASE_TCP_WINDOW
+        let transport = Endpoint::start_typed(
+            stream,
+            Role::Client,
+            MuxConfig {
+                max_flows: max_connections,
+                // Our receive window bounds the download rate of each connection.
+                receive_window: if elastic_tcp {
+                    tcp_receive_window
+                } else {
+                    secret_tunnel_mux::BASE_TCP_WINDOW
+                },
+                heartbeat_initiator: discovery.heartbeat,
+                tcp_interactive_bytes,
+                udp_window: discovery
+                    .flow_control
+                    .then_some(udp_receive_window.unwrap_or(secret_tunnel_mux::UDP_WINDOW)),
+                ..Default::default()
             },
-            heartbeat_initiator: discovery.heartbeat,
-            tcp_interactive_bytes,
-            udp_window: discovery
-                .flow_control
-                .then_some(udp_receive_window.unwrap_or(secret_tunnel_mux::UDP_WINDOW)),
-            ..Default::default()
-        }).await?;
-        if agent_udp_receive_window.is_some_and(|window| transport.snapshot().peer_udp_window != Some(window)) {
-            return Err("Серверный агент вернул другое окно отправки UDP".into());
+        )
+        .await
+        .map_err(|error| {
+            let code = match &error {
+                secret_tunnel_mux::StartError::Timeout => StartupCode::Timeout,
+                secret_tunnel_mux::StartError::InvalidConfig(_) => StartupCode::InvalidRequest,
+                secret_tunnel_mux::StartError::Handshake(error)
+                    if error.kind() == std::io::ErrorKind::InvalidData =>
+                {
+                    StartupCode::AgentIncompatible
+                }
+                _ => StartupCode::NetworkUnavailable,
+            };
+            StartupError::new(code, error.to_string())
+        })?;
+        if agent_udp_receive_window
+            .is_some_and(|window| transport.snapshot().peer_udp_window != Some(window))
+        {
+            return Err(StartupError::new(
+                StartupCode::AgentIncompatible,
+                "Серверный агент вернул другое окно отправки UDP",
+            ));
         }
-        Ok::<_, String>(transport)
-    }).await.map_err(|_| {
-        "AGENT_START_TIMEOUT: SSH и ключ проверены; агент не начал STMUX003 за 10 секунд".to_string()
-    })?.map_err(|error| {
-        let incompatible = error.contains("STMUX003") || error.contains("Invalid peer resource");
-        if incompatible {
-            format!("AGENT_INCOMPATIBLE: SSH и ключ проверены. Требуется агент STMUX003 с TCP/UDP; обновите ~/.local/bin/secret-tunnel-agent. {error}")
+        Ok::<_, StartupError>(transport)
+    })
+    .await
+    .map_err(|_| {
+        StartupError::new(
+            StartupCode::Timeout,
+            "AGENT_START_TIMEOUT: SSH и ключ проверены; агент не начал STMUX003 за 10 секунд",
+        )
+    })?
+    .map_err(|mut error| {
+        let prefix = if error.code == StartupCode::AgentIncompatible {
+            "AGENT_INCOMPATIBLE: SSH и ключ проверены; обновите агент."
         } else {
-            format!("AGENT_START_FAILED: SSH и ключ проверены; соединение с агентом прервалось. {error}")
-        }
+            "AGENT_START_FAILED: SSH и ключ проверены; соединение с агентом прервалось."
+        };
+        error.message = format!("{prefix} {}", error.message);
+        error
     })?;
+
     Ok((transport, discovery))
 }
 
@@ -2242,7 +2380,7 @@ async fn authenticate_ssh_observed(
             PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash),
         )
         .await
-        .map_err(|error| friendly_auth_error(server, error))?;
+        .map_err(|error| { if matches!(error, russh::Error::NoAuthMethod | russh::Error::NotAuthenticated) { if let Some(progress)=progress {progress.failed(CommandErrorKind::Authentication);} } friendly_auth_error(server,error) })?;
 
     if !auth.success() {
         if let Some(progress) = progress {
@@ -2298,12 +2436,48 @@ impl RouteProgress {
 
 async fn connect_route_typed(
     server: &EmbeddedServer,
-    mut options: EmbeddedOptions,
+    options: EmbeddedOptions,
     limit: Option<Duration>,
 ) -> Result<SshRoute, CommandError> {
+    connect_route_startup(server, options, limit, None)
+        .await
+        .map_err(|error| CommandError {
+            kind: match error.code {
+                StartupCode::HostKeyRejected => CommandErrorKind::HostKey,
+                StartupCode::KeyUnavailable => CommandErrorKind::KeyUnavailable,
+                StartupCode::SshAuthentication => CommandErrorKind::Authentication,
+                StartupCode::Timeout => CommandErrorKind::Timeout,
+                _ => CommandErrorKind::Unavailable,
+            },
+            message: error.message,
+        })
+}
+
+async fn connect_route_startup(
+    server: &EmbeddedServer,
+    mut options: EmbeddedOptions,
+    limit: Option<Duration>,
+    trace: Option<SocksTrace>,
+) -> Result<SshRoute, StartupError> {
+    options
+        .ssh_tuning
+        .validate()
+        .map_err(|e| StartupError::new(StartupCode::InvalidRequest, e))?;
+    if options.jumps.len() > MAX_SSH_JUMPS {
+        return Err(StartupCode::InvalidEndpoint.into());
+    }
+    let mut endpoints =
+        std::collections::HashSet::from([(server.host.to_ascii_lowercase(), server.port)]);
+    if options
+        .jumps
+        .iter()
+        .any(|jump| !endpoints.insert((jump.server.host.to_ascii_lowercase(), jump.server.port)))
+    {
+        return Err(StartupCode::InvalidEndpoint.into());
+    }
     let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
     options.host_key_rejected = Some(rejected.clone());
-    let progress = RouteProgress::new(options.jumps.len() + 1, None);
+    let progress = RouteProgress::new(options.jumps.len() + 1, trace);
     let outcome = match limit {
         Some(limit) => {
             tokio::time::timeout(limit, connect_route_observed(server, options, &progress)).await
@@ -2311,15 +2485,13 @@ async fn connect_route_typed(
         None => Ok(connect_route_observed(server, options, &progress).await),
     };
     match outcome {
-        Err(_) => {
-            Err(CommandError {
-                kind: CommandErrorKind::Timeout,
-                message: format!(
-                    "Embedded SSH connect/authentication timed out. {}",
-                    progress.waiting()
-                ),
-            })
-        }
+        Err(_) => Err(StartupError {
+            code: StartupCode::Timeout,
+            message: format!(
+                "Embedded SSH connect/authentication timed out. {}",
+                progress.waiting()
+            ),
+        }),
         Ok(Err(message)) => {
             let kind = if rejected.load(std::sync::atomic::Ordering::Relaxed) {
                 CommandErrorKind::HostKey
@@ -2331,7 +2503,16 @@ async fn connect_route_typed(
                     .and_then(|v| *v)
                     .unwrap_or(CommandErrorKind::Unavailable)
             };
-            Err(CommandError { kind, message })
+            Err(StartupError::new(
+                match kind {
+                    CommandErrorKind::HostKey => StartupCode::HostKeyRejected,
+                    CommandErrorKind::KeyUnavailable => StartupCode::KeyUnavailable,
+                    CommandErrorKind::Authentication => StartupCode::SshAuthentication,
+                    CommandErrorKind::Timeout => StartupCode::Timeout,
+                    CommandErrorKind::Unavailable => StartupCode::SshUnavailable,
+                },
+                message,
+            ))
         }
         Ok(Ok(route)) => Ok(route),
     }

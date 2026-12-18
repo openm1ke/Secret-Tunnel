@@ -13,7 +13,7 @@ private final class ProviderRuntimeStub:ProviderTunnelRuntime {
     var deferNetwork=false
     var onStart:(()->Void)?
     var onCancel:(()->Void)?
-    var startErrors=[String]()
+    var startErrors=[DriveFailure?]()
     var allowEngineStop=true
     private var network:[((Error?)->Void)]=[]
     func record(_ event:String){lock.lock();events.append(event);lock.unlock()}
@@ -21,9 +21,9 @@ private final class ProviderRuntimeStub:ProviderTunnelRuntime {
     func disconnected(){lock.lock();running=false;lock.unlock()}
     func engineExited(){lock.lock();engine=false;lock.unlock()}
     func prepare()throws{record("prepare")}
-    func startSsh(initial:Bool)->String {
+    func startSsh(initial:Bool)throws {
         record(initial ? "start.initial":"start.retry");onStart?()
-        lock.lock();let error=startErrors.isEmpty ? "":startErrors.removeFirst();running=error.isEmpty;lock.unlock();return error
+        lock.lock();let error:DriveFailure?=startErrors.isEmpty ? nil:startErrors.removeFirst();running=error==nil;lock.unlock();if let error {throw error}
     }
     func configureNetwork(_ completion:@escaping(Error?)->Void){
         record("configure");lock.lock();let deferred=deferNetwork
@@ -54,7 +54,7 @@ final class ProviderRecoveryLoopTests:XCTestCase {
         let done=expectation(description:"check");loop.check{done.fulfill()};await fulfillment(of:[done],timeout:5)
     }
     func testTransientInitialSshFailureRetriesWithoutReunlockingKeys()async {
-        let runtime=ProviderRuntimeStub(),clock=RecoveryClock();runtime.startErrors=["AGENT_CHECK_TIMEOUT:",""]
+        let runtime=ProviderRuntimeStub(),clock=RecoveryClock();runtime.startErrors=[DriveFailure(.timeout,"permission denied"),nil]
         let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)
         let started=expectation(description:"initial retry ready")
         loop.start{error in XCTAssertNil(error);started.fulfill()}
@@ -64,7 +64,7 @@ final class ProviderRecoveryLoopTests:XCTestCase {
         XCTAssertEqual(runtime.trace().filter{$0=="prepare"}.count,1);await stop(loop)
     }
     func testInitialRetryBudgetIsBoundedAndTerminalFailureStopsImmediately()async {
-        for (error,count) in [("AGENT_CHECK_TIMEOUT:",3),("permission denied",1)] {
+        for (error,count) in [(DriveFailure(.timeout,"permission denied"),3),(DriveFailure(.sshAuthentication,"network timeout"),1)] {
             let runtime=ProviderRuntimeStub(),clock=RecoveryClock();runtime.startErrors=Array(repeating:error,count:4)
             let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)
             let failed=expectation(description:"initial failure")
@@ -78,7 +78,7 @@ final class ProviderRecoveryLoopTests:XCTestCase {
     func testRealPolicyBackoffRecoversWithoutDiscardingTheProvider()async {
         let runtime=ProviderRuntimeStub(),clock=RecoveryClock()
         let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)
-        await start(loop);runtime.disconnected();runtime.startErrors=["network timeout",""]
+        await start(loop);runtime.disconnected();runtime.startErrors=[DriveFailure(.timeout,"network timeout"),nil]
         await check(loop);XCTAssertEqual(loop.snapshot()["phase"] as? String,"retrying")
         clock.set(999);await check(loop);XCTAssertEqual(runtime.trace().filter{$0=="start.retry"}.count,1)
         clock.set(1000);await check(loop);XCTAssertEqual(loop.snapshot()["phase"] as? String,"connected")
@@ -116,7 +116,7 @@ final class ProviderRecoveryLoopTests:XCTestCase {
     func testTerminalAuthFailureStaysLatchedAcrossWakeAndNetworkChange()async {
         let runtime=ProviderRuntimeStub(),clock=RecoveryClock()
         let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)
-        await start(loop);runtime.disconnected();runtime.startErrors=["permission denied"]
+        await start(loop);runtime.disconnected();runtime.startErrors=[DriveFailure(.sshAuthentication,"network timeout")]
         await check(loop);XCTAssertEqual(loop.snapshot()["needs_user"] as? Bool,true)
         loop.networkChanged(online:true,identity:"wifi");loop.networkChanged(online:true,identity:"mobile")
         clock.set(1_000_000);loop.wake();await check(loop)

@@ -199,7 +199,7 @@ class TunnelVpnService : VpnService() {
                     if (!stopping.get() && link === underlying.currentLink()) {
                         val reason = error.message.orEmpty()
                         val now=SystemClock.elapsedRealtime()
-                        val nextBackup=NativeBridge.failoverEvent(if(routeAttempt)1 else 0,now,!RecoveryPolicy.terminal(reason))==1
+                        val nextBackup=NativeBridge.failoverEvent(if(routeAttempt)1 else 0,now,!RecoveryPolicy.terminal(error))==1
                         if(nextBackup!=backupActive){
                             recordSession(false)
                             backupActive=nextBackup
@@ -207,7 +207,7 @@ class TunnelVpnService : VpnService() {
                             routeTarget=activeRoute().map{it.profile.name}
                             exitIp="";exitCountry=""
                         }
-                        recovery.failed(reason, now)
+                        recovery.failed(error, now)
                         nextRouteAttemptAt=recovery.nextAttemptAt
                         beginRecovery("startup", error = reason)
                         saveRecovery(checkNotNull(recoveryEvent).copy(
@@ -613,8 +613,7 @@ class TunnelVpnService : VpnService() {
             transportLink = link
             if (tun != null) setUnderlyingNetworks(underlyingNetworks())
             ConnectionAttempt.mark(this, "Подключение SSH и запуск серверного агента")
-            val error = NativeBridge.start(config.toString(), this)
-            check(error.isEmpty()) { error }
+            TunnelApi.start(config.toString(), this)
             if(current.backupRoute!=null){
                 val pathError=NativeBridge.verifyRoute()
                 if(pathError.isNotEmpty()){stopSsh();throw IllegalStateException(pathError)}

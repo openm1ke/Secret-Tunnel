@@ -114,6 +114,42 @@
           }
         }
       }
+    },
+    {
+      "name": "typed-trust-is-terminal",
+      "request": {
+        "version": 1,
+        "action": {
+          "policy": "classify",
+          "code": "host_key_rejected"
+        }
+      },
+      "expected": {
+        "version": 1,
+        "status": "ok",
+        "value": {
+          "kind": "terminal",
+          "data": true
+        }
+      }
+    },
+    {
+      "name": "typed-timeout-retries",
+      "request": {
+        "version": 1,
+        "action": {
+          "policy": "classify",
+          "code": "timeout"
+        }
+      },
+      "expected": {
+        "version": 1,
+        "status": "ok",
+        "value": {
+          "kind": "terminal",
+          "data": false
+        }
+      }
     }
   ]
 }

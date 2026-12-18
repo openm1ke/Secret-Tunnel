@@ -1218,3 +1218,36 @@ async fn dot_rejects_an_agent_without_tls_before_opening_a_data_channel() {
     assert_eq!(fixture.commands.lock().unwrap().len(),1);
     session.disconnect(russh::Disconnect::ByApplication,"done","").await.unwrap();
 }
+
+
+#[tokio::test]
+async fn typed_startup_keeps_real_ssh_failures_across_worker_boundary() {
+    for (mode,wrong_pin,missing_key,code) in [
+        (Mode::RejectAuth,false,false,StartupCode::SshAuthentication),
+        (Mode::Current,true,false,StartupCode::HostKeyRejected),
+        (Mode::Current,false,true,StartupCode::KeyUnavailable),
+        (Mode::Missing,false,false,StartupCode::AgentIncompatible),
+        (Mode::BadJson,false,false,StartupCode::AgentIncompatible),
+        (Mode::NetworkDrop,false,false,StartupCode::NetworkUnavailable),
+    ] {
+        let fixture=fixture(mode).await;let mut server=fixture.server.clone();let mut options=fixture.options.clone();
+        options.probe_ipv6=false;options.ssh_tuning.tcp_interactive_bytes=None;
+        if wrong_pin {options.host_key_sha256=Some("SHA256:wrong".into());}
+        if missing_key {server.key_path.push_str(".missing");}
+        let error=tokio::task::spawn_blocking(move||start_typed_cancellable(server,EmbeddedProxy{host:"127.0.0.1".into(),port:0},Arc::new(Mutex::new(Vec::new())),options,&||false).err().expect("startup accepted invalid peer"))
+            .await.unwrap();
+        assert_eq!(error.code,code,"{error}");
+        if wrong_pin || missing_key || matches!(mode,Mode::RejectAuth){assert!(fixture.commands.lock().unwrap().is_empty());}
+    }
+}
+
+#[tokio::test]
+async fn typed_startup_cancellation_and_bind_failures_are_distinct() {
+    let fixture=fixture(Mode::Current).await;
+    let server=fixture.server.clone();let options=fixture.options.clone();
+    let error=tokio::task::spawn_blocking(move||start_typed_cancellable(server,EmbeddedProxy{host:"127.0.0.1".into(),port:0},Arc::new(Mutex::new(Vec::new())),options,&||true).err().unwrap()).await.unwrap();
+    assert_eq!(error.code,StartupCode::Cancelled);
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port();
+    let error=start_typed_cancellable(fixture.server.clone(),EmbeddedProxy{host:"127.0.0.1".into(),port},Arc::new(Mutex::new(Vec::new())),fixture.options.clone(),&||false).err().unwrap();
+    assert_eq!(error.code,StartupCode::Busy);
+}

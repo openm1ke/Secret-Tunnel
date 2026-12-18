@@ -101,9 +101,10 @@ fn guarded(f: impl FnOnce() -> String) -> *mut c_char {
 
 fn start(raw: String) -> Result<(), String> {
     let cfg=Config::parse(&raw,"iOS").map_err(|error|error.message)?;
-    start_config(cfg)
+    start_config(cfg).map_err(|error|error.message)
 }
-fn start_config(mut cfg:Config)->Result<(),String> {
+fn start_config(mut cfg:Config)->Result<(),session_api::ApiError> {
+    cfg.validate(true)?;
     if cfg.name.is_empty(){cfg.name="iOS".into();}
     if cfg.host.trim().is_empty() || cfg.user.trim().is_empty() || cfg.port == 0 || cfg.socks_port == 0 {
         return Err("Укажите сервер, пользователя и порты 1–65535".into());
@@ -111,11 +112,11 @@ fn start_config(mut cfg:Config)->Result<(),String> {
     if cfg.host_key_sha256.is_empty() {
         return Err("Сначала подтвердите отпечаток ключа сервера".into());
     }
-    let jumps = ssh_jumps(cfg.ssh_jumps)?;
+    let jumps = session_api::jumps(cfg.ssh_jumps)?;
     {
         let mut s = state().lock().map_err(|e| e.to_string())?;
         if s.starting || s.tunnel.is_some() {
-            return Err("Туннель уже запущен".into());
+            return Err(session_api::ErrorCode::Busy.into());
         }
         s.starting = true;
         s.error.clear();
@@ -136,7 +137,7 @@ fn start_config(mut cfg:Config)->Result<(),String> {
     // Network Extension memory is tight on iOS: keep UDP buffers and session caps modest.
     // Listen on IPv6 loopback: hev-socks5-tunnel always uses AF_INET6 sockets, and inside
     // the extension (with ::/0 routed into utun) a v4-mapped ::ffff:127.0.0.1 connect fails.
-    let result = embedded_ssh::start_with_options_cancellable(
+    let result = embedded_ssh::start_typed_cancellable(
         server(cfg.name, cfg.host, cfg.port, cfg.user, cfg.key_path),
         EmbeddedProxy {
             host: "::1".into(),
@@ -199,11 +200,11 @@ fn start_config(mut cfg:Config)->Result<(),String> {
         Ok(tunnel) => {
             drop(s);
             tunnel.stop();
-            Err("Запуск отменён".into())
+            Err(session_api::ErrorCode::Cancelled.into())
         }
         Err(error) => {
-            session_api::source().failed(generation,session_api::ErrorCode::OperationFailed);
-            s.error = error.clone();
+            session_api::source().failed(generation,error.code);
+            s.error = error.message.clone();
             secret_tunnel_core::log_line(&logs(), format!("SSH: {error}"));
             Err(error)
         }
@@ -247,8 +248,9 @@ fn status_value()->serde_json::Value {
         let Ok(mut s) = state().lock() else {
             return json!({"error": "state lock"});
         };
-        if let Some(error) = s.tunnel.as_ref().and_then(|t| t.try_wait()) {
-            s.error = error;
+        if let Some(error) = s.tunnel.as_ref().and_then(|t| t.try_wait_typed()) {
+            session_api::source().failed(GENERATION.load(Ordering::SeqCst),error.code);
+            s.error = error.message;
         }
         let current = s.tunnel.as_ref().map(|t| t.traffic_totals()).unwrap_or_default();
         let logs = logs().lock().map(|l| l.clone()).unwrap_or_default();
@@ -524,7 +526,7 @@ fn check_config(mut cfg:Config)->Result<String,String> {
 
 struct SessionBackend;
 impl session_api::Backend for SessionBackend {
-    fn start(&mut self,config:Config)->Result<(),session_api::ApiError>{start_config(config).map_err(session_api::ApiError::operation)}
+    fn start(&mut self,config:Config)->Result<(),session_api::ApiError>{start_config(config)}
     fn stop(&mut self){stop_native();}
     fn status(&mut self)->session_api::Status {let details=status_value();session_api::Status {snapshot:session_api::source().snapshot(),details}}
     fn check(&mut self,config:Config)->Result<String,session_api::ApiError>{check_config(config).map_err(session_api::ApiError::operation)}

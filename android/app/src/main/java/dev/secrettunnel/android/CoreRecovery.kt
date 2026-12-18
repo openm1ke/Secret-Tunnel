@@ -21,6 +21,13 @@ internal object CoreRecovery {
         require(value.getString("kind")=="wake")
         return CoreWakeDecision.decode(value.getJSONObject("data"))
     }
+    fun terminal(error:Exception):Boolean {
+        if(error is DriveFailure){
+            val value=call(JSONObject().put("policy","classify").put("code",error.code.name.lowercase()))
+            require(value.getString("kind")=="terminal");return value.getBoolean("data")
+        }
+        return terminal(error.message.orEmpty())
+    }
     fun terminal(error:String):Boolean {
         val value=call(JSONObject().put("policy","classify_legacy").put("error",error))
         require(value.getString("kind")=="terminal")

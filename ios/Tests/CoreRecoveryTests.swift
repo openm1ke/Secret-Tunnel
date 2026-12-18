@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import SecretTunnel
 
 final class CoreRecoveryTests:XCTestCase {
@@ -47,4 +48,21 @@ final class CoreRecoveryTests:XCTestCase {
         XCTAssertFalse(raw.contains("secret"))
         XCTAssertThrowsError(try TunnelApi.decode(raw))
     }
+    func testNativeStartPreservesMissingKeyCauseAndSnapshot()throws {
+        let fd=socket(AF_INET6,SOCK_STREAM,0);XCTAssertGreaterThanOrEqual(fd,0)
+        guard fd>=0 else{return}
+        var address=sockaddr_in6();address.sin6_family=sa_family_t(AF_INET6);address.sin6_addr=in6addr_loopback
+        let result=withUnsafePointer(to:&address){$0.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.bind(fd,$0,socklen_t(MemoryLayout<sockaddr_in6>.size))}}
+        guard result==0 else{close(fd);XCTFail("temporary loopback bind failed");return}
+        var length=socklen_t(MemoryLayout<sockaddr_in6>.size)
+        let read=withUnsafeMutablePointer(to:&address){$0.withMemoryRebound(to:sockaddr.self,capacity:1){getsockname(fd,$0,&length)}}
+        close(fd);guard read==0 else{XCTFail("temporary loopback port unavailable");return}
+        let missing=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".missing").path
+        let config:[String:Any]=["host":"127.0.0.1","port":9,"user":"fixture","key_path":missing,"host_key_sha256":"SHA256:fixture","socks_port":Int(UInt16(bigEndian:address.sin6_port)),"new_session":true]
+        defer{try? TunnelApi.stop()}
+        let raw=String(decoding:try JSONSerialization.data(withJSONObject:config),as:UTF8.self)
+        do {try TunnelApi.start(raw);XCTFail("missing key accepted")}catch let error as DriveFailure {XCTAssertEqual(error.code,.keyUnavailable)}
+        XCTAssertEqual(try TunnelApi.status().snapshot.error,.keyUnavailable)
+    }
+
 }

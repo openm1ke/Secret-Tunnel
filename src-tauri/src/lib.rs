@@ -2705,6 +2705,22 @@ fn server_by_id(config: &AppConfig, id: &str) -> Result<ServerProfile, String> {
 fn terminal_viewer_url()->&'static str {
     if cfg!(windows){"http://terminal.localhost/index.html"}else{"terminal://localhost/index.html"}
 }
+/// The host resolves saved credentials only for Open; renderer commands carry a capability only.
+#[tauri::command]
+async fn terminal_api(server_id:Option<String>,request:String)->String {
+    secret_tunnel_core::terminal::dispatch(&request,|id,size|{
+        use secret_tunnel_core::session_api::{ApiError,ErrorCode};
+        #[cfg(feature="embedded-ssh")]
+        {
+            let config=load_config().map_err(|error|ApiError::new(ErrorCode::InvalidEndpoint,error))?;
+            let server=server_by_id(&config,server_id.as_deref().ok_or(ErrorCode::InvalidEndpoint)?).map_err(ApiError::endpoint)?;
+            let options=embedded_route(&config,&server).map_err(ApiError::endpoint)?;
+            ssh_terminal::start_desktop_typed(id,embedded_server(&server),options,size)
+        }
+        #[cfg(not(feature="embedded-ssh"))]
+        {let _=(server_id.as_ref(),id,size);Err(ApiError::new(ErrorCode::InvalidRequest,"Встроенный SSH недоступен в этой сборке"))}
+    })
+}
 /// A separate PTY connection using the explicitly selected saved SSH route.
 #[tauri::command]
 async fn terminal_open(server_id:String,id:String,size:serde_json::Value)->Result<serde_json::Value,String>{
@@ -3361,6 +3377,7 @@ pub fn run() {
             agent_version,
             server_health,
             terminal_viewer_url,
+            terminal_api,
             terminal_open,
             terminal_io,
             update_agent,

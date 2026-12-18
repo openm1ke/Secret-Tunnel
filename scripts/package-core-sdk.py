@@ -54,7 +54,7 @@ def inputs(root, tracked):
     selected.update(('rust-toolchain.toml', 'LICENSE', 'tools/bindings/contract.json',
                      'scripts/generate-core-bindings.py', 'docs/development/CORE-SOURCE-SDK.md',
                      'ios/native/include/secret_tunnel_ios.h', 'ios/Shared/CoreError.swift',
-                     'ios/Shared/TunnelApi.swift', 'ios/Shared/CoreSessionEvents.swift', 'ios/Shared/CoreRecovery.swift', 'ios/Shared/ProviderRecoveryLoop.swift',
+                     'ios/Shared/TerminalApi.swift', 'ios/Shared/TunnelApi.swift', 'ios/Shared/CoreSessionEvents.swift', 'ios/Shared/CoreRecovery.swift', 'ios/Shared/ProviderRecoveryLoop.swift',
                      'ios/App/DriveApi.swift', 'ios/App/DriveEvents.swift'))
     missing = selected - tracked
     if missing:
@@ -97,7 +97,7 @@ def package(output, check=False):
             if platform.system() == 'Darwin':
                 subprocess.run(['swiftc', '-typecheck', '-swift-version', '5', '-import-objc-header', 'ios/native/include/secret_tunnel_ios.h',
                                 'ios/Shared/CoreModels.generated.swift', 'ios/Shared/CoreNativeWire.generated.swift', 'ios/Shared/CoreError.swift',
-                                'ios/Shared/TunnelApi.swift', 'ios/Shared/CoreSessionEvents.swift', 'ios/Shared/CoreRecovery.swift', 'ios/Shared/ProviderRecoveryLoop.swift', 'ios/App/DriveApi.swift', 'ios/App/DriveEvents.swift'], check=True, cwd=tmp)
+                                'ios/Shared/TerminalApi.swift', 'ios/Shared/TunnelApi.swift', 'ios/Shared/CoreSessionEvents.swift', 'ios/Shared/CoreRecovery.swift', 'ios/Shared/ProviderRecoveryLoop.swift', 'ios/App/DriveApi.swift', 'ios/App/DriveEvents.swift'], check=True, cwd=tmp)
     print(json.dumps({'archive': str(output), 'files': len(names), 'sha256': hashlib.sha256(output.read_bytes()).hexdigest(), 'isolated_check': check}))
 
 

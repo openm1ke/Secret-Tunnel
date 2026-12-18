@@ -1,0 +1,44 @@
+{
+  "branch": "codex/core-typed-terminal-api",
+  "base_merge": "ce859dc",
+  "release": false,
+  "contract_version": 1,
+  "core_ring": 152,
+  "core_aws_lc": 152,
+  "desktop_files_backend": 77,
+  "swift_c_host_with_warmed_disposable_fixture": 20,
+  "android_jni": 20,
+  "android_activity_webview_live": 1,
+  "android_jvm": {
+    "Mobile": 48,
+    "Tv": 48
+  },
+  "core_clippy_existing_warnings": 7,
+  "core_clippy_new_warnings": 0,
+  "rust_live_pty": {
+    "passed": 1,
+    "direct_ready_seconds": 3.482904667,
+    "jump_ready_seconds": 1.100017625,
+    "case_seconds": 51.12
+  },
+  "swift_c_live_pty_seconds": 0.628,
+  "browser_terminal_suite": "PASS: xterm/UTF-8 ACK/keyboard/paste/HTML and OSC52/tab retention/close",
+  "sdk_isolated_build": "PASS: 141 source files, core/JNI/C/Swift",
+  "ios_interface_sdk_typecheck": "PASS: no app/link/IPA build",
+  "first_failures": [
+    "Swift/C live session channel exceeded 8s after login; independent OpenSSH passed and warmed control passed. Root cause remains open.",
+    "Host pin test initially supplied malformed SHA256:wrong and was rejected before connection; valid mismatching fingerprint now tests host_key_rejected.",
+    "Legacy browser mock needed versioned terminal IPC; focused updated suite passed.",
+    "New worktree initially pointed at removed node_modules symlink; restored shared installed dependencies."
+  ],
+  "limits": [
+    "No physical NetworkExtension, Doze, sleep or OS interception proof.",
+    "Output events remain ACK-driven bounded frames, not a new native push subscription.",
+    "No automatic shell reconnect or input replay.",
+    "No production server, version, tag or public release changed."
+  ],
+  "android_apk_sha256": {
+    "SecretTunnel-tv-debug.apk": "58a381ccf2fb41fe5fd03bcea98dc9180d1e64350e7f1523c6402b4b3b3702e3",
+    "SecretTunnel-debug.apk": "3b67061d9945a15b1bc7eb0490f4a033cc1c430f035a47e7b52bfc72f517a896"
+  }
+}

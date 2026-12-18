@@ -556,3 +556,12 @@ pub extern "C" fn st_ios_recovery_policy(request: *const c_char) -> *mut c_char 
         Err(_) => secret_tunnel_core::recovery_policy::dispatch("{}"),
     }).unwrap_or_else(|_| secret_tunnel_core::recovery_policy::dispatch("{}")))
 }
+
+#[no_mangle]
+pub extern "C" fn st_ios_terminal_api(config:*const c_char,request:*const c_char)->*mut c_char {
+    let reply=std::panic::catch_unwind(||match (input(config),input(request)) {
+        (Ok(config),Ok(request))=>secret_tunnel_core::terminal::dispatch_endpoint(&config,&request),
+        _=>secret_tunnel_core::terminal::response(Err(session_api::ErrorCode::InvalidRequest.into())),
+    }).unwrap_or_else(|_|secret_tunnel_core::terminal::response(Err(session_api::ErrorCode::Internal.into())));
+    output(reply)
+}

@@ -30,7 +30,14 @@ export default function TerminalPanel({
     [reload, setReload] = useState(0);
   const view = useRef<HTMLIFrameElement>(null),
     id = useRef("");
-  const io = (request: unknown) => invoke<Frame>("terminal_io", { request });
+  const terminalRequest = async (action: unknown, serverId: string | null = null): Promise<Frame> => {
+    const raw = await invoke<string>("terminal_api", {serverId, request: JSON.stringify({version: 1, action})});
+    const reply = JSON.parse(raw);
+    if (reply.version !== 1) throw Error(t("Версия API туннеля не поддерживается. Обновите приложение."));
+    if (reply.status !== "ok") throw Error(reply.value?.message || t("Не удалось обработать ответ ядра."));
+    return reply.value as Frame;
+  };
+  const io = (request: unknown) => terminalRequest({op: "action", request});
   const render = (method: string, value: unknown, confirmed = false) =>
     view.current?.contentWindow?.postMessage(
       { channel: "st-terminal-host", method, value, confirmed },
@@ -146,11 +153,7 @@ export default function TerminalPanel({
     setError("");
     setPhase("connecting");
     try {
-      const frame = await invoke<Frame>("terminal_open", {
-        serverId: server,
-        id: session,
-        size: { cols: 80, rows: 24 },
-      });
+      const frame = await terminalRequest({op:"open",id:session,size:{cols:80,rows:24}}, server);
       if (id.current === session) {
         setPhase(frame.phase);
         render("session", session);

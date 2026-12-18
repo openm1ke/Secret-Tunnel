@@ -14,11 +14,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = [
     'ios/Shared/CoreModels.generated.swift', 'ios/Shared/CoreNativeWire.generated.swift',
-    'ios/Shared/CoreError.swift', 'ios/Shared/TunnelApi.swift',
+    'ios/Shared/CoreError.swift', 'ios/Shared/TerminalApi.swift', 'ios/Shared/TunnelApi.swift',
     'ios/Shared/CoreSessionEvents.swift', 'ios/Shared/CoreRecovery.swift',
     'ios/Shared/ProviderRecoveryLoop.swift', 'ios/App/DriveApi.swift', 'ios/App/DriveEvents.swift',
 ]
-TESTS = ['ios/Tests/CoreRecoveryTests.swift', 'ios/Tests/ProviderRecoveryLoopTests.swift']
+TESTS = ['ios/Tests/CoreRecoveryTests.swift', 'ios/Tests/ProviderRecoveryLoopTests.swift', 'ios/Tests/TerminalApiTests.swift']
 
 
 def run(command):

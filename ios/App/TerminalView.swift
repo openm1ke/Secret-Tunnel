@@ -31,13 +31,10 @@ import WebKit
     id = session
     phase = "connecting"
     error = ""
-    let request = String(
-      data: try! JSONSerialization.data(withJSONObject: [
-        "id": session, "size": ["cols": 80, "rows": 24],
-      ]), encoding: .utf8)!
     Task {
       let value = await Task.detached {
-        jsonObject(RustCore.terminalOpen(config, request: request))
+        do {return try TerminalApi.render(TerminalApi.request(.open(session,TerminalSize(cols:80,rows:24)),config:config))}
+        catch {return ["error":error.localizedDescription]}
       }.value
       guard id == session else { return }
       if let fault = value["error"] as? String {
@@ -57,13 +54,22 @@ import WebKit
     script("session", "")
   }
   func action(_ request: [String: Any], id: String? = nil) -> [String: Any] {
-    var request = request
-    request["id"] = id ?? self.id
-    guard let data = try? JSONSerialization.data(withJSONObject: request),
-      let raw = String(data: data, encoding: .utf8)
-    else { return [:] }
-    return jsonObject(RustCore.terminalAction(raw))
+    let owner=id ?? self.id
+    do {
+      let command:TerminalCommand
+      switch request["op"] as? String {
+      case "poll":guard let ack=request["ack"] as? UInt64 else{throw DriveFailure(.invalidRequest,"Некорректный запрос терминала.")};command = .poll(owner,ack)
+      case "status":command = .status(owner)
+      case "input":guard let data=request["data"] as? String else{throw DriveFailure(.invalidRequest,"Некорректный ввод терминала.")};command = .input(owner,data)
+      case "resize":guard let size=request["size"] as? [String:Any],let cols=size["cols"] as? UInt32,let rows=size["rows"] as? UInt32 else{throw DriveFailure(.invalidRequest,"Размер терминала вне допустимого диапазона.")};command = .resize(owner,TerminalSize(cols:cols,rows:rows))
+      case "close":command = .close(owner)
+      case "touch":command = .touch(owner)
+      default:throw DriveFailure(.invalidRequest,"Некорректный запрос терминала.")
+      }
+      return try TerminalApi.render(TerminalApi.request(command))
+    } catch {return ["error":error.localizedDescription]}
   }
+
   func receive(_ raw: String) {
     guard raw.utf8.count <= 100_000, let bytes = raw.data(using: .utf8),
       let msg = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],

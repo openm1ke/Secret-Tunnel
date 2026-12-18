@@ -402,6 +402,12 @@
     "terminal": {
       "summary": "PTY lifecycle, isolated xterm renderer and mobile bridges",
       "entry": [
+        "tunnel-core/src/terminal.rs#Command",
+        "tunnel-core/src/terminal.rs#dispatch",
+        "tunnel-core/src/ssh_terminal.rs#start_desktop_typed",
+        "tunnel-core/src/ssh_terminal.rs#action_typed",
+        "android/app/src/main/java/dev/secrettunnel/android/TerminalApi.kt",
+        "ios/Shared/TerminalApi.swift",
         "src/TerminalPanel.tsx",
         "tunnel-core/src/ssh_terminal.rs#start_desktop",
         "src-tauri/src/terminal_viewer.rs",
@@ -410,7 +416,7 @@
         "android/app/src/main/java/dev/secrettunnel/android/TerminalActivity.kt",
         "ios/App/TerminalView.swift"
       ],
-      "flow": "Terminal UI → isolated renderer/bridge → shared session manager → verified SSH PTY. Render ACK/lease bounds memory; never replay commands.",
+      "flow": "Host-only saved credentials → versioned Terminal Command → verified core PTY manager → typed phase/failure and bounded base64 output frames. Renderer ACK owns drain; Close tombstones prevent stale admission; no command replay.",
       "watch": [
         "src/TerminalPanel.tsx",
         "src/terminal/*",
@@ -420,7 +426,10 @@
         "tunnel-core/src/terminal.rs",
         "android/app/src/main/java/dev/secrettunnel/android/TerminalActivity.kt",
         "ios/App/TerminalView.swift",
-        "scripts/*terminal*"
+        "scripts/*terminal*",
+        "ios/Shared/TerminalApi.swift",
+        "ios/Tests/TerminalApiTests.swift",
+        "android/app/src/**/java/dev/secrettunnel/android/TerminalApi*"
       ],
       "checks": [
         "ui",
@@ -428,7 +437,9 @@
         "core",
         "desktop",
         "android",
-        "ios"
+        "ios",
+        "core-bindings",
+        "core-swift"
       ],
       "related": [
         "ssh",
@@ -436,7 +447,8 @@
       ],
       "guidance": [
         "src-tauri/AGENTS.md",
-        "docs/SSH-TERMINAL.md"
+        "docs/SSH-TERMINAL.md",
+        "docs/development/TYPED-TERMINAL-API.md"
       ]
     },
     "monitor": {
@@ -794,7 +806,10 @@
         "tools/bindings/contract.json",
         "scripts/generate-core-bindings.py",
         "scripts/package-core-sdk.py",
-        "tunnel-core/src/recovery_policy.rs"
+        "tunnel-core/src/recovery_policy.rs",
+        "tunnel-core/src/terminal.rs#dispatch",
+        "tunnel-core/src/ssh_terminal.rs#Frame",
+        "ios/Shared/TerminalApi.swift"
       ],
       "flow": "Typed commands → shared validation → OS backend → one Rust SSH engine; generation-scoped latest snapshots → JNI/C → native UI. Diagnostics projections remain compatible; SOCKS readiness is not OS protection proof.",
       "watch": [

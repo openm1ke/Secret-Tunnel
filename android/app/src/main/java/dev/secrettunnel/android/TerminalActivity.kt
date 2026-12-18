@@ -71,7 +71,7 @@ class TerminalActivity:LocalizedActivity(){
     NativeBridge.requireAvailable()
     store.withSshConfig(store.route(server)){config->
      if(session!=id)return@withSshConfig
-     val result=JSONObject(NativeBridge.terminalOpen(config.toString(),JSONObject().put("id",id).put("size",JSONObject().put("cols",80).put("rows",24)).toString()))
+     val result=TerminalApi.request(TerminalCommand.Open(id,TerminalSize(80,24)),config.toString()).json()
      check(!result.has("error")){result.optString("error")}
      main.post{if(session==id)js("session",id)}
      // Keep temporary decrypted key files until route authentication completes.
@@ -81,7 +81,18 @@ class TerminalActivity:LocalizedActivity(){
    finally{main.post{pending=false}}
   }.start()
  }
- private fun action(request:JSONObject,id:String=session):JSONObject=JSONObject(NativeBridge.terminalAction(request.put("id",id).toString()))
+ private fun action(request:JSONObject,id:String=session):JSONObject = try {
+  val command=when(request.getString("op")){
+   "poll"->TerminalCommand.Poll(id,request.getLong("ack"))
+   "status"->TerminalCommand.Status(id)
+   "input"->TerminalCommand.Input(id,request.getString("data"))
+   "resize"->request.getJSONObject("size").let{TerminalCommand.Resize(id,TerminalSize(it.getLong("cols"),it.getLong("rows")))}
+   "close"->TerminalCommand.Close(id)
+   "touch"->TerminalCommand.Touch(id)
+   else->throw DriveFailure(DriveErrorCode.INVALID_REQUEST,"Некорректный запрос терминала.")
+  }
+  TerminalApi.request(command).json()
+ }catch(error:DriveFailure){JSONObject().put("error",error.message).put("code",error.code.wire)}
  private fun update(running:Boolean){profiles.isEnabled=!running;connect.text=tr(if(running)"Отключить" else "Подключить")}
  private fun close(clear:Boolean=true){val id=session;session="";if(id.isNotEmpty())runCatching{action(JSONObject().put("op","close"),id)};if(clear)js("session","");update(false)}
  inner class Bridge{

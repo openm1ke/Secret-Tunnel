@@ -2292,32 +2292,58 @@ where
 }
 
 /// Android calls this from a worker thread outside the tunnel runtime.
-pub async fn with_terminal_channel<F,Fut>(
-    server: EmbeddedServer, mut options: EmbeddedOptions,
-    mut cancel: tokio::sync::watch::Receiver<bool>, action:F,
-) -> Result<(),String>
-where F:FnOnce(russh::Channel<client::Msg>)->Fut,
-      Fut:std::future::Future<Output=Result<(),String>>,
+pub async fn with_terminal_channel<F, Fut>(
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    cancel: tokio::sync::watch::Receiver<bool>,
+    action: F,
+) -> Result<(), String>
+where
+    F: FnOnce(russh::Channel<client::Msg>) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
 {
-    options.terminal_session=true;
-    let first=options.jumps.first().map_or(&server,|hop| &hop.server);
+    with_terminal_channel_typed(server, options, cancel, move |channel| async move {
+        action(channel).await.map_err(StartupError::operation)
+    })
+    .await
+    .map_err(|error| error.message)
+}
+pub async fn with_terminal_channel_typed<F, Fut>(
+    server: EmbeddedServer,
+    mut options: EmbeddedOptions,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+    action: F,
+) -> Result<(), StartupError>
+where
+    F: FnOnce(russh::Channel<client::Msg>) -> Fut,
+    Fut: std::future::Future<Output = Result<(), StartupError>>,
+{
+    options.terminal_session = true;
+    let first = options.jumps.first().map_or(&server, |hop| &hop.server);
     // A loopback SSH endpoint belongs to this machine, never a physical NIC.
-    if first.host.eq_ignore_ascii_case("localhost") || first.host.parse::<std::net::IpAddr>().is_ok_and(|ip|ip.is_loopback()) {
-        options.bind_physical_interface=false;
+    if first.host.eq_ignore_ascii_case("localhost")
+        || first
+            .host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+    {
+        options.bind_physical_interface = false;
     }
-    if *cancel.borrow(){return Ok(())}
-    let limit=route_connect_timeout(&options);
-    let route=tokio::select!{
+    if *cancel.borrow() {
+        return Ok(());
+    }
+    let limit = route_connect_timeout(&options);
+    let route = tokio::select! {
         biased;
         _=cancel.changed()=>return Ok(()),
-        value=connect_route_with_limit(&server,options,limit,None)=>value?,
+        value=connect_route_startup(&server,options,Some(limit),None)=>value?,
     };
-    let result=tokio::select!{
+    let result = tokio::select! {
         biased;
         _=cancel.changed()=>Ok(()),
         value=async{
             let channel=tokio::time::timeout(Duration::from_secs(8),route.destination.channel_open_session())
-                .await.map_err(|_|"Сервер не открыл терминал вовремя.")?.map_err(|_|"Сервер отклонил терминал.")?;
+                .await.map_err(|_|StartupError::new(StartupCode::Timeout,"Сервер не открыл терминал вовремя."))?.map_err(|_|StartupError::new(StartupCode::PermissionDenied,"Сервер отклонил терминал."))?;
             action(channel).await
         }=>value,
     };

@@ -1251,3 +1251,23 @@ async fn typed_startup_cancellation_and_bind_failures_are_distinct() {
     let error=start_typed_cancellable(fixture.server.clone(),EmbeddedProxy{host:"127.0.0.1".into(),port},Arc::new(Mutex::new(Vec::new())),fixture.options.clone(),&||false).err().unwrap();
     assert_eq!(error.code,StartupCode::Busy);
 }
+
+
+#[tokio::test]
+async fn terminal_frames_preserve_auth_and_host_pin_failures_without_agent_commands() {
+    use crate::ssh_terminal::{self,Action,Size,TerminalPhase};
+    for (mode,wrong_pin,code) in [(Mode::RejectAuth,false,StartupCode::SshAuthentication),(Mode::Current,true,StartupCode::HostKeyRejected)] {
+        let fixture=fixture(mode).await;let mut options=fixture.options.clone();
+        if wrong_pin {options.host_key_sha256=Some(ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[99;32])).public_key().fingerprint(ssh_key::HashAlg::Sha256).to_string());}
+        let id=format!("{:032x}",(u128::from(fixture.server.port)<<64)+u128::from(std::process::id()));
+        let first=ssh_terminal::start_typed(id.clone(),fixture.server.clone(),options,Size{cols:80,rows:24}).unwrap();
+        assert!(matches!(first.phase,TerminalPhase::Connecting|TerminalPhase::Failed));
+        let deadline=tokio::time::Instant::now()+Duration::from_secs(5);
+        loop {
+            let frame=ssh_terminal::action_typed(Action::Status{id:id.clone()}).unwrap();
+            if frame.phase==TerminalPhase::Failed {assert_eq!(frame.failure,Some(code));break;}
+            assert!(tokio::time::Instant::now()<deadline);tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        ssh_terminal::close(&id);assert!(fixture.commands.lock().unwrap().is_empty());
+    }
+}

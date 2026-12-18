@@ -280,6 +280,7 @@ enum Input {
         #[serde(default = "default_pause")]
         minimum_pause_ms: u64,
     },
+    Classify { code: ErrorCode },
     ClassifyLegacy {
         error: String,
     },
@@ -334,6 +335,7 @@ pub fn dispatch(raw: &str) -> String {
                 }
                 Output::Wake(state.apply(event, minimum_pause_ms))
             }
+            Input::Classify { code } => Output::Terminal(!code.retryable()),
             Input::ClassifyLegacy { error } => Output::Terminal(legacy_terminal(&error)),
         })
     };
@@ -690,4 +692,15 @@ mod tests {
         .unwrap();
         assert_eq!(value["value"]["code"], "unsupported_version");
     }
+    #[test]
+    fn typed_classification_needs_no_message_and_cannot_override_trust() {
+        for (code,terminal) in [(ErrorCode::Timeout,false),(ErrorCode::SshUnavailable,false),(ErrorCode::NetworkUnavailable,false),(ErrorCode::HostKeyRejected,true),(ErrorCode::KeyUnavailable,true),(ErrorCode::SshAuthentication,true),(ErrorCode::AgentIncompatible,true),(ErrorCode::Cancelled,true)] {
+            let raw=serde_json::json!({"version":1,"action":{"policy":"classify","code":code}}).to_string();
+            let reply:serde_json::Value=serde_json::from_str(&dispatch(&raw)).unwrap();
+            assert_eq!(reply["value"]["data"],terminal,"{code:?}");
+        }
+        let reply:serde_json::Value=serde_json::from_str(&dispatch(r#"{"version":1,"action":{"policy":"classify","code":"unknown"}}"#)).unwrap();
+        assert_eq!(reply["status"],"error");
+    }
+
 }

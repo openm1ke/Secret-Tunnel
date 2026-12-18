@@ -9,7 +9,7 @@ impl session_api::Backend for Backend<'_, '_> {
         if self.service.is_null() {
             return Err(session_api::ErrorCode::InvalidRequest.into());
         }
-        start_config(self.env, config, &self.service).map_err(session_api::ApiError::operation)
+        start_config(self.env, config, &self.service)
     }
     fn stop(&mut self) {
         stop_native();

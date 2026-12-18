@@ -545,10 +545,13 @@ fn failover_plan(config: &AppConfig, state: &AppState) -> AppConfig {
     plan
 }
 fn route_failed(state: &AppState, generation: u64, error: &str) {
+    route_failed_cause(state,generation,error,secret_tunnel_session_control::retryable(error))
+}
+fn route_failed_cause(state:&AppState,generation:u64,error:&str,retryable:bool) {
     let mut f = state.failover.lock().unwrap();
     if f.generation != generation { return; }
     let now = f.now();
-    if f.policy.failed(secret_tunnel_session_control::retryable(error), now) {
+    if f.policy.failed(retryable, now) {
         f.reason = error.chars().take(500).collect();
         *state.ip_cache.lock().unwrap()=None;
         log_line(&state.logs, if f.policy.backup { "Резервный маршрут: переключаемся после повторного сбоя" } else { "Резервный маршрут недоступен: повторим основной после паузы" });
@@ -2121,12 +2124,12 @@ fn start_session_workers(app: tauri::AppHandle) {
                 *state.cached_status.lock().unwrap() =
                     build_status("starting", None, &plan, &state);
                 let result = (|| {
-                    let server = selected_server(&plan)?;
-                    let proxy = selected_proxy(&plan)?;
+                    let server = selected_server(&plan).map_err(|e|secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidEndpoint,e))?;
+                    let proxy = selected_proxy(&plan).map_err(|e|secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidEndpoint,e))?;
                     let engine = if requires_embedded_ssh(&server) { "embedded" } else { plan.settings.ssh_engine.as_str() };
                     match engine {
                         "system" => {
-                            start_system_ssh_tunnel(&state, server, proxy, generation)
+                            start_system_ssh_tunnel(&state, server, proxy, generation).map_err(|error| secret_tunnel_core::session_api::ApiError::new(if secret_tunnel_session_control::retryable(&error) {secret_tunnel_core::session_api::ErrorCode::SshUnavailable}else{secret_tunnel_core::session_api::ErrorCode::PermissionDenied},error))
                         }
                         "embedded" => start_embedded_ssh_tunnel(
                             &state,
@@ -2178,7 +2181,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                     }
                     Err(error) => {
                         let retry = if (plan.settings.auto_reconnect || plan.settings.backup_server_id.is_some())
-                            && secret_tunnel_session_control::retryable(&error)
+                            && error.code.retryable()
                         {
                             Some(Duration::from_secs(
                                 plan.settings.reconnect_delay_seconds.max(1).into(),
@@ -2187,10 +2190,10 @@ fn start_session_workers(app: tauri::AppHandle) {
                             None
                         };
                         log_line(&state.logs, format!("Tunnel startup: {error}"));
-                        route_failed(&state, generation, &error);
+                        route_failed_cause(&state,generation,&error.message,error.code.retryable());
                         state
                             .control
-                            .failed(generation, error, retry, Instant::now());
+                            .failed(generation, error.message, retry, Instant::now());
                     }
                 }
             }
@@ -2209,10 +2212,10 @@ fn start_embedded_ssh_tunnel(
     _server: ServerProfile,
     _proxy: ProxyProfile,
     _generation: u64,
-) -> Result<TunnelRuntime, String> {
+) -> Result<TunnelRuntime, secret_tunnel_core::session_api::ApiError> {
     let message = "Embedded Rust SSH engine is disabled in this build. Build with Cargo feature 'embedded-ssh' or switch SSH engine to System OpenSSH.".to_string();
     log_line(&state.logs, &message);
-    Err(message)
+    Err(secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidRequest,message))
 }
 
 #[cfg(feature = "embedded-ssh")]
@@ -2222,12 +2225,12 @@ fn start_embedded_ssh_tunnel(
     server: ServerProfile,
     proxy: ProxyProfile,
     generation: u64,
-) -> Result<TunnelRuntime, String> {
+) -> Result<TunnelRuntime, secret_tunnel_core::session_api::ApiError> {
     if tcp_connects(&proxy.host, proxy.port, Duration::from_millis(200)) {
-        return Err(format!(
+        return Err(secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::Busy,format!(
             "Local proxy {}:{} is already occupied",
             proxy.host, proxy.port
-        ));
+        )));
     }
 
     if let Ok(mut traffic) = state.traffic.lock() {
@@ -2245,7 +2248,7 @@ fn start_embedded_ssh_tunnel(
     // Per-application traffic counts from zero for each tunnel session.
     embedded_ssh::app_usage::reset();
     #[allow(unused_mut)]
-    let mut options = embedded_route(&config, &server)?;
+    let mut options = embedded_route(&config, &server).map_err(|e|secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidEndpoint,e))?;
     let observation_route = options.jumps.iter().map(|j|j.server.name.clone()).chain(std::iter::once(server.name.clone())).collect();
     options.observations = Some(state.observations.begin_session(observation_route, false));
     #[cfg(any(target_os = "macos", windows))]
@@ -2267,7 +2270,7 @@ fn start_embedded_ssh_tunnel(
         router
     };
     let cancelled = || !state.control.current(generation) || state.closing.load(Ordering::SeqCst);
-    let handle = embedded_ssh::start_with_options_cancellable(
+    let handle = embedded_ssh::start_typed_cancellable(
         embedded_server(&server),
         embedded_ssh::EmbeddedProxy {
             host: proxy.host.clone(),

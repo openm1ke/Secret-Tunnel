@@ -204,7 +204,8 @@ impl Source {
     pub fn failed(&self, generation: u64, error: ErrorCode) {
         self.update(|value| {
             if generation != value.generation
-                || matches!(value.phase, Phase::Stopped | Phase::Failed)
+                || matches!(value.phase, Phase::Stopped | Phase::Stopping)
+                || value.phase == Phase::Failed && (value.error != Some(ErrorCode::OperationFailed) || error == ErrorCode::OperationFailed)
             {
                 return;
             }
@@ -600,4 +601,17 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn definitive_failure_refines_exit_notification_but_never_another_cause() {
+        let source=Source::default();source.begin(1,true,DnsPolicy::default());
+        source.failed(1,ErrorCode::OperationFailed);source.failed(1,ErrorCode::HostKeyRejected);
+        assert_eq!(source.snapshot().error,Some(ErrorCode::HostKeyRejected));
+        source.failed(1,ErrorCode::Timeout);source.failed(1,ErrorCode::OperationFailed);
+        assert_eq!(source.snapshot().error,Some(ErrorCode::HostKeyRejected));
+        source.begin(2,false,DnsPolicy::default());source.failed(1,ErrorCode::SshAuthentication);
+        assert_eq!(source.snapshot().phase,Phase::Reconnecting);
+        source.stopping(3);source.failed(3,ErrorCode::HostKeyRejected);
+        assert_eq!(source.snapshot().phase,Phase::Stopping);
+    }
+
 }

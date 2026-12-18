@@ -98,3 +98,10 @@ A minimal native UI pilot can follow one complete typed vertical slice. Rewritin
 all screens is not a prerequisite for the shared core and is not authorized by
 this extraction stage. The cold-VM diagnostic SSH channel timeout remains an
 independent reliability investigation rather than an accepted recovery fix.
+
+
+Typed embedded-SSH startup is implemented on `codex/core-typed-startup-errors`:
+see [TYPED-SSH-STARTUP.md](TYPED-SSH-STARTUP.md). The optional System OpenSSH and
+native OS exception compatibility boundaries remain explicit. Next extraction
+stage is typed terminal/monitor/update contracts; physical-device acceptance and
+the cold-VM diagnostic-channel investigation remain separate open work.

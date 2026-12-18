@@ -11,10 +11,10 @@ private final class LiveProviderRuntime:ProviderTunnelRuntime {
     weak var loop:ProviderRecoveryLoop?
     init(config:[String:Any]){self.config=config}
     func prepare()throws{events=try CoreSessionEvents { [weak loop] _ in loop?.coreChanged() }}
-    func startSsh(initial:Bool)->String {
+    func startSsh(initial:Bool)throws {
         var value=config;value["new_session"]=initial
-        guard let data=try? JSONSerialization.data(withJSONObject:value) else{return "Invalid QA config"}
-        return RustCore.start(String(decoding:data,as:UTF8.self))
+        guard let data=try? JSONSerialization.data(withJSONObject:value) else{throw DriveFailure(.invalidRequest,"Invalid QA config")}
+        try TunnelApi.start(String(decoding:data,as:UTF8.self))
     }
     func configureNetwork(_ completion:@escaping(Error?)->Void){completion(nil)}
     func startEngine()throws{engine=true}

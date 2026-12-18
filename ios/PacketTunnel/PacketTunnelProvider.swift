@@ -32,10 +32,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             try SSHKeyAccess.unlockProvider(config:config,options:options)
             if let loop {owner?.observeCore(loop:loop);owner?.monitorPath(loop:loop)}
         }
-        func startSsh(initial:Bool)->String {
+        func startSsh(initial:Bool)throws {
             var value=jsonObject(config);value["new_session"]=initial
-            guard let data=try? JSONSerialization.data(withJSONObject:value) else{return "Некорректные параметры подключения."}
-            return RustCore.start(String(decoding:data,as:UTF8.self))
+            guard let data=try? JSONSerialization.data(withJSONObject:value) else{throw DriveFailure(.invalidRequest,"Некорректные параметры подключения.")}
+            try TunnelApi.start(String(decoding:data,as:UTF8.self))
         }
         func configureNetwork(_ completion:@escaping(Error?)->Void){
             guard let owner else{completion(DriveFailure(.cancelled,"Запуск отменён"));return}

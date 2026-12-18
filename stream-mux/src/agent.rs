@@ -97,11 +97,14 @@ impl Capabilities {
         }
     }
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_typed().map_err(|error|error.message)
+    }
+    pub fn validate_typed(&self)->Result<(),DiscoveryError> {
         if self.schema != 1 || !self.protocols.contains(&3) || !self.tcp || !self.udp {
-            return Err("AGENT_INCOMPATIBLE: SSH и ключ проверены. Агент не поддерживает требуемый STMUX003 с TCP и UDP. Обновите ~/.local/bin/secret-tunnel-agent.".into());
+            return Err(DiscoveryError::new(DiscoveryErrorKind::Incompatible,"AGENT_INCOMPATIBLE: SSH и ключ проверены. Агент не поддерживает требуемый STMUX003 с TCP и UDP. Обновите ~/.local/bin/secret-tunnel-agent."));
         }
         if self.max_flows < 32 {
-            return Err("AGENT_RESOURCE_LIMIT: SSH и ключ проверены. Серверу не хватает файловых дескрипторов для агента.".into());
+            return Err(DiscoveryError::new(DiscoveryErrorKind::ResourceLimit,"AGENT_RESOURCE_LIMIT: SSH и ключ проверены. Серверу не хватает файловых дескрипторов для агента."));
         }
         if self.protocols.len() > 32
             || [&self.agent_version, &self.os, &self.arch]
@@ -112,7 +115,7 @@ impl Capabilities {
                         || !value.bytes().all(|b| b.is_ascii_graphic())
                 })
         {
-            return Err(invalid_response());
+            return Err(DiscoveryError::new(DiscoveryErrorKind::InvalidResponse,invalid_response()));
         }
         Ok(())
     }
@@ -208,30 +211,64 @@ impl Capabilities {
         )
     }
 }
+/// Structural preflight failures; messages remain diagnostics, never retry input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscoveryErrorKind {
+    Missing,
+    NotExecutable,
+    Incompatible,
+    ResourceLimit,
+    InvalidResponse,
+    Failed,
+}
+#[derive(Debug)]
+pub struct DiscoveryError {
+    pub kind: DiscoveryErrorKind,
+    pub message: String,
+}
+impl DiscoveryError {
+    fn new(kind: DiscoveryErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
 pub fn invalid_response() -> String {
     "AGENT_INVALID_RESPONSE: SSH и ключ проверены. Агент вернул некорректную диагностику; проверьте его версию и вывод shell startup-файлов.".into()
 }
 pub fn parse(exit: Option<u32>, stdout: &[u8], stderr: &[u8]) -> Result<Capabilities, String> {
+    parse_typed(exit,stdout,stderr).map_err(|error|error.message)
+}
+pub fn parse_typed(
+    exit: Option<u32>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<Capabilities, DiscoveryError> {
     if stdout.len().saturating_add(stderr.len()) > OUTPUT_LIMIT {
-        return Err(invalid_response());
+        return Err(DiscoveryError::new(
+            DiscoveryErrorKind::InvalidResponse,
+            invalid_response(),
+        ));
     }
     match exit {
-        Some(200) => return Err("AGENT_MISSING: SSH и ключ проверены. Не найден ~/.local/bin/secret-tunnel-agent. Установите серверный агент из релиза для архитектуры сервера.".into()),
-        Some(201 | 126 | 127) => return Err("AGENT_NOT_EXECUTABLE: SSH и ключ проверены. Агент нельзя запустить. Проверьте права выполнения, архитектуру и системные библиотеки агента.".into()),
+        Some(200) => return Err(DiscoveryError::new(DiscoveryErrorKind::Missing,"AGENT_MISSING: SSH и ключ проверены. Не найден ~/.local/bin/secret-tunnel-agent. Установите серверный агент из релиза для архитектуры сервера.")),
+        Some(201 | 126 | 127) => return Err(DiscoveryError::new(DiscoveryErrorKind::NotExecutable,"AGENT_NOT_EXECUTABLE: SSH и ключ проверены. Агент нельзя запустить. Проверьте права выполнения, архитектуру и системные библиотеки агента.")),
         Some(0) => {
-            let caps: Capabilities = serde_json::from_slice(stdout).map_err(|_| invalid_response())?;
-            caps.validate()?;
+            let caps: Capabilities = serde_json::from_slice(stdout).map_err(|_|DiscoveryError::new(DiscoveryErrorKind::InvalidResponse,invalid_response()))?;
+            caps.validate_typed()?;
             return Ok(caps);
         }
         Some(_) if stdout.is_empty() => {
             let diagnostic = String::from_utf8_lossy(stderr);
             if diagnostic.contains("Usage: secret-tunnel-agent [--multiplex]") {
-                return Err("AGENT_INCOMPATIBLE: SSH и ключ проверены. Агент устарел; установите текущую серверную сборку с диагностикой schema 1 и STMUX003.".into());
+                return Err(DiscoveryError::new(DiscoveryErrorKind::Incompatible,"AGENT_INCOMPATIBLE: SSH и ключ проверены. Агент устарел; установите текущую серверную сборку с диагностикой schema 1 и STMUX003."));
             }
         }
         _ => {}
     }
-    Err("AGENT_CHECK_FAILED: SSH и ключ проверены. Не удалось проверить агент. Проверьте его установку; маршруты не включены.".into())
+    Err(DiscoveryError::new(DiscoveryErrorKind::Failed,"AGENT_CHECK_FAILED: SSH и ключ проверены. Не удалось проверить агент. Проверьте его установку; маршруты не включены."))
 }
 
 #[cfg(test)]

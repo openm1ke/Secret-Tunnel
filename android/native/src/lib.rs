@@ -193,9 +193,10 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_transferUnlock
 fn start(env: &mut JNIEnv, config: JString, service: JObject) -> Result<(), String> {
     let raw: String = env.get_string(&config).map_err(|e| e.to_string())?.into();
     let cfg=Config::parse(&raw,"Android").map_err(|error|error.message)?;
-    start_config(env,cfg,&service)
+    start_config(env,cfg,&service).map_err(|error|error.message)
 }
-fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),String> {
+fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),session_api::ApiError> {
+    cfg.validate(true)?;
     if cfg.name.is_empty(){cfg.name="Android".into();}
     if cfg.host.trim().is_empty()
         || cfg.user.trim().is_empty()
@@ -204,7 +205,7 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),St
     {
         return Err("Укажите сервер, пользователя и порты 1–65535".into());
     }
-    let jumps = ssh_jumps(cfg.ssh_jumps)?;
+    let jumps = session_api::jumps(cfg.ssh_jumps)?;
     // Keep build-time overrides exact for comparisons using identical APKs.
     let build_kib = option_env!("ST_ANDROID_UDP_RECEIVE_KIB");
     let build_slots = option_env!("ST_ANDROID_UDP_RECEIVE_SLOTS");
@@ -221,7 +222,7 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),St
     {
         let mut s = state().lock().map_err(|e| e.to_string())?;
         if s.starting || s.tunnel.is_some() {
-            return Err("Туннель уже запущен".into());
+            return Err(session_api::ErrorCode::Busy.into());
         }
         s.starting = true;
         s.error.clear();
@@ -292,7 +293,7 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),St
             priority_udp: priority_router.clone(),
         };
         let cancelled = || GENERATION.load(Ordering::SeqCst) != generation;
-        let primary = embedded_ssh::start_with_options_cancellable(
+        let primary = embedded_ssh::start_typed_cancellable(
             server.clone(),
             EmbeddedProxy {
                 host: "127.0.0.1".into(),
@@ -324,7 +325,7 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),St
                 }
             }
         }
-        Ok::<_, String>(session)
+        Ok::<_, session_api::ApiError>(session)
     })();
     let mut s = state().lock().map_err(|e| e.to_string())?;
     s.starting = false;
@@ -340,11 +341,11 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),St
         Ok(tunnel) => {
             drop(s);
             tunnel.stop();
-            Err("Запуск отменён".into())
+            Err(session_api::ErrorCode::Cancelled.into())
         }
         Err(error) => {
-            session_api::source().failed(generation,session_api::ErrorCode::OperationFailed);
-            s.error = error.clone();
+            session_api::source().failed(generation,error.code);
+            s.error = error.message.clone();
             secret_tunnel_core::log_line(&logs(), format!("SSH: {error}"));
             Err(error)
         }
@@ -404,8 +405,9 @@ fn stop_native() {
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_stop(_:JNIEnv,_:JObject){stop_native();}
 fn status_value()->serde_json::Value {
     let mut s = state().lock().unwrap();
-    if let Some(error) = s.tunnel.as_ref().and_then(|t| t.primary.try_wait()) {
-        s.error = error;
+    if let Some(error) = s.tunnel.as_ref().and_then(|t| t.primary.try_wait_typed()) {
+        session_api::source().failed(GENERATION.load(Ordering::SeqCst),error.code);
+        s.error = error.message;
     }
     if let Some(tunnel) = s.tunnel.as_mut() {
         if tunnel.priority_error.is_none() {

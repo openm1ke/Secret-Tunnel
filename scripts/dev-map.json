@@ -26,7 +26,8 @@
     "graph-smoke": "uv run --project tools/graph --frozen python tools/graph/smoke.py; python3 scripts/semantic.py smoke (opt-in local MCP/LSP integration)",
     "core-boundary": "python3 scripts/check-core-boundary.py && python3 -m unittest discover -s scripts/tests -p test_core_boundary.py -v",
     "core-isolation": "python3 scripts/check-core-isolation.py (compile without desktop/UI/mobile adapters)",
-    "core-bindings": "python3 scripts/generate-core-bindings.py --check && python3 -m unittest discover -s scripts/tests -p test_core_bindings.py -v"
+    "core-bindings": "python3 scripts/generate-core-bindings.py --check && python3 -m unittest discover -s scripts/tests -p test_core_bindings.py -v",
+    "core-swift": "python3 scripts/test-core-swift.py (macOS host XCTest/C bridge only; no application or NetworkExtension build)"
   },
   "areas": {
     "desktop": {
@@ -69,6 +70,7 @@
     "ssh": {
       "summary": "Shared SSH engine, jump routes, SOCKS and server preflight",
       "entry": [
+        "tunnel-core/src/embedded_ssh.rs#start_typed_cancellable",
         "tunnel-core/src/embedded_ssh.rs#start_with_options",
         "tunnel-core/src/embedded_ssh.rs#route_handshake_observed",
         "tunnel-core/src/embedded_ssh.rs#diagnose_server_with_options",
@@ -77,9 +79,12 @@
         "android/native/src/lib.rs",
         "ios/native/src/lib.rs",
         "tunnel-core/src/embedded_ssh.rs#with_command_stream_typed",
-        "tunnel-core/src/embedded_ssh.rs#run_on_server_typed"
+        "tunnel-core/src/embedded_ssh.rs#run_on_server_typed",
+        "tunnel-core/src/embedded_ssh.rs#connect_route_startup",
+        "stream-mux/src/agent.rs#parse_typed",
+        "stream-mux/src/lib.rs#StartError"
       ],
-      "flow": "Platform adapter → secret-tunnel-core library → verified entry/jump SSH → agent session → STMUX003. Core owns shared sources; Tauri stays in desktop.",
+      "flow": "Platform adapter → typed core startup → verified SSH route → typed agent discovery/mux handshake → worker outcome → JNI/C/Desktop retry code. Messages remain diagnostics; legacy APIs only render.",
       "watch": [
         "tunnel-core/src/embedded_ssh.rs",
         "tunnel-core/src/ssh_*.rs",
@@ -106,7 +111,8 @@
       "guidance": [
         "src-tauri/AGENTS.md",
         "tunnel-core/AGENTS.md",
-        "docs/development/CORE-NATIVE-ROADMAP.md"
+        "docs/development/CORE-NATIVE-ROADMAP.md",
+        "docs/development/TYPED-SSH-STARTUP.md"
       ]
     },
     "dns": {
@@ -233,6 +239,7 @@
     "recovery": {
       "summary": "Reconnect, backup routes, network changes and sleep",
       "entry": [
+        "tunnel-core/src/session_api.rs#Source",
         "tunnel-core/src/desktop_recovery.rs#DesktopRetry",
         "session-control/src/lib.rs#PolicyController",
         "ios/Shared/ProviderRecoveryLoop.swift",
@@ -267,7 +274,8 @@
         "ios/Shared/ProviderRecoveryLoop.swift",
         "ios/Tests/ProviderRecoveryLoopTests.swift",
         "ios/PacketTunnel/PacketTunnelProvider.swift",
-        "ios/Tests/ProviderRecoveryLiveTests.swift"
+        "ios/Tests/ProviderRecoveryLiveTests.swift",
+        "scripts/test-core-swift.py"
       ],
       "checks": [
         "routing",
@@ -276,7 +284,8 @@
         "android",
         "ios",
         "live-network",
-        "core-bindings"
+        "core-bindings",
+        "core-swift"
       ],
       "related": [
         "ssh",
@@ -288,7 +297,8 @@
         "android/AGENTS.md",
         "ios/AGENTS.md",
         "src-tauri/AGENTS.md",
-        "docs/development/CORE-RECOVERY-POLICY.md"
+        "docs/development/CORE-RECOVERY-POLICY.md",
+        "docs/development/TYPED-SSH-STARTUP.md"
       ]
     },
     "files": {

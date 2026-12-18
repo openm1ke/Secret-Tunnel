@@ -576,6 +576,13 @@ impl std::fmt::Debug for Endpoint {
             .finish()
     }
 }
+/// Causes from negotiation, before flow tasks are installed.
+#[derive(Debug)]
+pub enum StartError { InvalidConfig(String), Timeout, Handshake(std::io::Error) }
+impl std::fmt::Display for StartError {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {match self {Self::InvalidConfig(message)=>message.fmt(f),Self::Timeout=>f.write_str("Multiplex negotiation timed out"),Self::Handshake(error)=>error.fmt(f)}}
+}
+impl std::error::Error for StartError {fn source(&self)->Option<&(dyn std::error::Error+'static)>{match self{Self::Handshake(error)=>Some(error),_=>None}}}
 impl Endpoint {
     pub async fn closed(&self) {
         let mut closed = self.inner.closed.subscribe();
@@ -583,11 +590,15 @@ impl Endpoint {
             let _ = closed.changed().await;
         }
     }
-    pub async fn start<S>(mut stream: S, role: Role, config: Config) -> Result<Self>
+    pub async fn start<S>(stream: S, role: Role, config: Config) -> Result<Self>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        config.validate()?;
+        Self::start_typed(stream,role,config).await.map_err(|error|error.to_string())
+    }
+    pub async fn start_typed<S>(mut stream:S,role:Role,config:Config)->std::result::Result<Self,StartError>
+    where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
+        config.validate().map_err(StartError::InvalidConfig)?;
         let peer = tokio::time::timeout(
             Duration::from_secs(5),
             wire::handshake(
@@ -601,8 +612,8 @@ impl Endpoint {
             ),
         )
         .await
-        .map_err(|_| "Multiplex negotiation timed out".to_owned())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| StartError::Timeout)?
+        .map_err(StartError::Handshake)?;
         let limit = config.admitted_flows().min(peer.flows);
         // Every flow reserves its whole window for its lifetime, and idle UDP
         // associations (one per DNS query behind a TUN adapter) live for tens of
@@ -1752,5 +1763,20 @@ async fn write_loop<W: AsyncWrite + Unpin>(
         }
         drop(batch);
         tokio::task::yield_now().await;
+    }
+}
+
+#[cfg(test)]
+mod typed_start_tests {
+    use super::*;
+    #[tokio::test]
+    async fn handshake_io_keeps_its_kind_without_parsing_display() {
+        let (client,mut peer)=tokio::io::duplex(128);
+        tokio::spawn(async move {let _=peer.write_all(b"NOTMUX!!").await;});
+        let error=Endpoint::start_typed(client,Role::Client,Config::default()).await.err().unwrap();
+        assert!(matches!(error,StartError::Handshake(ref e) if e.kind()==std::io::ErrorKind::InvalidData));
+        let (client,peer)=tokio::io::duplex(128);drop(peer);
+        let error=Endpoint::start_typed(client,Role::Client,Config::default()).await.err().unwrap();
+        assert!(matches!(error,StartError::Handshake(ref e) if e.kind()==std::io::ErrorKind::UnexpectedEof));
     }
 }

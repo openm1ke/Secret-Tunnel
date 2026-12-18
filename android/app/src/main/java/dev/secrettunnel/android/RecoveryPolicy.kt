@@ -14,7 +14,8 @@ class RecoveryPolicy(private val maxFailures:Int?=null) {
     fun healthy(now:Long){apply(JSONObject().put("op","healthy").put("now",now))}
     fun action(now:Long,ssh:Boolean,engine:Boolean):Action = Action.valueOf(apply(JSONObject().put("op","poll")
         .put("now",now).put("ssh",ssh).put("engine",engine)).action.name)
+    fun failed(error:Exception,now:Long){apply(JSONObject().put("op","failed").put("now",now).put("terminal",CoreRecovery.terminal(error)))}
     fun failed(error:String,now:Long){apply(JSONObject().put("op","failed").put("now",now).put("terminal",terminal(error)))}
     fun delay(now:Long):Long=apply(JSONObject().put("op","delay").put("now",now)).delayMs
-    companion object {fun terminal(error:String)=CoreRecovery.terminal(error)}
+    companion object {fun terminal(error:Exception)=CoreRecovery.terminal(error);fun terminal(error:String)=CoreRecovery.terminal(error)}
 }

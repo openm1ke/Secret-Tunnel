@@ -5,11 +5,12 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
-fn action(value: Value) -> Value {
-    let v: Value = serde_json::from_str(&terminal::action_json(&value.to_string())).unwrap();
-    assert!(v.get("error").is_none(), "{v}");
-    v
+fn action(value:Value)->Value {
+    let raw=json!({"version":1,"action":{"op":"action","request":value}}).to_string();
+    let reply:Value=serde_json::from_str(&terminal::dispatch_endpoint("",&raw)).unwrap();
+    assert_eq!(reply["status"],"ok","{reply}");reply["value"].clone()
 }
+
 struct Shell {
     id: String,
     ack: u64,
@@ -23,12 +24,8 @@ impl Drop for Shell {
 impl Shell {
     fn open(config: &Value, n: u32) -> Self {
         let id = format!("{:032x}", std::process::id() as u128 * 256 + n as u128);
-        let v: Value = serde_json::from_str(&terminal::open_json(
-            &config.to_string(),
-            &json!({"id":id,"size":{"cols":91,"rows":31}}).to_string(),
-        ))
-        .unwrap();
-        assert!(v.get("error").is_none(), "{v}");
+        let reply:Value=serde_json::from_str(&terminal::dispatch_endpoint(&config.to_string(),&json!({"version":1,"action":{"op":"open","id":id,"size":{"cols":91,"rows":31}}}).to_string())).unwrap();
+        assert_eq!(reply["status"],"ok","{reply}");
         let mut s = Self {
             id,
             ack: 0,

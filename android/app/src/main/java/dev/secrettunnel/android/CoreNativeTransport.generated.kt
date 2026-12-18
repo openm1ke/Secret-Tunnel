@@ -9,6 +9,7 @@ interface CoreNativeTransport {
     fun driveObserve(root:String,callback:Any):Long
     fun driveUnobserve(handle:Long):Unit
     fun recoveryPolicy(request:String):String
+    fun terminalApi(config:String,request:String):String
 }
 interface CoreSessionCallback {fun onSessionSnapshot(raw:String)}
 interface DriveSnapshotCallback {fun onDriveSnapshot(raw:String)}

@@ -93,7 +93,7 @@ def reference(value,all_models):
 def typename(value,lang,all_models):
     optional=inner(value)
     if optional:return typename(optional,lang,all_models)+'?'
-    types={'String':('String','String'),'Ipv4Addr':('String','String'),'bool':('Boolean','Bool'),'u8':('Int','UInt8'),'u16':('Int','UInt16'),'u64':('Long','UInt64'),'usize':('Int','Int')}
+    types={'String':('String','String'),'Ipv4Addr':('String','String'),'bool':('Boolean','Bool'),'u8':('Int','UInt8'),'u16':('Int','UInt16'),'u32':('Long','UInt32'),'u64':('Long','UInt64'),'usize':('Int','Int')}
     if value in types:return types[value][lang=='swift']
     return reference(value,all_models)['name']
 
@@ -101,7 +101,7 @@ def typename(value,lang,all_models):
 def default(value,lang,all_models):
     if inner(value):return 'null' if lang=='kotlin' else 'nil'
     if value=='bool':return 'false'
-    if value in ('u8','u16','u64','usize'):return '0'
+    if value in ('u8','u16','u32','u64','usize'):return '0'
     if value=='String':return '""'
     model=reference(value,all_models)
     case=next((c for c in model.get('cases',[]) if c['default']),None)
@@ -114,7 +114,7 @@ def kt_read(field,all_models):
     if opt:
         other={**field,'type':opt,'default':False}
         return f'if(!v.has({key})||v.isNull({key})) null else '+kt_read(other,all_models)
-    scalar={'String':f'CoreWire.string(v,{key})','Ipv4Addr':f'CoreWire.string(v,{key})','bool':f'CoreWire.boolean(v,{key})','u8':f'CoreWire.integer(v,{key},255).toInt()','u16':f'CoreWire.integer(v,{key},65535).toInt()','usize':f'CoreWire.integer(v,{key},Int.MAX_VALUE.toLong()).toInt()','u64':f'CoreWire.integer(v,{key},Long.MAX_VALUE)'}
+    scalar={'String':f'CoreWire.string(v,{key})','Ipv4Addr':f'CoreWire.string(v,{key})','bool':f'CoreWire.boolean(v,{key})','u8':f'CoreWire.integer(v,{key},255).toInt()','u16':f'CoreWire.integer(v,{key},65535).toInt()','usize':f'CoreWire.integer(v,{key},Int.MAX_VALUE.toLong()).toInt()','u32':f'CoreWire.integer(v,{key},4294967295L)','u64':f'CoreWire.integer(v,{key},Long.MAX_VALUE)'}
     if t in scalar:result=scalar[t]
     else:
         model=reference(t,all_models)
@@ -126,7 +126,7 @@ def kt_read(field,all_models):
 def kt_write(t,value,all_models):
     opt=inner(t)
     if opt:return f'{value}?.let {{ '+kt_write(opt,'it',all_models)+' } ?: JSONObject.NULL'
-    if t in ('String','Ipv4Addr','bool','u8','u16','u64','usize'):return value
+    if t in ('String','Ipv4Addr','bool','u8','u16','u32','u64','usize'):return value
     model=reference(t,all_models);return value+('.wire' if model['kind']=='enum' else '.json()')
 
 

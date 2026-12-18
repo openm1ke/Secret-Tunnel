@@ -289,3 +289,48 @@ struct CoreWakeDecision:Codable {
     let state:CoreWakeState
     let resume:CoreWakeResume?
 }
+
+enum TerminalPhase:String,Codable,CaseIterable {
+    case connecting="connecting"
+    case ready="ready"
+    case closed="closed"
+    case failed="failed"
+}
+
+struct TerminalSize:Codable {
+    let cols:UInt32
+    let rows:UInt32
+}
+
+struct TerminalFrame:Codable {
+    let id:String
+    let phase:TerminalPhase
+    let data:String
+    let next:UInt64
+    let pending:Bool
+    let exitCode:UInt32?
+    let reason:String?
+    let failure:CoreErrorCode?
+    enum CodingKeys:String,CodingKey {case id,phase,data,next,pending,exitCode,reason,failure}
+    init(id:String,phase:TerminalPhase,data:String,next:UInt64,pending:Bool,exitCode:UInt32? = nil,reason:String? = nil,failure:CoreErrorCode? = nil) {
+        self.id=id
+        self.phase=phase
+        self.data=data
+        self.next=next
+        self.pending=pending
+        self.exitCode=exitCode
+        self.reason=reason
+        self.failure=failure
+    }
+    init(from decoder:Decoder)throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        id=try c.decode(String.self,forKey:.id)
+        phase=try c.decode(TerminalPhase.self,forKey:.phase)
+        data=try c.decode(String.self,forKey:.data)
+        next=try c.decode(UInt64.self,forKey:.next)
+        pending=try c.decode(Bool.self,forKey:.pending)
+        exitCode=try c.decodeIfPresent(UInt32.self,forKey:.exitCode)
+        reason=try c.decodeIfPresent(String.self,forKey:.reason)
+        failure=try c.decodeIfPresent(CoreErrorCode.self,forKey:.failure)
+    }
+}

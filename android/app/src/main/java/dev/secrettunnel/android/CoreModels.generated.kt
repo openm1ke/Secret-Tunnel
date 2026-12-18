@@ -335,3 +335,55 @@ data class CoreWakeDecision(
         }
     }
 }
+
+enum class TerminalPhase(val wire:String) {
+    CONNECTING("connecting"),
+    READY("ready"),
+    CLOSED("closed"),
+    FAILED("failed");
+    companion object {fun fromWire(value:String):TerminalPhase=entries.firstOrNull{it.wire==value}?:error("Invalid TerminalPhase")}
+}
+
+data class TerminalSize(
+    val cols:Long,
+    val rows:Long
+) {
+    fun json():JSONObject=JSONObject().put("cols",cols).put("rows",rows)
+    companion object {
+        fun decode(raw:String):TerminalSize=decode(JSONObject(raw))
+        fun decode(v:JSONObject):TerminalSize {
+            return TerminalSize(
+                CoreWire.integer(v,"cols",4294967295L),
+                CoreWire.integer(v,"rows",4294967295L)
+            )
+        }
+    }
+}
+
+data class TerminalFrame(
+    val id:String,
+    val phase:TerminalPhase,
+    val data:String,
+    val next:Long,
+    val pending:Boolean,
+    val exitCode:Long?,
+    val reason:String?,
+    val failure:CoreErrorCode?
+) {
+    fun json():JSONObject=JSONObject().put("id",id).put("phase",phase.wire).put("data",data).put("next",next).put("pending",pending).put("exit_code",exitCode?.let { it } ?: JSONObject.NULL).put("reason",reason?.let { it } ?: JSONObject.NULL).put("failure",failure?.let { it.wire } ?: JSONObject.NULL)
+    companion object {
+        fun decode(raw:String):TerminalFrame=decode(JSONObject(raw))
+        fun decode(v:JSONObject):TerminalFrame {
+            return TerminalFrame(
+                CoreWire.string(v,"id"),
+                TerminalPhase.fromWire(CoreWire.string(v,"phase")),
+                CoreWire.string(v,"data"),
+                CoreWire.integer(v,"next",Long.MAX_VALUE),
+                CoreWire.boolean(v,"pending"),
+                if(!v.has("exit_code")||v.isNull("exit_code")) null else CoreWire.integer(v,"exit_code",4294967295L),
+                if(!v.has("reason")||v.isNull("reason")) null else CoreWire.string(v,"reason"),
+                if(!v.has("failure")||v.isNull("failure")) null else CoreErrorCode.fromWire(CoreWire.string(v,"failure"))
+            )
+        }
+    }
+}

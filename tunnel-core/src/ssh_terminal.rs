@@ -1,5 +1,6 @@
 //! Interactive PTY transport, shared by desktop and mobile. No command/output logging.
 use crate::embedded_ssh::{self as ssh, EmbeddedOptions, EmbeddedServer};
+use crate::session_api::{ApiError, ErrorCode};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use russh::{client, Channel, ChannelMsg, Pty};
 use serde::{Deserialize, Serialize};
@@ -17,34 +18,39 @@ const MAX_SESSIONS: usize = 4;
 const GONE: &str = "Сессия терминала завершена. Подключитесь заново.";
 const BUSY: &str = "Очередь ввода заполнена. Дождитесь обработки команды.";
 const FAILED: &str = "SSH-терминал отключён. Проверьте сеть и ключи доступа.";
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Size {
     pub cols: u32,
     pub rows: u32,
 }
 impl Size {
-    fn validate(self) -> Result<Self, String> {
+    pub(crate) fn validate(self) -> Result<Self, ApiError> {
         if !(20..=500).contains(&self.cols) || !(5..=200).contains(&self.rows) {
-            return Err("Размер терминала вне допустимого диапазона.".into());
+            return Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "Размер терминала вне допустимого диапазона.",
+            ));
         }
         Ok(self)
     }
 }
-#[derive(Clone, Copy, Serialize, PartialEq, Debug)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
-enum Phase {
+pub enum TerminalPhase {
     Connecting,
     Ready,
     Closed,
     Failed,
 }
+type Phase = TerminalPhase;
 struct Data {
     phase: Phase,
     output: VecDeque<u8>,
     offset: u64,
     exit_code: Option<u32>,
     reason: Option<String>,
+    failure: Option<ErrorCode>,
     last_seen: Instant,
 }
 struct Session {
@@ -57,17 +63,20 @@ enum Command {
     Input(Vec<u8>),
     Resize(Size),
 }
-#[derive(Serialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct Frame {
     pub id: String,
-    phase: Phase,
+    pub phase: TerminalPhase,
     pub data: String,
     pub next: u64,
     pub pending: bool,
     pub exit_code: Option<u32>,
     pub reason: Option<String>,
+    #[serde(default)]
+    pub failure: Option<ErrorCode>,
 }
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Poll { id: String, ack: u64 },
@@ -104,17 +113,17 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
         .as_ref()
         .map_err(Clone::clone)
 }
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn get(id: &str) -> Result<Arc<Session>, String> {
+fn get(id: &str) -> Result<Arc<Session>, ApiError> {
     manager()
         .lock()
-        .map_err(|_| GONE)?
+        .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?
         .sessions
         .get(id)
         .cloned()
-        .ok_or_else(|| GONE.into())
+        .ok_or_else(|| ApiError::new(ErrorCode::NotFound, GONE))
 }
 pub fn start(
     id: String,
@@ -122,7 +131,7 @@ pub fn start(
     options: EmbeddedOptions,
     size: Size,
 ) -> Result<Frame, String> {
-    start_with_trust(id, server, options, size, ssh::HostTrust::Pinned)
+    start_typed(id, server, options, size).map_err(|error| error.message)
 }
 pub fn start_desktop(
     id: String,
@@ -130,6 +139,22 @@ pub fn start_desktop(
     options: EmbeddedOptions,
     size: Size,
 ) -> Result<Frame, String> {
+    start_desktop_typed(id, server, options, size).map_err(|error| error.message)
+}
+pub fn start_typed(
+    id: String,
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    size: Size,
+) -> Result<Frame, ApiError> {
+    start_with_trust(id, server, options, size, ssh::HostTrust::Pinned)
+}
+pub fn start_desktop_typed(
+    id: String,
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    size: Size,
+) -> Result<Frame, ApiError> {
     start_with_trust(id, server, options, size, ssh::HostTrust::DesktopKnownHosts)
 }
 fn start_with_trust(
@@ -138,17 +163,24 @@ fn start_with_trust(
     options: EmbeddedOptions,
     size: Size,
     policy: ssh::HostTrust,
-) -> Result<Frame, String> {
+) -> Result<Frame, ApiError> {
     if !valid_id(&id) {
-        return Err("Некорректный идентификатор терминала.".into());
+        return Err(ApiError::new(
+            ErrorCode::InvalidRequest,
+            "Некорректный идентификатор терминала.",
+        ));
     }
     let size = size.validate()?;
-    let (server, options) = ssh::verified_route(server, options, policy)?;
-    let rt = runtime()?;
+    let (server, options) =
+        ssh::verified_route(server, options, policy).map_err(ApiError::endpoint)?;
+    let rt = runtime().map_err(|e| ApiError::new(ErrorCode::Internal, e))?;
     static ACTIVE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_SESSIONS);
-    let permit = ACTIVE
-        .try_acquire()
-        .map_err(|_| "Закройте другой терминал перед подключением.")?;
+    let permit = ACTIVE.try_acquire().map_err(|_| {
+        ApiError::new(
+            ErrorCode::Busy,
+            "Закройте другой терминал перед подключением.",
+        )
+    })?;
     let (commands, rx) = mpsc::channel(32);
     let (cancel, stop) = watch::channel(false);
     let session = Arc::new(Session {
@@ -158,6 +190,7 @@ fn start_with_trust(
             offset: 0,
             exit_code: None,
             reason: None,
+            failure: None,
             last_seen: Instant::now(),
         }),
         commands,
@@ -165,9 +198,11 @@ fn start_with_trust(
         space: Notify::new(),
     });
     {
-        let mut m = manager().lock().map_err(|_| GONE)?;
+        let mut m = manager()
+            .lock()
+            .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?;
         if m.closed.contains(&id) || m.sessions.contains_key(&id) {
-            return Err(GONE.into());
+            return Err(ApiError::new(ErrorCode::Cancelled, GONE));
         }
         // Ended shells need no live transport slot; a new screen has a new capability ID.
         m.sessions.retain(|_, s| {
@@ -177,7 +212,10 @@ fn start_with_trust(
             )
         });
         if m.sessions.len() >= MAX_SESSIONS {
-            return Err("Закройте другой терминал перед подключением.".into());
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "Закройте другой терминал перед подключением.",
+            ));
         }
         m.sessions.insert(id.clone(), session.clone());
     }
@@ -185,7 +223,7 @@ fn start_with_trust(
     rt.spawn(async move {
         let _permit = permit;
         let io = worker.clone();
-        let result = ssh::with_terminal_channel(server, options, stop, move |channel| {
+        let result = ssh::with_terminal_channel_typed(server, options, stop, move |channel| {
             interact(channel, io, rx, size)
         })
         .await;
@@ -196,7 +234,8 @@ fn start_with_trust(
             } else if result.is_err() {
                 data.phase = Phase::Failed;
                 let error = result.err().unwrap_or_else(|| FAILED.into());
-                data.reason = Some(error);
+                data.failure = Some(error.code);
+                data.reason = Some(error.message);
             } else {
                 data.phase = Phase::Closed;
             }
@@ -218,18 +257,30 @@ async fn lease(weak: Weak<Session>) {
         if data.last_seen.elapsed() > Duration::from_secs(45) {
             data.phase = Phase::Closed;
             data.reason = Some("Терминал закрыт: экран приложения не отвечает.".into());
+            data.failure = Some(ErrorCode::Cancelled);
             s.cancel.send_replace(true);
             s.space.notify_waiters();
             return;
         }
     }
 }
-fn frame(id: &str, session: &Session, ack: Option<u64>) -> Result<Frame, String> {
-    let mut d = session.data.lock().map_err(|_| GONE)?;
+fn frame(id: &str, session: &Session, ack: Option<u64>) -> Result<Frame, ApiError> {
+    let mut d = session
+        .data
+        .lock()
+        .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?;
     d.last_seen = Instant::now();
     if let Some(ack) = ack {
-        if ack < d.offset || ack > d.offset + d.output.len() as u64 {
-            return Err("Нарушена последовательность вывода терминала.".into());
+        if ack < d.offset
+            || ack
+                > d.offset
+                    .checked_add(d.output.len() as u64)
+                    .ok_or(ErrorCode::Internal)?
+        {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "Нарушена последовательность вывода терминала.",
+            ));
         }
         let count = (ack - d.offset) as usize;
         d.output.drain(..count);
@@ -249,9 +300,13 @@ fn frame(id: &str, session: &Session, ack: Option<u64>) -> Result<Frame, String>
         pending: d.output.len() > bytes.len(),
         exit_code: d.exit_code,
         reason: d.reason.clone(),
+        failure: d.failure,
     })
 }
 pub fn action(request: Action) -> Result<Frame, String> {
+    action_typed(request).map_err(|error| error.message)
+}
+pub fn action_typed(request: Action) -> Result<Frame, ApiError> {
     if let Action::Close { id } = request {
         close(&id);
         return Ok(Frame {
@@ -262,6 +317,7 @@ pub fn action(request: Action) -> Result<Frame, String> {
             pending: false,
             exit_code: None,
             reason: None,
+            failure: None,
         });
     }
     let id = match &request {
@@ -277,27 +333,48 @@ pub fn action(request: Action) -> Result<Frame, String> {
         Action::Poll { ref id, ack } => frame(id, &s, Some(ack)),
         Action::Input { ref id, ref data } => {
             if data.len() > INPUT_LIMIT * 4 / 3 + 8 {
-                return Err("Слишком большой фрагмент ввода.".into());
+                return Err(ApiError::new(
+                    ErrorCode::InvalidRequest,
+                    "Слишком большой фрагмент ввода.",
+                ));
             }
-            let input = STANDARD
-                .decode(data)
-                .map_err(|_| "Некорректный ввод терминала.")?;
+            let input = STANDARD.decode(data).map_err(|_| {
+                ApiError::new(ErrorCode::InvalidRequest, "Некорректный ввод терминала.")
+            })?;
             if input.len() > INPUT_LIMIT {
-                return Err("Слишком большой фрагмент ввода.".into());
+                return Err(ApiError::new(
+                    ErrorCode::InvalidRequest,
+                    "Слишком большой фрагмент ввода.",
+                ));
             }
-            if s.data.lock().map_err(|_| GONE)?.phase != Phase::Ready {
-                return Err(GONE.into());
+            if s.data
+                .lock()
+                .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?
+                .phase
+                != Phase::Ready
+            {
+                return Err(ApiError::new(ErrorCode::Cancelled, GONE));
             }
             s.commands
                 .try_send(Command::Input(input))
-                .map_err(|_| BUSY)?;
+                .map_err(|error| match error {
+                    mpsc::error::TrySendError::Full(_) => ApiError::new(ErrorCode::Busy, BUSY),
+                    mpsc::error::TrySendError::Closed(_) => {
+                        ApiError::new(ErrorCode::Cancelled, GONE)
+                    }
+                })?;
             frame(id, &s, None)
         }
         Action::Resize { ref id, size } => {
             let size = size.validate()?;
             s.commands
                 .try_send(Command::Resize(size))
-                .map_err(|_| BUSY)?;
+                .map_err(|error| match error {
+                    mpsc::error::TrySendError::Full(_) => ApiError::new(ErrorCode::Busy, BUSY),
+                    mpsc::error::TrySendError::Closed(_) => {
+                        ApiError::new(ErrorCode::Cancelled, GONE)
+                    }
+                })?;
             frame(id, &s, None)
         }
         Action::Status { ref id } | Action::Touch { ref id } => frame(id, &s, None),
@@ -330,24 +407,27 @@ pub fn close_all() {
         close(&id)
     }
 }
-async fn output(session: &Session, bytes: &[u8]) -> Result<(), String> {
+async fn output(session: &Session, bytes: &[u8]) -> Result<(), ApiError> {
     let mut position = 0;
     let mut cancel = session.cancel.subscribe();
     while position < bytes.len() {
         let notified = session.space.notified();
         {
-            let mut d = session.data.lock().map_err(|_| GONE)?;
+            let mut d = session
+                .data
+                .lock()
+                .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?;
             let n = (OUTPUT_LIMIT - d.output.len()).min(bytes.len() - position);
             d.output.extend(&bytes[position..position + n]);
             position += n;
         }
         if position < bytes.len() {
-            tokio::select! {biased;_ = cancel.changed()=>return Err(GONE.into()),_=notified=>{}}
+            tokio::select! {biased;_ = cancel.changed()=>return Err(ApiError::new(ErrorCode::Cancelled,GONE)),_=notified=>{}}
         }
     }
     Ok(())
 }
-async fn reply(channel: &mut Channel<client::Msg>, session: &Session) -> Result<(), String> {
+async fn reply(channel: &mut Channel<client::Msg>, session: &Session) -> Result<(), ApiError> {
     loop {
         match channel.wait().await {
             Some(ChannelMsg::Success) => return Ok(()),
@@ -355,7 +435,13 @@ async fn reply(channel: &mut Channel<client::Msg>, session: &Session) -> Result<
                 output(session, &data).await?
             }
             Some(ChannelMsg::WindowAdjusted { .. }) => {}
-            _ => return Err("Сервер отклонил интерактивный терминал.".into()),
+            Some(ChannelMsg::Failure) => {
+                return Err(ApiError::new(
+                    ErrorCode::PermissionDenied,
+                    "Сервер отклонил интерактивный терминал.",
+                ))
+            }
+            _ => return Err(ApiError::new(ErrorCode::NetworkUnavailable, FAILED)),
         }
     }
 }
@@ -364,7 +450,7 @@ async fn interact(
     s: Arc<Session>,
     mut commands: mpsc::Receiver<Command>,
     size: Size,
-) -> Result<(), String> {
+) -> Result<(), ApiError> {
     tokio::time::timeout(Duration::from_secs(8), async {
         channel
             .request_pty(
@@ -389,14 +475,25 @@ async fn interact(
                 ],
             )
             .await
-            .map_err(|_| FAILED)?;
+            .map_err(|_| ApiError::new(ErrorCode::NetworkUnavailable, FAILED))?;
         reply(&mut channel, &s).await?;
-        channel.request_shell(true).await.map_err(|_| FAILED)?;
+        channel
+            .request_shell(true)
+            .await
+            .map_err(|_| ApiError::new(ErrorCode::NetworkUnavailable, FAILED))?;
         reply(&mut channel, &s).await
     })
     .await
-    .map_err(|_| "Сервер не подтвердил запуск оболочки вовремя.")??;
-    s.data.lock().map_err(|_| GONE)?.phase = Phase::Ready;
+    .map_err(|_| {
+        ApiError::new(
+            ErrorCode::Timeout,
+            "Сервер не подтвердил запуск оболочки вовремя.",
+        )
+    })??;
+    s.data
+        .lock()
+        .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?
+        .phase = Phase::Ready;
     let (mut reader, writer) = channel.split();
     let read = async {
         while let Some(message) = reader.wait().await {
@@ -405,17 +502,25 @@ async fn interact(
                     output(&s, &data).await?
                 }
                 ChannelMsg::ExitStatus { exit_status } => {
-                    s.data.lock().map_err(|_| GONE)?.exit_code = Some(exit_status)
+                    s.data
+                        .lock()
+                        .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?
+                        .exit_code = Some(exit_status)
                 }
                 ChannelMsg::ExitSignal { .. } => {
-                    s.data.lock().map_err(|_| GONE)?.reason =
-                        Some("Оболочка завершена сигналом.".into())
+                    s.data
+                        .lock()
+                        .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?
+                        .reason = Some("Оболочка завершена сигналом.".into())
                 }
                 ChannelMsg::Close => break,
                 _ => {}
             }
         }
-        let mut d = s.data.lock().map_err(|_| GONE)?;
+        let mut d = s
+            .data
+            .lock()
+            .map_err(|_| ApiError::new(ErrorCode::Cancelled, GONE))?;
         d.phase = if d.exit_code.is_some() || d.reason.is_some() {
             Phase::Closed
         } else {
@@ -423,20 +528,24 @@ async fn interact(
         };
         if d.phase == Phase::Failed {
             d.reason = Some(FAILED.into());
+            d.failure = Some(ErrorCode::NetworkUnavailable);
         }
-        Ok::<(), String>(())
+        Ok::<(), ApiError>(())
     };
     let write = async {
         while let Some(command) = commands.recv().await {
             match command {
-                Command::Input(bytes) => writer.data_bytes(bytes).await.map_err(|_| FAILED)?,
+                Command::Input(bytes) => writer
+                    .data_bytes(bytes)
+                    .await
+                    .map_err(|_| ApiError::new(ErrorCode::NetworkUnavailable, FAILED))?,
                 Command::Resize(size) => writer
                     .window_change(size.cols, size.rows, 0, 0)
                     .await
-                    .map_err(|_| FAILED)?,
+                    .map_err(|_| ApiError::new(ErrorCode::NetworkUnavailable, FAILED))?,
             }
         }
-        Ok::<(), String>(())
+        Ok::<(), ApiError>(())
     };
     let result = tokio::select! {v=read=>v,v=write=>v};
     let _ = tokio::time::timeout(Duration::from_secs(1), writer.close()).await;
@@ -455,6 +564,7 @@ mod tests {
                 offset: 0,
                 exit_code: None,
                 reason: None,
+                failure: None,
                 last_seen: Instant::now(),
             }),
             commands,
@@ -512,5 +622,43 @@ mod tests {
             .unwrap()
             .unwrap()
             .is_err());
+    }
+    #[test]
+    fn full_input_queue_reports_busy_without_replaying_or_closing_the_shell() {
+        let id = format!("{:032x}", u128::from(std::process::id()) + 0x100000000);
+        let mut s = session();
+        let (sender, mut receiver) = mpsc::channel(1);
+        s.commands = sender;
+        let s = Arc::new(s);
+        manager()
+            .lock()
+            .unwrap()
+            .sessions
+            .insert(id.clone(), s.clone());
+        struct Cleanup(String);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                close(&self.0)
+            }
+        }
+        let _cleanup = Cleanup(id.clone());
+        action_typed(Action::Input {
+            id: id.clone(),
+            data: STANDARD.encode(b"one"),
+        })
+        .unwrap();
+        let error = action_typed(Action::Input {
+            id: id.clone(),
+            data: STANDARD.encode(b"two"),
+        })
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Busy);
+        assert_eq!(frame(&id, &s, None).unwrap().phase, Phase::Ready);
+        assert!(matches!(receiver.try_recv().unwrap(),Command::Input(bytes) if bytes==b"one"));
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(
+            frame(&id, &s, Some(7)).unwrap_err().code,
+            ErrorCode::Conflict
+        );
     }
 }

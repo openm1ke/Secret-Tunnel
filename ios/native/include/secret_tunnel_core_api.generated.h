@@ -15,6 +15,7 @@ char *st_ios_drive_api(const char *config, const char *root, const char *request
 uint64_t st_ios_drive_observe(const char *root, void (*callback)(const char *, void *), void *context);
 void st_ios_drive_unobserve(uint64_t handle);
 char *st_ios_recovery_policy(const char *request);
+char *st_ios_terminal_api(const char *config, const char *request);
 void st_ios_free(char *value);
 #ifdef __cplusplus
 }

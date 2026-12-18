@@ -724,3 +724,15 @@ fn check_config(mut cfg:Config)->Result<String,String> {
 }
 
 mod session;
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_terminalApi(mut env:JNIEnv,_:JObject,config:JString,request:JString)->jstring {
+    let run=|| -> Result<String,secret_tunnel_core::session_api::ApiError> {
+        let config:String=env.get_string(&config).map_err(|_|secret_tunnel_core::session_api::ErrorCode::InvalidRequest)?.into();
+        let request:String=env.get_string(&request).map_err(|_|secret_tunnel_core::session_api::ErrorCode::InvalidRequest)?.into();
+        Ok(secret_tunnel_core::terminal::dispatch_endpoint(&config,&request))
+    };
+    let reply=std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_|Err(secret_tunnel_core::session_api::ErrorCode::Internal.into()))
+        .unwrap_or_else(|error|secret_tunnel_core::terminal::response(Err(error)));
+    output(&mut env,reply)
+}

@@ -105,6 +105,21 @@
       "source": "tunnel-core/src/recovery_policy.rs",
       "rust": "WakeDecision",
       "name": "CoreWakeDecision"
+    },
+    {
+      "source": "tunnel-core/src/ssh_terminal.rs",
+      "rust": "TerminalPhase",
+      "name": "TerminalPhase"
+    },
+    {
+      "source": "tunnel-core/src/ssh_terminal.rs",
+      "rust": "Size",
+      "name": "TerminalSize"
+    },
+    {
+      "source": "tunnel-core/src/ssh_terminal.rs",
+      "rust": "Frame",
+      "name": "TerminalFrame"
     }
   ],
   "bridge": [
@@ -263,6 +278,32 @@
       "return": "string",
       "c": "st_ios_recovery_policy",
       "c_args": [
+        [
+          "request",
+          "string"
+        ]
+      ],
+      "c_return": "string"
+    },
+    {
+      "kotlin": "terminalApi",
+      "args": [
+        [
+          "config",
+          "string"
+        ],
+        [
+          "request",
+          "string"
+        ]
+      ],
+      "return": "string",
+      "c": "st_ios_terminal_api",
+      "c_args": [
+        [
+          "config",
+          "string"
+        ],
         [
           "request",
           "string"

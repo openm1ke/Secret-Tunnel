@@ -105,3 +105,11 @@ see [TYPED-SSH-STARTUP.md](TYPED-SSH-STARTUP.md). The optional System OpenSSH an
 native OS exception compatibility boundaries remain explicit. Next extraction
 stage is typed terminal/monitor/update contracts; physical-device acceptance and
 the cold-VM diagnostic-channel investigation remain separate open work.
+
+
+PR #18 (typed SSH startup) was merged as `ce859dc` after Android/Windows candidates
+passed, without a release. Active stage: [typed terminal API](TYPED-TERMINAL-API.md),
+branch `codex/core-typed-terminal-api`. Terminal commands/frames and failure codes
+now cross JNI/C/Tauri through one versioned contract; generated mobile models,
+ACK ownership and cancellation remain in the common Rust manager. Next stages
+are monitor and update contracts, then diagnostic snapshot/binary SDK acceptance.

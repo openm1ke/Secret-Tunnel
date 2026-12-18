@@ -71,41 +71,20 @@ async (page) => {
           };
         if (method === "terminal_viewer_url")
           return location.origin + "/terminal/index.html";
-        if (method === "terminal_open") {
-          state.id = args.id;
-          state.phase = "ready";
-          state.calls.push({ op: "open", ...args });
-          return {
-            id: state.id,
-            phase: "connecting",
-            data: "",
-            next: 0,
-            pending: false,
-          };
-        }
-        if (method === "terminal_io") {
-          const r = args.request;
+        if (method === "terminal_api") {
+          const call = JSON.parse(args.request);
+          if (call.version !== 1) throw Error("wrong terminal API version");
+          const r = call.action.op === "open" ? call.action : call.action.request;
           state.calls.push(r);
-          if (r.op === "close") state.phase = "closed";
-          let data = "",
-            next = state.offset;
+          if (r.op === "open") {state.id=r.id;state.phase="ready";}
+          if (r.op === "close") state.phase="closed";
+          let data="",next=state.offset;
           if (r.op === "poll") {
-            state.offset = r.ack;
-            const bytes = state.output.subarray(r.ack, r.ack + 3);
-            data = btoa(
-              Array.from(bytes, (b) => String.fromCharCode(b)).join(""),
-            );
-            next = r.ack + bytes.length;
+            state.offset=r.ack;
+            const bytes=state.output.subarray(r.ack,r.ack+3);
+            data=btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(""));next=r.ack+bytes.length;
           }
-          return {
-            id: r.id,
-            phase: state.phase,
-            data,
-            next,
-            pending: next < state.output.length,
-            exit_code: null,
-            reason: null,
-          };
+          return JSON.stringify({version:1,status:"ok",value:{id:r.id,phase:r.op==="open"?"connecting":state.phase,data,next,pending:next<state.output.length,exit_code:null,reason:null,failure:null}});
         }
         if (method === "desktop_files_available") return true;
         if (method === "application_icons") return {};

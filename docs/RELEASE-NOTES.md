@@ -1,25 +1,23 @@
-## Secret Tunnel 0.4.9
+## Secret Tunnel 0.4.10
 
-В этой версии обновился интерфейс для macOS и Windows. В «Обзоре» рядом с сервером и маршрутом теперь находятся большая кнопка «Старт» и отдельный «Перезапуск». После подключения основная кнопка меняется на «Стоп».
+Обновили приложение для Android. На первом экране можно открыть мастер, перенести готовый профиль или указать сервер вручную. После настройки в «Обзоре» видны маршрут, состояние соединения и большая кнопка управления туннелем.
 
-- Свет в туннеле показывает состояние SSH. Во время подключения он пульсирует, после подключения горит ровно. Движение появляется только при передаче данных. Можно использовать системное сокращение движения.
-- Перехват приложений, блокировка при обрыве и DNS показаны отдельно. По ним видно, что подтверждено и где данные устарели. Подробные проверки открываются в «Диагностике».
-- В «Серверах» проще найти профиль и проверить цепочку. В «Приложениях» виден результат автоматического применения правил. Настройки показывают, какие изменения ещё нужно сохранить.
-- В Drive над списком файлов видны очередь, прогресс текущего файла, пауза и повторные попытки. Можно сменить раздел во время загрузки.
-- SSH-терминал и монитор сервера открываются прямо из бокового меню. Обновлены встроенная справка и иллюстрации.
+- Во время подключения свет в туннеле пульсирует. После подтверждения SSH он горит ровно. Огни на дороге движутся при приёме и отправке данных. Анимации учитывают системные настройки.
+- При подключении видны длительность сеанса, скорость и объём передачи. Перехват приложений показан отдельно. Нажмите «График и трафик приложений» или «Диагностика и проверки», чтобы увидеть подробности.
+- В «Приложениях» виден активный фильтр. На небольших экранах результаты поиска остаются над клавиатурой. Из «Файлов» можно переходить прямо к другим вкладкам.
+- В настройках можно сравнить светлую и тёмную темы и выбрать акцентный цвет. В «Ещё» инструменты собраны по назначению. На Android TV сохранили боковое меню и управление с пульта.
 
-Существующие профили, ключи и файлы сохраняются. **Обновите приложение и агент до 0.4.9.** Версию агента можно проверить в «Настройки» → «О программе» → «Агент на сервере».
+Обновление сохраняет существующие профили, ключи и файлы. **Обновите приложение и агент до 0.4.10.** На Android версию агента можно проверить в «Ещё» → «О программе» → «Агент на сервере».
 
-В выпуск входят Windows x64 (установщик и portable), macOS universal (DMG и ZIP), Android, Android TV и агент Linux x86_64. Публичная IPA для iOS не выпускается.
+В выпуск входят Android, Android TV, Windows x64 (установщик и portable), macOS universal (DMG и ZIP) и агент Linux x86_64. Экспериментальный клиент для iPhone и iPad получил новый интерфейс в исходном коде. Публичная IPA для iOS не выпускается.
 
 ## English
 
-The macOS and Windows apps have a new desktop interface. Overview puts the selected server, route, Start or Stop, and a separate Restart button together.
+Android now opens with a setup wizard, profile import and manual server setup. Once configured, Overview brings the route, connection status and tunnel control together.
 
-- The tunnel light pulses while connecting and stays steady when SSH is connected. Directional motion follows recent traffic and respects reduced motion.
-- App interception, disconnect protection and DNS each show their own status. Stale data is marked unavailable. Diagnostics holds the detailed checks.
-- Find profiles and review jump hosts in Servers. Apps shows when rules have been applied. Settings shows unsaved changes.
-- Drive shows the upload queue above the file list with per-file progress, pause and retry states. Uploads can continue while you use other sections.
-- The SSH terminal and server monitor are one click away in the sidebar. The built-in guide includes updated screenshots.
+- The light pulses during connection and stays steady once SSH is confirmed. Road lights follow measured downloads and uploads. Animations respect system settings.
+- Check session duration, transfer speeds and totals at a glance. App capture has its own status. Expand the chart, app traffic and connection checks as needed.
+- Apps highlights the active filter and keeps search results visible above the keyboard on small screens. Files keeps the main navigation within reach.
+- Preview themes and accent colors in Settings. More groups related tools together. Android TV keeps its sidebar and remote navigation.
 
-Existing profiles, keys and file formats are unchanged. **Update the app and server agent to 0.4.9.** Packages cover Windows x64, universal macOS, Android, Android TV and the Linux x86_64 server agent. There is no public iOS IPA.
+Your profiles, keys and files are preserved. **Update the app and server agent to 0.4.10.** This release includes Android, Android TV, Windows x64, universal macOS and the Linux x86_64 agent. The experimental iPhone and iPad client has also been updated in source. There is no public iOS IPA.

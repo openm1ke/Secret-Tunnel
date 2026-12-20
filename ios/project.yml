@@ -30,6 +30,8 @@ targets:
     platform: iOS
     sources:
       - path: App
+      - path: ../design/mobile/drawable-nodpi
+        buildPhase: resources
       - path: ../terminal-viewer/dist/terminal
         type: folder
         buildPhase: resources

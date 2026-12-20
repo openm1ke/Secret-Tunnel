@@ -34,6 +34,15 @@ class DriveActivity : LocalizedActivity() {
         get() = session.backupPhrase
         set(value) { session.backupPhrase = value }
     private var status: TextView? = null
+    private val showTabs by lazy { intent.getBooleanExtra("show_tabs", false) }
+    private val phone by lazy { PhoneUi(this, palette) }
+    private fun switchTab(tab: String) {
+        if (tab == "files") return
+        setResult(RESULT_OK, Intent().putExtra("tab", tab))
+        finish()
+    }
+    private fun needsServer() = showTabs && session.page == null && !session.busy &&
+        session.store.servers().none { it.host.isNotBlank() } && runCatching { session.journal.read() == null }.getOrDefault(false)
     private val main = Handler(Looper.getMainLooper())
     private var events:AutoCloseable?=null
     private fun showProgress(){
@@ -46,13 +55,13 @@ class DriveActivity : LocalizedActivity() {
         super.onCreate(state)
         palette=Palette.forContext(this,dark)
         session=DriveSession.get(applicationContext)
-        window.statusBarColor=palette.background;window.navigationBarColor=palette.background
+        window.statusBarColor=palette.background;window.navigationBarColor=if (showTabs) palette.surface else palette.background
         WindowCompat.getInsetsController(window,window.decorView).apply {isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark}
         session.abandoned=false
         session.changed={if(!isDestroyed&&!isFinishing){render(); offerExport()}}
         render()
         session.restore()
-        if(session.page==null&&!session.busy)session.refresh()
+        if(session.page==null&&!session.busy && !needsServer())session.refresh()
     }
     override fun onRetainNonConfigurationInstance():Any=session
     override fun onResume(){super.onResume(); events=runCatching{session.observe{showProgress()}}.getOrElse{session.message=it.message.orEmpty();render();null}}
@@ -71,16 +80,43 @@ class DriveActivity : LocalizedActivity() {
     private fun button(value:String, enabled:Boolean=!session.busy, action:()->Unit)=Button(this).apply{
         text=value;isEnabled=enabled;minHeight=dp(48);isAllCaps=false
         setTextColor(palette.accent);background=android.graphics.drawable.GradientDrawable().apply{setColor(palette.raised);cornerRadius=dp(14).toFloat();setStroke(dp(1),palette.border)}
-        setPadding(dp(12),dp(8),dp(12),dp(8));alpha=if(enabled)1f else .45f;setOnClickListener{action()}
+        setPadding(dp(12),dp(8),dp(12),dp(8));if(showTabs)phone.style(this);alpha=if(enabled)1f else .45f;setOnClickListener{action()}
     }
     private fun add(view:View){body.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})}
     private fun render(){
-        val position=if(::scroll.isInitialized)scroll.scrollY else 0
-        body=column().apply{setPadding(dp(20),dp(18),dp(20),dp(28));setBackgroundColor(palette.background)}
+        val entering = !::scroll.isInitialized
+        val position = if (entering) 0 else scroll.scrollY
+        val inset = if (showTabs) maxOf(16, (resources.configuration.screenWidthDp - 580) / 2) else 20
+        body = column().apply { setPadding(dp(inset),dp(12),dp(inset),dp(28)); setBackgroundColor(palette.background) }
         scroll=ScrollView(this).apply{isFillViewport=true;addView(body)}
-        setContentView(scroll)
-        add(button("‹ "+tr("Ещё")){finish()}.apply{background=null})
-        add(text("Drive",28f))
+        if (showTabs) {
+            val empty = needsServer()
+            val root = column().apply {
+                setBackgroundColor(palette.background)
+                val header = LinearLayout(context).apply {
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(4),dp(5),dp(8),dp(5))
+                    addView(phone.iconButton("back",tr("Назад")) { finish() })
+                    addView(phone.title(tr("Файлы"),24), LinearLayout.LayoutParams(0,-2,1f))
+                    if (!empty && !session.busy) addView(phone.iconButton("refresh",tr("Обновить список")) { session.refresh() })
+                }
+                addView(header)
+                addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
+                phone.line(this,0)
+                addView(phone.navigation("files", ::switchTab))
+            }
+            setContentView(root)
+            if (entering) scroll.enterPhonePage()
+            if (empty) {
+                add(phone.empty("files",tr("Файлы на вашем сервере"),
+                    tr("Добавьте SSH-сервер, чтобы загружать и скачивать файлы."), tr("Добавить сервер")) { switchTab("servers") })
+                return
+            }
+        } else {
+            setContentView(scroll)
+            add(button("‹ "+tr("Назад")){finish()}.apply{background=null})
+            add(text(tr("Файлы"),28f))
+        }
         val servers=session.store.servers()
         if(servers.isEmpty()){add(text(tr("Добавьте сервер в разделе «Серверы».")));return}
         val spinner=Spinner(this).apply {
@@ -95,8 +131,20 @@ class DriveActivity : LocalizedActivity() {
                 }
             }
         }
-        add(spinner)
-        add(button(tr("Обновить список")){session.refresh()})
+        if (showTabs) {
+            val selector = phone.surface().apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(14),dp(6),dp(6),dp(6))
+                addView(NavigationIcon(context, "servers", palette.accent), LinearLayout.LayoutParams(dp(24),dp(24)))
+                spinner.minimumHeight = dp(48)
+                addView(spinner, LinearLayout.LayoutParams(0,-2,1f).apply { marginStart = dp(8) })
+            }
+            add(selector)
+        } else {
+            add(spinner)
+            add(button(tr("Обновить список")){session.refresh()})
+        }
         status=text(session.message).apply{visibility=if(session.message.isEmpty())View.GONE else View.VISIBLE;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE};add(status!!)
         if(!session.busy && runCatching{session.journal.read()!=null}.getOrDefault(false)) {
             add(text(tr("Очередь сохранена на устройстве.")))
@@ -105,7 +153,7 @@ class DriveActivity : LocalizedActivity() {
         if(session.busy){add(ProgressBar(this));add(button(tr("Приостановить"),true){session.pause()});return}
         val page=session.page
         if(page==null){
-            add(button(tr("Настроить файлы")){session.run(tr("Настраиваем файлы на сервере…"),DriveCommand.Setup)})
+            add(button(tr("Настроить файлы")){session.run(tr("Настраиваем файлы на сервере…"),DriveCommand.Setup)}.apply { if(showTabs) phone.style(this, primary = true) })
             add(button(tr("Проверить ключи SSH")){unlock()})
             return
         }

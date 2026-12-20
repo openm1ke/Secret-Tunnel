@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DnsSettingsView: View {
+    let palette: MobilePalette
     @EnvironmentObject private var controller:TunnelController
     @State private var resolver="1.1.1.1"
     @State private var selected=false
@@ -45,7 +46,7 @@ struct DnsSettingsView: View {
                     policy.tls=tls ? .init(server_name:tlsName.trimmingCharacters(in:.whitespacesAndNewlines),port:Int(port) ?? 0) : nil
                     try controller.setDns(policy);error=""
                 }catch{self.error=error.localizedDescription}
-            }.frame(minHeight:48)
+            }.buttonStyle(MobileButtonStyle(palette: palette))
             Text(tr("Изменения — при следующем подключении.")).font(.footnote)
             if !error.isEmpty {Text(tr(error)).foregroundColor(.red).font(.footnote)}
         }.disabled(!controller.canEditServer).onAppear {

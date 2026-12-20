@@ -31,20 +31,54 @@ class TerminalActivity:LocalizedActivity(){
   super.onCreate(state);store=SettingsStore(this)
   val palette=Palette.forContext(this,dark)
   val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(palette.background)}
-  val head=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-  head.addView(Button(this).apply{text="‹";contentDescription=tr("Ещё");setOnClickListener{leave()}})
-  head.addView(TextView(this).apply{text=tr("SSH-терминал");textSize=21f;setTextColor(palette.text)},LinearLayout.LayoutParams(0,-2,1f))
+  val phone = PhoneUi(this, palette)
+  val tv = isTunnelTelevision()
+  window.statusBarColor = palette.background
+  window.navigationBarColor = palette.background
+  androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+   isAppearanceLightStatusBars = !dark
+   isAppearanceLightNavigationBars = !dark
+  }
+  val head = LinearLayout(this).apply {
+   gravity = android.view.Gravity.CENTER_VERTICAL
+   setPadding(phone.dp(4), phone.dp(4), phone.dp(12), phone.dp(4))
+  }
+  if (tv) head.addView(Button(this).apply { text="‹";contentDescription=tr("Ещё");setOnClickListener{leave()} })
+  else head.addView(phone.iconButton("back",tr("Назад")) { leave() })
+  head.addView(phone.title(tr("SSH-терминал"),21),LinearLayout.LayoutParams(0,-2,1f))
   body.addView(head)
   val entries=store.servers();selected=store.activeProxy?.serverId?:entries.firstOrNull()?.id.orEmpty()
   profiles=Spinner(this).apply{adapter=ArrayAdapter(this@TerminalActivity,android.R.layout.simple_spinner_dropdown_item,entries.map{it.name});setSelection(entries.indexOfFirst{it.id==selected}.coerceAtLeast(0));onItemSelectedListener=object:AdapterView.OnItemSelectedListener{override fun onNothingSelected(parent:AdapterView<*>?){};override fun onItemSelected(parent:AdapterView<*>?,view:View?,n:Int,id:Long){selected=entries[n].id}}}
-  body.addView(profiles)
+  profiles.minimumHeight = phone.dp(48)
+  profiles.contentDescription = tr("Сервер")
   connect=Button(this).apply{text=tr("Подключить");isEnabled=entries.isNotEmpty();setOnClickListener{if(session.isEmpty()||ended){close();open()}else close()}}
-  body.addView(connect)
-  body.addView(Button(this).apply{text=tr("Ключи SSH");setOnClickListener{
+  val keys = Button(this).apply{text=tr("Ключи SSH");setOnClickListener{
    val endpoints=runCatching{store.route(selected)}.getOrElse{return@setOnClickListener}
    AlertDialog.Builder(this@TerminalActivity).setTitle(tr("Ключи SSH")).setItems(endpoints.map{it.profile.name}.toTypedArray()){_,n->KeyUnlockDialog.show(this@TerminalActivity,this@TerminalActivity,SettingsStore(this@TerminalActivity,endpoints[n].profile.id))}.show()
-  }})
-  status=TextView(this).apply{text=tr("В фоне терминал отключается. Для длительных задач используйте tmux на сервере.");setTextColor(palette.text);setPadding(12,4,12,8)};body.addView(status)
+  }}
+  if (tv) {
+   body.addView(profiles)
+   body.addView(connect)
+   body.addView(keys)
+  } else {
+   head.addView(keys.apply { phone.style(this); background = palette.feedback(context, android.graphics.Color.TRANSPARENT, 12) })
+   val controls = phone.surface().apply {
+    orientation = if (resources.configuration.fontScale > 1.3f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+    gravity = android.view.Gravity.CENTER_VERTICAL
+    setPadding(phone.dp(6),phone.dp(6),phone.dp(6),phone.dp(6))
+    addView(profiles, if (orientation == LinearLayout.VERTICAL) phone.space() else LinearLayout.LayoutParams(0,-2,1f))
+    phone.style(connect,primary=true)
+    addView(connect, if (orientation == LinearLayout.VERTICAL) phone.space() else LinearLayout.LayoutParams(-2,-2))
+   }
+   body.addView(controls,phone.space(4).apply { marginStart = phone.dp(12);marginEnd = phone.dp(12) })
+  }
+  status=TextView(this).apply{text=tr("В фоне терминал отключается. Для длительных задач используйте tmux на сервере.");setTextColor(palette.text);setPadding(12,4,12,8)}
+  if (!tv) {
+   status.textSize = 13f
+   status.setTextColor(palette.muted)
+   status.setPadding(phone.dp(16),phone.dp(10),phone.dp(16),phone.dp(10))
+  }
+  body.addView(status)
   web=WebView(this).apply{
    settings.javaScriptEnabled=true;settings.allowFileAccess=false;settings.allowContentAccess=false;settings.domStorageEnabled=false;settings.mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
    settings.blockNetworkLoads=true;settings.setSupportMultipleWindows(false)

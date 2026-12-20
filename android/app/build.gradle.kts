@@ -59,6 +59,7 @@ dependencies {
 }
 android.sourceSets.getByName("main").assets.directories.add(rootProject.file("third-party-notices").path)
 android.sourceSets.getByName("main").assets.directories.add(rootProject.file("../locales").path)
+android.sourceSets.getByName("main").res.directories.add(rootProject.file("../design/mobile").path)
 android.sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../release-trust/fixtures").path)
 
 android.sourceSets.getByName("test").resources.srcDir(rootProject.file("../tunnel-core/fixtures/drive-api"))

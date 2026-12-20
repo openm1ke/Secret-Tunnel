@@ -66,6 +66,9 @@ class TunnelVpnService : VpnService() {
         @Volatile var exitCountry = ""
         /** The session being written to the statistics, while connected. */
         @Volatile var sessionId: String? = null
+        // The dashboard clock must not jump if Android adjusts wall time mid-session.
+        @Volatile internal var sessionBeganAt: Long? = null
+            private set
         private const val CHANNEL = "ssh-tunnel"
         private const val NOTICE = 1080
         internal const val ACTION_CONNECT = "dev.secrettunnel.android.CONNECT"
@@ -174,7 +177,7 @@ class TunnelVpnService : VpnService() {
             if(names.size>1)names else emptyList(),exitCountry,(totals[0]-sessionBaseline[0]).coerceAtLeast(0),
             (totals[1]-sessionBaseline[1]).coerceAtLeast(0),apps,active))}
         sessionSavedAt=SystemClock.elapsedRealtime()
-        if(!active)sessionId=null
+        if (!active) { sessionId = null; sessionBeganAt = null }
     }
     private fun readyDetail()="TCP и UDP · ${if(routes?.ipv6==true)"IPv4/IPv6" else "IPv4"} · приложений: ${routes?.packages?.size?:0}"+
         if(reportedRejections>0)" · отказов по лимиту: $reportedRejections" else ""
@@ -407,7 +410,7 @@ class TunnelVpnService : VpnService() {
             recovery.reset()
             traffic.clear()
             appTraffic = null
-            exitIp = ""; exitCountry = ""; sessionId = null
+            exitIp = ""; exitCountry = ""; sessionId = null; sessionBeganAt = null
             protectedCount = 0
             active = true; phase = "Подключение"; detail = "Запускаем VPN."
             val notice = notification()
@@ -513,6 +516,7 @@ class TunnelVpnService : VpnService() {
             sessionStarted = System.currentTimeMillis() / 1000
             sessionBaseline = NativeBridge.trafficTotals()
             sessionSavedAt = SystemClock.elapsedRealtime()
+            sessionBeganAt = sessionSavedAt
             sessionId = sessionStarted.toString()
             if(!samplingStarted){
             samplingStarted=true

@@ -185,7 +185,7 @@ class VpnFixtureTest {
             openServer(server.name)
             click("Проверить SSH и агент")
             checkResult("Проверка STMUX003: OK.")
-            tab("Главная")
+            tab("Обзор")
             click("Подключить")
             waitUntil("VPN did not connect"){TunnelVpnService.phase=="Работает"}
 

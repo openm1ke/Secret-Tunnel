@@ -689,6 +689,12 @@
       "summary": "Android service/UI and native iOS app/Packet Tunnel",
       "entry": [
         "android/app/src/main/java/dev/secrettunnel/android/MainActivity.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/PhoneOverview.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/PhoneUi.kt",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelLandscape.kt",
+        "ios/App/ContentView.swift",
+        "ios/App/TunnelLandscape.swift",
+        "design/render-mobile-scene.py",
         "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt",
         "android/native/src/lib.rs",
         "ios/App/TunnelController.swift",
@@ -699,6 +705,8 @@
       "flow": "Native UI/storage → JNI/C bridge → shared Rust SSH. Android VpnService and iOS Network Extension enforce device routing.",
       "watch": [
         "android/**",
+        "design/mobile/**",
+        "design/render-mobile-scene.py",
         "ios/**"
       ],
       "checks": [

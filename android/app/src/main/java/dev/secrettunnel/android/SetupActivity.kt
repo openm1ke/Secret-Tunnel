@@ -173,6 +173,9 @@ class SetupActivity : LocalizedActivity() {
     private lateinit var session: SshSetupSession
     private lateinit var palette: Palette
     private lateinit var body: LinearLayout
+    private val phone by lazy { PhoneUi(this, palette) }
+    private val isTv by lazy { isTunnelTelevision() }
+    private var renderedStep: SetupStep? = null
     private val density get() = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
     override fun onCreate(state: Bundle?) {
@@ -207,7 +210,25 @@ class SetupActivity : LocalizedActivity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(palette.background) }
         body = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(24),dp(20),dp(24)) }
         scroll.addView(body)
-        text(tr("Настройка подключения"),24,true)
+        if (isTv) text(tr("Настройка подключения"),24,true) else {
+            val inset = maxOf(18, (resources.configuration.screenWidthDp - 580) / 2)
+            body.setPadding(dp(inset),dp(10),dp(inset),dp(24))
+            val heading = LinearLayout(this).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(phone.title(tr("Настройка подключения"),21),LinearLayout.LayoutParams(0,-2,1f))
+                if (!session.done) addView(phone.iconButton("close", tr("Закрыть мастер")) { finish() }.apply {
+                    isEnabled = !session.busy
+                    alpha = if (isEnabled) 1f else .45f
+                })
+            }
+            body.addView(heading)
+            if (session.step != SetupStep.FINISH) {
+                val step = session.step.ordinal + 1
+                body.addView(phone.title(tr("Шаг {0} из 4",step),13,palette.muted),phone.space(16))
+                body.addView(phone.steps(step,4),phone.space(9))
+                body.addView(View(this), LinearLayout.LayoutParams(-1, dp(14)))
+            }
+        }
         when(session.step) {
             SetupStep.SERVER -> {
                 text(tr("У вас уже есть сервер?"),20,true)
@@ -267,12 +288,19 @@ class SetupActivity : LocalizedActivity() {
             body.addView(log,LinearLayout.LayoutParams(-1,dp(136)).apply { topMargin=dp(12) })
         }
         if(session.step!=SetupStep.SERVER && !session.done && !session.saved) button(tr("Назад")) { session.back() }
-        if(!session.done) button(tr("Закрыть мастер")) { finish() }
+        if(isTv && !session.done) button(tr("Закрыть мастер")) { finish() }
         setContentView(scroll)
+        if (!isTv && renderedStep != session.step) body.enterPhonePage()
+        renderedStep = session.step
     }
     private fun text(value:String,size:Int=14,bold:Boolean=false): TextView = TextView(this).apply {
         text=value; textSize=size.toFloat(); setTextColor(if(bold)palette.text else palette.muted)
         if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        if (!isTv) {
+            includeFontPadding = false
+            if (size >= 20) { textSize = 24f; typeface = Typeface.DEFAULT_BOLD; letterSpacing = -.02f }
+            else if (!bold) textSize = 15f
+        }
         body.addView(this,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(12) })
     }
     private fun button(caption:String,primary:Boolean=false,action:()->Unit) {
@@ -280,6 +308,7 @@ class SetupActivity : LocalizedActivity() {
             text=caption; isAllCaps=false; textSize=14f; minimumHeight=dp(50)
             background=palette.panel(if(primary)palette.accent else palette.raised,dp(14).toFloat())
             setTextColor(if(primary)palette.onAccent else palette.accent)
+            if (!isTv) phone.style(this, primary)
             isEnabled=!session.busy; alpha=if(isEnabled)1f else .45f
             setOnClickListener { action() }
         },LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(16) })

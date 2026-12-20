@@ -16,6 +16,8 @@ import android.text.*
 import android.view.*
 import android.widget.*
 import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.util.UUID
 
@@ -29,11 +31,16 @@ class MainActivity:LocalizedActivity() {
     private var pageScroll: ScrollView? = null
     private lateinit var badge:TextView
     private lateinit var tunnelLogo: TunnelLogo
-    private val isTv by lazy {
-        BuildConfig.FLAVOR == "tv" || packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-            resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
-    }
-    private val pageInset get() = if (isTv) 28 else 20
+    private val isTv by lazy { isTunnelTelevision() }
+    private val pageInset get() = if (isTv) 28 else maxOf(16, (resources.configuration.screenWidthDp - 580) / 2)
+    private var phoneParent = "more"
+    private val phone get() = PhoneUi(uiContext, palette)
+    private var phoneOverview: PhoneOverview? = null
+    private var healthPanel: View? = null
+    private var trafficPanel: View? = null
+    private var sessionTechnical: TextView? = null
+    private var appFilterSelected = false
+    private var searchInsets: ((Boolean) -> Unit)? = null
     private var page="home"
     private var editingId=""
     private var importId=""
@@ -128,6 +135,7 @@ class MainActivity:LocalizedActivity() {
     }
     private val main=Handler(Looper.getMainLooper())
     private val meter=TrafficMeter()
+    private var meterSession: Long? = null
     private var privacyView:PrivacyStatusView?=null
     private var coreEvents:CoreSessionEvents?=null
     private var corePhase:CorePhase?=null
@@ -171,20 +179,24 @@ class MainActivity:LocalizedActivity() {
                     lastStatus=TunnelApi.status().details;lastStatusSampleAt=SystemClock.elapsedRealtime()
                 }
                 val rx=lastStatus.optLong("rx");val tx=lastStatus.optLong("tx")
+                val session = TunnelVpnService.sessionBeganAt
+                if (session != meterSession) { meter.reset(); meterSession = session }
                 val rate=meter.sample(SystemClock.elapsedRealtime(),rx,tx)
                 val phase=TunnelVpnService.phase
                 refreshHeader(phase)
-                update(heroTitle,when{checking->tr("Проверяем сервер");pendingTrust->tr("Подтвердите ключ сервера");phase=="Работает"->tr("Туннель работает");TunnelVpnService.active->tr(phase);phase.contains("Ошибка")->tr("Не удалось подключиться");store.activeProxy==null->tr("Добавьте подключение");else->if(readinessAction()==tr("Подключить"))tr("Готов к подключению") else tr("Настройте подключение")})
-                update(heroDetail,when{checking->checkingDetail;pendingTrust->tr("Сверьте отпечаток в открытом диалоге");phase=="Работает"->activeTunnelDetails();TunnelVpnService.active->TunnelVpnService.detail;phase.contains("Ошибка")->friendlyError(TunnelVpnService.detail);else->tr("Выберите профиль и приложения. Остальной трафик идёт напрямую.")})
+                if (isTv) {
+                    update(heroTitle,when{checking->tr("Проверяем сервер");pendingTrust->tr("Подтвердите ключ сервера");phase=="Работает"->tr("Туннель работает");TunnelVpnService.active->tr(phase);phase.contains("Ошибка")->tr("Не удалось подключиться");store.activeProxy==null->tr("Добавьте подключение");else->if(readinessAction()==tr("Подключить"))tr("Готов к подключению") else tr("Настройте подключение")})
+                    update(heroDetail,when{checking->checkingDetail;pendingTrust->tr("Сверьте отпечаток в открытом диалоге");phase=="Работает"->activeTunnelDetails();TunnelVpnService.active->TunnelVpnService.detail;phase.contains("Ошибка")->friendlyError(TunnelVpnService.detail);else->tr("Выберите профиль и приложения. Остальной трафик идёт напрямую.")})
+                } else refreshPhoneOverview(rate)
                 listOf(nameField,hostField,portField,userField,serverSpinner).forEach{it?.isEnabled=!checking&&!pendingTrust&&!TunnelVpnService.active}
                 refreshServerCheck()
                 connectButton?.apply{val value=connectionButtonLabel();if(text.toString()!=value)text=value;isEnabled=!checking&&!pendingTrust&&phase!="Остановка";alpha=if(isEnabled)1f else .45f}
                 update(downSpeed,TrafficMeter.bytes(rate.down)+tr("/с"));update(upSpeed,TrafficMeter.bytes(rate.up)+tr("/с"))
                 update(downTotal,tr("Всего: ")+TrafficMeter.bytes(rx.toDouble()));update(upTotal,tr("Всего: ")+TrafficMeter.bytes(tx.toDouble()))
                 update(exitView,exitLine())
-                refreshConnectionHealth()
+                if (healthPanel?.visibility == View.VISIBLE) refreshConnectionHealth()
                 if(page=="privacy")refreshPrivacy(rate)
-                if(page=="home")refreshTraffic()
+                if (page == "home" && (isTv || trafficPanel?.visibility == View.VISIBLE)) refreshTraffic()
                 if(page=="logs")update(logView,diagnostics())
                 if(page=="connections")refreshObservations()
                 if(page=="about")refreshUpdateCard()
@@ -213,6 +225,8 @@ class MainActivity:LocalizedActivity() {
         store=SettingsStore(this);selected.addAll(store.packages);protectedApps.addAll(store.protectedPackages)
         applyAppearance(store.appearance.isDark(resources.configuration))
         page=savedInstanceState?.getString("page")?.takeUnless{isTv&&it=="more"}?:"home"
+        phoneParent = savedInstanceState?.getString("phoneParent") ?: "more"
+        appFilterSelected = savedInstanceState?.getBoolean("selectedOnly") ?: false
         editingId=savedInstanceState?.getString("editingId").orEmpty()
         helpSection=savedInstanceState?.getString("helpSection")?:"setup"
         helpQuery=savedInstanceState?.getString("helpQuery").orEmpty()
@@ -274,8 +288,16 @@ class MainActivity:LocalizedActivity() {
     }
 
     override fun onResume(){super.onResume();DriveTransferService.recover(applicationContext);if(startupFailed||!::store.isInitialized||isFinishing)return;observeCoreSession();main.removeCallbacks(poll);main.post(poll);if(page=="speed"){main.removeCallbacks(speedTick);main.post(speedTick)}}
-    override fun onPause(){coreEvents?.close();coreEvents=null;main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
+    override fun onPause(){
+        revealIp = false
+        if (::store.isInitialized) {
+            phoneOverview?.showExit(exitLine())
+            update(exitView, exitLine())
+        }
+        coreEvents?.close();coreEvents=null;main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
     override fun onSaveInstanceState(out:Bundle){
+        out.putString("phoneParent", phoneParent)
+        out.putBoolean("selectedOnly", appFilterSelected)
         if(!::store.isInitialized){super.onSaveInstanceState(out);return}
         out.putString("page",page);out.putString("editingId",editingId);out.putString("importId",importId);out.putString("pendingProxy",pendingProxy);out.putString("search",searchQuery)
         out.putString("chartRange",chartRange.name)
@@ -299,7 +321,7 @@ class MainActivity:LocalizedActivity() {
         palette = Palette.forContext(this,dark)
         uiContext = ContextThemeWrapper(this, if (dark) R.style.Theme_SecretTunnel_Dark else R.style.Theme_SecretTunnel_Light)
         window.statusBarColor = palette.background
-        window.navigationBarColor = palette.background
+        window.navigationBarColor = if (isTv) palette.background else palette.surface
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
@@ -322,15 +344,11 @@ class MainActivity:LocalizedActivity() {
         startupFailed->finish()
         page.endsWith("Editor")->go(if(page=="serverEditor")"servers" else "proxies")
         page=="help"->go("about")
-        !isTv && page in moreSections->go("more")
+        !isTv && page in moreSections->go(phoneParent)
         page!="home"->go("home")
         else->finish()
     }}
-    private val moreSections=setOf("speed","proxies","settings","logs","about","help","stats","connections","privacy")
-    private val phoneDestinations get() = listOf(
-        "home" to tr("Обзор"), "apps" to tr("Приложения"), "files" to tr("Файлы"),
-        "servers" to tr("Серверы"), "more" to tr("Ещё"),
-    )
+    private val moreSections=setOf("speed","proxies","settings","logs","about","help","stats","connections","privacy","terminal","monitor")
     private val tvDestinations get() = listOf(
         "home" to tr("Обзор"), "apps" to tr("Приложения"), "files" to tr("Файлы"),
         "servers" to tr("Серверы"), "privacy" to tr("Диагностика"), "more" to tr("Ещё"),
@@ -342,12 +360,26 @@ class MainActivity:LocalizedActivity() {
         else navigate(destination)
     }
     private fun navigate(destination:String){
-        if (destination == "files") { startActivity(Intent(this, DriveActivity::class.java)); return }
-        if (destination == "terminal") { startActivity(Intent(this, TerminalActivity::class.java)); return }
-        if (destination == "monitor") { startActivity(Intent(this, ServerMonitorActivity::class.java)); return }
+        if (destination == "files") {
+            startActivityForResult(Intent(this, DriveActivity::class.java).putExtra("show_tabs", !isTv), 111)
+            return
+        }
+        if (destination == "terminal" || destination == "monitor") {
+            if (isTv || store.servers().any { it.host.isNotBlank() }) {
+                val activity = if (destination == "terminal") TerminalActivity::class.java else ServerMonitorActivity::class.java
+                startActivity(Intent(this, activity))
+                return
+            }
+        }
         if (destination == "catalog") { startActivity(Intent(this, HostingCatalogActivity::class.java)); return }
+        if (!isTv && destination in moreSections && page !in moreSections && !page.endsWith("Editor")) {
+            phoneParent = page
+        }
         val enteringApps = destination == "apps" && page != destination
+        val changed = page != destination
+        if (changed) revealIp = false
         page=destination;formDraft=null;render()
+        if (!isTv && changed) content.enterPhonePage()
         if (enteringApps) scanApps()
     }
 
@@ -368,7 +400,7 @@ class MainActivity:LocalizedActivity() {
             active || checking -> palette.warning
             else -> palette.muted
         })
-        tunnelLogo.show(when (phase) {
+        tunnelLogo.show(if (!isTv && page == "home") TunnelLogo.State.OFF else when (phase) {
             "Работает" -> TunnelLogo.State.ON
             "Подключение", "Переподключение", "Смена сети", "Восстановление", "Ожидание сети" -> TunnelLogo.State.CONNECTING
             else -> TunnelLogo.State.OFF
@@ -382,6 +414,8 @@ class MainActivity:LocalizedActivity() {
         val focusId = oldFocus?.id ?: View.NO_ID
         val focusTag = oldFocus?.tag as? String
         pageScroll = null
+        searchInsets = null
+        phoneOverview = null; healthPanel = null; trafficPanel = null; sessionTechnical = null
         heroTitle=null;heroDetail=null;connectButton=null;downSpeed=null;upSpeed=null;downTotal=null;upTotal=null;chart=null;logView=null
         observationSerial++;observationBusy=false;observationText=null;observationCapture=null;observationState=null
         privacyView=null
@@ -398,46 +432,70 @@ class MainActivity:LocalizedActivity() {
             isFocusableInTouchMode=!isTv
             if(isTv)setPadding(dp(32),dp(18),dp(32),dp(18))
         }
-        val header=row().apply{setPadding(dp(pageInset),dp(15),dp(pageInset),dp(12));gravity=Gravity.CENTER_VERTICAL}
+        val header = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            if (isTv) setPadding(dp(pageInset), dp(15), dp(pageInset), dp(12))
+            else setPadding(dp(18), dp(4), dp(8), dp(5))
+        }
         val logoSize = dp(if (isTv) 36 else 30)
         tunnelLogo = TunnelLogo(this).also {
             header.addView(it, LinearLayout.LayoutParams(logoSize, logoSize).apply { marginEnd = dp(10) })
         }
-        header.addView(label("Secret Tunnel",21,true),LinearLayout.LayoutParams(0,-2,1f))
-        badge=label("Остановлен",11).apply{setPadding(dp(12),dp(7),dp(12),dp(7));background=palette.panel(palette.raised,dp(20).toFloat())};header.addView(badge);root.addView(header)
+        header.addView(if (isTv) label("Secret Tunnel",21,true) else phone.title("Secret Tunnel",20), LinearLayout.LayoutParams(0,-2,1f))
+        badge=label("Остановлен",11).apply{setPadding(dp(12),dp(7),dp(12),dp(7));background=palette.panel(palette.raised,dp(20).toFloat())}
+        if (isTv) header.addView(badge)
+        else {
+            if (page == "home") header.addView(phone.iconButton("logs", tr("Журнал")) { go("logs") })
+            if (page in moreSections || page.endsWith("Editor")) {
+                header.removeAllViews()
+                header.setPadding(dp(4), dp(4), dp(12), dp(4))
+                header.addView(phone.iconButton("back", tr("Назад")) { handleBack() })
+                val parent = when (page) {
+                    "serverEditor" -> tr("Серверы")
+                    "proxyEditor" -> tr("Прокси")
+                    "help" -> tr("О программе")
+                    else -> phone.tabs.firstOrNull { it.first == phoneParent }?.second ?: tr("Ещё")
+                }
+                header.addView(phone.title(parent, 16, palette.accent).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(48)
+                    setOnClickListener { handleBack() }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                header.addView(badge)
+            } else header.addView(phone.iconButton("settings", tr("Настройки")) { go("settings") })
+        }
+        if (isTv || resources.configuration.screenHeightDp >= 480 || page in moreSections || page.endsWith("Editor")) root.addView(header)
         refreshHeader(TunnelVpnService.phase)
         content=FrameLayout(this)
-        val nav=(if(isTv)column() else row()).apply{
-            setPadding(dp(8),dp(8),dp(8),dp(9))
-            if(!isTv)setBackgroundColor(palette.surface)
+        val activePage = when (page) {
+            "serverEditor" -> "servers"
+            "proxyEditor" -> "proxies"
+            else -> page
         }
-        val activePage=when(page){
-            "serverEditor"->"servers"
-            "proxyEditor"->"proxies"
-            else->page
-        }
-        var activeNavigation:View?=null
-        for((id,title) in if(isTv)tvDestinations else phoneDestinations){
-            val active=activePage==id||(id=="more"&&activePage in moreSections)
-            val destination=(if(isTv)row() else column()).apply{
-                gravity=if(isTv)Gravity.CENTER_VERTICAL else Gravity.CENTER
-                minimumHeight=dp(if(isTv)48 else 56);contentDescription=title
-                if(isTv){setPadding(dp(12),0,dp(8),0);background=focusPanel(if(active)palette.raised else palette.surface,15)}
-                else if(active)background=palette.panel(palette.raised,dp(15).toFloat())
-                addView(NavigationIcon(this@MainActivity,id,if(active)palette.accent else palette.muted),LinearLayout.LayoutParams(dp(23),dp(23)))
-                addView(label(title,if(isTv)14 else 11,active,if(active)palette.accent else palette.muted).apply{
-                    maxLines=1
-                    if(isTv)setPadding(dp(10),0,0,0)
-                    else {gravity=Gravity.CENTER;setPadding(dp(2),dp(5),dp(2),0)
-                        setAutoSizeTextTypeUniformWithConfiguration(9,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
-                },if(isTv)LinearLayout.LayoutParams(0,-2,1f) else LinearLayout.LayoutParams(-1,dp(24)))
-                setOnClickListener{go(id)}
-                if(isTv){isFocusable=true;isFocusableInTouchMode=true}
+        var activeNavigation: View? = null
+        if (isTv) {
+            val nav = column().apply { setPadding(dp(8),dp(8),dp(8),dp(9)) }
+            for ((id, title) in tvDestinations) {
+                val active = activePage == id || (id == "more" && activePage in moreSections)
+                val ink = if (active) palette.accent else palette.muted
+                val destination = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(48)
+                    contentDescription = title
+                    setPadding(dp(12),0,dp(8),0)
+                    background = focusPanel(if (active) palette.raised else palette.surface,15)
+                    addView(NavigationIcon(this@MainActivity,id,ink),LinearLayout.LayoutParams(dp(23),dp(23)))
+                    addView(label(title,14,active,ink).apply {
+                        maxLines = 1
+                        setPadding(dp(10),0,0,0)
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                    setOnClickListener { go(id) }
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                }
+                nav.addView(destination,LinearLayout.LayoutParams(-1,-2))
+                if (active) activeNavigation = destination
             }
-            nav.addView(destination,if(isTv) LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f))
-            if(active)activeNavigation=destination
-        }
-        if(isTv){
             val workspace=row()
             val menu=ScrollView(this).apply{
                 background=palette.panel(palette.surface,dp(16).toFloat())
@@ -449,7 +507,24 @@ class MainActivity:LocalizedActivity() {
             workspace.addView(content,LinearLayout.LayoutParams(0,-1,1f))
             root.addView(workspace,LinearLayout.LayoutParams(-1,0,1f))
         }else{
-            root.addView(content,LinearLayout.LayoutParams(-1,0,1f));root.addView(nav)
+            root.addView(content,LinearLayout.LayoutParams(-1,0,1f))
+            val divider = View(this).apply { setBackgroundColor(palette.border) }
+            val tabs = phone.navigation(if (activePage in moreSections) "more" else activePage, ::go)
+            root.addView(divider, LinearLayout.LayoutParams(-1, 1))
+            root.addView(tabs)
+            // Non-edge-to-edge windows can consume the IME inset before our root sees it.
+            // Compare against the activity's own bounds as well, including on split screens.
+            root.addOnLayoutChangeListener { view, _, top, _, bottom, _, _, _, _ ->
+                val available = dp(resources.configuration.screenHeightDp)
+                val typing = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true ||
+                    available - (bottom - top) > dp(100)
+                tabs.visibility = if (typing) View.GONE else View.VISIBLE
+                divider.visibility = tabs.visibility
+                if (activePage == "apps") {
+                    header.visibility = tabs.visibility
+                    searchInsets?.invoke(typing)
+                }
+            }
         }
         setContentView(root)
         if(page=="apps")appsPage()else{
@@ -461,7 +536,15 @@ class MainActivity:LocalizedActivity() {
                 pageScroll=scroll
                 content.addView(scroll)
             }
-            when(page){"servers"->serversPage();"proxies"->proxiesPage();"logs"->logsPage();"connections"->observationsPage();"serverEditor"->serverEditor();"proxyEditor"->proxyEditor()
+            when(page){
+                "terminal", "monitor" -> {
+                    val terminal = page == "terminal"
+                    val title = if (terminal) tr("SSH-терминал") else tr("Монитор сервера")
+                    val detail = if (terminal) tr("Добавьте сервер, чтобы открыть консоль по SSH.")
+                        else tr("Добавьте сервер, чтобы следить за нагрузкой и службами.")
+                    body.addView(phone.empty(page, title, detail, tr("Добавить сервер")) { go("servers") }, spaced(8))
+                }
+                "servers"->serversPage();"proxies"->proxiesPage();"logs"->logsPage();"connections"->observationsPage();"serverEditor"->serverEditor();"proxyEditor"->proxyEditor()
                 "privacy"->privacyPage();"speed"->speedPage();"stats"->statsPage();"more"->morePage();"settings"->settingsPage()
                 "about"->aboutPage();"help"->helpPage();else->{page="home";homePage()}}
         }
@@ -482,20 +565,19 @@ class MainActivity:LocalizedActivity() {
             }
         }else root.requestFocus()
     }
-    private fun homePage(){
-        val hero=card(palette.raised)
-        heroTitle=label(tr("Готов к подключению"),23,true).also{hero.addView(it)}
-        heroDetail=label(tr("Выберите профиль и приложения"),14,false,palette.muted).also{hero.addView(it,spaced(8))}
-        val needsSetup=store.servers().none{it.host.isNotBlank()&&SettingsStore(this,it.id).hasKey()}
-        if(needsSetup)
-            hero.addView(button(tr("Настроить подключение"),true){startActivityForResult(Intent(this,SetupActivity::class.java),105)},spaced(12))
-        connectButton=button(connectionButtonLabel(),!needsSetup){connectOrStop()};hero.addView(connectButton,spaced(18));body.addView(hero,spaced(12))
+    private fun homePage() {
+        if (isTv) tvOverview() else phoneOverview()
         updateNotice = button(tr("Обновления")) { go("about") }.apply {
             visibility = View.GONE
             body.addView(this, spaced(12))
         }
         val health=card()
         connectionLayers=label("",14,true).also{health.addView(it)}
+        if (!isTv) {
+            health.background = null
+            health.setPadding(dp(16), 0, dp(16), dp(16))
+            sessionTechnical = label("", 13, false, palette.muted).also { health.addView(it, spaced(8)) }
+        }
         connectionProbes=label("",13,false,palette.muted).also{health.addView(it,spaced(6))}
         connectionRecovery=label("",13,false,palette.muted).also{health.addView(it,spaced(8))}
         transportDetailsButton=button(tr("Диагностика туннеля")){
@@ -510,13 +592,121 @@ class MainActivity:LocalizedActivity() {
         }.also{health.addView(it,spaced(8))}
         health.addView(button(tr("Приватность")){go("privacy")},spaced(8))
         health.addView(label(tr("Проверки TCP, UDP и DNS идут через SOCKS. Они не подтверждают захват приложений или отсутствие системных DNS-утечек. В режиме DoT UDP проверяется отдельным пакетом NTP."),12,false,palette.muted),spaced(6))
-        val showHealth=button(tr("Диагностика и проверки")){health.visibility=if(health.visibility==View.VISIBLE)View.GONE else View.VISIBLE}
-        body.addView(showHealth,spaced(12));health.visibility=View.GONE
-        body.addView(health,spaced(8))
-        refreshConnectionHealth()
+        healthPanel = health
+        health.visibility = View.GONE
+        if (isTv) {
+            val showHealth = button(tr("Диагностика и проверки")) {
+                health.visibility = if (health.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                refreshConnectionHealth()
+            }
+            body.addView(showHealth, spaced(12))
+            body.addView(health, spaced(8))
+            tvConnectionDetails()
+            trafficSection(body)
+            refreshTraffic()
+            body.addView(button(if(store.packages.isEmpty())tr("Выбрать приложения") else tr("Выбрать приложения · {0}", store.packages.size)){go("apps")},spaced(12))
+        } else {
+            val traffic = column()
+            traffic.visibility = View.GONE
+            trafficPanel = traffic
+            val details = phone.surface()
+            fun disclosure(icon: String, title: String, panel: View, onOpen: () -> Unit) {
+                lateinit var item: PhoneRow
+                item = phone.row(icon, title) {
+                    val open = panel.visibility != View.VISIBLE
+                    item.expand(open)
+                    panel.visibility = if (open) View.VISIBLE else View.GONE
+                    if (open) {
+                        onOpen()
+                        panel.enterPhonePage()
+                        item.whenLaidOut { item.requestRectangleOnScreen(Rect(0,0,item.width,item.height+dp(140)), false) }
+                    }
+                }
+                item.expand(false)
+                details.addView(item)
+                details.addView(panel)
+            }
+            if (phoneOverview?.setupAction != true) {
+                disclosure("stats", tr("График и трафик приложений"), traffic) {
+                    if (traffic.childCount == 0) trafficSection(traffic)
+                    refreshTraffic()
+                }
+                phone.line(details)
+            }
+            disclosure("privacy", tr("Диагностика и проверки"), health) { refreshConnectionHealth() }
+            body.addView(details, spaced(12))
+        }
+    }
+
+    private fun phoneOverview() {
+        val proxy = store.activeProxy
+        val server = proxy?.let { store.server(it.serverId) }
+        val empty = store.servers().none { it.host.isNotBlank() || SettingsStore(this, it.id).hasKey() }
+        val action = button("", true) {
+            if (phoneOverview?.setupAction == true && !TunnelVpnService.active && !TunnelVpnService.awaitingUnlock) {
+                startActivityForResult(Intent(this, SetupActivity::class.java), 105)
+            } else connectOrStop()
+        }
+        val overview = PhoneOverview(phone, empty, server?.let { routeLabel(it.id) } ?: tr("Добавьте сервер и прокси"),
+            proxy?.name ?: tr("Профиль не выбран"), selected.size, selected.count(protectedApps::contains),
+            { destination ->
+                if (destination == "import") attempt { unlocked(); startActivityForResult(Intent(this, ProfileTransferActivity::class.java), 107) }
+                else if (destination == "servers" && server != null) {
+                    editingId = server.id
+                    go("serverEditor")
+                } else go(destination)
+            }, action) {
+            when {
+                !store.verifyProxy && TunnelVpnService.exitIp.isBlank() -> go("settings")
+                !store.hideSensitive || TunnelVpnService.exitIp.isBlank() -> go("privacy")
+                else -> {
+                    revealIp = !revealIp
+                    phoneOverview?.showExit(exitLine())
+                }
+            }
+        }
+        phoneOverview = overview
+        overview.attach(body)
+        heroDetail = overview.notice
+        downSpeed = overview.down
+        upSpeed = overview.up
+        downTotal = overview.downTotal
+        upTotal = overview.upTotal
+        refreshPhoneOverview(TrafficMeter.Rate(0.0, 0.0))
+    }
+
+    private fun refreshPhoneOverview(rate: TrafficMeter.Rate) {
+        val overview = phoneOverview ?: return
+        val phase = TunnelVpnService.phase
+        val age = lastStatusSampleAt?.let { SystemClock.elapsedRealtime() - it } ?: Long.MAX_VALUE
+        val confirmed = TunnelVpnService.active && phase == "Работает" && age in 0..10_000 && lastStatus.optBoolean("running")
+        val message = when {
+            checking -> checkingDetail
+            pendingTrust -> ""
+            phase.contains("Ошибка") -> friendlyError(TunnelVpnService.detail)
+            TunnelVpnService.active && !confirmed -> tr(TunnelVpnService.detail)
+            else -> ""
+        }
+        val next = connectionButtonLabel()
+        overview.refresh(phase, checking, pendingTrust, message, next == tr("Подключить"), next, confirmed, rate)
+        overview.action.setActionAvailable(!checking && !pendingTrust && phase != "Остановка")
+        overview.showExit(exitLine())
+    }
+
+    private fun tvOverview() {
+        val hero=card(palette.raised)
+        heroTitle=label(tr("Готов к подключению"),23,true).also{hero.addView(it)}
+        heroDetail=label(tr("Выберите профиль и приложения"),14,false,palette.muted).also{hero.addView(it,spaced(8))}
+        val needsSetup=store.servers().none{it.host.isNotBlank()&&SettingsStore(this,it.id).hasKey()}
+        if(needsSetup)
+            hero.addView(button(tr("Настроить подключение"),true){startActivityForResult(Intent(this,SetupActivity::class.java),105)},spaced(12))
+        connectButton=button(connectionButtonLabel(),!needsSetup){connectOrStop()};hero.addView(connectButton,spaced(18));body.addView(hero,spaced(12))
+    }
+
+    private fun tvConnectionDetails() {
         val proxy=store.activeProxy;val server=proxy?.let{store.server(it.serverId)};val profile=card()
         profile.addView(label((proxy?.name?:tr("Профиль не выбран"))+"  ›",16,true,palette.accent))
-        profile.addView(label(server?.let{"${it.name} · ${it.host.ifBlank{tr("адрес не указан")}}"}?:tr("Добавьте сервер и прокси"),13,false,palette.muted),spaced(4))
+        profile.addView(label(server?.let{ if (store.hideSensitive) it.name else "${it.name} · ${it.host.ifBlank{tr("адрес не указан")}}" }?:tr("Добавьте сервер и прокси"),13,false,palette.muted),spaced(4))
         if (server?.jumpServerId != null) profile.addView(label(routeLabel(server.id),13,false,palette.muted),spaced(5))
         profile.setOnClickListener{go("proxies")};tvCardFocus(profile);profile.contentDescription=tr("Выбрать профиль подключения");body.addView(profile,spaced(12))
         val exit=card();exit.addView(label(tr("Выход в интернет"),12,true,palette.muted))
@@ -531,7 +721,14 @@ class MainActivity:LocalizedActivity() {
         }
         metrics.addView(metric(tr("↓  Загрузка"),palette.accent,true),LinearLayout.LayoutParams(0,-1,1f).apply{marginEnd=dp(6)})
         metrics.addView(metric(tr("↑  Отправка"),palette.upload,false),LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(6)});body.addView(metrics,spaced(12))
-        val graph=card()
+    }
+
+    private fun trafficSection(parent: LinearLayout) {
+        val graph = card()
+        if (!isTv) {
+            graph.background = null
+            graph.setPadding(dp(16), 0, dp(16), 0)
+        }
         graph.addView(label(tr("График скорости"),14,true))
         val period=Spinner(uiContext).apply {
             contentDescription=tr("Период графика скорости")
@@ -549,15 +746,15 @@ class MainActivity:LocalizedActivity() {
         graph.addView(period,LinearLayout.LayoutParams(-1,dp(48)))
         chart=NetworkChart(uiContext, palette).also{graph.addView(it,LinearLayout.LayoutParams(-1,dp(126)))}
         chartPeaks=label("",12,false,palette.muted).also{graph.addView(it,spaced(8))}
-        body.addView(graph,spaced(12))
+        parent.addView(graph,spaced(12))
         val apps=card()
+        if (!isTv) { apps.background = null; phone.line(parent,16) }
         appTrafficTitle=label(tr("Трафик приложений"),14,true).also{apps.addView(it)}
         apps.addView(label(tr("Скорость сейчас и объём за сеанс VPN"),12,false,palette.muted),spaced(5))
         appTrafficEmpty=label("",12,false,palette.muted).also{apps.addView(it,spaced(8))}
         appTrafficList=column().also{apps.addView(it)}
-        body.addView(apps,spaced(12))
-        refreshTraffic()
-        body.addView(button(if(store.packages.isEmpty())tr("Выбрать приложения") else tr("Выбрать приложения · {0}", store.packages.size)){go("apps")},spaced(12))
+        parent.addView(apps,spaced(12))
+
     }
 
     private fun privacyPage() {
@@ -575,6 +772,10 @@ class MainActivity:LocalizedActivity() {
 
     private fun refreshConnectionHealth() {
         val phase=TunnelVpnService.phase
+        sessionTechnical?.apply {
+            visibility = if (phase == "Работает") View.VISIBLE else View.GONE
+            if (visibility == View.VISIBLE) update(this, activeTunnelDetails())
+        }
         val connected=lastStatus.optBoolean("running")
         val ssh=when {
             phase=="Ожидание сети" || phase=="Смена сети" || phase=="Переподключение" || phase=="Восстановление" -> tr(phase)
@@ -671,18 +872,28 @@ class MainActivity:LocalizedActivity() {
     }
 
     private fun serversPage(){
-        heading(tr("Серверы"),tr("SSH-серверы, ключи доступа и доверие"))
-        body.addView(button(tr("Каталог серверов")){go("catalog")},spaced(12))
-        body.addView(button(tr("Мастер настройки"),true){startActivityForResult(Intent(this,SetupActivity::class.java),105)},spaced(16))
-        body.addView(button(tr("Импортировать")){unlocked();startActivityForResult(Intent(this,ProfileTransferActivity::class.java),107)},spaced(12))
+        heading(tr("Серверы"), if (isTv) tr("SSH-серверы, ключи доступа и доверие") else "")
+        if (isTv) {
+            body.addView(button(tr("Каталог серверов")){go("catalog")},spaced(12))
+            body.addView(button(tr("Мастер настройки"),true){startActivityForResult(Intent(this,SetupActivity::class.java),105)},spaced(16))
+            body.addView(button(tr("Импортировать")){unlocked();startActivityForResult(Intent(this,ProfileTransferActivity::class.java),107)},spaced(12))
+        }
+        val firstServer = store.servers().none { it.host.isNotBlank() }
+        fun setup() = startActivityForResult(Intent(this,SetupActivity::class.java),105)
+        if (!isTv && firstServer) body.addView(button(tr("Мастер настройки"), true) { setup() }, spaced(16))
         val transferable=store.servers().filter{it.host.isNotBlank()&&it.user.isNotBlank()&&SettingsStore(this,it.id).hasKey()&&isTrustedSshPin(SettingsStore(this,it.id).fingerprint)}
         if(transferable.size>1)body.addView(button(tr("Поделиться всеми настроенными серверами")){
             startActivity(Intent(this,ProfileTransferActivity::class.java).putStringArrayListExtra("server_ids",ArrayList(transferable.map{it.id})))
         },spaced(12))
-        body.addView(button(tr("+  Добавить сервер"),true){unlocked();editingId=UUID.randomUUID().toString();navigate("serverEditor")},spaced(16))
+        fun addServer() {
+            unlocked()
+            editingId = UUID.randomUUID().toString()
+            navigate("serverEditor")
+        }
+        if (isTv || !firstServer) body.addView(button(tr("+  Добавить сервер"), true) { addServer() }, spaced(16))
         for(server in store.servers()){
             val scoped=SettingsStore(this,server.id);val card=card();card.addView(label(server.name,18,true))
-            card.addView(label(if(server.host.isBlank())tr("Укажите адрес и пользователя") else "${server.user}@${server.host}:${server.port}",13,false,palette.muted),spaced(6))
+            card.addView(label(if(server.host.isBlank())tr("Укажите адрес и пользователя") else if (store.hideSensitive) tr("Адрес скрыт") else "${server.user}@${server.host}:${server.port}",13,false,palette.muted),spaced(6))
             if (server.jumpServerId != null) card.addView(label(routeLabel(server.id),13,false,palette.muted),spaced(6))
             card.addView(label(if(scoped.hasKey())tr("✓  Ключ доступа добавлен") else tr("○  Добавьте SSH-ключ"),12,false,if(scoped.hasKey())palette.accent else palette.warning),spaced(12))
             card.addView(label(if(isTrustedSshPin(scoped.fingerprint))tr("✓  Ключ сервера сохранён") else tr("○  Сервер ещё не проверен"),12,false,palette.muted),spaced(6))
@@ -693,6 +904,20 @@ class MainActivity:LocalizedActivity() {
             body.addView(card,spaced(12))
         }
         if(store.servers().isEmpty())emptyState(tr("Пока нет серверов"),tr("Добавьте SSH-сервер, чтобы создать подключение."))
+        if (!isTv) {
+            if (firstServer) body.addView(button(tr("+  Добавить сервер")) { addServer() }, spaced(12))
+            val tools = phone.surface()
+            if (!firstServer) {
+                tools.addView(phone.row("add", tr("Мастер настройки")) { setup() })
+                phone.line(tools)
+            }
+            tools.addView(phone.row("import", tr("Импортировать"), tr("QR-код, ссылка или файл")) {
+                attempt { unlocked(); startActivityForResult(Intent(this,ProfileTransferActivity::class.java),107) }
+            })
+            phone.line(tools)
+            tools.addView(phone.row("catalog", tr("Каталог серверов")) { go("catalog") })
+            body.addView(tools, spaced(16))
+        }
     }
     private fun proxiesPage(){
         heading(tr("Прокси"),tr("Именованные SOCKS5-подключения через SSH"))
@@ -704,6 +929,7 @@ class MainActivity:LocalizedActivity() {
             title.addView(label(proxy.name,17,true),LinearLayout.LayoutParams(0,-2,1f));card.addView(title)
             card.addView(label("127.0.0.1:${proxy.port}  →  ${store.server(proxy.serverId)?.name?:tr("Сервер удалён")}",12,false,palette.muted),spaced(6))
             card.addView(label(if(proxy.id==store.activeProxyId)tr("Выбран для подключения") else tr("Нажмите, чтобы выбрать"),11,false,if(proxy.id==store.activeProxyId)palette.accent else palette.muted),spaced(10))
+            if (!isTv) card.foreground = palette.feedback(this, Color.TRANSPARENT, 18)
             card.tag = proxy.id
             card.setOnClickListener{attempt{unlocked();store.activeProxyId=proxy.id;render(keepTvPosition = true)}};tvCardFocus(card)
             card.addView(button(tr("Изменить")){unlocked();editingId=proxy.id;navigate("proxyEditor")},spaced(12));body.addView(card,spaced(12))
@@ -927,6 +1153,28 @@ class MainActivity:LocalizedActivity() {
     }
 
     private fun morePage(){
+        if (!isTv) {
+            heading(tr("Ещё"), "")
+            fun group(title: String, vararg items: Pair<String, String>) {
+                body.addView(phone.section(title), spaced(6))
+                val panel = phone.surface()
+                for ((index, item) in items.withIndex()) {
+                    if (index > 0) phone.line(panel)
+                    val (id, name) = item
+                    panel.addView(phone.row(id, name) { go(id) })
+                }
+                body.addView(panel)
+            }
+            group(tr("Приложение"),
+                "settings" to tr("Настройки"), "logs" to tr("Журнал"), "about" to tr("О программе"))
+            group(tr("Диагностика"),
+                "privacy" to tr("Диагностика"), "speed" to tr("Скорость"),
+                "stats" to tr("Статистика"), "connections" to tr("Наблюдаемые соединения"))
+            group(tr("Инструменты"),
+                "terminal" to tr("SSH-терминал"), "monitor" to tr("Монитор сервера"),
+                "proxies" to tr("Прокси"), "catalog" to tr("Каталог серверов"))
+            return
+        }
         heading(tr("Ещё"),tr("Подключения, настройки и журнал"))
         fun item(id:String,title:String,detail:String){
             val card=card();card.addView(label("$title  ›",17,true,palette.accent));card.addView(label(detail,13,false,palette.muted),spaced(6))
@@ -1012,9 +1260,12 @@ class MainActivity:LocalizedActivity() {
     }
 
     private fun settingsPage(){
-        heading(tr("Настройки"),tr("Общие для всех подключений, как в приложении для компьютера"))
-        val appearance = card()
-        appearance.addView(label(tr("Оформление"), 16, true))
+        heading(tr("Настройки"), if (isTv) tr("Общие для всех подключений, как в приложении для компьютера") else "")
+        val appearance = if (isTv) card() else phone.appearanceChoices(store) {
+            applyAppearance(store.appearance.isDark(resources.configuration))
+            render()
+        }
+        if (isTv) appearance.addView(label(tr("Оформление"), 16, true))
         appearance.addView(button(tr("Язык") + " · " + AppLocalization.language.label) {
             val languages = AppLanguage.entries
             AlertDialog.Builder(uiContext).setTitle(tr("Язык"))
@@ -1026,27 +1277,29 @@ class MainActivity:LocalizedActivity() {
                     }
                 }.setNegativeButton(tr("Отмена"), null).show()
         }, spaced(10))
-        appearance.addView(button(tr("Акцентный цвет") + " · " + store.accent.label) {
-            val choices = Accent.entries
-            AlertDialog.Builder(uiContext).setTitle(tr("Акцентный цвет"))
-                .setSingleChoiceItems(choices.map { it.label }.toTypedArray(), choices.indexOf(store.accent)) { dialog,index ->
-                    dialog.dismiss(); store.accent=choices[index]
-                    applyAppearance(store.appearance.isDark(resources.configuration)); render(keepTvPosition=true)
-                }.setNegativeButton(tr("Отмена"),null).show()
-        },spaced(10))
-        val themes = Appearance.entries
-        val current = store.appearance
-        appearance.addView(button(tr("Тема · {0}", current.label)) {
-            AlertDialog.Builder(uiContext).setTitle(tr("Тема"))
-                .setSingleChoiceItems(themes.map { it.label }.toTypedArray(), themes.indexOf(current)) { dialog, index ->
-                    dialog.dismiss()
-                    val chosen = themes[index]
-                    if (chosen == current) return@setSingleChoiceItems
-                    store.appearance = chosen
-                    applyAppearance(chosen.isDark(resources.configuration))
-                    render(keepTvPosition = true)
-                }.setNegativeButton(tr("Отмена"), null).show()
-        }.apply { tag = "appearance" }, spaced(8))
+        if (isTv) {
+            appearance.addView(button(tr("Акцентный цвет") + " · " + store.accent.label) {
+                val choices = Accent.entries
+                AlertDialog.Builder(uiContext).setTitle(tr("Акцентный цвет"))
+                    .setSingleChoiceItems(choices.map { it.label }.toTypedArray(), choices.indexOf(store.accent)) { dialog,index ->
+                        dialog.dismiss(); store.accent=choices[index]
+                        applyAppearance(store.appearance.isDark(resources.configuration)); render(keepTvPosition=true)
+                    }.setNegativeButton(tr("Отмена"),null).show()
+            },spaced(10))
+            val themes = Appearance.entries
+            val current = store.appearance
+            appearance.addView(button(tr("Тема · {0}", current.label)) {
+                AlertDialog.Builder(uiContext).setTitle(tr("Тема"))
+                    .setSingleChoiceItems(themes.map { it.label }.toTypedArray(), themes.indexOf(current)) { dialog, index ->
+                        dialog.dismiss()
+                        val chosen = themes[index]
+                        if (chosen == current) return@setSingleChoiceItems
+                        store.appearance = chosen
+                        applyAppearance(chosen.isDark(resources.configuration))
+                        render(keepTvPosition = true)
+                    }.setNegativeButton(tr("Отмена"), null).show()
+            }.apply { tag = "appearance" }, spaced(8))
+        }
         body.addView(appearance, spaced(16))
 
         val connection=card();connection.addView(label(tr("Подключение"),16,true))
@@ -1620,25 +1873,102 @@ class MainActivity:LocalizedActivity() {
 
     private fun appsPage(){
         val layout=column().apply{setPadding(dp(pageInset),dp(8),dp(pageInset),0)};content.addView(layout)
-        layout.addView(label(tr("Приложения"),26,true))
-        layout.addView(label(tr("Защита действует, пока Android держит VPN."),13,false,palette.muted),spaced(8))
-        val search=EditText(uiContext).apply{setSingleLine(true);hint=tr("Поиск по названию или пакету");setTextColor(palette.text);setHintTextColor(palette.muted);textSize=if(isTv)16f else 14f;inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;background=focusPanel(palette.surface,14,palette.border);setPadding(dp(14),0,dp(14),0);setText(searchQuery)}
-        layout.addView(search,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(16)})
-        appCount=label("",11,false,palette.muted).also{layout.addView(it,spaced(12))}
-        val actions=row();actions.addView(button(tr("Выбранные")){searchQuery="";search.setText("");appAdapter?.showSelected=true;refreshApps()},LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(5)})
-        actions.addView(button(tr("Все приложения")){appAdapter?.showSelected=false;refreshApps()},LinearLayout.LayoutParams(0,dp(48),1f).apply{marginStart=dp(5)});layout.addView(actions,spaced(8))
-        if(TunnelVpnService.active)layout.addView(label(tr("Изменения вступят в силу при следующем ручном запуске туннеля."),11,false,palette.warning),spaced(8))
+        val compact = !isTv && resources.configuration.run { screenHeightDp < 520 || screenHeightDp / fontScale < 420 }
+        val heading = column()
+        if (!compact) {
+            heading.addView(if (isTv) label(tr("Приложения"),26,true) else phone.title(tr("Приложения"),28))
+            heading.addView(label(tr("Защита действует, пока Android держит VPN."),13,false,palette.muted),spaced(6))
+            layout.addView(heading)
+        }
+        val search=EditText(uiContext).apply {
+            setSingleLine(true)
+            hint = if (resources.configuration.run { screenWidthDp / fontScale < 340 }) tr("Поиск приложений")
+                else tr("Поиск по названию или пакету")
+            setTextColor(palette.text)
+            setHintTextColor(palette.muted)
+            textSize=16f
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            background=focusPanel(palette.surface,14,palette.border)
+            setPadding(dp(14),dp(10),dp(14),dp(10))
+            minimumHeight = dp(50)
+            setText(searchQuery)
+            setSelection(text.length)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+        }
+        val searchBox = spaced(if (compact) 0 else 14)
+        layout.addView(search, searchBox)
+        val filters = column()
+        layout.addView(filters)
+        val actions = row()
+        if (!isTv) {
+            actions.background = palette.panel(palette.raised, dp(15).toFloat())
+            actions.setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        fun refreshFilters() {
+            for (i in 0 until actions.childCount) {
+                val option = actions.getChildAt(i) as Button
+                val current = (i == 0) == appFilterSelected
+                option.isSelected = current
+                if (!isTv) {
+                    option.background = palette.feedback(this, if (current) palette.surface else Color.TRANSPARENT, 12)
+                    option.setTextColor(if (current) palette.accent else palette.muted)
+                }
+            }
+        }
+        fun filter(name: String, onlySelected: Boolean) {
+            val item = button(name) {
+                appFilterSelected = onlySelected
+                appAdapter?.showSelected = onlySelected
+                if (onlySelected) search.setText("")
+                refreshFilters()
+                refreshApps()
+            }
+            if (!isTv) { item.textSize = 14f; item.includeFontPadding = false; item.setPadding(dp(4),dp(8),dp(4),dp(8)) }
+            actions.addView(item, LinearLayout.LayoutParams(0,-2,1f).apply {
+                if (isTv) { marginStart = dp(4); marginEnd = dp(4) }
+            })
+        }
+        filter(tr("Выбранные"), true)
+        filter(tr("Все приложения"), false)
+        refreshFilters()
+        filters.addView(actions,spaced(8))
+        appCount=label("",12,false,palette.muted).also { filters.addView(it,spaced(10)) }
+        if (!isTv) searchInsets = { typing ->
+            heading.visibility = if (typing) View.GONE else View.VISIBLE
+            filters.visibility = heading.visibility
+            val top = if (typing || compact) 0 else dp(14)
+            if (searchBox.topMargin != top) {
+                searchBox.topMargin = top
+                search.layoutParams = searchBox
+            }
+        }
+        val notices = column()
+        if(TunnelVpnService.active)notices.addView(label(tr("Изменения вступят в силу при следующем ручном запуске туннеля."),12,false,palette.warning),spaced(8))
         val priorityAvailable = Build.VERSION.SDK_INT >= 29 &&
             store.tuning.ssh.let { it.qos == "voice" && it.priorityUdpSsh }
-        if (priorityAvailable) layout.addView(label(tr("Для приложений со звонками отметьте «UDP через второй SSH»."), 12, false, palette.muted), spaced(8))
+        if (priorityAvailable) notices.addView(label(tr("Для приложений со звонками отметьте «UDP через второй SSH»."), 12, false, palette.muted), spaced(8))
         val list=ListView(this).apply{
             divider=null;cacheColorHint=palette.background;setPadding(0,dp(6),0,dp(12));clipToPadding=false
+            if (!isTv) {
+                background = palette.panel(palette.surface, dp(18).toFloat(),palette.border)
+                clipToOutline = true
+                divider = android.graphics.drawable.ColorDrawable(palette.border)
+                dividerHeight = 1
+                setPadding(0,0,0,dp(8))
+            }
             if(isTv){itemsCanFocus=true;descendantFocusability=ViewGroup.FOCUS_AFTER_DESCENDANTS}
         }
-        appAdapter=ApplicationAdapter(priorityAvailable);list.adapter=appAdapter
+        if (notices.childCount > 0) {
+            if (isTv) layout.addView(notices)
+            else {
+                notices.setPadding(dp(12),0,dp(12),dp(10))
+                list.addHeaderView(notices,null,false)
+            }
+        }
+        appAdapter=ApplicationAdapter(priorityAvailable).apply { showSelected = appFilterSelected };list.adapter=appAdapter
         val listArea=FrameLayout(this);listArea.addView(list,FrameLayout.LayoutParams(-1,-1))
         appEmpty=label(tr("Ищем приложения…"),14,false,palette.muted).apply{gravity=Gravity.CENTER;setPadding(dp(12),dp(24),dp(12),dp(24))}.also{listArea.addView(it,FrameLayout.LayoutParams(-1,-1));list.emptyView=it}
-        layout.addView(listArea,LinearLayout.LayoutParams(-1,0,1f));refreshApps()
+        layout.addView(listArea,LinearLayout.LayoutParams(-1,0,1f).apply { topMargin = dp(10) });refreshApps()
         search.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){searchQuery=s.toString();refreshApps()}
@@ -1706,15 +2036,19 @@ class MainActivity:LocalizedActivity() {
         override fun hasStableIds() = true
         override fun getView(position:Int,convertView:View?,parent:ViewGroup):View{
             val container = convertView as? LinearLayout ?: column().apply {
-                setPadding(0, dp(6), 0, dp(6))
+                if (isTv) setPadding(0, dp(6), 0, dp(6))
+                else setPadding(dp(12), dp(2), dp(8), dp(2))
                 val header = row().apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(64) }
                 val icon = ImageView(this@MainActivity)
                 header.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
-                val texts=column();val name=label("",14,true);val pkg=label("",10,false,palette.muted).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};texts.addView(name);texts.addView(pkg,spaced(4));header.addView(texts,LinearLayout.LayoutParams(0,-2,1f))
+                val texts=column();val name=label("",15,true);val pkg=label("",12,false,palette.muted).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};texts.addView(name);texts.addView(pkg,spaced(4));header.addView(texts,LinearLayout.LayoutParams(0,-2,1f))
                 val toggle=tunnelSwitch().apply{minimumWidth=dp(if(isTv)64 else 52);minimumHeight=dp(48)}
                 header.addView(toggle)
                 addView(header)
-                if(!isTv)header.setOnClickListener { toggle.isChecked = !toggle.isChecked }
+                if (!isTv) {
+                    header.background = palette.feedback(context,Color.TRANSPARENT,12)
+                    header.setOnClickListener { toggle.isChecked = !toggle.isChecked }
+                }
                 fun option(title: String) = CheckBox(uiContext).apply {
                     text = title
                     textSize = 13f
@@ -1757,6 +2091,10 @@ class MainActivity:LocalizedActivity() {
                 holder.priority.visibility = if (priorityAvailable && enabled) View.VISIBLE else View.GONE
                 holder.guard.visibility = if (enabled) View.VISIBLE else View.GONE
                 updateAppCount()
+                if (!isTv && enabled) {
+                    holder.guard.enterPhonePage()
+                    if (priorityAvailable) holder.priority.enterPhonePage()
+                }
                 if (showSelected) refresh()
             }
             return container
@@ -2150,6 +2488,13 @@ class MainActivity:LocalizedActivity() {
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         if(!::store.isInitialized)return
+        if (requestCode == 111) {
+            if (resultCode == RESULT_OK) {
+                val tab = data?.getStringExtra("tab")
+                if (tab != null && phone.tabs.any { it.first == tab && tab != "files" }) go(tab)
+            }
+            return
+        }
         if(requestCode==110){
             if(resultCode==RESULT_OK&&store.server(editingId)!=null)KeyUnlockDialog.show(this,uiContext,SettingsStore(this,editingId))
             return
@@ -2163,7 +2508,7 @@ class MainActivity:LocalizedActivity() {
             else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             render(keepTvPosition=true);return
         }
-        if(requestCode==105){if(resultCode==RESULT_OK)navigate("home");return}
+        if(requestCode==105){if(resultCode==RESULT_OK)navigate("home") else if (!isTv && page == "home") render();return}
         if(requestCode==107){if(resultCode==RESULT_OK)navigate("servers");return}
         if (requestCode == UPDATE_INSTALL_REQUEST) {
             if (resultCode == RESULT_FIRST_USER) message(tr("Android не смог установить обновление. Можно повторить установку из «О программе»."))
@@ -2186,7 +2531,12 @@ class MainActivity:LocalizedActivity() {
         }
     }
     private fun unlocked(){require(!TunnelVpnService.active){tr("Сначала остановите туннель, чтобы изменить подключение")};require(!checking){tr("Дождитесь завершения операции")}}
-    private fun heading(title:String,subtitle:String){body.addView(label(title,26,true));body.addView(label(subtitle,13,false,palette.muted),spaced(8))}
+    private fun heading(title: String, subtitle: String) {
+        body.addView(if (isTv) label(title,26,true) else phone.title(title, 28).apply {
+            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+        })
+        if (subtitle.isNotBlank()) body.addView(label(subtitle, 14, false, palette.muted), spaced(6))
+    }
     private fun emptyState(title:String,detail:String){val card=card();card.addView(label(title,18,true));card.addView(label(detail,14,false,palette.muted),spaced(10));body.addView(card,spaced(20))}
     private fun field(title:String,value:String,hint:String,idValue:Int,numeric:Boolean=false):EditText{
         body.addView(label(title,12,true,palette.muted),spaced(16))
@@ -2194,7 +2544,11 @@ class MainActivity:LocalizedActivity() {
             importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO;setText(value);this.hint=hint;textSize=16f;setTextColor(palette.text);setHintTextColor(palette.muted)
             background=focusPanel(palette.surface,13,palette.border);setPadding(dp(14),0,dp(14),0);body.addView(this,LinearLayout.LayoutParams(-1,dp(54)).apply{topMargin=dp(7)})}
     }
-    private fun card(color:Int=palette.surface)=column().apply{setPadding(dp(18),dp(18),dp(18),dp(18));background=palette.panel(color,dp(22).toFloat())}
+    private fun card(color: Int = palette.surface) = column().apply {
+        val pad = dp(if (isTv) 18 else 16)
+        setPadding(pad,pad,pad,pad)
+        background = palette.panel(color, dp(if (isTv) 22 else 18).toFloat(), if (isTv) 0 else palette.border)
+    }
     private fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
     private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
     private fun label(value:String,size:Int,bold:Boolean=false,color:Int=palette.text)=TextView(this).apply{text=value;textSize=(size+if(isTv)2 else 0).toFloat();setTextColor(color);if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL);includeFontPadding=false}
@@ -2202,7 +2556,7 @@ class MainActivity:LocalizedActivity() {
         text=value;isAllCaps=false;textSize=14f;minimumHeight=dp(50);setPadding(dp(12),dp(9),dp(12),dp(9))
         background=focusPanel(if(primary)palette.accent else palette.raised,14,if(primary)0 else palette.border,if(primary)palette.onAccent else palette.accent)
         setTextColor(if(danger)palette.error else if(primary)palette.onAccent else palette.accent);setOnClickListener{attempt(action)}
-        if(isTv){isFocusable=true;textSize=16f;tag=value}
+        if(isTv){isFocusable=true;textSize=16f;tag=value} else phone.style(this, primary, danger)
     }
     private fun Button.setActionAvailable(available: Boolean) {
         // The focused action keeps its place while its result arrives.
@@ -2235,6 +2589,18 @@ class MainActivity:LocalizedActivity() {
     private fun tunnelSwitch() = Switch(uiContext).apply {
         thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(palette.accent,palette.muted))
         trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(palette.raised,palette.border))
+        if (!isTv) {
+            minimumHeight = dp(48)
+            minimumWidth = dp(52)
+            switchMinWidth = dp(42)
+            splitTrack = false
+            trackDrawable = palette.panel(palette.border, dp(16).toFloat()).apply { setSize(dp(42), dp(24)) }
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()), intArrayOf(palette.accent,palette.border))
+            thumbDrawable = android.graphics.drawable.InsetDrawable(palette.panel(Color.WHITE, dp(10).toFloat()).apply {
+                setSize(dp(18), dp(18))
+            },dp(3))
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()), intArrayOf(palette.onAccent,palette.muted))
+        }
         tvOptionFocus(this)
         if (isTv) {
             minimumWidth = dp(64)
@@ -2250,7 +2616,10 @@ class MainActivity:LocalizedActivity() {
     }
     private fun focusPanel(fill:Int,radius:Int,stroke:Int=0,focusColor:Int=palette.accent):Drawable {
         val idle=palette.panel(fill,dp(radius).toFloat(),stroke)
-        if(!isTv)return idle
+        if(!isTv) return android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), palette.panel(fill,dp(radius).toFloat()).apply { setStroke(dp(2),focusColor) })
+            addState(intArrayOf(),idle)
+        }
         val focused=palette.panel(fill,dp(radius).toFloat()).apply{setStroke(dp(3),focusColor)}
         return android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused),focused)

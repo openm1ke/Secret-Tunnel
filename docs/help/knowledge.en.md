@@ -14,7 +14,7 @@ On macOS and Windows, select applications under **Apps** and enable interception
 
 macOS requires ProxyBridge and its network extension. Nested helper apps may have their own signing identifiers. Windows interception requires the supported ProxyBridge/WinDivert component and administrator privileges.
 
-On Android and Android TV, select applications under **Apps**, save your selection, and connect on **Home**. Approve Android's VPN request. Unselected apps use their regular connection. Reconnect after changing app selection.
+On Android and Android TV, select applications under **Apps** and tap **Connect** on **Overview**. The app saves your selection automatically. Approve Android's VPN request. Unselected apps use their regular connection. Reconnect after changing app selection.
 
 On iPhone and iPad, the VPN routes the whole device. Selecting individual apps requires MDM management. The iOS simulator can check SSH and the agent, but cannot run the Packet Tunnel extension.
 

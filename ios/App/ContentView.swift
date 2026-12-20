@@ -30,7 +30,7 @@ private enum Page: String, CaseIterable {
 
     var icon: String {
         switch self {
-        case .home: return "checkmark.shield"
+        case .home: return "house"
         case .apps: return "square.grid.2x2"
         case .files: return "folder"
         case .servers: return "server.rack"
@@ -57,6 +57,12 @@ struct ContentView: View {
     @EnvironmentObject private var c: TunnelController
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Namespace private var navigation
+    @State private var backPage = Page.more
+    @State private var previousPages: [MorePage] = []
+    @State private var chartOpen = false
     @Binding var appearance: Appearance
     @Binding var language: AppLanguage
     @Binding var accent: Accent
@@ -80,21 +86,22 @@ struct ContentView: View {
         VStack(spacing: 0) {
             header
             if page == .more && morePage == .catalog {
-                Button { morePage = nil } label: { Label(tr("Ещё"), systemImage:"chevron.left").frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).frame(minHeight:44) }
                 HostingCatalogView(palette: palette, showsBack: false, onPurchased: { setupPurchased = true; setupOpen = true }).environmentObject(c)
-            } else if page == .more && morePage == .terminal {
+            } else if page == .more && morePage == .terminal && !Shared.profiles.isEmpty {
                 TerminalView(palette:palette)
             } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     currentPage
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 20)
                 .frame(maxWidth: 620)
                 .frame(maxWidth: .infinity)
             }
+            .coordinateSpace(name: "tunnelViewport")
+            .modifier(MobileEntrance())
             .id(page.rawValue + (morePage?.rawValue ?? ""))
             }
             bottomBar
@@ -102,6 +109,8 @@ struct ContentView: View {
         .foregroundColor(palette.text)
         .background(palette.background.ignoresSafeArea())
         .tint(palette.accent)
+        .onChange(of: page) { _ in showAddress = false }
+        .onChange(of: scenePhase) { if $0 != .active { showAddress = false } }
         .fileImporter(isPresented: $importingKey, allowedContentTypes: [.data, .text, .item]) { result in
             if case let .success(url) = result { c.importKey(url) }
         }
@@ -128,22 +137,50 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            TunnelSymbol(connected:c.isConnected, connecting:c.busy || c.startingVPN || (c.isActive && !c.isConnected)).frame(width:36,height:36)
-            Text("Secret Tunnel")
-                .font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            Text(status)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(statusColor)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(palette.raised))
+        HStack(spacing: 0) {
+            if page == .more, morePage != nil {
+                Button(action: back) {
+                    Label(tr(previousPages.last?.rawValue ?? backPage.rawValue), systemImage: "chevron.left")
+                        .font(.body.weight(.medium))
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 8)
+                        .contentShape(Rectangle())
+                }
+                .foregroundColor(palette.accent)
+                Spacer(minLength: 8)
+                Text(status)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(statusColor)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(palette.raised))
+            } else {
+                TunnelSymbol(connected: c.isConnected, connecting: page != .home && (c.busy || c.startingVPN || (c.isActive && !c.isConnected)))
+                    .frame(width: 30, height: 30)
+                    .padding(.leading, 8)
+                Text("Secret Tunnel")
+                    .font(.title3.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .padding(.leading, 10)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if page == .home { shortcut("list.bullet.rectangle", .logs) }
+                shortcut("slider.horizontal.3", .settings)
+            }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+    }
+
+    private func shortcut(_ icon: String, _ destination: MorePage) -> some View {
+        Button { go(destination) } label: {
+            Image(systemName: icon)
+                .font(.system(size: 20, weight: .medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tr(destination.rawValue))
     }
 
     private var bottomBar: some View {
@@ -152,6 +189,9 @@ struct ContentView: View {
                 Button {
                     page = tab
                     morePage = nil
+                    previousPages.removeAll()
+                    backPage = .more
+                    showAddress = false
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.icon)
@@ -163,42 +203,49 @@ struct ContentView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .contentShape(Rectangle())
-                    .background(RoundedRectangle(cornerRadius: 15).fill(page == tab ? palette.raised : .clear))
+                    .background {
+                        if page == tab {
+                            RoundedRectangle(cornerRadius: 17, style: .continuous).fill(palette.raised)
+                                .matchedGeometryEffect(id: "tab", in: navigation)
+                        }
+                    }
                     .foregroundColor(page == tab ? palette.accent : palette.muted)
                 }
                 .buttonStyle(.plain)
+                .dynamicTypeSize(...DynamicTypeSize.large)
+                .accessibilityShowsLargeContentViewer {
+                    Label(tr(tab.rawValue), systemImage: tab.icon)
+                }
                 .accessibilityLabel(tr(tab.rawValue))
                 .accessibilityAddTraits(page == tab ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.21), value: page)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
         .background(palette.surface.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Divider().background(palette.border) }
     }
 
     @ViewBuilder private var currentPage: some View {
         switch page {
         case .home: home
         case .apps: apps
-        case .files: DriveView(palette: palette)
+        case .files: files
         case .servers: servers
         case .more:
             if let morePage {
-                Button { self.morePage = nil } label: {
-                    Label(tr("Ещё"), systemImage: "chevron.left")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                if morePage != .servers && morePage != .speed && morePage != .stats && morePage != .terminal && (morePage != .monitor || !Shared.profiles.isEmpty) {
+                    heading(tr(morePage.rawValue))
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(palette.accent)
-                heading(tr(morePage.rawValue))
                 switch morePage {
                 case .speed: speed
                 case .catalog: EmptyView()
-                case .files: DriveView(palette: palette)
-                case .terminal: EmptyView()
-                case .monitor: ServerMonitorView(palette: palette)
+                case .files: files
+                case .terminal: addServerForTool(terminal: true)
+                case .monitor:
+                    if Shared.profiles.isEmpty { addServerForTool(terminal: false) }
+                    else { ServerMonitorView(palette: palette) }
                 case .stats: stats
                 case .servers: servers
                 case .proxies: proxies
@@ -210,6 +257,14 @@ struct ContentView: View {
                 more
             }
         }
+    }
+
+    private func addServerForTool(terminal: Bool) -> some View {
+        MobileInfoCard(palette: palette, symbol: terminal ? "terminal" : "waveform.path.ecg",
+                       title: terminal ? tr("SSH-терминал") : tr("Монитор сервера"),
+                       detail: terminal ? tr("Добавьте сервер, чтобы открыть консоль по SSH.")
+                           : tr("Добавьте сервер, чтобы следить за нагрузкой и службами."),
+                       button: tr("Добавить сервер")) { page = .servers; morePage = nil }
     }
 
     private var status: String {
@@ -228,40 +283,127 @@ struct ContentView: View {
         return c.connectionError.isEmpty ? palette.muted : palette.error
     }
 
+    private var firstRun: Bool { !c.hasEndpoint && !c.hasKey && !c.isActive && !c.startingVPN }
+
     private var heroTitle: String {
         if c.busy { return tr("Проверяем сервер") }
-        if c.isConnected { return tr("Туннель работает") }
+        if c.isConnected { return tr("Подключено") }
         if c.startingVPN || c.isActive || c.vpnStatus == .disconnecting { return status }
         if !c.connectionError.isEmpty { return tr("Не удалось подключиться") }
+        if firstRun { return tr("Ваш первый туннель") }
         if !c.isConfigured { return tr("Настройте подключение") }
-        return c.simulator ? tr("Проверьте SSH-соединение") : tr("Готово к подключению")
+        if c.simulator, let check = c.serverCheck {
+            return check.passed ? tr("SSH и агент проверены") : tr("Проверка не прошла")
+        }
+        return c.simulator ? tr("Проверка SSH") : tr("Готов к подключению")
     }
 
-    private var heroDetail: String {
-        if !c.connectionError.isEmpty { return c.connectionError }
-        if c.isConnected { return tr("Трафик устройства идёт через SSH-сервер. Недоступный на сервере IPv6 блокируется.") }
-        if c.busy { return c.message }
-        if !c.isConfigured { return tr("Добавьте SSH-сервер, импортируйте ключ и подтвердите отпечаток.") }
-        if c.simulator { return tr("В симуляторе доступны SSH и проверка агента. Для VPN нужен iPhone или iPad.") }
-        return tr("Подключите VPN, чтобы направить трафик устройства через SSH-сервер.")
+    private var sceneState: TunnelLandscape.Phase {
+        if c.isConnected { return .on }
+        if c.startingVPN || c.isActive || c.busy { return .waiting }
+        return .off
+    }
+
+    @ViewBuilder private var heroDetail: some View {
+        if let date = c.connectedDate {
+            Text(date, style: .timer).monospacedDigit()
+                .accessibilityLabel(tr("Время соединения"))
+        } else if c.busy {
+            Text(tr("Проверка SSH"))
+        } else if firstRun {
+            Text(tr("Понадобятся SSH-сервер и ключ"))
+        } else if c.simulator {
+            Text(tr("Симулятор"))
+        } else if c.isConfigured {
+            Text(tr("VPN для всего устройства"))
+        } else {
+            Text(tr("Добавьте SSH-сервер, импортируйте ключ и подтвердите отпечаток."))
+        }
     }
 
     private var home: some View {
         Group {
-            card(raised: true) {
-                heading(heroTitle)
-                detail(heroDetail)
-                homeAction.padding(.top, 4)
+            MobileGroup(palette: palette) {
+                VStack(spacing: 0) {
+                    Text(heroTitle)
+                        .font(.title.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, 16)
+                    heroDetail
+                        .font(.subheadline)
+                        .foregroundColor(palette.muted)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
+                    TunnelLandscape(phase: sceneState, sample: c.currentTraffic,
+                                    unobstructed: !setupOpen && !editingServer && !transferOpen)
+                        .padding(.top, 2)
+                }
+                .multilineTextAlignment(.center)
+                .padding(.top, 23)
+                .background(palette.sky)
+                if !c.connectionError.isEmpty {
+                    Text(tr(c.connectionError)).font(.subheadline).foregroundColor(palette.error)
+                        .padding(.horizontal, 16).padding(.top, 14)
+                }
+                if !firstRun {
+                    MobileRow(palette: palette, icon: "server.rack",
+                              title: Shared.selectedProfile?.name ?? tr("Основной прокси"),
+                              subtitle: addressSummary) { go(.proxies) }
+                }
+                homeAction.padding(14)
             }
-            if !c.message.isEmpty && !c.busy {
+            if !c.message.isEmpty {
                 card {
-                    Text(tr(c.message)).font(.subheadline)
+                    if let check = c.serverCheck, check.passed, check.detail == c.message {
+                        DisclosureGroup(tr("Результат проверки")) {
+                            Text(tr(c.message)).font(.footnote).textSelection(.enabled).padding(.top, 8)
+                        }
+                        .frame(minHeight: 44)
+                    } else {
+                        Text(tr(c.message)).font(.subheadline).textSelection(.enabled)
+                    }
                 }
             }
-            rowLink(tr("Основной прокси"), addressSummary, icon: "arrow.left.arrow.right") { go(.proxies) }
-            trafficCards
-            chart
+            if firstRun {
+                MobileGroup(palette: palette) {
+                    MobileRow(palette: palette, icon: "square.and.arrow.down", title: tr("Импортировать"),
+                              subtitle: tr("QR-код, ссылка или файл")) { importProfile() }
+                        .disabled(!c.canEditServer || speedCheck.running)
+                    Divider().padding(.leading, 64)
+                    MobileRow(palette: palette, icon: "server.rack", title: tr("Настроить вручную"),
+                              subtitle: tr("Адрес сервера и SSH-ключ")) { editingServer = true }
+                        .disabled(!c.canEditServer || speedCheck.running)
+                    Divider().padding(.leading, 64)
+                    MobileRow(palette: palette, icon: "globe", title: tr("Каталог серверов"),
+                              subtitle: tr("Подобрать хостинг")) { go(.catalog) }
+                }
+            } else {
+                if c.isConnected { trafficCards }
+                MobileGroup(palette: palette) {
+                    MobileRow(palette: palette, icon: "shield", title: tr("VPN для всего устройства"),
+                              subtitle: tr("Приложения")) { page = .apps }
+                    Divider().padding(.leading, 64)
+                    MobileRow(palette: palette, icon: "chart.bar", title: tr("График скорости"), expanded: chartOpen) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.21)) { chartOpen.toggle() }
+                    }
+                    if chartOpen { chart.transition(.opacity) }
+                    Divider().padding(.leading, 64)
+                    MobileRow(palette: palette, icon: "speedometer", title: tr("Скорость"),
+                              subtitle: tr("Проверки скорости и задержки")) { go(.speed) }
+                }
+            }
+            if c.simulator {
+                Label(tr("В симуляторе доступны SSH и проверка агента. Для VPN нужен iPhone или iPad."), systemImage: "info.circle")
+                    .font(.footnote).foregroundColor(palette.muted)
+                    .padding(.horizontal, 6)
+            }
         }
+    }
+
+    private func importProfile() {
+        transferServerID = nil
+        transferPayload = ""
+        transferOpen = true
     }
 
     @ViewBuilder private var homeAction: some View {
@@ -271,7 +413,7 @@ struct ContentView: View {
             action(tr("Настроить подключение"), primary: true) { setupOpen = true }
                 .disabled(!c.canEditServer || speedCheck.running)
         } else if c.simulator {
-            action(tr("Проверить вход и агент"), primary: true, c.checkServer)
+            action(c.serverCheck == nil ? tr("Проверить вход и агент") : tr("Повторить проверку"), primary: true, c.checkServer)
                 .disabled(c.busy || speedCheck.running)
         } else {
             action(tr("Подключить"), primary: true, c.toggle)
@@ -284,15 +426,20 @@ struct ContentView: View {
         return hideSensitive && !showAddress ? tr("Адрес скрыт") : "\(c.settings.host):\(c.settings.port)"
     }
 
+    private var files: some View {
+        Group {
+            if morePage != .files { heading(tr("Файлы")) }
+            DriveView(palette: palette) { page = .servers; morePage = nil }
+        }
+    }
+
     private var apps: some View {
         Group {
             heading(tr("Приложения"))
-            card {
-                Label(tr("VPN для всего устройства"), systemImage: "shield")
-                    .font(.headline)
-                detail(tr("Этот VPN охватывает IPv4- и IPv6-трафик устройства. Для выбора отдельных приложений iOS требует, чтобы ими управлял MDM."))
-                action(tr("К подключению")) { page = .home }
-            }
+            MobileInfoCard(palette: palette, symbol: "shield", title: tr("VPN для всего устройства"),
+                           detail: tr("Этот VPN охватывает IPv4- и IPv6-трафик устройства. Для выбора отдельных приложений iOS требует, чтобы ими управлял MDM."),
+                           button: tr("К подключению")) { page = .home }
+            rowLink(tr("Статистика"), tr("Трафик текущего сеанса"), icon: "chart.bar") { go(.stats) }
         }
     }
 
@@ -343,25 +490,39 @@ struct ContentView: View {
         }
     }
 
+    private func toolGroup(_ label: String, _ items: [(MorePage, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.subheadline.weight(.medium)).foregroundColor(palette.muted)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+            MobileGroup(palette: palette) {
+                ForEach(items.indices, id: \.self) { i in
+                    if i != 0 { Divider().padding(.leading, 64) }
+                    let (destination, symbol) = items[i]
+                    MobileRow(palette: palette, icon: symbol, title: tr(destination.rawValue)) { go(destination) }
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+
     private var more: some View {
         Group {
             heading(tr("Ещё"))
-            detail(tr("Подключения, настройки и журнал"))
-            rowLink(tr("Каталог серверов"), tr("Сравнить хостеров перед заказом сервера"), icon: "globe") { go(.catalog) }
-            rowLink(tr("Скорость"), tr("Проверки скорости и задержки"), icon: "speedometer") { go(.speed) }
-            rowLink(tr("SSH-терминал"),tr("Интерактивная консоль через SSH"),icon:"terminal"){go(.terminal)}
-            rowLink(tr("Монитор сервера"), tr("Ресурсы и службы через SSH"), icon: "waveform.path.ecg") { go(.monitor) }
-            rowLink(tr("Статистика"), tr("Трафик текущего сеанса"), icon: "chart.bar") { go(.stats) }
-            rowLink(tr("Серверы"), tr("SSH, ключ доступа и проверка агента"), icon: "server.rack") { go(.servers) }
-            rowLink(tr("Прокси"), tr("Основной прокси и локальный порт SOCKS5"), icon: "arrow.left.arrow.right") { go(.proxies) }
-            rowLink(tr("Настройки"), tr("Оформление и конфиденциальность"), icon: "gearshape") { go(.settings) }
-            rowLink(tr("Журнал"), tr("Диагностика подключения и ошибок"), icon: "list.bullet.rectangle") { go(.logs) }
-            rowLink(tr("О программе"), tr("Версия {0} и справка", version), icon: "info.circle") { go(.about) }
+            toolGroup(tr("Приложение"), [(.settings, "slider.horizontal.3"), (.logs, "list.bullet.rectangle"), (.about, "info.circle")])
+            toolGroup(tr("Диагностика"), [(.speed, "speedometer"), (.stats, "chart.bar")])
+            toolGroup(tr("Инструменты"), [(.terminal, "terminal"), (.monitor, "waveform.path.ecg"),
+                                         (.proxies, "arrow.left.arrow.right"), (.catalog, "globe")])
         }
     }
 
     private var servers: some View {
         Group {
+            heading(tr("Серверы"))
+            if !c.hasEndpoint {
+                action(tr("Мастер настройки"), primary: true) { setupOpen = true }
+                    .disabled(!c.canEditServer || speedCheck.running)
+            }
             ForEach(Shared.profiles) { profile in
                 card {
                     Text(profile.name).font(.headline)
@@ -378,42 +539,54 @@ struct ContentView: View {
                         .disabled(c.busy || speedCheck.running)
                 }
             }
-            card {
-                Text(tr("Сервер SSH")).font(.headline)
-                valueRow(tr("Адрес"), addressSummary)
-                valueRow(tr("Ключ"), c.hasKey ? tr("Импортирован") : tr("Не импортирован"))
+            MobileGroup(palette: palette) {
+                MobileRow(palette: palette, icon: "server.rack",
+                          title: c.hasEndpoint ? tr("Изменить сервер") : tr("Добавить сервер"),
+                          subtitle: addressSummary) { editingServer = true }
+                    .disabled(!c.canEditServer || speedCheck.running)
                 if c.hasEndpoint && hideSensitive {
                     action(showAddress ? tr("Скрыть адрес") : tr("Показать адрес")) { showAddress.toggle() }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
                 }
-                action(tr("Мастер настройки"), primary: !c.hasEndpoint) { setupOpen = true }
+                Divider().padding(.leading, 64)
+                MobileRow(palette: palette, icon: "key",
+                          title: c.hasKey ? tr("Заменить приватный ключ") : tr("Импортировать приватный ключ"),
+                          subtitle: c.hasKey ? tr("Импортирован") : tr("Не импортирован")) { importingKey = true }
                     .disabled(!c.canEditServer || speedCheck.running)
-                action(tr("Каталог серверов")) { go(.catalog) }
-                action(tr("Импортировать")) { transferServerID = nil; transferPayload = ""; transferOpen = true }
-                    .disabled(!c.canEditServer || speedCheck.running)
-                action(c.hasEndpoint ? tr("Изменить сервер") : tr("Добавить сервер")) {
-                    editingServer = true
-                }
-                .disabled(!c.canEditServer || speedCheck.running)
-                action(c.hasKey ? tr("Заменить приватный ключ") : tr("Импортировать приватный ключ")) {
-                    importingKey = true
-                }
-                .disabled(!c.canEditServer || speedCheck.running)
             }
-            card {
-                Text(tr("Доверие к серверу")).font(.headline)
-                valueRow(tr("Отпечаток"), c.settings.hostKeySHA256.isEmpty ? tr("Не подтверждён") : tr("Подтверждён"))
-                if !c.pendingFingerprint.isEmpty {
-                    Text(c.pendingFingerprint).font(.footnote.monospaced()).textSelection(.enabled)
-                    action(tr("Отпечаток совпадает — доверять"), primary: true, c.trustFingerprint)
+            if c.hasEndpoint || !c.pendingFingerprint.isEmpty { serverTrust }
+            MobileGroup(palette: palette) {
+                if c.hasEndpoint {
+                    MobileRow(palette: palette, icon: "plus", title: tr("Мастер настройки")) { setupOpen = true }
                         .disabled(!c.canEditServer || speedCheck.running)
+                    Divider().padding(.leading, 64)
                 }
-                action(tr("Получить отпечаток сервера"), c.probeServer)
-                    .disabled(!c.canEditServer || !c.hasEndpoint || speedCheck.running)
-                SSHRouteKeysView(settings:c.settings).disabled(!c.canEditServer)
-                action(tr("Проверить вход и агент"), primary: c.isConfigured, c.checkServer)
-                    .disabled(c.busy || !c.isConfigured || speedCheck.running)
-                if !c.message.isEmpty { detail(c.message) }
+                MobileRow(palette: palette, icon: "square.and.arrow.down", title: tr("Импортировать"),
+                          subtitle: tr("QR-код, ссылка или файл")) { importProfile() }
+                    .disabled(!c.canEditServer || speedCheck.running)
+                Divider().padding(.leading, 64)
+                MobileRow(palette: palette, icon: "globe", title: tr("Каталог серверов")) { go(.catalog) }
             }
+            if !c.hasEndpoint && !c.message.isEmpty { detail(c.message) }
+        }
+    }
+
+    private var serverTrust: some View {
+        card {
+            Text(tr("Доверие к серверу")).font(.headline)
+            valueRow(tr("Отпечаток"), c.settings.hostKeySHA256.isEmpty ? tr("Не подтверждён") : tr("Подтверждён"))
+            if !c.pendingFingerprint.isEmpty {
+                Text(c.pendingFingerprint).font(.footnote.monospaced()).textSelection(.enabled)
+                action(tr("Отпечаток совпадает — доверять"), primary: true, c.trustFingerprint)
+                    .disabled(!c.canEditServer || speedCheck.running)
+            }
+            action(tr("Получить отпечаток сервера"), c.probeServer)
+                .disabled(!c.canEditServer || !c.hasEndpoint || speedCheck.running)
+            SSHRouteKeysView(settings:c.settings).disabled(!c.canEditServer)
+            action(tr("Проверить вход и агент"), primary: c.isConfigured, c.checkServer)
+                .disabled(c.busy || !c.isConfigured || speedCheck.running)
+            if !c.message.isEmpty { detail(c.message) }
         }
     }
 
@@ -429,38 +602,8 @@ struct ContentView: View {
 
     private var settings: some View {
         Group {
-            card {
-                Text(tr("Оформление")).font(.headline)
-                Picker(tr("Язык"), selection: $language) {
-                    ForEach(AppLanguage.allCases, id: \.self) { value in
-                        Text(value.label).tag(value)
-                    }
-                }
-                .pickerStyle(.menu)
-                Picker(tr("Акцентный цвет"), selection: $accent) {
-                    ForEach(Accent.allCases, id: \.self) { value in Text(value.label).tag(value) }
-                }.pickerStyle(.menu)
-                Menu {
-                    ForEach(Appearance.allCases, id: \.self) { theme in
-                        Button {
-                            appearance = theme
-                        } label: {
-                            if theme == appearance {
-                                Label(theme.label, systemImage: "checkmark")
-                            } else {
-                                Text(theme.label)
-                            }
-                        }
-                    }
-                } label: {
-                    Text(tr("Тема · {0}", appearance.label))
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .foregroundColor(palette.accent)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(palette.raised))
-                }
-            }
-            card { DnsSettingsView() }
+            AppearanceChoices(palette: palette, appearance: $appearance, accent: $accent, language: $language)
+            card { DnsSettingsView(palette: palette) }
             card {
                 Text(tr("Конфиденциальность")).font(.headline)
                 Toggle(tr("Скрывать IP-адреса"), isOn: $hideSensitive)
@@ -510,7 +653,7 @@ struct ContentView: View {
     }
 
     private var download: some View {
-        metric(tr("Загрузка"), icon: "arrow.down", rate: c.currentTraffic?.down ?? 0, total: c.rx, color: palette.accent)
+        metric(tr("Загрузка"), icon: "arrow.down", rate: c.currentTraffic?.down ?? 0, total: c.rx, color: palette.receive)
     }
 
     private var upload: some View {
@@ -542,7 +685,7 @@ struct ContentView: View {
                 }
                 guard c.traffic.count > 1, let end = c.traffic.last?.time else { return }
                 for (value, color): (KeyPath<TrafficSample, Double>, Color) in [
-                    (\.down, palette.accent), (\.up, palette.upload)
+                    (\.down, palette.receive), (\.up, palette.upload)
                 ] {
                     let line = Path { path in
                         for (index, sample) in c.traffic.enumerated() {
@@ -567,14 +710,26 @@ struct ContentView: View {
     }
 
     private func go(_ destination: MorePage) {
+        if page == .more, let current = morePage {
+            if current != destination { previousPages.append(current) }
+        } else {
+            backPage = page
+            previousPages.removeAll()
+        }
         page = .more
         morePage = destination
         showAddress = false
     }
 
+    private func back() {
+        morePage = previousPages.popLast()
+        if morePage == nil { page = backPage }
+        showAddress = false
+    }
+
     private func heading(_ title: String) -> some View {
         Text(tr(title))
-            .font(.title2.weight(.semibold))
+            .font(.title.weight(.bold))
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -595,7 +750,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8, content: content)
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 22).fill(raised ? palette.raised : palette.surface))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(raised ? palette.raised : palette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.border, lineWidth: 0.6).allowsHitTesting(false))
     }
 
     private func action(_ title: String, primary: Bool = false, _ run: @escaping () -> Void) -> some View {
@@ -604,22 +760,9 @@ struct ContentView: View {
     }
 
     private func rowLink(_ title: String, _ subtitle: String, icon: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            card {
-                HStack(spacing: 12) {
-                    Image(systemName: icon).foregroundColor(palette.accent).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(tr(title)).font(.headline).foregroundColor(palette.accent)
-                        detail(subtitle)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.caption).foregroundColor(palette.muted)
-                        .accessibilityHidden(true)
-                }
-            }
+        MobileGroup(palette: palette) {
+            MobileRow(palette: palette, icon: icon, title: title, subtitle: subtitle, action: run)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
     }
 }
 

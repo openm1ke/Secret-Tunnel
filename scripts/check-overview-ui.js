@@ -1,0 +1,175 @@
+// Exercise the built desktop with synthetic native replies. No SSH or interception.
+async page => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(7500);
+  await page.setViewportSize({width:1024, height:720});
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem("secret-tunnel.language", "ru");
+    localStorage.setItem("secret-tunnel.appearance", "light");
+    const profile = (id, name, jump_server_id = null) => ({
+      id, name, port:22, user:"demo", host:"203.0.113.1", key_path:"fixture", jump_server_id, strict_host_key_checking:"yes",
+      host_key_sha256:null, connect_timeout:8, server_alive_interval:15, server_alive_count_max:3, compression:false,
+    });
+    const f = window.__overview = {
+      calls:[], offline:false, rx:0, tx:0, delay:0,
+      config:{
+        selected_server_id:"a", selected_proxy_id:"local",
+        proxies:[{id:"local", name:"Local", host:"127.0.0.1",port:1080}],
+        servers:[profile("a","Берлин"), profile("b","Париж","a"),
+          ...Array.from({ length: 5 }, (_, i) => profile("p" + i, "Резерв " + i))],
+        settings:{redirect_processes:[], domain_rules:[], ssh_engine:"embedded", hide_sensitive:true, check_updates:false,
+          auto_reconnect:true, reconnect_delay_seconds:3, redirect_cli_path:"", ipinfo_token:"", dns:{resolver:"1.1.1.1"}},
+      },
+      status:{state:"stopped", started_at:null, ssh_engine:"embedded", ssh_route:[], server_name:"", ip:"",
+        country_code:"", last_error:"", checks:{running:false, report:null}, rx_total:0, tx_total:0},
+      redirect:{running:false, starting:false, platform:"macos", component_available:true, last_error:"", supports_domains:false},
+    };
+    window.__TAURI_INTERNALS__ = {
+      metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}}, transformCallback:()=>0, unregisterCallback:()=>{},
+      invoke: async (method, args) => {
+        if (f.offline && method === "tunnel_status") throw Error("IPC unavailable");
+        if (method === "get_config") return structuredClone(f.config);
+        if (method === "select_server") {
+          f.config.selected_server_id=args.id;
+          return structuredClone(f.config);
+        }
+        if (["start_tunnel","stop_tunnel","restart_tunnel"].includes(method)) {
+          f.calls.push(method);
+          if (f.reject) throw Error(f.reject);
+          f.status.state = method === "stop_tunnel" ? "stopping" : "starting";
+          return "accepted";
+        }
+        if (method === "tunnel_status") return structuredClone(f.status);
+        if (method === "redirect_status") return structuredClone(f.redirect);
+        if (method === "traffic_history") return [{ts:Math.floor(Date.now()/1000)-f.delay, rx_bps:f.rx, tx_bps:f.tx, latency_ms:20}];
+        if (["get_logs","session_history","scan_installed_applications","speedtest_history"].includes(method)) return [];
+        if (method === "application_icons") return {};
+        if (method === "update_status") return {ready:false, running:false, error:""};
+        if (method === "ssh_key_state") return {encrypted:false,unlocked:true};
+        return null;
+      },
+    };
+  });
+
+  const assert = (ok, message) => { if (!ok) throw Error(message); };
+  const button = name => page.getByRole("button",{name,exact:true});
+  const phase = name => page.locator('.hero[data-phase="'+name+'"]').waitFor();
+  const update = async (delta, ms=2600) => {
+    await page.evaluate(delta=>{
+      const f=window.__overview, {status, redirect, config, ...rest}=delta;
+      Object.assign(f, rest);
+      Object.assign(f.status, status);
+      Object.assign(f.redirect, redirect);
+      Object.assign(f.config, config);
+    },delta);
+    await page.clock.fastForward(ms);
+  };
+  const lanes = async (rx,tx) => {
+    await page.waitForFunction(([rx,tx]) =>
+      !!document.querySelector(".lane.receive")===rx && !!document.querySelector(".lane.send")===tx, [rx,tx]);
+  };
+  const modal = page.locator(".overviewDetails");
+  await page.goto(new URL("/", page.url()).href);
+  await phase("stopped");
+  const picker = page.locator(".overviewServerPicker select");
+  await picker.selectOption("b");
+  await page.locator(".route").getByText("Париж",{exact:true}).waitFor();
+  assert((await page.locator(".route").innerText()).includes("Берлин"),"Jump missing");
+  assert(await button("Перезапуск").getAttribute("title")==="Перезапуск","Restart tooltip missing");
+  await picker.focus();
+  await page.keyboard.press("Tab");
+  assert(await button("Старт").evaluate(el=>el===document.activeElement && getComputedStyle(el).outlineStyle!=="none"),"Start keyboard focus");
+  await page.keyboard.press("Enter");
+  await phase("starting");
+  assert(await picker.isDisabled(), "Session target is editable");
+  await lanes(false,false);
+  assert(await page.locator(".exitLamp").evaluate(el=>getComputedStyle(el).animationName!=="none"),"Missing wait animation");
+  await update({status:{state:"reconnecting",failover:{enabled:false,retry_in_ms:6000,backup:false,switches:0,target_name:"Париж"}}});
+  await phase("waiting");
+  await page.getByText(/Следующая попытка через/).waitFor();
+  await update({status:{failover:null, state:"reconnecting"}});
+  await phase("recovering");
+  await lanes(false,false);
+  await update({status:{state:"running", server_name:"Франкфурт", ssh_route:["Вена","Франкфурт"], started_at:1,
+    checks:{running:false,report:{checked_at:1,tcp:{status:"passed",ms:15}}}}});
+  await phase("running");
+  await lanes(false,false);
+  assert(await picker.locator("option:checked").innerText()==="Франкфурт","Actual server replaced by selected profile");
+  assert(!(await page.locator(".route").innerText()).includes("Берлин"),"Saved hop leaked into running route");
+  assert(await page.locator(".overviewRates strong").first().innerText()!=="—","Idle is a valid measurement");
+  assert(!(await page.locator(".overviewSummary .confirmed").count()),"SSH alone confirmed a protection");
+  await page.clock.fastForward(500);
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector(".exitLamp")).opacity==="1");
+  assert(!await page.locator(".tunnelScene").evaluate(el=>el.getAnimations({subtree:true}).some(a=>a.effect.getTiming().iterations===Infinity)), "Idle scene keeps animating");
+  assert(!await modal.locator(".connectionHealth").count(),"Closed details still mounted");
+  await modal.locator("summary").click();
+  await modal.getByText("Результат устарел").first().waitFor();
+  assert(!await modal.locator(".passed").count(),"Expired probe still marked as passed");
+  await modal.locator(":scope > summary").click();
+  await page.locator(".workspaceContent").evaluate(el=>el.scrollTo(0,0));
+  await update({rx:30000,tx:0});
+  await lanes(true,false);
+  await update({rx:0,tx:5000});
+  await lanes(false,true);
+  await update({rx:10000});
+  await lanes(true,true);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert(await page.locator(".lane").evaluateAll(nodes=>nodes.every(el=>getComputedStyle(el).animationName==="none")),"Reduced motion ignored");
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.evaluate(()=>{
+    Object.defineProperty(document,"hidden",{value:true,configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert(await page.locator(".lane").evaluateAll(nodes=>nodes.every(el=>getComputedStyle(el).animationPlayState==="paused")),"Hidden lanes keep animating");
+  await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event("visibilitychange"));});
+  await update({delay:8});
+  await lanes(false,false);
+  await update({delay:0,redirect:{running:true,application_guard:{active:true,ready:true,error:""}}});
+  await lanes(true,true);
+  await button("Остановить защиту приложений").waitFor();
+  await update({redirect:{application_guard:{active:true,ready:true,error:"Guard state unknown"}}});
+  await page.locator(".overviewSummary .caution").filter({hasText:"Строгая блокировка не подтверждена"}).waitFor();
+  await update({offline:true},11000);
+  await phase("unknown");
+  await lanes(false,false);
+  assert(!await page.locator(".overviewSummary .confirmed").count(), "Stale protection still confirmed");
+  assert(await button("Перезапуск").isDisabled(), "Can restart with stale IPC");
+  assert(await button("Стоп").isEnabled(),"Stop must remain available");
+  await update({offline:false,rx:0,tx:0});
+  await phase("running");
+  await button("Перезапуск").click();
+  await phase("starting");
+  await button("Стоп").click();
+  await phase("stopping");
+  await update({status:{state:"stopped",started_at:null},redirect:{running:false,application_guard:null},reject:"Host key mismatch 203.0.113.61"});
+  await phase("stopped");
+  await button("Старт").click();
+  await page.getByText(/Сверьте отпечаток/).waitFor();
+  await page.locator(".connectionFeedback summary").click();
+  assert(!(await page.locator(".connectionFeedback").innerText()).includes("203.0.113.61"),"Native error leaked IP");
+  assert(await page.evaluate(()=>window.__overview.calls.join())==="start_tunnel,restart_tunnel,stop_tunnel,start_tunnel","Extra or missing tunnel requests");
+  await update({reject:"",status:{state:"failed",last_error:"AGENT_INCOMPATIBLE"}});
+  await phase("error");
+  await page.getByText(/Проверьте версию агента в профиле сервера/).waitFor();
+  await button("Проверить профиль").click();
+  const list=page.getByRole("listbox");
+  await list.getByRole("option",{selected:true}).focus();
+  await page.keyboard.press("End");
+  assert(await list.getByRole("option").last().evaluate(el=>el===document.activeElement),"List keyboard navigation");
+  await page.keyboard.press("Enter");
+  await page.getByRole("searchbox",{name:"Поиск по названию"}).fill("Отсутствует");
+  await page.getByText("Нет совпадений").waitFor();
+  await button("Добавить").click();
+  assert(await page.locator(".serverName input").evaluate(el=>el===document.activeElement),"Missing new profile focus");
+  await button("Обзор").click();
+  await update({config:{servers:[], selected_server_id:""},status:{state:"stopped",last_error:""}});
+  await button("Импортировать").waitFor();
+  await button("Мастер настройки").waitFor();
+  await update({config:{servers:[{id:"x",name:"Тест"}],selected_server_id:"x",proxies:[]}});
+  await page.getByText("Для запуска добавьте локальный прокси.").waitFor();
+  assert(await button("Старт").isDisabled(),"Started without local proxy");
+  if (errors.length) throw Error(errors.join("\n"));
+  return "PASS: home controls, keyboard, measured lanes, idle, reduced/hidden, recovery, real route, stale IPC, masked errors, first run and missing proxy; mocked IPC.";
+}

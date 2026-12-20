@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Download, FolderOpen, KeyRound, Link2, Pause, Play, RefreshCcw } from "lucide-react";
 import DriveExplorer, { type Catalog, type DriveChange, type StoredFile } from "./DriveExplorer";
 import SharePanel, { type ShareSource } from "./SharePanel";
 import FileTraffic from "./FileTraffic";
+import { ToolServer } from "./ServerTools";
 import { useDriveQueue } from "./DriveUploadQueue";
 import { formatFileBytes as formatBytes } from "./components";
 import { serverChain, type ServerProfile } from "./appModel";
@@ -72,27 +73,46 @@ function jobFailure(fault: string | null) {
   }
 }
 
-export default function FilesPanel({ servers, defaultServer, onEditServer, onImportProfile, preferredServer }: { servers: Server[]; defaultServer: string; onEditServer?: (id: string) => void; onImportProfile?: (id: string) => void; preferredServer?: string | null }) {
+type FilesProps = {
+  servers: Server[];
+  defaultServer: string;
+  onEditServer?: (id: string) => void;
+  onImportProfile?: (id: string) => void;
+  preferredServer?: string | null;
+  active: boolean;
+  operating: boolean;
+  setOperating: (value: boolean) => void;
+  notify: (message: string, error?: boolean) => void;
+};
+
+export default function FilesPanel({ servers, defaultServer, onEditServer, onImportProfile, preferredServer,
+  active, operating, setOperating, notify }: FilesProps) {
+  // A transfer can finish while another workspace is visible.
+  const visible = useRef(active);
+  useLayoutEffect(() => { visible.current = active; }, [active]);
+  function reportInBackground(message: string, error?: boolean) {
+    if (!visible.current) notify(message, error);
+  }
   const [selected, setSelected] = useState(defaultServer);
-  const [operating, setOperating] = useState(false);
-  useEffect(() => {if(preferredServer)setSelected(preferredServer);},[preferredServer]);
+  useEffect(() => { if (preferredServer) setSelected(preferredServer); }, [preferredServer]);
   const server = servers.find(item => item.id === selected) ?? servers.find(item => item.id === defaultServer) ?? servers[0];
-  return <article className="filesPanel" aria-label={t("Файлы")}>
-    <header className="filesHeader">
-      <span className="filesRoute">{server ? t("Маршрут файлов: {0}", (serverChain(server, servers) || [server.name]).join(" → ")) : ""}</span>
-      {server && <div className="filesServer">
-        <label htmlFor="files-server">{t("Сервер")}</label>
-        <select id="files-server" value={server.id} disabled={operating} onChange={event => setSelected(event.target.value)}>
-          {servers.map(item => <option key={item.id} value={item.id}>{(serverChain(item, servers) || [item.name]).join(" → ")}</option>)}
-        </select>
-      </div>}
-    </header>
-    {server ? <FileWorkspace key={server.id} serverId={server.id} setOperating={setOperating} accessHelp={<DriveAccessHelp server={server} servers={servers} onSelect={setSelected} onEdit={onEditServer} onImport={onImportProfile}/>}/> :
+  const routes = servers.map(item => ({
+    id: item.id, name: (serverChain(item, servers) || [item.name]).join(" → "),
+  }));
+  return <article className="filesPanel" aria-label={t("Файлы")} hidden={!active}>
+    {server ? <FileWorkspace key={server.id} serverId={server.id} setOperating={setOperating} reportInBackground={reportInBackground}
+      picker={<ToolServer servers={routes} value={server.id} disabled={operating} id="files-server" onChange={setSelected}/>}
+      accessHelp={<DriveAccessHelp server={server} servers={servers} onSelect={setSelected}
+        onEdit={onEditServer} onImport={onImportProfile}/>}/> :
       <p className="panel">{t("Добавьте сервер в разделе «Серверы».")}</p>}
   </article>;
 }
 
-function FileWorkspace({ serverId, setOperating, accessHelp }: { serverId: string; setOperating: (value: boolean) => void; accessHelp: React.ReactNode }) {
+function FileWorkspace({ serverId, setOperating, reportInBackground, accessHelp, picker }: {
+  reportInBackground: FilesProps["notify"];
+  serverId: string; setOperating: (value: boolean) => void;
+  accessHelp: React.ReactNode; picker: React.ReactNode;
+}) {
   const [view, setView] = useState<View>("drive");
   const [toShare, setToShare] = useState<ShareSource | null>(null);
   const [revision, setRevision] = useState(0);
@@ -230,6 +250,7 @@ function FileWorkspace({ serverId, setOperating, accessHelp }: { serverId: strin
       await operation();
     } catch (error) {
       setOperationError(String(error));
+      reportInBackground(t("Операция с файлами прервана. Откройте «Файлы» и повторите попытку."), true);
     } finally {
       activeOperation.current = false;
       setOperating(false);
@@ -363,8 +384,11 @@ function FileWorkspace({ serverId, setOperating, accessHelp }: { serverId: strin
     });
   }
 
-  const queue = useDriveQueue(serverId, keyPresent === true, act, () => setRevision(value => value + 1), setMessage);
   const busy = operation !== null;
+  const queue = useDriveQueue(serverId, keyPresent === true, busy, act, () => setRevision(value => value + 1), text => {
+    setMessage(text);
+    reportInBackground(t("Файлы отправлены в Drive."));
+  });
   const needsSetup = loadError === "FILES_SETUP_REQUIRED";
   const showRecovery = locked && !keyError && !needsSetup;
   const keyExpanded = showKey || showRecovery || (keyPresent === false && !needsSetup) || !!keyError;
@@ -392,23 +416,23 @@ function FileWorkspace({ serverId, setOperating, accessHelp }: { serverId: strin
   }
   const titleFor = (id: string) => labels[id] || t("Файл {0}", id.slice(0, 8));
   return <>
-    <div className="filesToolbar">
+    <header className="filesToolbar">
       <div className="filesViews" role="group" aria-label={t("Раздел файлов")}>
         <button aria-pressed={view === "drive"} disabled={busy} onClick={() => switchView("drive")}><FolderOpen size={16}/>Drive</button>
         <button aria-pressed={view === "download"} disabled={busy} onClick={() => switchView("download")}><Download size={16}/>Download</button>
         <button aria-pressed={view === "share"} disabled={busy} onClick={() => switchView("share")}><Link2 size={16}/>Share</button>
       </div>
+      {picker}
       <div className="filesActions">
-        <button disabled={busy || keyPresent !== true || showRecovery} aria-expanded={keyExpanded}
+        <button title={t("Ключ файлов")} aria-label={t("Ключ файлов")} disabled={busy || keyPresent !== true || showRecovery} aria-expanded={keyExpanded}
           onClick={() => { setShowKey(!showKey); setConfirmSsh(false); setBackup(null); setPassword(""); setPasswordRepeat(""); }}>
-          <KeyRound size={16}/>{t("Ключ файлов")}
+          <KeyRound size={16}/><span>{t("Ключ файлов")}</span>
         </button>
-        {view !== "share" && <button disabled={busy || (view === "drive" && refreshing)} onClick={() => {
+        {view !== "share" && <button className="iconButton" title={t("Обновить список")} aria-label={t("Обновить список")} disabled={busy || (view === "drive" && refreshing)} onClick={() => {
           setOperationError(""); setMessage(""); setConfirmSsh(false); setKeyRevision(value => value + 1); setRevision(value => value + 1);
-        }}><RefreshCcw size={16}/>{t("Обновить список")}</button>}
+        }}><RefreshCcw size={16}/></button>}
       </div>
-    </div>
-
+    </header>
     <FileTraffic/>
     {offerSetup && <section className="panel filesSetup">
       <div>
@@ -478,7 +502,34 @@ function FileWorkspace({ serverId, setOperating, accessHelp }: { serverId: strin
         <span>{fullTrash.file.name || titleFor(fullTrash.file.id)}</span>
       </div>}
     </div>}
-    {(operation || message) && !(sending && upload) && <p className="filesFeedback" role="status">{operation || message}</p>}
+    {view === "drive" && queue.readError && <div className="filesError" role="alert">
+      <p>{queue.readError}</p>
+      <button disabled={busy} onClick={() => void queue.reload()}>{t("Проверить очередь")}</button>
+    </div>}
+    {(operation || message) && !queue.sending && !(sending && upload) && <p className="filesFeedback" role="status">{operation || message}</p>}
+
+    {view === "drive" && queue.panel}
+    {view === "drive" && upload && <section className="driveQueue filesRow" aria-label={t("Отправка в Drive…")} data-state={upload.stage === "paused" ? "waiting" : "active"}>
+        <div className="filesMeta">
+          <strong>{upload.name || titleFor(upload.id)}</strong>
+          {upload.stage === "encrypting" && <span>{t("Шифруем файл на устройстве…")}</span>}
+          {upload.stage === "sending" && <>
+            <span>{t("Отправлено {0} из {1}", formatBytes(upload.offset), formatBytes(upload.bytes))}</span>
+            <progress aria-label={t("Отправка в Drive…")} max={upload.bytes} value={upload.offset}/>
+          </>}
+          {upload.stage === "pausing" && <span>{t("Ставим на паузу…")}</span>}
+          {upload.stage === "paused" && <span>{t("Отправка приостановлена · {0}", formatBytes(upload.bytes))}</span>}
+          {upload.stage === "cancelling" && <span>{t("Отменяем отправку…")}</span>}
+        </div>
+        <div className="filesActions">
+          {upload.stage === "sending" && <button onClick={() => void invoke("drive_pause", { serverId, id: upload.id })
+            .catch(error => setOperationError(String(error)))}><Pause size={16}/>{t("Пауза")}</button>}
+          {upload.stage === "paused" && <>
+            <button className="primary" disabled={busy || !keyPresent} onClick={() => sendFile({ op: "resume", id: upload.id })}><Play size={16}/>{t("Продолжить")}</button>
+            <button disabled={busy} onClick={() => sendFile({ op: "cancel", id: upload.id })}>{t("Отменить отправку")}</button>
+          </>}
+        </div>
+    </section>}
 
     {view === "share" ? <SharePanel key={serverId} serverId={serverId} source={toShare} hasKey={keyPresent === true} busy={busy}
       run={act} notify={setMessage} openDrive={() => switchView("drive")} clear={() => setToShare(null)} />
@@ -547,32 +598,10 @@ function FileWorkspace({ serverId, setOperating, accessHelp }: { serverId: strin
           switchView("share");
           setToShare({ id: file.id, name: file.name, size: file.original_bytes, expected: file.expected, revision: catalog.revision });
         }}>
-      {queue.panel}
       {catalog.folder_error && !showRecovery && <p role="alert" className="filesError">{translateMessage(catalog.folder_error)}</p>}
       {!catalog.can_upload ? <p className="filesCaution">{t("Обновите агент для отправки файлов в Drive.")}</p> :
         keyPresent && !catalog.folder_error && (!catalog.revision ? <p className="filesCaution">{t("Обновите агент для работы с папками.")}</p> :
           !catalog.can_recycle && <p className="filesCaution">{t("Обновите агент для работы с корзиной и версиями.")}</p>)}
-      {upload && <div className="filesRow">
-        <div className="filesMeta">
-          <strong>{upload.name || titleFor(upload.id)}</strong>
-          {upload.stage === "encrypting" && <span>{t("Шифруем файл на устройстве…")}</span>}
-          {upload.stage === "sending" && <>
-            <span>{t("Отправлено {0} из {1}", formatBytes(upload.offset), formatBytes(upload.bytes))}</span>
-            <progress aria-label={t("Отправка в Drive…")} max={upload.bytes} value={upload.offset}/>
-          </>}
-          {upload.stage === "pausing" && <span>{t("Ставим на паузу…")}</span>}
-          {upload.stage === "paused" && <span>{t("Отправка приостановлена · {0}", formatBytes(upload.bytes))}</span>}
-          {upload.stage === "cancelling" && <span>{t("Отменяем отправку…")}</span>}
-        </div>
-        <div className="filesActions">
-          {upload.stage === "sending" && <button onClick={() => void invoke("drive_pause", { serverId, id: upload.id })
-            .catch(error => setOperationError(String(error)))}><Pause size={16}/>{t("Пауза")}</button>}
-          {upload.stage === "paused" && <>
-            <button disabled={busy || !keyPresent} onClick={() => sendFile({ op: "resume", id: upload.id })}><Play size={16}/>{t("Продолжить")}</button>
-            <button disabled={busy} onClick={() => sendFile({ op: "cancel", id: upload.id })}>{t("Отменить отправку")}</button>
-          </>}
-        </div>
-      </div>}
     </DriveExplorer>}
   </>;
 }

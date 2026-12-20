@@ -31,7 +31,7 @@ async page => {
   });
   await page.goto(new URL("/",page.url()).href);
   await page.getByRole("button",{name:"Серверы",exact:true}).click();
-  await page.locator(".workspaceSubnav").getByRole("button",{name:"Монитор сервера",exact:true}).click();
+  await page.locator(".workspaceToolsNav").getByRole("button",{name:"Монитор сервера",exact:true}).click();
   const panel=page.locator(".serverMonitor");
   await panel.getByText("Выберите сервер и обновите состояние. Активный туннель не требуется.").waitFor();
   if(await page.evaluate(()=>window.__monitor.calls.length)!==0)throw Error("Unexpected background SSH");
@@ -70,7 +70,7 @@ async page => {
   await page.clock.resume();
   await page.evaluate(()=>{localStorage.setItem("monitor-language","en");localStorage.setItem("monitor-theme","dark")});
   await page.reload();await page.getByRole("button",{name:"Servers",exact:true}).click();
-  await page.locator(".workspaceSubnav").getByRole("button",{name:"Server monitor",exact:true}).click();
+  await page.locator(".workspaceToolsNav").getByRole("button",{name:"Server monitor",exact:true}).click();
   await page.locator(".serverMonitor").getByRole("button",{name:"Refresh state",exact:true}).click();
   await page.locator(".serverMonitor").getByText("Ubuntu A").waitFor();
   await page.setViewportSize({width:860,height:740});

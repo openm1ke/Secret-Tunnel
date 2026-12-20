@@ -181,8 +181,12 @@ async page => {
             return catalog();
           }
           case "drive_batch_progress": {
-            if(args.cancel && fixture.batchResolve){fixture.batchPaused=true;const resolve=fixture.batchResolve;fixture.batchResolve=null;resolve({});}
-            return {busy:!!fixture.batchResolve,done:1024,total:4096,queue:{completed:0,count:2,name:"Резюме.txt",completed_bytes:0,total_bytes:8192}};
+            if (args.cancel && fixture.batchResolve) {
+              fixture.batchPaused = true;
+              fixture.batchResolve = null;
+              fixture.batchReject("Передача остановлена");
+            }
+            return {busy:!!fixture.batchResolve,recovery:fixture.recovery,done:1024,total:4096,queue:{completed:0,count:2,name:"Резюме.txt",completed_bytes:0,total_bytes:8192}};
           }
           case "drive_batch": {
             const action=args.action;
@@ -196,7 +200,11 @@ async page => {
             }
             if(action.op==="discard"){fixture.batch=null;return {};}
             if(action.op==="run"){
-              if(!fixture.batchPaused)return new Promise(resolve=>{fixture.batchResolve=resolve});
+              if(fixture.failBatch){fixture.failBatch=false;throw new Error("Сеть недоступна.");}
+              if (!fixture.batchPaused) return new Promise((resolve, reject) => {
+                fixture.batchResolve = resolve;
+                fixture.batchReject = reject;
+              });
               fixture.objects.unshift({id:first,name:"Резюме.txt",bytes:4096,folder:fixture.destination,original_bytes:2324,uploaded_at:1797010000,expected:{bytes:4096,sha256:Array(32).fill(17)}});
               fixture.objects.push({id:crypto.randomUUID(),name:"Второй.txt",bytes:4096,folder:fixture.destination,original_bytes:2324,uploaded_at:1797010000,expected:{bytes:4096,sha256:Array(32).fill(18)}});
               fixture.batch=null;return {};
@@ -517,6 +525,25 @@ async page => {
     if(!id)throw new Error("Native drop listener not installed");
     window.__callbacks[id]({event:"tauri://drag-drop",id:1,payload:{paths:["/fixture/Folder"],position:{x:300,y:300}}});
   });
+  const queue = panel.getByRole("region", {name: "Очередь загрузки"});
+  const progress = queue.getByRole("progressbar", {name: "Текущий файл"});
+  await progress.waitFor();
+  if (await progress.evaluate(e => e.value / e.max) !== .25) throw new Error("Expected current file progress, not aggregate bytes");
+  await queue.getByText("Завершено 0 из 2").waitFor();
+  await queue.locator("summary").click();
+  await queue.getByText("Второй.txt", {exact: true}).waitFor();
+  await page.screenshot({path: "output/playwright/files-queue.png"});
+  await page.getByRole("button", {name:"Обзор", exact:true}).click();
+  if (await queue.isVisible()) throw new Error("Transfer should not obscure other screens");
+  await page.getByRole("button", {name:"Файлы", exact:true}).click();
+  await progress.waitFor();
+  if (!await panel.getByLabel("Сервер", {exact:true}).isDisabled()) throw new Error("Active transfer lost its owner");
+  await page.evaluate(() => {window.__files.recovery = {phase:"waiting_network", attempt:1};});
+  await queue.getByRole("status").getByText("Ожидаем сеть",{exact:true}).waitFor();
+  await page.evaluate(() => {window.__files.recovery = {phase:"retrying", attempt:2};});
+  await queue.getByRole("status").getByText("Повторная попытка · 2",{exact:true}).waitFor();
+  await page.evaluate(() => {window.__files.recovery = null;});
+  await queue.locator("summary").click();
   await panel.getByRole("button", { name: "Пауза" }).click();
   if(!await page.evaluate(()=>window.__files.calls.some(call=>call[1]==="batch"&&call[2]==="paths"&&call[4][0]==="/fixture/Folder")))throw new Error("Drop did not enqueue native paths");
   await panel.getByRole("button", {name:"Продолжить очередь"}).waitFor();
@@ -526,6 +553,7 @@ async page => {
   await capacity.click();
   await panel.getByRole("button", {name:"Продолжить очередь"}).click();
   await row("Второй.txt").waitFor();
+  if (await queue.count()) throw new Error("Completed queue still shown");
   await row("Резюме.txt").getByRole("button", { name: "Сохранить", exact: true }).click();
   await panel.getByText("Файл сохранён.").waitFor();
   if (!await page.evaluate(() => window.__files.calls.some(call =>
@@ -537,6 +565,12 @@ async page => {
   }
   await upload.click();
   await panel.getByRole("button", { name: "Пауза" }).click();
+  await queue.getByText("Очередь приостановлена", {exact:true}).waitFor();
+  await page.evaluate(() => { window.__files.failBatch = true; });
+  await queue.getByRole("button", {name:"Продолжить очередь"}).click();
+  await queue.getByText("Передача прервана", {exact:true}).waitFor();
+  await panel.getByText(/Сеть недоступна/).waitFor();
+  if (!await queue.getByRole("button", {name:"Продолжить очередь"}).isEnabled()) throw Error("No recovery after batch failure");
   await panel.getByRole("button", {name:"Удалить очередь"}).click();
   await panel.getByRole("button", {name:"Подтвердить удаление очереди"}).click();
   await panel.getByRole("region", {name:"Очередь загрузки"}).waitFor({state:"detached"});
@@ -625,6 +659,16 @@ async page => {
   await page.screenshot({ path: "output/playwright/files-drive-dark.png" });
   await english.getByRole("button", {name: "Show more"}).click();
   await english.getByText("Резюме.txt", {exact: true}).waitFor();
+  await english.getByRole("button", {name: "Upload files", exact: true}).click();
+  await page.waitForFunction(() => !!window.__files.batchResolve);
+  await page.getByRole("button", {name:"Overview", exact:true}).click();
+  await page.evaluate(() => {
+    window.__files.batch = null;
+    window.__files.batchResolve({});
+    window.__files.batchResolve = null;
+  });
+  await page.getByText("Files uploaded to Drive.", {exact: true}).waitFor();
+  await page.getByRole("button", {name:"Files", exact:true}).click();
   await english.getByRole("button", {name: "Share", exact: true}).click();
   await english.getByRole("button", {name: "Install Share", exact: true}).waitFor();
   if (await english.evaluate(element => element.scrollWidth > element.clientWidth + 1)) throw new Error("Share overflow");

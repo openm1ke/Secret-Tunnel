@@ -113,7 +113,7 @@ export type DomainStats = { events: number; unknown: number; rules: { id: string
 export type RedirectStatus = { running: boolean; starting: boolean; platform: string; requires_administrator: boolean; supports_system_ssh: boolean; supports_domains: boolean; setup_message: string; pid: number | null; administrator: boolean; component_available: boolean; tun_available?: boolean; last_error: string; domain_stats?: DomainStats; system_dns_protected?: boolean; system_dns_blocking?: boolean; application_guard?: { active: boolean; ready: boolean; error: string; restarts?: number } | null };
 export type InstalledApp = { id: string; name: string; executable: string; patterns: string[]; source: string; primary?: string };
 
-export type BusyAction = "connect" | "disconnect" | "restart" | "save" | "delete" | "logs" | null;
+export type BusyAction = "connect" | "disconnect" | "restart" | "redirect" | "save" | "delete" | "logs" | null;
 
 export const emptyServer: ServerProfile = {
   id: "", name: "", host: "", port: 22, user: "", key_path: "~/.ssh/id_ed25519", jump_server_id: null, compression: false,

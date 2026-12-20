@@ -6,6 +6,7 @@ async page => {
   page.on('pageerror', error => errors.push(error.message));
   const assert = (value, message) => { if (!value) throw Error(message); };
   await page.addInitScript(() => {
+    if (window.top !== window) return;
     localStorage.setItem('secret-tunnel.language', localStorage.getItem('editor-test-language') || 'ru');
     localStorage.setItem('secret-tunnel.appearance', localStorage.getItem('editor-test-theme') || 'light');
     const clone = value => JSON.parse(JSON.stringify(value));
@@ -63,6 +64,10 @@ async page => {
     await reset();
     await page.evaluate(()=>{
       const f=window.__editorFixture;
+      f.config.servers[0].name='Exit '+ 'Z'.repeat(135);
+      f.config.servers[1].name='Relay '+ 'Q'.repeat(140);
+      f.config.servers[0].jump_server_id='beta';
+      f.config.servers.push(...Array.from({ length: 10 }, (_, i) => ({...f.config.servers[1], id:'test-'+i, name:'Test '+i})));
       f.apps=Array.from({length:24},(_,i)=>({id:'demo-'+i,name:'Demo application '+i,executable:'C:\\Programs\\Demo'+i+'.exe',patterns:['demo'+i+'.exe'],source:'manual'}));
       f.config.settings={...f.config.settings,redirect_processes:f.apps.slice(0,8).flatMap(a=>a.patterns),windows_app_guard:true,windows_system_dns:true,priority_udp_ssh:true,ssh_tuning:{cipher:'auto',channel_buffer_messages:32,channel_receive_window_bytes:4194304,tcp_interactive_bytes:65536}};
       f.statusOverride={state:'running',app_version:'0.4.1',server_id:'beta',server_name:'Demo exit',country_code:'',country_name:'',country_flag:'',last_error:'',proxy_id:'one',proxy_name:'Local',pid:null,proxy_host:'127.0.0.1',proxy_port:1080,ssh_engine:'embedded',ssh_route:['Relay','Exit'],ip:'203.0.113.8',rx_total:0,tx_total:0,started_at:Math.floor(Date.now()/1000)-120,dns:{resolver:'94.140.14.14',domains:'selected',tls:{server_name:'dns.adguard-dns.com',port:853}},checks:{running:false,report:null}};
@@ -71,13 +76,22 @@ async page => {
     await page.waitForTimeout(2700);
     for(const theme of ['light','dark']) {
       await nav('Настройки').click();await page.getByRole('combobox',{name:'Тема',exact:true}).selectOption(theme);
-      for(const width of [960,1280,1920]) {
-        await page.setViewportSize({width,height:1000});
+      for(const [width,height] of [[819,576],[960,720],[1024,720],[1280,800],[1920,1080]]) {
+        await page.setViewportSize({width,height});
         for(const [tab,selector] of [['Серверы','.serverProfiles'],['Приложения','.appsPanel'],['Диагностика','.privacyPanel'],['Настройки','.settingsPanel'],['Обзор','.connect']]) {
           await nav(tab).click();await page.locator(selector).waitFor();
           assert(await page.locator(selector).evaluate(el=>el.scrollWidth<=el.clientWidth+1),tab+' pane overflows '+width);
           assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tab+' viewport overflows '+width);
+          if(tab==='Настройки') {
+            assert(await page.locator('.settingsColumns').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'settings overflow with a long profile name');
+          }
           if(tab==='Серверы') {
+            assert(await page.locator('.serverPath').evaluate(el=>el.clientHeight<60),'long route pushes the rest of the form down');
+            assert(await page.locator('.profileItem').first().evaluate(el=>[...el.children].every(row=>row.clientHeight>=12)),'profile metadata clipped');
+            const advanced = page.locator('.serverEditor .advanced > summary');
+            await advanced.click();
+            assert(await page.locator('.serverEditor .advanced .checkboxLine').evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.querySelector('input').clientWidth<30),'compression label exceeds form');
+            await advanced.click();
             assert(await page.locator('.serverEditor > .formGrid').evaluate(el=>[...el.querySelectorAll('input,select')].every(input=>input.getBoundingClientRect().right<=el.getBoundingClientRect().right+1)),'server input exceeds form');
           }
           if(tab==='Приложения') {

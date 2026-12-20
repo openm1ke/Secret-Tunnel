@@ -110,7 +110,7 @@ async (page) => {
   await page.goto(new URL("/", page.url()).href);
   await page.getByRole("button",{name:"Серверы",exact:true}).click();
   await page
-    .locator(".workspaceSubnav")
+    .locator(".workspaceToolsNav")
     .getByRole("button", { name: "SSH-терминал", exact: true })
     .click();
   const panel = page.locator(".terminalPanel");
@@ -139,6 +139,16 @@ async (page) => {
     )
   )
     throw Error("Remote HTML executed");
+  const screen = panel.frameLocator("iframe").locator(".terminalScreen");
+  for (const [width, height] of [[819, 576], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    const bounded = await screen.evaluate(el => {
+      const row = document.querySelector(".terminalKeys").getBoundingClientRect();
+      return el.getBoundingClientRect().bottom <= row.top + 1 && row.bottom <= innerHeight + 1
+        && [...document.querySelectorAll(".terminalKeys button")].every(button => button.getBoundingClientRect().right <= innerWidth);
+    });
+    if (!bounded) throw Error("Terminal overlaps its keyboard at " + width);
+  }
   await panel.frameLocator("iframe").locator("textarea").focus();
   await page.keyboard.type("pwd");
   await page.keyboard.press("Enter");
@@ -174,6 +184,8 @@ async (page) => {
       ),
     );
   await panel.getByRole("dialog").waitFor();
+  if (!(await panel.getByRole("button", { name: "Отмена", exact: true }).evaluate(el => el === document.activeElement)))
+    throw Error("Multiline paste should default to cancellation");
   await panel.getByRole("button", { name: "Отмена", exact: true }).click();
   if (
     await page.evaluate(() =>
@@ -185,11 +197,11 @@ async (page) => {
     throw Error("Unconfirmed multiline paste escaped");
   await page.screenshot({ path: "output/playwright/ssh-terminal-desktop.png" });
   await page
-    .locator(".workspaceSubnav")
+    .locator(".workspaceToolsNav")
     .getByRole("button", { name: "Монитор сервера", exact: true })
     .click();
   await page
-    .locator(".workspaceSubnav")
+    .locator(".workspaceToolsNav")
     .getByRole("button", { name: "SSH-терминал", exact: true })
     .click();
   if (

@@ -84,7 +84,10 @@
 
   // Numbered marks on screenshots, matched to the list under each one.
   document.querySelectorAll("figure.shot[data-pins]").forEach((figure) => {
-    const legend = figure.nextElementSibling?.matches("ol.legend") ? figure.nextElementSibling : null;
+    // A macOS screenshot and its Windows variant share the same instructions.
+    let next = figure.nextElementSibling;
+    while (next?.matches("figure.shot")) next = next.nextElementSibling;
+    const legend = next?.matches("ol.legend") ? next : null;
     const items = legend ? [...legend.children] : [];
     figure.dataset.pins.split(";").forEach((pair, index) => {
       const [x, y] = pair.split(",").map(Number);

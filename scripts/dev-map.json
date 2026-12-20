@@ -35,14 +35,22 @@
       "entry": [
         "src/main.tsx",
         "src/WorkspaceNavigation.tsx#WorkspaceNavigation",
+        "src/OverviewPanel.tsx#OverviewPanel",
+        "src/connectionView.ts#connectionView",
+        "src/TunnelScene.tsx",
+        "src/overview.css",
         "src/OverviewSummary.tsx#OverviewSummary",
+        "src/ProfileList.tsx",
+        "src/ApplicationControls.tsx",
+        "src/SettingsPanel.tsx#SettingsPanel",
+        "src/ServerTools.tsx#ToolServer",
         "src/hooks/useDesktopState.ts#useDesktopState",
         "src/hooks/useProfileEditors.ts#useProfileEditors",
         "src/appModel.ts",
         "src-tauri/src/lib.rs#save_settings",
         "src-tauri/src/lib.rs#save_application_settings"
       ],
-      "flow": "Panels → desktop hooks → Tauri commands → native state. Draft ownership stays in profile editors.",
+      "flow": "WorkspaceNavigation → App → panels → desktop hooks → Tauri. Overview uses fresh controller snapshots and current-session traffic. Draft ownership stays in profile editors.",
       "watch": [
         "src/**",
         "src-tauri/src/lib.rs",
@@ -64,6 +72,7 @@
       ],
       "guidance": [
         "src/AGENTS.md",
+        "docs/development/DESKTOP-DESIGN-RETHINK.md",
         "src-tauri/AGENTS.md"
       ]
     },
@@ -305,6 +314,9 @@
       "summary": "Encrypted Drive, folder catalog, queues and storage quota",
       "entry": [
         "src/FilesPanel.tsx#FilesPanel",
+        "src/DriveExplorer.tsx",
+        "src/DriveUploadQueue.tsx#useDriveQueue",
+        "src/FileTraffic.tsx#FileTraffic",
         "src/DriveAccessHelp.tsx#DriveAccessHelp",
         "src-tauri/src/desktop_files.rs#drive_page",
         "src-tauri/src/desktop_files/upload.rs",
@@ -331,6 +343,9 @@
       "flow": "Drive UI → platform adapter → shared catalog/encryption → verified SSH file protocol → agent store. Keep file keys and remote objects distinct.",
       "watch": [
         "src/FilesPanel.tsx",
+        "src/Drive*.tsx",
+        "src/FileTraffic.tsx",
+        "src/SharePanel.tsx",
         "src-tauri/src/desktop_files*",
         "src-tauri/src/drive_*",
         "file-core/**",
@@ -409,6 +424,7 @@
         "android/app/src/main/java/dev/secrettunnel/android/TerminalApi.kt",
         "ios/Shared/TerminalApi.swift",
         "src/TerminalPanel.tsx",
+        "src/ServerTools.tsx",
         "tunnel-core/src/ssh_terminal.rs#start_desktop",
         "src-tauri/src/terminal_viewer.rs",
         "terminal-viewer/index.html",
@@ -419,6 +435,7 @@
       "flow": "Host-only saved credentials → versioned Terminal Command → verified core PTY manager → typed phase/failure and bounded base64 output frames. Renderer ACK owns drain; Close tombstones prevent stale admission; no command replay.",
       "watch": [
         "src/TerminalPanel.tsx",
+        "src/ServerTools.tsx",
         "src/terminal/*",
         "terminal-viewer/**",
         "tunnel-core/src/ssh_terminal.rs",
@@ -455,6 +472,7 @@
       "summary": "Read-only VPS CPU, RAM, disk, services and package cache",
       "entry": [
         "src/ServerMonitorPanel.tsx",
+        "src/ServerTools.tsx",
         "tunnel-core/src/server_api.rs#inspect",
         "tunnel-core/src/server_monitor.rs#inspect_with_trust",
         "tunnel-core/src/server_api.rs#cancel",
@@ -466,6 +484,7 @@
       "flow": "Monitor UI → shared fixed collector over verified SSH exec → bounded snapshot. Package cache check is opt-in; no sudo or package updates.",
       "watch": [
         "src/ServerMonitorPanel.tsx",
+        "src/ServerTools.tsx",
         "tunnel-core/src/server_monitor.rs",
         "tunnel-core/src/server_api.rs",
         "tunnel-core/tests/server_monitor.rs",
@@ -545,6 +564,8 @@
       "summary": "Privacy status, connection probes, traffic and speed tests",
       "entry": [
         "src/PrivacyPanel.tsx",
+        "src/ConnectionHealth.tsx",
+        "src/connectionView.ts",
         "tunnel-core/src/connection_checks.rs",
         "tunnel-core/src/connection_observations.rs",
         "tunnel-core/src/transport_health.rs",
@@ -555,6 +576,9 @@
       "flow": "Transport/OS evidence → bounded snapshots → privacy/stats UI. Successful SOCKS probes do not prove interception or absence of leaks.",
       "watch": [
         "src/*Privacy*",
+        "src/Overview*.tsx",
+        "src/connectionView.ts",
+        "src/ConnectionHealth.tsx",
         "src/*Stats*",
         "src/*Speed*",
         "src-tauri/src/connection_*",

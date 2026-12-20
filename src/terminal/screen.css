@@ -12,30 +12,6 @@
 .terminalScreen .xterm-viewport {
   overscroll-behavior: contain;
 }
-.terminalPanel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 540px;
-  height: calc(100vh - 100px);
-}
-.terminalPanel .terminalScreen {
-  flex: 1;
-}
-.terminalTools {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.terminalTools select {
-  max-width: 320px;
-}
-.terminalHint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
 .terminalMobile {
   margin: 0;
   background: #102027;
@@ -73,15 +49,52 @@
   font-size: 12px;
 }
 
-.terminalFrame {
-  flex: 1;
-  min-height: 300px;
-  width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: #102027;
+/* Only the sandboxed desktop iframe uses this layout. Native mobile views are top level. */
+.terminalEmbedded {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: #141d2a;
+  color: #e2ebf7;
+  color-scheme: dark;
 }
-
-.terminalWorkspace:not([hidden]) {display:flex;flex-direction:column;flex:1;min-height:0;}
-.terminalWorkspace .terminalPanel {flex:1;min-height:0;height:100%;overflow:hidden;}
-.terminalWorkspace .terminalFrame {min-height:160px;height:100%;}
+.terminalEmbedded .terminalScreen {
+  grid-area: 1 / 1 / 2 / -1;
+  box-sizing: border-box;
+  height: auto;
+  background: #141d2a;
+  min-width: 0;
+  padding: 12px;
+}
+.terminalEmbedded .xterm-viewport { background-color: #141d2a; }
+.terminalEmbedded .terminalKeys, .terminalEmbedded .terminalStatus {
+  background: #1d2a3a;
+  border-top: 1px solid #354359;
+  display: flex;
+  align-items: center;
+  padding: 7px 10px;
+}
+.terminalEmbedded .terminalKeys { grid-area: 2 / 1; gap: 5px; flex-wrap: wrap; }
+.terminalEmbedded .terminalKeys button {
+  min-height: 28px;
+  min-width: 30px;
+  padding: 0 9px;
+  font: 12px system-ui;
+  color: #e2ebf7;
+  background: #263547;
+  border: 1px solid #42546a;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.terminalEmbedded .terminalKeys button:hover { background: #35485f; }
+.terminalEmbedded .terminalKeys button:focus-visible { outline: 2px solid #a7c7ff; outline-offset: 1px; }
+.terminalEmbedded .terminalKeys button:active { background: #141d2a; }
+.terminalEmbedded .terminalStatus {
+  grid-area: 2 / 2;
+  max-width: 26vw;
+  overflow-wrap: anywhere;
+  color: #adbed4;
+}
+@media (max-width: 730px) {
+  .terminalEmbedded .terminalKeys button { min-width: 26px; padding: 0 6px; }
+}

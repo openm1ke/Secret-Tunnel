@@ -1,3 +1,4 @@
+import ProfileList from "./ProfileList";
 import { Plus, Save, Star, Trash2 } from "lucide-react";
 import { t } from "./i18n";
 import { AppConfig, BusyAction, emptyProxy } from "./appModel";
@@ -11,23 +12,17 @@ export default function ProxyProfilesPanel({ config, editor, busy, sessionActive
   const openProxyDraft = editor.proxy.open;
   const { updateProxy } = editor;
   return (
-    <div className="split">
+    <div className="split proxyProfiles">
       <section className="panel listPanel">
         <header className="panelHead">
           <h2>{t("Локальные прокси")}</h2>
           <button className="ghost" onClick={() => openProxyDraft(emptyProxy, true)}><Plus size={15} />{t("Добавить")}</button>
         </header>
         <p className="panelIntro">{t("SOCKS5-адрес на этом компьютере. Его можно указать в браузере или программе, а перехват приложений использует его сам.")}</p>
-        <div className="profileList" role="listbox" aria-label={t("Локальные прокси")}>
-          {config.proxies.map((proxy) => (
-            <button key={proxy.id} role="option" aria-selected={proxy.id === proxyDraft.id}
-              className={`profileItem${proxy.id === proxyDraft.id ? " editing" : ""}`}
-              onClick={() => openProxyDraft(proxy)}>
-              <span className="profileName">{proxy.name}{proxy.id === config.selected_proxy_id && <em className="activeBadge"><Star size={11} />{t("для подключения")}</em>}</span>
-              <span className="profileMeta mono">{proxy.host}:{proxy.port}</span>
-            </button>
-          ))}
-        </div>
+        <ProfileList items={config.proxies} label={t("Локальные прокси")} editing={proxyDraft.id}
+          selected={config.selected_proxy_id} onOpen={openProxyDraft}>
+          {proxy => <span className="profileMeta mono">{proxy.host}:{proxy.port}</span>}
+        </ProfileList>
       </section>
       <section className="panel">
         <header className="panelHead">
@@ -47,6 +42,7 @@ export default function ProxyProfilesPanel({ config, editor, busy, sessionActive
           <label><span>{t("Порт")}</span><input type="number" disabled={sessionActive} value={proxyDraft.port} onChange={(event) => updateProxy("port", Number(event.target.value))} /></label>
         </div>
         <div className="actions">
+          <span className="draftStatus" role="status">{editor.proxy.dirty ? t("Есть несохранённые изменения") : ""}</span>
           <button className="primary" disabled={busy !== null || sessionActive || !proxyDraft.id} onClick={editor.saveProxy}><Save size={15} />{t("Сохранить")}</button>
           <button className="quietDanger" disabled={busy !== null || !proxyDraft.id || sessionActive} onClick={editor.deleteProxy}><Trash2 size={15} />{t("Удалить")}</button>
         </div>

@@ -1,20 +1,25 @@
-## Secret Tunnel 0.4.8
+## Secret Tunnel 0.4.9
 
-Монитор сервера, обновление агента и диагностика используют общее Rust-ядро.
+В этой версии обновился интерфейс для macOS и Windows. В «Обзоре» рядом с сервером и маршрутом теперь находятся большая кнопка «Старт» и отдельный «Перезапуск». После подключения основная кнопка меняется на «Стоп».
 
-- Android, iOS и десктоп получают проверенный снимок ресурсов и служб сервера. Запрос монитора можно отменить при смене экрана или сервера.
-- Общая логика проверяет подписанный архив агента и подтверждает установленную версию. Проверка ключей всех SSH-узлов сохраняется.
-- Диагностика различает результаты TCP/UDP/DNS-проб и подтверждение системного перехвата. Готовый SSH сам по себе не подтверждает блокировку утечек.
-- Подготовлены Android AAR и Apple XCFramework с отдельными примерами клиентов для дальнейшей разработки нативного интерфейса.
+- Свет в туннеле показывает состояние SSH. Во время подключения он пульсирует, после подключения горит ровно. Движение появляется только при передаче данных. Можно использовать системное сокращение движения.
+- Перехват приложений, блокировка при обрыве и DNS показаны отдельно. По ним видно, что подтверждено и где данные устарели. Подробные проверки открываются в «Диагностике».
+- В «Серверах» проще найти профиль и проверить цепочку. В «Приложениях» виден результат автоматического применения правил. Настройки показывают, какие изменения ещё нужно сохранить.
+- В Drive над списком файлов видны очередь, прогресс текущего файла, пауза и повторные попытки. Можно сменить раздел во время загрузки.
+- SSH-терминал и монитор сервера открываются прямо из бокового меню. Обновлены встроенная справка и иллюстрации.
 
-Локально прошли 157 модульных тестов на каждом Rust-бэкенде, 77 desktop-тестов, по 48 Android/TV-тестов, проверки Android Emulator и Swift/C, независимый клиент iOS Simulator и установка подписанного агента на временной Ubuntu. Физические устройства, сон и смена сети требуют отдельной проверки. Задержка открытия SSH-канала через промежуточный узел остаётся нерешённой.
+Существующие профили, ключи и файлы сохраняются. **Обновите приложение и агент до 0.4.9.** Версию агента можно проверить в «Настройки» → «О программе» → «Агент на сервере».
 
-Обновите приложение и агент до **0.4.8**. В выпуск входят Windows x64 setup/portable, macOS universal DMG/ZIP, Android, Android TV и Linux x86_64 агент. Публичная IPA не выпускается.
+В выпуск входят Windows x64 (установщик и portable), macOS universal (DMG и ZIP), Android, Android TV и агент Linux x86_64. Публичная IPA для iOS не выпускается.
 
 ## English
 
-Server monitoring, agent installation confirmation and session diagnostics now share typed Rust contracts across clients. Monitoring is cancellable and bounded. Signed archives and SSH host verification remain mandatory. Proxy probe success does not establish OS interception or fail-closed protection.
+The macOS and Windows apps have a new desktop interface. Overview puts the selected server, route, Start or Stop, and a separate Restart button together.
 
-Android AAR and Apple XCFramework packaging supports independent native consumers. Local Rust, desktop, Android/TV, Swift/C, simulator and disposable SSH checks passed. Physical-device sleep/network acceptance and intermittent SSH channel latency remain open.
+- The tunnel light pulses while connecting and stays steady when SSH is connected. Directional motion follows recent traffic and respects reduced motion.
+- App interception, disconnect protection and DNS each show their own status. Stale data is marked unavailable. Diagnostics holds the detailed checks.
+- Find profiles and review jump hosts in Servers. Apps shows when rules have been applied. Settings shows unsaved changes.
+- Drive shows the upload queue above the file list with per-file progress, pause and retry states. Uploads can continue while you use other sections.
+- The SSH terminal and server monitor are one click away in the sidebar. The built-in guide includes updated screenshots.
 
-Update applications and the server agent to **0.4.8**. No public iOS IPA.
+Existing profiles, keys and file formats are unchanged. **Update the app and server agent to 0.4.9.** Packages cover Windows x64, universal macOS, Android, Android TV and the Linux x86_64 server agent. There is no public iOS IPA.

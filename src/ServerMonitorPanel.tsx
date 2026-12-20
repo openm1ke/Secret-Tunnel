@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Activity, RefreshCcw } from "lucide-react";
+import { RefreshCcw } from "lucide-react";
 import { t, formatLocale, translateMessage } from "./i18n";
+import { ToolConnectionInfo, ToolServer } from "./ServerTools";
 import { formatFileBytes } from "./components";
 import { formatDuration } from "./StatsPanel";
 
@@ -27,9 +28,13 @@ function service(value:string) {
     default:return t("Проверка недоступна");
   }
 }
-function Metric({label,value,hint,warning=false}:{label:string;value:string;hint?:string;warning?:boolean}) {
+function Metric({label,value,hint,warning=false,fraction}:{
+  label:string;value:string;hint?:string;warning?:boolean;fraction?:number;
+}) {
   return <section className={"serverMetric"+(warning?" serverMetricWarning":"")}>
-    <h3>{label}</h3><strong>{value}</strong>{hint&&<p>{hint}</p>}
+    <h3>{label}</h3><strong>{value}</strong>
+    {fraction != null && <meter aria-label={label} value={fraction} min={0} max={1}/>}
+    {hint&&<p>{hint}</p>}
   </section>;
 }
 export default function ServerMonitorPanel({servers,defaultServer}:{servers:{id:string;name:string}[];defaultServer:string}) {
@@ -73,42 +78,56 @@ export default function ServerMonitorPanel({servers,defaultServer}:{servers:{id:
     const timer=setInterval(()=>{if(!document.hidden)void refreshRef.current()},30000);
     return()=>clearInterval(timer);
   },[automatic,server]);
-  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer)},[]);
+  useEffect(() => {
+    if (!received) return;
+    const updateAge = () => { if (!document.hidden) setNow(Date.now()); };
+    const timer = setInterval(updateAge, 1000);
+    document.addEventListener("visibilitychange", updateAge);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateAge);
+    };
+  }, [received]);
   const stale=received>0&&now-received>75000;
   const root=snapshot?.disks.find(d=>d.scope==="root");
-  return <section className="panel serverMonitor">
-    <header className="panelHead"><div><h2><Activity size={21}/>{t("Монитор сервера")}</h2>
-      <p className="panelIntro">{t("Ресурсы и службы выбранного сервера через проверенный SSH.")}</p></div>
-      <label>{t("Сервер")}<select value={server} onChange={e=>setServer(e.target.value)}>
-        {!servers.length&&<option value="">{t("Нет серверов")}</option>}
-        {servers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
-      </select></label>
-    </header>
-    <div className="filesActions">
-      <button className="primary" disabled={loading||!server} onClick={()=>void refresh()}><RefreshCcw size={15}/>{loading?t("Получаем состояние…"):t("Обновить состояние")}</button>
-      <label className="serverMonitorAuto"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("Обновлять каждые 30 с")}</label>
+  return <section className="panel serverMonitor" aria-label={t("Монитор сервера")}>
+    <div className="serverTools">
+      <ToolServer servers={servers} value={server} onChange={setServer}/>
+      <button className="primary" disabled={loading||!server} onClick={()=>void refresh()}>
+        <RefreshCcw size={15}/>{loading?t("Получаем состояние…"):t("Обновить состояние")}
+      </button>
+      <label className="serverMonitorAuto">
+        <input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("Обновлять каждые 30 с")}
+      </label>
     </div>
-    <p className="fieldNote">{t("Только чтение. Не меняем настройки, не используем sudo и не обновляем пакеты.")}</p>
-    <p className="fieldNote">{t("Подлинность сервера проверяется по отпечатку в профиле или ранее сохранённой записи known_hosts. Ключ доступа для входа берётся из профиля.")}</p>
-    {error&&<p className="filesError" role="alert">{error}</p>}
+    <ToolConnectionInfo/>
+    {error&&<p className="toolError" role="alert">{error}</p>}
     {!snapshot&&!loading&&!error&&<p className="serverMonitorEmpty">{t("Выберите сервер и обновите состояние. Активный туннель не требуется.")}</p>}
     {snapshot&&<>
-      <div className="serverSnapshotHead" role="status">
-        <strong>{stale?t("Снимок устарел"):loading?t("Обновляем снимок…"):t("Снимок получен")}</strong>
+      <div className="serverSnapshotHead" data-stale={stale}>
+        <strong role="status">{stale?t("Снимок устарел"):loading?t("Обновляем снимок…"):t("Снимок получен")}</strong>
         <span>{t("Получен {0} с назад",Math.max(0,Math.floor((now-received)/1000)))}</span>
         <span>{t("Запрос через SSH: {0} мс",snapshot.request_ms)}</span>
       </div>
       <p className="fieldNote">{snapshot.os??t("Система не определена")}{snapshot.uptime_seconds!==null&&<> · {t("Без перезагрузки: {0}",formatDuration(snapshot.uptime_seconds))}</>}</p>
       <div className={"serverMetrics"+(stale?" serverMetricsStale":"")}>
         <Metric label={t("Загрузка CPU")} value={percent(snapshot.cpu_percent)} warning={(snapshot.cpu_percent??0)>90}
+          fraction={snapshot.cpu_percent === null ? undefined : snapshot.cpu_percent / 100}
           hint={snapshot.cpu_count===null?undefined:t("Логических CPU: {0}",snapshot.cpu_count)}/>
         <Metric label={t("Свободная память")} value={bytes(snapshot.memory_available)}
+          fraction={snapshot.memory_total && snapshot.memory_available != null ? snapshot.memory_available / snapshot.memory_total : undefined}
           hint={t("Всего: {0}",bytes(snapshot.memory_total))}/>
         <Metric label={t("Свободно на системном диске")} value={bytes(root?.free_bytes??null)}
+          fraction={root?.total_bytes && root.free_bytes != null ? root.free_bytes / root.total_bytes : undefined}
           hint={t("Всего: {0}",bytes(root?.total_bytes??null))}
           warning={!!root?.total_bytes&&root.free_bytes!==null&&root.free_bytes/root.total_bytes<.1}/>
-        <Metric label={t("Сеть сервера сейчас")} value={"↓ "+bytes(snapshot.rx_bytes_per_second)+"/"+t("с")+" · ↑ "+bytes(snapshot.tx_bytes_per_second)+"/"+t("с")}/>
+        <section className="serverMetric">
+          <h3>{t("Сеть сервера сейчас")}</h3>
+          <strong>↓ {snapshot.rx_bytes_per_second === null ? "—" : bytes(snapshot.rx_bytes_per_second)+"/"+t("с")}</strong>
+          <strong>↑ {snapshot.tx_bytes_per_second === null ? "—" : bytes(snapshot.tx_bytes_per_second)+"/"+t("с")}</strong>
+        </section>
       </div>
+      <div className="serviceColumns">
       <section className="serverServices" aria-label={t("Службы сервера")}>
         <h3>{t("Службы сервера")}</h3>
         <dl>
@@ -130,6 +149,7 @@ export default function ServerMonitorPanel({servers,defaultServer}:{servers:{id:
         </>:<p>{snapshot.updates.status==="not_requested"?t("Кэш обновлений ещё не проверялся."):t("Кэш обновлений недоступен. Поддерживается локальный индекс APT.")}</p>}
         {snapshot.updates.checked_at&&<p className="fieldNote">{t("Проверка кэша: {0}",new Date(snapshot.updates.checked_at*1000).toLocaleString(formatLocale()))}</p>}
       </section>
+      </div>
       <details className="serverServices"><summary>{t("Подробности измерения")}</summary>
         <p>{t("Счётчики относятся к ресурсам, видимым серверу. Лимиты контейнера могут отличаться.")}</p>
         <p>{t("Сеть — сумма интерфейсов без loopback, не тест пропускной способности. Виртуальные интерфейсы могут учитывать один поток повторно.")}</p>

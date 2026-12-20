@@ -1,0 +1,148 @@
+.connect { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(14px, 2.2vh, 24px); }
+.connectionPanel, .overviewSummary {
+  border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 2px 4px #172b4503;
+}
+.hero {
+  --sky: #e4edf8; --sky-disc: #fffaf0; --ridge-far: #c4d6eb; --ridge-mid: #9eb9d6;
+  --ridge-near: #7d9bbd; --forest: #506f94; --foreground: #2e4564;
+  --arch-rim: #b6cadd; --arch-mid: #67809d; --arch-shade: #58708c; --road: #536884;
+  position: relative; isolation: isolate; overflow: hidden; background: var(--sky);
+  padding: clamp(26px, 4.2cqi, 54px); border-radius: var(--radius) var(--radius) 0 0;
+  display: grid; align-items: center; min-height: clamp(248px, 28cqi, 358px);
+}
+:root[data-theme="dark"] .hero {
+  --sky: #233149; --sky-disc: #b0c1d9; --ridge-far: #384967; --ridge-mid: #33425f;
+  --ridge-near: #293d5c; --forest: #1d2b45; --foreground: #0e192c;
+  --arch-rim: #899db6; --arch-mid: #47607e; --arch-shade: #455e7a; --road: #32425e;
+}
+.heroMain { width: 52%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.hero h2 { overflow-wrap: anywhere; font-size: clamp(27px, 3.5cqi, 40px); letter-spacing: -.035em; font-weight: 670; line-height: 1.15; }
+.hero[data-phase="error"] h2 { color: var(--red); }
+.heroMain > p { max-width: 36ch; color: var(--ink-soft); }
+.heroActions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.heroActions button { min-height: 50px; border-radius: 12px; }
+.heroActions .primary { padding: 0 26px; font-size: 16px; font-weight: 630; gap: 10px; }
+.heroActions .tunnelAction { width: clamp(174px, 19cqi, 216px); font-size: 18px; }
+.heroActions .restartButton { width: 50px; padding: 0; }
+.hero[data-phase="running"] .primary:active { background: var(--accent-strong); }
+.hero[data-phase="stopping"] .exitLamp { transition-duration: 440ms; }
+.heroActions .restartButton, .overviewServerPicker select {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--panel) 68%, var(--sky));
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.heroActions .restartButton:hover:not(:disabled), .overviewServerPicker select:hover:enabled { background: var(--panel); border-color: var(--hover-line); }
+.heroActions .restartButton:hover:not(:disabled) svg { transform: rotate(38deg); }
+.routePicker { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.overviewServerPicker { max-width: 328px; position: relative; align-items: center; }
+.overviewServerPicker > svg { position: absolute; left: 13px; pointer-events: none; }
+.overviewServerPicker > svg:last-child { left: auto; right: 12px; }
+.overviewServerPicker select { text-overflow: ellipsis; width: 100%; padding: 0 38px; height: 41px; font-size: 15px; font-weight: 580; appearance: none; cursor: pointer; }
+.overviewServerPicker select:disabled { opacity: 1; cursor: default; -webkit-text-fill-color: currentColor; padding-right: 12px; }
+.overviewServerPicker option { background: var(--panel); color: var(--ink); }
+.hero .routeStop { font-weight: 500; }
+.hero .routeNode-exit .routeStop { font-weight: 610; }
+.overviewRates {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: clamp(16px, 2.2cqi, 28px) 0;
+}
+.overviewRates > div { padding: 0 clamp(16px, 4.2cqi, 54px); }
+.overviewRates > div + div { border-left: 1px solid var(--line-soft); }
+.overviewRates span { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; font-weight: 520; }
+.overviewRates > div:first-child svg { color: var(--rx); }
+.overviewRates > div:nth-child(2) svg { color: var(--tx); }
+.overviewRates strong {
+  display: block; margin-top: 5px; font-weight: 620; font-size: clamp(19px, 2.3cqi, 26px);
+  letter-spacing: -.025em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.overviewSummary { padding: 0 clamp(16px, 2.5cqi, 32px); }
+.protectionRow {
+  display: grid; grid-template-columns: clamp(230px, 31%, 350px) minmax(0, 1fr) auto;
+  align-items: center; gap: 8px 14px; padding: 12px 0; min-height: clamp(56px, 7.6vh, 82px);
+}
+.protectionRow + .protectionRow { border-top: 1px solid var(--line-soft); }
+.protectionRow > :nth-child(2) { color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
+.protectionRow > .confirmed { color: var(--positive); }
+.protectionRow > .caution { color: var(--amber); }
+.protectionRow p { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.protectionRow .overviewWarning { grid-column: 1 / -1; color: var(--red); overflow-wrap: anywhere; }
+.protectionRow > .ghost { font-size: 13px; min-height: 32px; }
+.protectionRow .rowLink { border-color: transparent; padding: 0; gap: 9px; justify-self: start; text-align: left; }
+.protectionRow .rowLink svg { color: var(--muted); }
+.protectionRow .rowLink:hover:not(:disabled) { color: var(--accent-strong); border-color: transparent; }
+.protectionRow .rowLink:hover svg:last-child { transform: translateX(3px); }
+.connectionFeedback, .detailHeading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.connectionFeedback > div { flex: 1 1 280px; min-width: 0; }
+.connectionFeedback summary { margin-top: 5px; font-size: 12px; }
+.connectionFeedback details { white-space: pre-wrap; }
+.connectionFeedback > button, .detailHeading > button { margin-left: auto; }
+.overviewDetails > summary { color: var(--ink-soft); font-weight: 540; font-size: 13px; padding: 8px 0; }
+.overviewDetails > summary:hover { color: var(--accent-strong); }
+.overviewDetails > :not(summary) { margin-top: 14px; }
+.overviewDetails .chart { height: 244px; }
+.overviewDetails .metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+
+/* The scene is static at rest. The two short paths move on separate lanes. */
+.tunnelScene {
+  position: absolute; z-index: -1; bottom: 0; right: 0; width: 61%; height: 100%;
+}
+.tunnelScene svg { width: 100%; height: 100%; display: block; }
+.exitLamp { opacity: 0; transition: opacity 320ms; }
+.tunnelScene[data-phase="running"] .exitLamp { opacity: 1; }
+.tunnelScene:is([data-phase="starting"], [data-phase="recovering"], [data-phase="waiting"]) .exitLamp {
+  opacity: .48; animation: approach 2.2s steps(5, end) infinite;
+}
+.tunnelScene[data-phase="waiting"] .exitLamp { animation-duration: 3s; }
+.tunnelScene[data-phase="recovering"] .exitLamp { animation-duration: 1.65s; }
+/* A sampled brightness curve avoids repainting a large glow at display refresh rate. */
+@keyframes approach {
+  0%, 100% { opacity: .21; }
+  12.5%, 87.5% { opacity: .29; }
+  25%, 75% { opacity: .49; }
+  37.5%, 62.5% { opacity: .69; }
+  50% { opacity: .77; }
+}
+/* Share one quiet interval between passes while a sample remains current. */
+.lane { stroke-linecap: round; stroke-width: 2.8px; animation: receive 2.5s ease-in infinite; }
+.lane.send { animation: send 2.5s ease-out infinite; }
+@keyframes receive {
+  0% { opacity: 0; transform: translate(0, 0); }
+  16%, 42% { opacity: .95; }
+  63%, 100% { opacity: 0; transform: translate(-218px, 81px); }
+}
+@keyframes send {
+  0% { opacity: 0; transform: translate(218px, 81px); }
+  12%, 43% { opacity: .95; }
+  63%, 100% { opacity: 0; transform: translate(0, 0); }
+}
+.tunnelScene[data-away] *, :root[data-hidden] *, :root[data-hidden] *::before, :root[data-hidden] *::after {
+  animation-play-state: paused !important;
+}
+@container (max-width: 790px) {
+  .heroMain { width: 57%; gap: 16px; }
+  .tunnelScene { width: 57%; }
+  .protectionRow { grid-template-columns: 220px minmax(0, 1fr) auto; gap: 8px; }
+  .protectionRow .rowLink { gap: 6px; font-size: 13px; }
+  .overviewRates > div { padding: 0 22px; }
+}
+@container (max-width: 650px) {
+  .hero { padding: 22px; }
+  .heroMain { width: 62%; }
+  .tunnelScene { width: 53%; }
+  .protectionRow { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
+  .protectionRow > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; padding-left: 25px; }
+  .overviewRates > div { padding: 0 14px; }
+  .overviewRates span { font-size: 12px; }
+  .overviewRates strong { font-size: 16px; }
+  .routeNode-internet { display: none; }
+}
+@container (max-width: 490px) {
+  .hero { padding: 18px; }
+  .heroMain { width: 100%; }
+  .heroActions .tunnelAction { width: 130px; }
+  .routePicker { width: 88%; }
+  .tunnelScene { width: 40%; }
+  .overviewRates { grid-template-columns: 1fr 1fr; row-gap: 12px; }
+  .overviewRates > div:last-child { grid-column: 1 / -1; border: 0; }
+}

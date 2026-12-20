@@ -1,6 +1,6 @@
-import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
+import { t, formatLocale, getLanguage } from "./i18n";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Braces, ChevronDown, ChevronUp, ClipboardCopy, Eye, EyeOff, Search, Trash2 } from "lucide-react";
+import { Braces, ChevronRight, ChevronDown, ChevronUp, ClipboardCopy, Eye, EyeOff, Search, Trash2 } from "lucide-react";
 
 export function flagEmoji(code: string) {
   const upper = code.trim().toUpperCase();
@@ -44,10 +44,9 @@ export function RouteRibbon({ nodes, state }: { nodes: RouteNode[]; state: "up" 
     <ol className={`route route-${state}`} aria-label={t("Маршрут: {0}", nodes.map((node) => node.label).join(", "))}>
       {nodes.map((node, index) => (
         <li key={`${node.label}-${index}`} className={`routeNode routeNode-${node.kind}`}>
-          {index > 0 && <span className="routeLink" aria-hidden="true"><i /></span>}
+          {index > 0 && <ChevronRight className="routeLink" size={14} aria-hidden="true"/>}
           <span className="routeStop">
-            <span className="routeDot" aria-hidden="true" />
-            <span className="routeLabel">{node.label}</span>
+            <span className="routeLabel" title={node.label}>{node.label}</span>
             {node.flag && <Flag code={node.flag} />}
           </span>
         </li>

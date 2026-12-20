@@ -369,18 +369,13 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
           </button>
         </span>)}
       </nav>
-      {!trashOpen && <div className="filesActions">
-        {catalog.can_recycle && <button className="ghost" onClick={() => navigate(null, true)}>
-          <Trash2 size={16}/>{t("Корзина")}{trashCount > 0 && <span className="driveCount">{trashCount}</span>}</button>}
-        <button disabled={!editable} onClick={() => edit({ kind: "create" })}><FolderPlus size={16}/>{t("Новая папка")}</button>
-        {!uploading && <button className="primary" disabled={busy || !canRead || full || !catalog.can_upload || !!catalog.folder_error}
-          onClick={() => onBatch ? onBatch("files",current) : onUpload(current)}><Upload size={16}/>{onBatch ? t("Отправить файлы") : t("Отправить файл")}</button>}
-      </div>}
+      <div className="driveUsage">
+        <span>{t("Занято {0} из {1}", formatBytes(catalog.reserved_bytes), formatBytes(catalog.limit_bytes))}</span>
+        <progress aria-label={t("Занято места")} max={Math.max(1, catalog.limit_bytes)} value={catalog.reserved_bytes}/>
+      </div>
+      {!trashOpen && catalog.can_recycle && <button className="ghost" onClick={() => navigate(null, true)}>
+        <Trash2 size={16}/>{t("Корзина")}{trashCount > 0 && <span className="driveCount">{trashCount}</span>}</button>}
     </header>
-    {onBatch&&!trashOpen&&!uploading&&<div className="filesActions">
-      <button disabled={!editable||full||!catalog.can_upload} onClick={()=>onBatch("folder",current)}><FolderInput size={16}/>{t("Загрузить папку")}</button>
-      <small>{t("Перетащите сюда файлы или папку. Структура папок сохранится.")}</small>
-    </div>}
     {children}
     {trashOpen && trashCount > 0 && <p className="panelIntro">{t("Файлы и их версии занимают место до удаления навсегда. Если исходная папка удалена, файл вернётся в «Мои файлы».")}</p>}
     <div className="driveBar driveTools">
@@ -389,15 +384,21 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
         <input type="search" value={query} aria-label={t("Поиск по имени")} placeholder={t("Поиск по имени")}
           onChange={event => { setQuery(event.target.value); setMarked([]); setLimit(50); }}/>
       </div>
-      {selected.length ? <div className="filesActions">
+      {selected.length ? <div className="filesActions selectionActions">
         <span>{t("Выбрано файлов · {0}", selected.length)}</span>
         {!trashOpen && <button disabled={!editable || !canMove} onClick={() => transfer(selected)}><FolderInput size={16}/>{t("Переместить")}</button>}
         {catalog.can_recycle && <button disabled={!canRecycle} onClick={() => recycle(selected.map(item => item.id))}>
           {trashOpen ? <RotateCcw size={16}/> : <Trash2 size={16}/>}{trashOpen ? t("Восстановить") : t("В корзину")}</button>}
-        <button className="driveIcon" aria-label={t("Снять выделение")} onClick={() => setMarked([])}><X size={16}/></button>
-      </div> : <div className="driveUsage">
-        <span>{t("Занято {0} из {1}", formatBytes(catalog.reserved_bytes), formatBytes(catalog.limit_bytes))}</span>
-        <progress aria-label={t("Занято места")} max={Math.max(1, catalog.limit_bytes)} value={catalog.reserved_bytes}/>
+        <button className="driveIcon" title={t("Снять выделение")} aria-label={t("Снять выделение")} onClick={() => setMarked([])}><X size={16}/></button>
+      </div> : !trashOpen && <div className="filesActions">
+        <button disabled={!editable} onClick={() => edit({ kind: "create" })}>
+          <FolderPlus size={16}/>{t("Новая папка")}</button>
+        {onBatch && !uploading && <button disabled={!editable || full || !catalog.can_upload}
+          title={t("Перетащите сюда файлы или папку. Структура папок сохранится.")}
+          onClick={() => onBatch("folder", current)}><FolderInput size={16}/>{t("Загрузить папку")}</button>}
+        {!uploading && <button className="primary" disabled={busy || !canRead || full || !catalog.can_upload || !!catalog.folder_error}
+          onClick={() => onBatch ? onBatch("files", current) : onUpload(current)}>
+          <Upload size={16}/>{onBatch ? t("Отправить файлы") : t("Отправить файл")}</button>}
       </div>}
     </div>
     {capacity && <details className="driveCapacity">
@@ -426,6 +427,8 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
         : !capacity.adaptive && catalog.reserved_bytes >= capacity.fixed_bytes ? t("Квота Drive заполнена. Освободите место или включите автоматический лимит.")
         : t("Место для новых файлов закончилось. Резерв системы защищён. Освободите место и обновите список.")}
     </p>}
+    {dragging && !trashOpen && !uploading && editable && !full && catalog.can_upload &&
+      <p className="driveDropHint">{t("Перетащите сюда файлы или папку. Структура папок сохранится.")}</p>}
     {listed.length ? <table className="driveTable">
       <thead><tr>
         <th className="driveCheck"><input type="checkbox" aria-label={t("Выбрать все файлы")}
@@ -476,7 +479,8 @@ export default function DriveExplorer({ catalog, busy, canRead, uploading, label
         </tr>;
       })}</tbody>
     </table> : !catalog.folder_error && <p className="driveEmpty">{search ? t("По этому запросу ничего не найдено.") :
-      trashOpen ? t("Корзина пуста.") : t("В этой папке пока нет файлов.")}</p>}
+      trashOpen ? t("Корзина пуста.") : onBatch && !uploading && editable && !full && catalog.can_upload
+        ? t("Перетащите сюда файлы или папку. Структура папок сохранится.") : t("В этой папке пока нет файлов.")}</p>}
     {visible.some(item => item.file && item.file.original_bytes == null) && <small>{t("* Указан размер зашифрованного файла.")}</small>}
     {listed.length > limit && <button onClick={() => setLimit(limit + 50)}>{t("Показать ещё")}</button>}
     {menu && <div className="contextMenu driveMenu" ref={menuRef}>

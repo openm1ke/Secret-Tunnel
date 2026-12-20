@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { t, getLanguage, translateMessage } from "./i18n";
-import "./terminal/screen.css";
+import { Plug, Unplug } from "lucide-react";
+import { ToolServer, ToolConnectionInfo } from "./ServerTools";
 type Frame = {
   id: string;
   phase: string;
@@ -11,6 +12,22 @@ type Frame = {
   exit_code: number | null;
   reason: string | null;
 };
+function PasteConfirmation({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog ref={ref} className="confirmationDialog" aria-labelledby="paste-warning" onCancel={onCancel}>
+    <p id="paste-warning">{t("Вставка содержит переносы строк или управляющие символы и может выполнить команды. Продолжить?")}</p>
+    <div>
+      <button onClick={onCancel}>{t("Отмена")}</button>
+      <button className="primary" onClick={onConfirm}>{t("Вставить")}</button>
+    </div>
+  </dialog>;
+}
+
 export default function TerminalPanel({
   servers,
   defaultServer,
@@ -21,15 +38,21 @@ export default function TerminalPanel({
   active: boolean;
 }) {
   const [server, setServer] = useState(defaultServer || servers[0]?.id || ""),
-    [phase, setPhase] = useState("closed"),
+    [phase, setPhase] = useState("idle"),
     [error, setError] = useState(""),
     [paste, setPaste] = useState<string | null>(null),
     [loaded, setLoaded] = useState(false),
     [url, setUrl] = useState(""),
     [loadError, setLoadError] = useState(false),
     [reload, setReload] = useState(0);
+  const [sessionServer, setSessionServer] = useState<{id: string; name: string}>();
   const view = useRef<HTMLIFrameElement>(null),
     id = useRef("");
+  const running = phase === "connecting" || phase === "ready";
+  useEffect(() => {
+    // Switching tabs preserves the PTY. Its server must stay identifiable, even if a profile is deleted.
+    if (!running && !servers.some(item => item.id === server)) setServer(servers[0]?.id || "");
+  }, [running, servers, server]);
   const terminalRequest = async (action: unknown, serverId: string | null = null): Promise<Frame> => {
     const raw = await invoke<string>("terminal_api", {serverId, request: JSON.stringify({version: 1, action})});
     const reply = JSON.parse(raw);
@@ -151,6 +174,7 @@ export default function TerminalPanel({
     if (previous) void io({ op: "close", id: previous });
     id.current = session;
     setError("");
+    setSessionServer(servers.find(item => item.id === server));
     setPhase("connecting");
     try {
       const frame = await terminalRequest({op:"open",id:session,size:{cols:80,rows:24}}, server);
@@ -174,50 +198,26 @@ export default function TerminalPanel({
     setPaste(null);
     render("session", "");
   }
-  const running = phase === "connecting" || phase === "ready";
   return (
     <section className="terminalPanel" aria-label={t("SSH-терминал")}>
-      <div className="terminalTools">
-        <h2>{t("SSH-терминал")}</h2>
-        <select
-          aria-label={t("Сервер")}
-          disabled={running}
-          value={server}
-          onChange={(e) => setServer(e.target.value)}
-        >
-          {servers.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+      <div className="serverTools">
+        <ToolServer servers={running && sessionServer ? [sessionServer] : servers} value={server} disabled={running} onChange={setServer}/>
         {running ? (
-          <button onClick={close}>{t("Отключить")}</button>
+          <button onClick={close}><Unplug size={15}/>{t("Отключить")}</button>
         ) : (
-          <button disabled={!server || !loaded} onClick={() => void connect()}>
-            {t("Подключить")}
+          <button className="primary" disabled={!server || !loaded} onClick={() => void connect()}>
+            <Plug size={15}/>{t("Подключить")}
           </button>
         )}
-        <span role="status">
-          {t(
-            phase === "ready"
-              ? "Подключено"
-              : phase === "connecting"
-                ? "Подключаемся…"
-                : "Сессия завершена",
-          )}
+        <span role="status" className={`sideState phase-${phase === "ready" ? "running" : phase === "connecting" ? "starting" : phase === "failed" ? "error" : "stopped"}`}>
+          <i className="pulse"/>
+          <span>{phase === "ready" ? t("Подключено") : phase === "connecting" ? t("Подключаемся…")
+            : phase === "failed" ? t("Не удалось подключиться") : phase === "idle" ? t("Не подключён") : t("Сессия завершена")}</span>
         </span>
       </div>
-      <p className="terminalHint">
-        {t(
-          "Отдельное SSH-соединение. Команды выполняются на выбранном сервере; sudo может запросить пароль. Автоматического повтора команд нет.",
-        )}
-      </p>
-      <p className="terminalHint">
-        {t("Подлинность сервера проверяется по отпечатку в профиле или ранее сохранённой записи known_hosts. Ключ доступа для входа берётся из профиля.")}
-      </p>
+      <ToolConnectionInfo terminal/>
       {loadError && !loaded && (
-        <div role="alert" className="error">
+        <div role="alert" className="toolError">
           <p>{t("Не удалось загрузить экран терминала. Попробуйте открыть его заново.")}</p>
           <button onClick={() => {
             setLoadError(false);
@@ -227,7 +227,7 @@ export default function TerminalPanel({
         </div>
       )}
       {error && (
-        <div role="alert" className="error">
+        <div role="alert" className="toolError">
           {error}
         </div>
       )}
@@ -239,23 +239,11 @@ export default function TerminalPanel({
         title={t("SSH-терминал")}
         className="terminalFrame"
       />
-      {paste !== null && (
-        <div role="dialog" aria-modal="true" className="panel">
-          <p>
-            {t(
-              "Вставка содержит переносы строк или управляющие символы и может выполнить команды. Продолжить?",
-            )}
-          </p>
-          <button
-            onClick={() => {
-              render("paste", paste, true);
-              setPaste(null);
-            }}
-          >
-            {t("Вставить")}
-          </button>
-          <button onClick={() => setPaste(null)}>{t("Отмена")}</button>
-        </div>
+      {paste !== null && active && (
+        <PasteConfirmation onCancel={() => setPaste(null)} onConfirm={() => {
+          render("paste", paste, true);
+          setPaste(null);
+        }}/>
       )}
     </section>
   );

@@ -97,16 +97,19 @@ export default function DnsSettings({ value, onChange, disabled }: { value?: Dns
       </select>
     </label>
     {value?.tls && <>
-      <label><span>{t("TLS-имя DNS-сервера")}</span><input value={value.tls.server_name} disabled={disabled} autoComplete="off" spellCheck={false}
+      <div className="tlsFields"><label><span>{t("TLS-имя DNS-сервера")}</span><input value={value.tls.server_name} disabled={disabled} autoComplete="off" spellCheck={false}
         onChange={event=>onChange({...value, tls:{...value.tls!, server_name:event.target.value.trim()}})} /></label>
       <label><span>{t("Порт DoT")}</span><input value={value.tls.port || ""} disabled={disabled} type="number" min="1" max="65535"
-        onChange={event=>onChange({...value, tls:{...value.tls!, port:Number(event.target.value)}})} /></label>
+        onChange={event=>onChange({...value, tls:{...value.tls!, port:Number(event.target.value)}})} /></label></div>
       <p className="fieldNote">{t("Сертификат проверяется по TLS-имени. Соединение открывается по указанному IP без DNS-запроса на VPS. При ошибке DoT обычный DNS не включается. Нужен обновлённый агент.")}</p>
       {!validDnsPolicy(value) && <p className="fieldNote" role="alert">{t("Укажите TLS-имя DNS-сервера и порт DoT")}</p>}
     </>}
-    <p className="fieldNote">{t("Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети.")}</p>
-    <p className="fieldNote">{disabled ? t("Настройка DNS работает со встроенным SSH.")
-      : t("Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении.")}</p>
-    <p className="fieldNote">{t("Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки. Системный DNS Windows может обходить перехват выбранной программы.")}</p>
+    {disabled && <p className="fieldNote">{t("Настройка DNS работает со встроенным SSH.")}</p>}
+    <details className="settingHelp">
+      <summary>{t("Как используется DNS")}</summary>
+      <p className="fieldNote">{t("Выбранный DNS используется агентом для TCP и UDP, без перехода на системный при ошибке. Нужен обновлённый агент. Системный DNS выхода сохраняет внутренние имена его сети.")}</p>
+      <p className="fieldNote">{t("Захваченные TCP/UDP-запросы на порт 53 идут к этому DNS с выхода SSH. При ошибке прямой DNS клиента не используется. Изменения — при следующем подключении.")}</p>
+      <p className="fieldNote">{t("Для внутренних зон укажите DNS, доступный с выхода SSH. Прямой DNS домашней сети устройства автоматически не включается. DoH/DoT приложений сохраняют свои настройки. Системный DNS Windows может обходить перехват выбранной программы.")}</p>
+    </details>
   </>;
 }

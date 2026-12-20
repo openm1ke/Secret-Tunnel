@@ -52,5 +52,5 @@ export function useDraft<T>(initial: T) {
     setValue(next);
   }, [isCurrent]);
 
-  return { value, snapshot, isCurrent, open, update, reconcile, saved, savedFields };
+  return { value, dirty: current.current.dirty, snapshot, isCurrent, open, update, reconcile, saved, savedFields };
 }

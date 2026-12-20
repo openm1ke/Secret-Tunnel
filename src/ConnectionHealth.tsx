@@ -1,4 +1,6 @@
-import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
+import { useState } from "react";
+import { probeLifetime } from "./connectionView";
+import { t, translateMessage, formatLocale } from "./i18n";
 import { RefreshCcw } from "lucide-react";
 import TransportHealth, { TransportHealthSnapshot } from "./TransportHealth";
 import ConnectionObservations from "./ConnectionObservations";
@@ -27,7 +29,7 @@ type Props = {
   dnsDomains?: "system" | "selected";
   priorityUdp?: { separate: boolean; error: string | null } | null;
   interceptionRunning: boolean;
-  onCheck: () => void;
+  onCheck: () => Promise<void>;
   transportHealth?: TransportHealthSnapshot | null;
   priorityHealth?: TransportHealthSnapshot | null;
   route?: string[];
@@ -38,8 +40,15 @@ export default function ConnectionHealth({
   ssh, connected, interception, interceptionError, directWarning, checks, priorityUdp, interceptionRunning, onCheck,
   transportHealth, priorityHealth, route, onCopyObservations, dnsResolver, dnsDomains, recovery,
 }: Props) {
-  const report = connected ? checks.report : null;
-  const running = connected && checks.running;
+  const [requested, setRequested] = useState(false);
+  const report = connected ? checks?.report : null;
+  const age = report ? Date.now() - report.checked_at * 1000 : 0;
+  const expired = age < -5000 || age > probeLifetime;
+  const running = requested || (connected && checks?.running);
+  async function check() {
+    setRequested(true);
+    try { await onCheck(); } finally { setRequested(false); }
+  }
   const results = [
     ["TCP", report?.tcp], ["UDP", report?.udp], ["DNS", report?.dns], ["IPv6", report?.ipv6],
   ] as const;
@@ -64,15 +73,15 @@ export default function ConnectionHealth({
           {results.map(([label, outcome]) => (
             <div key={label}>
               <dt>{label}</dt>
-              <dd className={outcome?.status}>
-                {running ? t("Проверяем…") : outcome?.status === "passed" ? t("{0} мс", outcome.ms)
+              <dd className={expired || running ? undefined : outcome?.status}>
+                {running ? t("Проверяем…") : expired ? t("Результат устарел") : outcome?.status === "passed" ? t("{0} мс", outcome.ms)
                   : outcome?.status === "failed" ? translateMessage(outcome.detail)
                   : outcome?.status === "unverified" ? t("Не подтверждено") : outcome?.status === "unsupported" ? t("Недоступно в OpenSSH") : t("Нет проверки")}
               </dd>
             </div>
           ))}
         </dl>
-        <button className="ghost" disabled={!connected || running} onClick={onCheck}>
+        <button className="ghost" disabled={!connected || running} onClick={check}>
           <RefreshCcw size={15} />{running ? t("Проверяем…") : t("Проверить соединение")}
         </button>
       </div>

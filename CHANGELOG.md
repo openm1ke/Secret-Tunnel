@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.9 — 2026-12-20
+
+- Redesign the desktop overview around server selection, the current SSH route, Start, Stop and Restart. The tunnel light reflects session state. Directional motion requires recent traffic from the current session and respects reduced motion.
+- Show interception, disconnect protection and session DNS independently. Expire stale observations and keep detailed diagnostics and the journal available on demand.
+- Simplify server profiles, app selection, settings and navigation. Show automatic application of changes, pending edits and recovery actions. Give the SSH terminal and server monitor direct entries.
+- Move the Drive upload queue above the file list, distinguish current-file progress from completed files, and keep pause and recovery available across tab changes.
+- Refresh the built-in guide and screenshots. Keep network behavior, native commands, stored profiles, keys and file formats unchanged.
+
 ## 0.4.8 — 2026-12-20
 
 - Share typed server monitoring with cancellation and bounded responses across desktop, Android and iOS.

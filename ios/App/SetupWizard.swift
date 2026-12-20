@@ -163,14 +163,32 @@ struct SetupWizard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text(tr("Настройка подключения")).font(.title2.weight(.semibold))
+                    Text(tr("Настройка подключения")).font(.title3.weight(.bold))
                     Spacer()
-                    Button(tr("Закрыть")) { dismiss() }.disabled(model.busy)
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(tr("Закрыть мастер"))
+                    .disabled(model.busy)
                 }
                 if model.stage != .finish {
-                    Text(tr("Шаг {0} из 4", min(model.stage.rawValue + 1, 4))).font(.caption).foregroundColor(palette.muted)
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text(tr("Шаг {0} из 4", model.stage.rawValue + 1)).font(.footnote.weight(.medium)).foregroundColor(palette.muted)
+                        HStack(spacing: 6) {
+                            ForEach(0..<4) { i in
+                                Capsule().fill(i <= model.stage.rawValue ? palette.accent : palette.border)
+                                    .frame(height: 5)
+                            }
+                        }.accessibilityHidden(true)
+                    }
+                    .padding(.bottom, 10)
                 }
-                content
+                VStack(alignment: .leading, spacing: 15) { content }
+                    .modifier(MobileEntrance())
+                    .id(model.stage.rawValue)
                 if !model.error.isEmpty {
                     Text(tr(model.error)).foregroundColor(palette.error).accessibilityIdentifier("setup.error")
                 }
@@ -209,13 +227,13 @@ struct SetupWizard: View {
     @ViewBuilder private var content: some View {
         switch model.stage {
         case .server:
-            Text(tr("У вас уже есть сервер?")).font(.title3.weight(.semibold))
-            Text(tr("Для подключения нужен ваш VPS с доступом по SSH."))
+            Text(tr("У вас уже есть сервер?")).font(.title2.weight(.bold))
+            Text(tr("Для подключения нужен ваш VPS с доступом по SSH.")).foregroundColor(palette.muted)
             button(tr("Да, сервер уже куплен"), primary: true) { model.stage = .access }
             button(tr("Пока нет сервера")) { hosting = true }
             if !model.hasServer { Text(tr("Выберите VPS с Linux x86_64 у своего хостера. После покупки понадобятся адрес, SSH-порт и данные для входа.")).foregroundColor(palette.muted) }
         case .access:
-            Text(tr("Как вы входите на сервер?")).font(.title3.weight(.semibold))
+            Text(tr("Как вы входите на сервер?")).font(.title2.weight(.bold))
             button(tr("Логин и пароль от хостера"), primary: true) { model.chooseKey(false) }
             button(tr("У меня есть SSH-ключ")) { model.chooseKey(true) }
         case .details:

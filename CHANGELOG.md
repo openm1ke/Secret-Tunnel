@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.10 — 2026-12-20
+
+- Redesign the Android and experimental iOS overview with guided setup, a shared landscape, native transitions and a session clock. Animate traffic only on fresh directional samples and honor motion settings.
+- Separate Android app capture from connection status. Keep detailed checks and traffic history expandable. Reset rate sampling across sessions, counter resets and long gaps.
+- Improve mobile navigation, large text, keyboard search, file setup, server profiles, terminal, monitoring and theme previews. Keep Android TV remote focus and navigation.
+- Update Russian and English help, screenshots and mobile regression coverage. Keep the existing SSH engine, keys, profiles and file formats.
+
 ## 0.4.9 — 2026-12-20
 
 - Redesign the desktop overview around server selection, the current SSH route, Start, Stop and Restart. The tunnel light reflects session state. Directional motion requires recent traffic from the current session and respects reduced motion.

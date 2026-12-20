@@ -59,6 +59,8 @@ class ServerMonitorActivity:LocalizedActivity(){
     private lateinit var scroll:ScrollView
     private val handler=Handler(Looper.getMainLooper())
     private val tick=object:Runnable {override fun run(){render();handler.postDelayed(this,30_000)}}
+    private val phone by lazy { PhoneUi(this,palette) }
+    private val tv by lazy { isTunnelTelevision() }
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
     override fun onCreate(state:Bundle?){
         val dark=SettingsStore(this).appearance.isDark(resources.configuration)
@@ -78,6 +80,10 @@ class ServerMonitorActivity:LocalizedActivity(){
     private fun button(value:String,action:()->Unit)=Button(this).apply{
         text=value;isAllCaps=false;minHeight=dp(48);isEnabled=!session.busy;setTextColor(palette.accent)
         background=android.graphics.drawable.GradientDrawable().apply{setColor(palette.raised);cornerRadius=dp(14).toFloat();setStroke(dp(1),palette.border)}
+        if (!tv) {
+            phone.style(this, value == tr("Обновить состояние"))
+            if (!isEnabled) alpha = .5f
+        }
         setOnClickListener{action()}
     }
     private fun add(view:View){body.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})}
@@ -87,8 +93,18 @@ class ServerMonitorActivity:LocalizedActivity(){
         val position=if(::scroll.isInitialized)scroll.scrollY else 0
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(18),dp(20),dp(28));setBackgroundColor(palette.background)}
         scroll=ScrollView(this).apply{addView(body)};setContentView(scroll)
-        add(button("‹ "+tr("Ещё")){finish()}.apply{isEnabled=true;background=null})
-        add(text(tr("Монитор сервера"),25f))
+        if (tv) {
+            add(button("‹ "+tr("Ещё")){finish()}.apply{isEnabled=true;background=null})
+            add(text(tr("Монитор сервера"),25f))
+        } else {
+            val inset = dp(maxOf(16,(resources.configuration.screenWidthDp-580)/2))
+            body.setPadding(inset,dp(8),inset,dp(24))
+            add(LinearLayout(this).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(phone.iconButton("back",tr("Назад")) { finish() })
+                addView(phone.title(tr("Монитор сервера"),23), LinearLayout.LayoutParams(0,-2,1f))
+            })
+        }
         val profiles=session.store.servers()
         if(profiles.isEmpty()){add(text(tr("Добавьте сервер в разделе «Серверы».")));return}
         add(Spinner(this).apply{
@@ -119,7 +135,14 @@ class ServerMonitorActivity:LocalizedActivity(){
         add(text(if(age>75)tr("Снимок устарел")else tr("Снимок получен"),19f))
         add(text(tr("Получен {0} с назад",age)+" · "+tr("Запрос через SSH: {0} мс",s.optLong("request_ms")),13f))
         if(!s.isNull("os"))add(text(s.optString("os")))
-        fun metric(title:String,value:String){add(text(title,14f));add(text(value,23f))}
+        fun metric(title: String,value: String) {
+            if (tv) { add(text(title,14f));add(text(value,23f));return }
+            add(phone.surface().apply {
+                setPadding(dp(16),dp(14),dp(16),dp(14))
+                addView(phone.title(title,14,palette.muted,false))
+                addView(phone.title(value,22).apply { fontFeatureSettings = "tnum" },phone.space(5))
+            })
+        }
         metric(tr("Загрузка CPU"),if(s.isNull("cpu_percent"))tr("Нет данных") else "%.1f%%".format(s.optDouble("cpu_percent")))
         metric(tr("Свободная память"),bytes(s,"memory_available")+" / "+bytes(s,"memory_total"))
         val disks=s.optJSONArray("disks")

@@ -118,6 +118,7 @@ class HostingCatalogActivity : LocalizedActivity() {
             stateListAnimator = null; elevation = 0f
             setTextColor(if (primary) palette.onAccent else palette.accent)
             background = palette.panel(if (primary) palette.accent else palette.raised, dp(14).toFloat())
+            if (!isTunnelTelevision()) PhoneUi(this@HostingCatalogActivity,palette).style(this,primary)
             isEnabled = enabled; alpha = if (enabled) 1f else .45f
             setOnFocusChangeListener { _, focused ->
                 background = palette.panel(if (primary) palette.accent else palette.raised, dp(14).toFloat()).apply {

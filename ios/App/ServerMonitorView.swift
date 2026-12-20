@@ -64,14 +64,20 @@ struct ServerMonitorView:View {
         VStack(alignment:.leading,spacing:8){
             Text(label).font(.subheadline).foregroundColor(palette.muted)
             Text(value).font(.title2.weight(.semibold)).monospacedDigit()
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(palette.surface).cornerRadius(12)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(palette.surface).cornerRadius(18)
     }
     var body:some View {
         VStack(alignment:.leading,spacing:16){
-            if Shared.profiles.isEmpty {Text(tr("Добавьте сервер в разделе «Серверы»."))}
-            Picker(tr("Сервер"),selection:$model.server){ForEach(Shared.profiles){p in Text(p.name).tag(p.id)}}.disabled(model.busy)
+            MobileGroup(palette: palette) {
+                HStack {
+                    Label(tr("Сервер"), systemImage: "server.rack").font(.headline)
+                    Spacer()
+                    Picker(tr("Сервер"),selection:$model.server){ForEach(Shared.profiles){p in Text(p.name).tag(p.id)}}
+                        .frame(minHeight: 44).disabled(model.busy)
+                }.padding(.horizontal, 14).padding(.vertical, 6)
+            }
             Button{model.refresh()}label:{Text(model.busy ? tr("Получаем состояние…"):tr("Обновить состояние")).frame(maxWidth:.infinity,minHeight:24)}
-                .buttonStyle(MobileButtonStyle(palette:palette)).disabled(model.busy||model.server.isEmpty)
+                .buttonStyle(MobileButtonStyle(palette:palette,primary:true)).disabled(model.busy||model.server.isEmpty)
             Text(tr("Только чтение. Не меняем настройки, не используем sudo и не обновляем пакеты.")).font(.footnote).foregroundColor(palette.muted)
             if model.busy{ProgressView()}
             if !model.error.isEmpty {

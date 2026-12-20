@@ -19,7 +19,7 @@
             android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
         </provider>
-        <activity android:name=".MainActivity" android:configChanges="uiMode" android:exported="true">
+        <activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize" android:configChanges="uiMode" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>
         <activity android:name=".AppUnlockActivity" android:exported="false" />

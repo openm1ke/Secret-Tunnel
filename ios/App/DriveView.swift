@@ -133,6 +133,7 @@ import CryptoKit
 
 struct DriveView: View {
     let palette: MobilePalette
+    let configure: () -> Void
     @EnvironmentObject private var tunnel:TunnelController
     @StateObject private var model = DriveModel.shared
     @State private var importOpen=false
@@ -171,13 +172,25 @@ struct DriveView: View {
     }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            Picker(tr("Сервер"),selection:$model.server){ForEach(Shared.profiles){p in Text(p.name).tag(p.id)}}
-                .disabled(model.busy)
+            if !Shared.profiles.isEmpty {
+                MobileGroup(palette: palette) {
+                    HStack {
+                        Label(tr("Сервер"), systemImage: "server.rack").font(.headline)
+                        Spacer()
+                        Picker(tr("Сервер"),selection:$model.server){ForEach(Shared.profiles){p in Text(p.name).tag(p.id)}}
+                            .disabled(model.busy)
+                    }.padding(14)
+                }
+            }
             if !model.busy && model.hasRecovery {
                 Text(tr("Очередь сохранена на устройстве."))
                 action(tr("Продолжить очередь")){model.recover(manual:true)}
             }
-            if Shared.profiles.isEmpty {Text(tr("Добавьте сервер в разделе «Серверы»."))}
+            if Shared.profiles.isEmpty {
+                MobileInfoCard(palette: palette, symbol: "folder", title: tr("Файлы на вашем сервере"),
+                               detail: tr("Добавьте SSH-сервер, чтобы загружать и скачивать файлы."),
+                               button: tr("Добавить сервер"), action: configure)
+            }
             else {
                 action(tr("Обновить список")){model.refresh()}
                 if !model.message.isEmpty {Text(model.message).font(.subheadline).textSelection(.enabled).accessibilityAddTraits(.updatesFrequently)}

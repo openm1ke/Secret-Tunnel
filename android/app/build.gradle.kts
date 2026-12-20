@@ -16,8 +16,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 34
-        versionCode = System.getenv("ST_VERSION_CODE")?.toIntOrNull() ?: 40900
-        versionName = System.getenv("ST_VERSION_NAME") ?: "0.4.9"
+        versionCode = System.getenv("ST_VERSION_CODE")?.toIntOrNull() ?: 41000
+        versionName = System.getenv("ST_VERSION_NAME") ?: "0.4.10"
         manifestPlaceholders["appLabel"] = "Secret Tunnel"
         ndk { abiFilters += supportedAbis }
     }
@@ -59,6 +59,7 @@ dependencies {
 }
 android.sourceSets.getByName("main").assets.directories.add(rootProject.file("third-party-notices").path)
 android.sourceSets.getByName("main").assets.directories.add(rootProject.file("../locales").path)
+android.sourceSets.getByName("main").res.directories.add(rootProject.file("../design/mobile").path)
 android.sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../release-trust/fixtures").path)
 
 android.sourceSets.getByName("test").resources.srcDir(rootProject.file("../tunnel-core/fixtures/drive-api"))

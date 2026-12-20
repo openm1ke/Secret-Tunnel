@@ -10,6 +10,14 @@ class TrafficMeterTest {
         assertEquals(0.0,meter.sample(2000,0,0).down,0.001)
         assertEquals(0.0,meter.sample(15000,90000,90000).down,0.001)
     }
+    @Test fun sessionChangeDoesNotAnimatePreviouslyCountedTraffic() {
+        val meter = TrafficMeter()
+        meter.sample(1000, 100, 200)
+        meter.reset()
+        assertEquals(TrafficMeter.Rate(0.0, 0.0), meter.sample(2000, 4096, 1024))
+        assertEquals(TrafficMeter.Rate(0.0, 16.0), meter.sample(3000, 4096, 1040))
+    }
+
     @Test fun liveGraphEndsAtLatestSampleAndSessionRetainsPeaks(){
         val history=TrafficHistory()
         history.sample(1000,0,0);history.sample(2500,3000,1500)

@@ -8,7 +8,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: 0.4.9
+    MARKETING_VERSION: 0.4.10
     CURRENT_PROJECT_VERSION: 1
     DEVELOPMENT_TEAM: ${ST_DEVELOPMENT_TEAM}
     CODE_SIGN_STYLE: Automatic
@@ -30,6 +30,8 @@ targets:
     platform: iOS
     sources:
       - path: App
+      - path: ../design/mobile/drawable-nodpi
+        buildPhase: resources
       - path: ../terminal-viewer/dist/terminal
         type: folder
         buildPhase: resources

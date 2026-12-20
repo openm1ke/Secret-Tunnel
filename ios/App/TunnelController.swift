@@ -4,8 +4,13 @@ import NetworkExtension
 /// Owns the NETunnelProviderManager for our Packet Tunnel extension and polls its status.
 @MainActor
 final class TunnelController: ObservableObject {
-    @Published var settings = Shared.loadSettings()
-    @Published var hasKey = Shared.hasKey
+    struct ServerCheck {
+        let passed: Bool
+        let detail: String
+    }
+    @Published private(set) var serverCheck: ServerCheck?
+    @Published var settings = Shared.loadSettings() { didSet { clearCheck() } }
+    @Published var hasKey = Shared.hasKey { didSet { clearCheck() } }
     @Published var vpnStatus: NEVPNStatus = .invalid
     @Published var message = ""
     @Published var busy = false
@@ -51,6 +56,7 @@ final class TunnelController: ObservableObject {
         #endif
     }
 
+    var connectedDate: Date? { isConnected ? manager?.connection.connectedDate : nil }
     var isConnected: Bool { vpnStatus == .connected }
     var isActive: Bool { [.connecting, .connected, .reasserting].contains(vpnStatus) }
     var canEditServer: Bool { !busy && !startingVPN && !isActive && vpnStatus != .disconnecting }
@@ -142,6 +148,7 @@ final class TunnelController: ObservableObject {
     /// Fetches the server host key so the user can compare it before trusting.
     func probeServer() {
         guard canEditServer, hasEndpoint else { return }
+        clearCheck()
         pendingFingerprint = ""
         guard let config = checkedRuntimeConfig() else { return }
         busy = true
@@ -170,21 +177,30 @@ final class TunnelController: ObservableObject {
         message = tr("Отпечаток сохранён")
     }
 
+    private func clearCheck() {
+        guard let previous = serverCheck else { return }
+        serverCheck = nil
+        if message == previous.detail { message = "" }
+    }
+
     /// Logs in from the app (not through the VPN) and checks the server agent.
     func checkServer() {
         guard isConfigured, !busy else { return }
+        clearCheck()
         guard let config = checkedRuntimeConfig() else { return }
+        let checked = settings
         busy = true
         message = tr("Проверяем вход по ключу и агент…")
         Task.detached {
             let result = jsonObject(RustCore.check(config))
             await MainActor.run {
                 self.busy = false
-                if result["ok"] as? Bool == true {
-                    self.message = result["summary"] as? String ?? tr("Сервер готов")
-                } else {
-                    self.message = result["error"] as? String ?? tr("Проверка не прошла")
-                }
+                guard self.settings == checked else { return }
+                let passed = result["ok"] as? Bool == true
+                let summary = passed ? result["summary"] as? String ?? tr("Сервер готов")
+                                     : result["error"] as? String ?? tr("Проверка не прошла")
+                self.message = summary
+                self.serverCheck = ServerCheck(passed: passed, detail: summary)
             }
         }
     }
@@ -272,6 +288,10 @@ final class TunnelController: ObservableObject {
         let wasActive=isActive
         vpnStatus = manager.connection.status
         if wasActive && !isActive {SSHKeyAccess.endSession()}
+        if !isConnected {
+            lastCounters = nil
+            currentTraffic = nil
+        }
         pollTimer?.invalidate()
         if isActive {
             pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
@@ -279,8 +299,6 @@ final class TunnelController: ObservableObject {
             }
             poll()
         } else {
-            currentTraffic = nil
-            lastCounters = nil
             if vpnStatus == .disconnected, #available(iOS 16.0, *) {
                 manager.connection.fetchLastDisconnectError { error in
                     guard let error else { return }
@@ -295,15 +313,16 @@ final class TunnelController: ObservableObject {
     }
 
     private func poll() {
+        // A missing extension reply must not keep the last pair of traffic lights running.
+        if currentTraffic?.isFresh == false { currentTraffic = nil }
         guard let session = manager?.connection as? NETunnelProviderSession else { return }
         try? session.sendProviderMessage(Data("status".utf8)) { data in
             guard let data, let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             Task { @MainActor in
                 guard self.isActive else { return }
-                self.sampleTraffic(
-                    rx: (value["rx"] as? NSNumber)?.int64Value ?? 0,
-                    tx: (value["tx"] as? NSNumber)?.int64Value ?? 0
-                )
+                if self.isConnected, let rx = value["rx"] as? NSNumber, let tx = value["tx"] as? NSNumber {
+                    self.sampleTraffic(rx: rx.int64Value, tx: tx.int64Value)
+                }
                 self.logs = value["logs"] as? [String] ?? []
                 self.tunnelError = value["error"] as? String ?? ""
             }
@@ -316,17 +335,11 @@ final class TunnelController: ObservableObject {
         lastCounters = (now, rx, tx)
         self.rx = rx
         self.tx = tx
-        guard let previous else {
+        guard let sample = TrafficSample.measure(previous: previous, time: now, rx: rx, tx: tx) else {
+            currentTraffic = nil
             traffic.removeAll()
             return
         }
-        let elapsed = now - previous.time
-        guard elapsed > 0, rx >= previous.rx, tx >= previous.tx else { return }
-        let sample = TrafficSample(
-            time: now,
-            down: Double(rx - previous.rx) / elapsed,
-            up: Double(tx - previous.tx) / elapsed
-        )
         currentTraffic = sample
         traffic.removeAll { $0.time < now - 60 }
         traffic.append(sample)
@@ -344,4 +357,14 @@ struct TrafficSample {
     let time: TimeInterval
     let down: Double
     let up: Double
+
+    var isFresh: Bool { (0...3.5).contains(ProcessInfo.processInfo.systemUptime - time) }
+
+    static func measure(previous: (time: TimeInterval, rx: Int64, tx: Int64)?,
+                        time: TimeInterval, rx: Int64, tx: Int64) -> TrafficSample? {
+        guard let previous else { return nil }
+        let elapsed = time - previous.time
+        guard (0.1...5).contains(elapsed), rx >= previous.rx, tx >= previous.tx else { return nil }
+        return TrafficSample(time: time, down: Double(rx - previous.rx) / elapsed, up: Double(tx - previous.tx) / elapsed)
+    }
 }

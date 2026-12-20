@@ -39,17 +39,20 @@ struct MobilePalette {
     let error: Color
 
     // Match Android's MobileUi.kt so the connection states read the same on both platforms.
+    var sky: Color { Self.color(background == Self.dark.background ? 0x22314a : 0xe5effb) }
+    var receive: Color { Self.color(background == Self.dark.background ? 0x66d8bd : 0x06755f) }
+
     static let light = MobilePalette(
-        background: color(0xf5f6f8), surface: color(0xffffff), raised: color(0xe9edf3),
-        border: color(0xd9dfe8), text: color(0x202b3a), muted: color(0x5f6c7e),
-        accent: color(0x48698f), onAccent: color(0xffffff), upload: color(0x543bb7),
+        background: color(0xf4f6fa), surface: color(0xffffff), raised: color(0xe9eff9),
+        border: color(0xdce3ed), text: color(0x18263b), muted: color(0x52647d),
+        accent: color(0x2f5eb8), onAccent: color(0xffffff), upload: color(0x694fbe),
         warning: color(0x8a5300), error: color(0xa42324)
     )
 
     static let dark = MobilePalette(
-        background: color(0x141a23), surface: color(0x1c2532), raised: color(0x273345),
-        border: color(0x3b495e), text: color(0xe5eaf2), muted: color(0xa6b4c7),
-        accent: color(0xa9bfdd), onAccent: color(0x141a23), upload: color(0xadb7ff),
+        background: color(0x111721), surface: color(0x1a2332), raised: color(0x24334a),
+        border: color(0x34445d), text: color(0xe8effb), muted: color(0xabbdd7),
+        accent: color(0xa7c8ff), onAccent: color(0x111721), upload: color(0xbdb2ff),
         warning: color(0xffcd7e), error: color(0xff9d9d)
     )
 
@@ -76,18 +79,21 @@ struct MobileButtonStyle: ButtonStyle {
     let palette: MobilePalette
     var primary = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(primary ? .headline : .subheadline.weight(.semibold))
             .multilineTextAlignment(.center)
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .frame(maxWidth: .infinity, minHeight: primary ? 52 : 48)
             .foregroundColor(primary ? palette.onAccent : palette.accent)
             .background(
                 RoundedRectangle(cornerRadius: 14).fill(primary ? palette.accent : palette.raised)
             )
-            .opacity(isEnabled ? (configuration.isPressed ? 0.77 : 1) : 0.48)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.48)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }

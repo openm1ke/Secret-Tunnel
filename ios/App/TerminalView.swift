@@ -185,12 +185,14 @@ struct TerminalView: View {
   @Environment(\.scenePhase) private var scenePhase
   private var running: Bool { model.phase == "ready" || model.phase == "connecting" }
   var body: some View {
-    VStack(spacing: 8) {
+    VStack(spacing: 10) {
+      Text(tr("SSH-терминал")).font(.title2.weight(.bold))
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16)
       HStack {
         Picker(tr("Сервер"), selection: $model.server) {
           ForEach(Shared.profiles) { p in Text(p.name).tag(p.id) }
-        }.disabled(running)
-        Spacer()
+        }.frame(minHeight: 44).disabled(running)
+        Spacer(minLength: 4)
         Button(tr(running ? "Отключить" : "Подключить")) {
           if running {
             model.close()
@@ -198,12 +200,18 @@ struct TerminalView: View {
             if !model.id.isEmpty { model.close() }
             model.open()
           }
-        }.disabled(Shared.profiles.isEmpty)
-      }.padding(.horizontal, 16)
+        }
+        .buttonStyle(MobileButtonStyle(palette: palette, primary: true))
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(Shared.profiles.isEmpty)
+      }
+      .padding(8)
+      .background(RoundedRectangle(cornerRadius: 18).fill(palette.surface))
+      .padding(.horizontal, 16)
       Text(tr("В фоне терминал отключается. Для длительных задач используйте tmux на сервере."))
         .font(.caption).foregroundColor(palette.muted).padding(.horizontal, 16)
       if !model.error.isEmpty {
-        Text(model.error).font(.caption).textSelection(.enabled)
+        Text(model.error).font(.caption).foregroundColor(palette.error).textSelection(.enabled).padding(.horizontal, 16)
         if let profile = Shared.profiles.first(where: { $0.id == model.server }) {
           SSHRouteKeysView(settings: profile.settings)
         }

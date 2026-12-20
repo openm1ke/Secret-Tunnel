@@ -64,7 +64,8 @@ async page => {
     await page.locator('.workspacePrimaryNav button').first().waitFor();
     assert(await page.locator('.workspacePrimaryNav button').count()===5,'wrong primary section count');
     await nav('Серверы').click();
-    for(const text of ['Профили','SSH-терминал','Монитор сервера','Каталог серверов'])assert(await page.locator('.workspaceSubnav').getByRole('button',{name:text,exact:true}).count()===1,'missing '+text);
+    for(const text of ['SSH-терминал','Монитор сервера'])assert(await page.locator('.workspaceToolsNav').getByRole('button',{name:text,exact:true}).isVisible(),'missing '+text);
+    for(const text of ['Профили','Каталог серверов'])assert(await page.locator('.workspaceSubnav').getByRole('button',{name:text,exact:true}).count()===1,'missing '+text);
     await nav('Настройки').click();
     for(const text of ['Общие','Локальный прокси','О программе'])assert(await page.locator('.workspaceSubnav').getByRole('button',{name:text,exact:true}).count()===1,'missing '+text);
     await nav('Диагностика').click();
@@ -122,6 +123,7 @@ async page => {
   });
   await caseOf('new Russian name creates an ID; manual ID stays fixed',async()=>{
     await reset();await page.getByRole('button',{name:'Добавить',exact:true}).click();await name().fill('Москва');
+    await page.locator('.serverEditor .advanced > summary').click();
     const id=page.getByRole('textbox',{name:'ID',exact:true});assert(await id.inputValue()==='moskva','missing transliteration');
     await id.fill('manual-id');await name().fill('Омск');await page.getByLabel('Адрес сервера',{exact:true}).fill('203.0.113.30');await save().click();await idle();
     assert(await id.inputValue()==='manual-id','manual ID changed');assert(await name().inputValue()==='Омск','new profile lost focus');

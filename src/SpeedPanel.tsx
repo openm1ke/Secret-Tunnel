@@ -1,4 +1,4 @@
-import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
+import { t, translateMessage, formatLocale } from "./i18n";
 import React, { useEffect, useMemo, useState } from "react";
 import { CircleStop, Eye, EyeOff, Play, Trash2 } from "lucide-react";
 import { Flag, RouteNode, RouteRibbon, countryName } from "./components";
@@ -267,17 +267,16 @@ export default function SpeedPanel({ deviceLabel, connected, live, history, serv
     <section className="speedPage">
       <header className="panelHead">
         <div>
-          <h2>{t("Скорость")}</h2>
-          <p className="panelIntro">{t("Замеры идут через публичные тестеры скорости: Cloudflare, LibreSpeed или M-Lab. Сравните туннель с прямым соединением этого компьютера одним и тем же сервисом.")}</p>
+          <p className="panelIntro">{t("Для сравнения скорости с туннелем и без него выберите один и тот же сервис. Тест использует публичные серверы.")}</p>
         </div>
         <div className="speedControls">
           <div className="segmented" role="group" aria-label={t("Путь замера")}>
-            <button className={!direct ? "on" : ""} disabled={live.running} onClick={() => { setMode("tunnel"); remember(MODE_KEY, "tunnel"); }}>{t("Через туннель")}</button>
-            <button className={direct ? "on" : ""} disabled={live.running} onClick={() => { setMode("direct"); remember(MODE_KEY, "direct"); }}>{t("Без туннеля")}</button>
+            <button aria-pressed={!direct} className={!direct ? "on" : ""} disabled={live.running} onClick={() => { setMode("tunnel"); remember(MODE_KEY, "tunnel"); }}>{t("Через туннель")}</button>
+            <button aria-pressed={direct} className={direct ? "on" : ""} disabled={live.running} onClick={() => { setMode("direct"); remember(MODE_KEY, "direct"); }}>{t("Без туннеля")}</button>
           </div>
           <div className="segmented" role="group" aria-label={t("Сервис замера")}>
             {providers.map((item) => (
-              <button key={item.id} title={item.hint} className={provider === item.id ? "on" : ""} disabled={live.running} onClick={() => { setProvider(item.id); remember(PROVIDER_KEY, item.id); }}>{item.title}</button>
+              <button key={item.id} title={item.hint} aria-pressed={provider === item.id} className={provider === item.id ? "on" : ""} disabled={live.running} onClick={() => { setProvider(item.id); remember(PROVIDER_KEY, item.id); }}>{item.title}</button>
             ))}
           </div>
           {live.running && <button className="danger" onClick={onCancel}><CircleStop size={15} />{t("Остановить")}</button>}

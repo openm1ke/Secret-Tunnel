@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { TrafficPoint } from "../components";
 import { AppConfig, AppSettings, BusyAction, RedirectStatus, TunnelStatus, emptyConfig, emptyRedirect, emptyStatus } from "../appModel";
+import { sampleLifetime } from "../connectionView";
 import { messageText } from "../desktopMessages";
 import { DraftSnapshot, useDraft } from "./useDraft";
 
@@ -15,9 +16,10 @@ export function useDesktopState() {
   const [traffic, setTraffic] = useState<TrafficPoint[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [redirect, setRedirect] = useState<RedirectStatus>(emptyRedirect);
-  const [now, setNow] = useState(Date.now());
+  const [pollError, setPollError] = useState("");
+  const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState<BusyAction>(null);
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [message, setMessage] = useState<{ text: string; error: boolean; action?: BusyAction } | null>(null);
   const settings = useDraft<AppSettings>(emptyConfig.settings);
   const alive = useRef(true);
   const lifetime = useRef(0);
@@ -30,8 +32,8 @@ export function useDesktopState() {
   const poll = useRef<Promise<void> | null>(null);
   const refreshAgain = useRef(false);
 
-  const notify = useCallback((text: string, error = false) => {
-    if (alive.current) setMessage({ text: messageText[text] ?? text, error });
+  const notify = useCallback((text: string, error = false, action?: BusyAction) => {
+    if (alive.current) setMessage({ text: messageText[text] ?? text, error, action });
   }, []);
   const getConfig = useCallback(() => canonical.current, []);
 
@@ -92,10 +94,10 @@ export function useDesktopState() {
             invoke<TrafficPoint[]>("traffic_history"), invoke<string[]>("get_logs"), invoke<RedirectStatus>("redirect_status"),
           ]);
           if (!alive.current || owner !== lifetime.current) return;
-          setSampledAt(performance.now()); setStatus(nextStatus); setTraffic(nextTraffic); setLogs(nextLogs); setRedirect(nextRedirect); setNow(Date.now());
+          setSampledAt(performance.now()); setStatus(nextStatus); setTraffic(nextTraffic); setLogs(nextLogs); setRedirect(nextRedirect); setExpired(false); setPollError("");
           if (epoch === configEpoch.current && !writesPending.current) commitConfig(nextConfig);
         } catch (error) {
-          if (owner === lifetime.current) notify(String(error), true);
+          if (alive.current && owner === lifetime.current) setPollError(String(error));
         }
       } while (refreshAgain.current && alive.current && owner === lifetime.current);
     };
@@ -104,7 +106,7 @@ export function useDesktopState() {
       poll.current = null;
       if (refreshAgain.current && alive.current) void refreshAll();
     }
-  }, [commitConfig, notify]);
+  }, [commitConfig]);
 
   const runAction = useCallback((action: BusyAction, callback: () => Promise<string | void>) => {
     const owner = lifetime.current;
@@ -118,7 +120,7 @@ export function useDesktopState() {
         const output = await callback();
         if (output && owner === lifetime.current) notify(output);
       } catch (error) {
-        if (owner === lifetime.current) notify(String(error), true);
+        if (owner === lifetime.current) notify(String(error), true, action);
       } finally {
         if (alive.current && owner === lifetime.current) await refreshAll();
       }
@@ -153,13 +155,21 @@ export function useDesktopState() {
     return () => { alive.current = false; lifetime.current += 1; window.clearInterval(timer); };
   }, [refreshAll]);
 
+  // IPC can stall without another render. Expire the last sample even then.
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setExpired(true), sampleLifetime);
+    return () => window.clearTimeout(timeout);
+  }, [sampledAt]);
+
   useEffect(() => {
     if (!message || message.error) return;
     const timer = window.setTimeout(() => setMessage(null), 4500);
     return () => window.clearTimeout(timer);
   }, [message]);
 
-  return { config, status, sampledAt, traffic, logs, redirect, now, busy, message, setMessage, notify,
+  const fresh = sampledAt !== null && !expired;
+  const unavailable = !fresh && (expired || !!pollError);
+  return { config, status, sampledAt, traffic, logs, redirect, fresh, unavailable, pollError, busy, message, setMessage, notify,
     settings, settingsDraft: settings.value, updateSettings, persistSettings, persistApplications,
     applyConfig, getConfig, mutateConfig, reloadConfig, refreshAll, runAction };
 }

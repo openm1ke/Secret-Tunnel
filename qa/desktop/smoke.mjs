@@ -101,6 +101,17 @@ try {
     assert.equal(config.settings.check_updates, false);
     assert.equal((await ipc('tunnel_status')).state, 'stopped');
   });
+  await scenario('idle-tunnel-scene-and-keyboard-controls', async () => {
+    await until(() => script("return document.querySelector('.hero')?.dataset.phase === 'stopped'"));
+    assert.equal(await script('return document.querySelector(".tunnelAction").textContent;'), 'Старт');
+    assert.equal(await script('return document.querySelector(".restartButton").getAttribute("aria-label");'), 'Перезапуск');
+    assert.equal(await script('return document.querySelectorAll(".tunnelScene .lane").length;'), 0);
+    assert.equal(await script('return getComputedStyle(document.querySelector(".exitLamp")).animationName;'), 'none');
+    assert.equal(await script('return document.querySelector(".hero").scrollWidth <= document.querySelector(".hero").clientWidth + 1;'), true);
+    await script('document.querySelector(".tunnelAction").focus();');
+    assert.equal(await script('return document.activeElement.matches(".tunnelAction");'), true);
+    assert.equal((await ipc('tunnel_status')).state, 'stopped');
+  });
   await scenario('workspace-navigation-and-on-demand-journal', async () => {
     assert.equal(await script('return document.querySelectorAll(".workspacePrimaryNav button").length;'), 5);
     assert.equal(await script('return !!document.querySelector(".logDock");'), false);
@@ -110,7 +121,8 @@ try {
     await click("//button[contains(@class,'logTitle')]");
     await until(() => script('return !document.querySelector(".logDock");'));
     await nav('Серверы');
-    assert.equal(await script('return [...document.querySelectorAll(".workspaceSubnav button")].map(b=>b.textContent).join("|");'), 'Профили|SSH-терминал|Монитор сервера|Каталог серверов');
+    assert.equal(await script('return [...document.querySelectorAll(".workspaceSubnav button")].map(b=>b.textContent).join("|");'), 'Профили|Каталог серверов');
+    assert.equal(await script('return [...document.querySelectorAll(".workspaceToolsNav button")].map(b=>b.textContent).join("|");'), 'SSH-терминал|Монитор сервера');
   });
   await scenario('edit-server-through-ui-persists-native-config', async () => {
     await nav('Серверы');

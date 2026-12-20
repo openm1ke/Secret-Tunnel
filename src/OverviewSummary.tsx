@@ -1,45 +1,54 @@
-import { ArrowRight, LayoutGrid, LockKeyhole, ShieldCheck } from "lucide-react";
+import type { ReactNode } from "react";
+import { ChevronRight, Globe, LayoutGrid, Shield } from "lucide-react";
 import type { RedirectStatus, TunnelStatus } from "./appModel";
+import { maskAddresses } from "./components";
 import { t, translateMessage } from "./i18n";
 import { windowsSystemDnsStatus } from "./DnsSettings";
 
-/** Observed component state, never a promise that an individual flow was captured. */
-export default function OverviewSummary({ status, redirect, sampledAt, guardRequested, onApplications, onPrivacy }: {
-  status: TunnelStatus; redirect: RedirectStatus; sampledAt: number | null; guardRequested: boolean;
-  onApplications: () => void; onPrivacy: () => void;
+/** A running SSH session alone says nothing about interception or fail-closed rules. */
+export default function OverviewSummary({ status, redirect, fresh, hideAddresses, guardRequested, onApplications, onPrivacy, children }: {
+  status: TunnelStatus; redirect: RedirectStatus; fresh: boolean; hideAddresses: boolean; guardRequested: boolean;
+  onApplications: () => void; onPrivacy: () => void; children: ReactNode;
 }) {
-  const fresh = sampledAt !== null && performance.now() - sampledAt <= 10_000;
+  const errorText = (text: string) => hideAddresses ? maskAddresses(translateMessage(text)) : translateMessage(text);
   const connected = fresh && status.state === "running";
   const guard = fresh ? redirect.application_guard : null;
+  const mac = redirect.platform === "macos";
   const dns = connected ? status.dns : null;
-  const guardConfirmed = guard?.active && (redirect.platform !== "macos" || guard.ready);
-  return <div className="overviewSummary">
-    <section className="overviewCard" aria-label={t("Перехват и блокировка")}>
-      <header><h3><LayoutGrid size={18}/>{t("Перехват приложений")}</h3>
-        <button className="ghost" onClick={onApplications}>{t("Настроить")}<ArrowRight size={14}/></button></header>
-      <p className="overviewValue">{!fresh ? t("Нет свежих данных") : redirect.starting ? t("Запускается")
-        : redirect.running ? connected ? t("Работает") : t("Без SSH") : t("Выключен")}</p>
-      <p className="overviewNote">{t("Правила приложений и дочерних процессов — в разделе «Приложения».")}</p>
-      {redirect.last_error && <p className="overviewWarning" role="alert">{translateMessage(redirect.last_error)}</p>}
-      <div className={`overviewGuard${!guardConfirmed ? guardRequested ? " caution" : " neutral" : ""}`}>
-        <ShieldCheck size={17}/><div><strong>{t("Блокировка при обрыве")}</strong>
-          <p>{!fresh ? t("Нет свежих данных") : !guard?.active ? guardRequested ? t("Строгая блокировка не подтверждена") : t("Выключена")
-            : redirect.platform === "macos" ? guard.ready ? t("Расширение подтвердило сохранённые правила")
-              : t("Правила запрошены, состояние расширения пока не подтверждено")
-            : guard.ready ? t("Служба блокировки активна") : t("Служба удерживает блокировку")}</p></div>
-      </div>
-      {guard?.error && <p className="overviewWarning" role="alert">{translateMessage(guard.error)}</p>}
-    </section>
-    <section className="overviewCard" aria-label={t("DNS текущего сеанса")}>
-      <header><h3><LockKeyhole size={18}/>{t("DNS текущего сеанса")}</h3>
-        <button className="ghost" onClick={onPrivacy}>{t("Подробнее")}<ArrowRight size={14}/></button></header>
-      <p className="overviewValue">{dns ? dns.tls ? "DNS over TLS" : t("Обычный DNS, без DoH/DoT") : t("Нет данных в этом сеансе")}</p>
-      <p className="overviewNote">{dns ? `${dns.resolver}${dns.tls ? ` · ${dns.tls.server_name}` : ""}` : t("Подключите туннель, чтобы проверить действующий маршрут.")}</p>
-      <div className="overviewGuard neutral"><LockKeyhole size={17}/><div><strong>{t("Область защиты DNS")}</strong>
-        <p>{t("Настройка DNS сама по себе не подтверждает путь запроса.")}</p>
+  const guardPending = fresh && (guard?.active ? mac && !guard.ready : guardRequested);
+  const guardLabel = !fresh ? t("Нет свежих данных") : !guard?.active || guard.error
+    ? guardRequested || guard?.error ? t("Строгая блокировка не подтверждена") : t("Выключена")
+    : mac ? guard.ready ? t("Расширение подтвердило сохранённые правила")
+      : t("Правила запрошены, состояние расширения пока не подтверждено")
+    : guard.ready ? t("Служба блокировки активна") : t("Служба удерживает блокировку");
+  const interception = !fresh ? t("Нет свежих данных") : redirect.starting ? t("Запускается")
+    : redirect.running ? connected ? t("Работает") : t("Без SSH") : t("Выключен");
+  return <section className="overviewSummary" aria-label={t("Состояние защиты")}>
+    <div className="protectionRow">
+      <button className="rowLink" onClick={onApplications} title={t("Настроить")}>
+        <LayoutGrid size={18}/>{t("Перехват приложений")}<ChevronRight size={15}/>
+      </button>
+      <span className={fresh && redirect.running && connected ? "confirmed" : ""}>{interception}</span>
+      {children}
+      {fresh && redirect.last_error && <p className="overviewWarning" role="alert">{errorText(redirect.last_error)}</p>}
+    </div>
+    <div className="protectionRow">
+      <button className="rowLink" onClick={onApplications} title={t("Настроить")}>
+        <Shield size={18}/>{t("Блокировка при обрыве")}<ChevronRight size={15}/>
+      </button>
+      <span className={guardPending || guard?.error ? "caution" : guard?.active ? "confirmed" : ""}>{guardLabel}</span>
+      {guard?.error && <p className="overviewWarning" role="alert">{errorText(guard.error)}</p>}
+    </div>
+    <div className="protectionRow">
+      <button className="rowLink" onClick={onPrivacy} title={t("Подробнее")}>
+        <Globe size={18}/>{t("DNS текущего сеанса")}<ChevronRight size={15}/>
+      </button>
+      <div>
+        <span>{!fresh ? t("Нет свежих данных") : dns ? dns.tls ? "DNS over TLS" : t("Обычный DNS, без DoH/DoT") : t("Нет данных в этом сеансе")}</span>
+        {dns && <span className="dnsAddress"> · {dns.resolver}</span>}
+        {fresh && mac && <p>{t("Системный DNS macOS не входит в эту защиту.")}</p>}
         {fresh && redirect.platform === "windows" && <p>{windowsSystemDnsStatus(redirect)}</p>}
-        {fresh && redirect.platform === "macos" && <p>{t("Системный DNS macOS не входит в эту защиту.")}</p>}
-      </div></div>
-    </section>
-  </div>;
+      </div>
+    </div>
+  </section>;
 }

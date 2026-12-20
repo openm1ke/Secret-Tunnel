@@ -61,7 +61,7 @@ async page => {
   await page.getByRole('button',{name:'Обзор',exact:true}).click();await page.locator('.overviewDetails > summary').click();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   if(await select.inputValue()!=='94.140.14.14')throw Error('Saved AdGuard preset lost after tab navigation');
-  await page.getByRole('group',{name:'Подключение',exact:true}).screenshot({path:'output/playwright/adguard-dns-ru-light.png'});
+  await page.getByRole('group',{name:'DNS',exact:true}).screenshot({path:'output/playwright/adguard-dns-ru-light.png'});
   await select.selectOption('8.8.8.8');
   await transport.selectOption('plain');
   await select.selectOption('custom');
@@ -73,7 +73,7 @@ async page => {
   await custom.fill('127.0.0.1');
   await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
   await page.waitForFunction(()=>window.__savedSettings?.dns?.resolver==='127.0.0.1' && window.__savedSettings?.dns?.domains==='selected');
-  await page.getByRole('group',{name:'Подключение',exact:true}).screenshot({path:'output/playwright/dns-settings-ru-light.png'});
+  await page.getByRole('group',{name:'DNS',exact:true}).screenshot({path:'output/playwright/dns-settings-ru-light.png'});
   await page.getByRole('button',{name:'Обзор',exact:true}).click();await page.locator('.overviewDetails > summary').click();
   await page.getByText('DNS текущего сеанса: 9.9.9.9',{exact:false}).waitFor();
   await page.evaluate(()=>{localStorage.setItem('secret-tunnel.appearance','dark');localStorage.setItem('secret-tunnel.language','en');});
@@ -81,7 +81,7 @@ async page => {
   await page.getByText('Current session DNS: 9.9.9.9',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('combobox',{name:'DNS through the tunnel',exact:true}).waitFor();
-  await page.getByRole('group',{name:'Connection',exact:true}).screenshot({path:'output/playwright/dns-settings-en-dark.png'});
+  await page.getByRole('group',{name:'DNS',exact:true}).screenshot({path:'output/playwright/dns-settings-en-dark.png'});
   await page.evaluate(() => { window.__dnsPlatform = 'windows'; });
   await page.getByRole('combobox',{name:'DNS for SOCKS domain names',exact:true}).selectOption('selected');
   const support = page.getByRole('button',{name:'Check DNS support on the server',exact:true});

@@ -1,6 +1,6 @@
 /** Small, readable counterpart of design/logo.svg; its light reflects SSH only. */
 export default function TunnelMark({ state }: { state: string }) {
-  const phase = state === "running" ? "on" : ["starting", "reconnecting", "stopping"].includes(state) ? "connecting" : "off";
+  const phase = state === "running" ? "on" : ["starting", "waiting", "recovering", "stopping"].includes(state) ? "connecting" : "off";
   return <svg className={`tunnelMark ${phase}`} viewBox="0 0 512 512" aria-hidden="true">
     <rect width="512" height="512" rx="112" fill="#1c293b"/>
     <path d="M104 412V254a152 152 0 0 1 304 0v158" fill="none" stroke="#9fb6cc" strokeWidth="30"/>

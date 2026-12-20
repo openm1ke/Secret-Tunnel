@@ -1,10 +1,10 @@
-import { AppSettings, SshTuning, TunnelStatus, InstalledApp, Leak, Followed, Tab, balancedTcpBudget, voiceTcpBudget, defaultSshTuning, selectedServer, selectedProxy, serverChain, maskValue } from "./appModel";
-import { SettingLabel, UdpWindowField } from "./SettingsFields";
+import { AppSettings, InstalledApp, Leak, Followed, Tab, voiceTcpBudget, selectedServer, selectedProxy, serverChain, maskValue } from "./appModel";
+import SettingsPanel, { type Appearance, type Accent } from "./SettingsPanel";
 import ServerProfilesPanel from "./ServerProfilesPanel";
+import ApplicationControls from "./ApplicationControls";
 import ProxyProfilesPanel from "./ProxyProfilesPanel";
 import { useDesktopState } from "./hooks/useDesktopState";
 import { useProfileEditors } from "./hooks/useProfileEditors";
-import DnsSettings, { DnsSupportCheck, validDnsPolicy, windowsSystemDnsStatus } from "./DnsSettings";
 import { t, translateMessage, formatLocale, getLanguage, useLanguage } from "./i18n";
 import DomainsPanel from "./DomainsPanel";
 import SetupWizard from "./SetupWizard";
@@ -15,15 +15,12 @@ import SpeedPanel, { SpeedLive, SpeedRun, emptyLive } from "./SpeedPanel";
 import AboutPanel, { Release, UpdateDownload } from "./AboutPanel";
 import PrivacyPanel from "./PrivacyPanel";
 import FilesPanel from "./FilesPanel";
-import {SquareTerminal} from "lucide-react";
-import {lazy, Suspense} from "react";
-const TerminalPanel=lazy(()=>import("./TerminalPanel"));
 import ServerMonitorPanel from "./ServerMonitorPanel";
 import ConnectionHealth from "./ConnectionHealth";
-import OverviewSummary from "./OverviewSummary";
-import RecoveryStatus from "./RecoveryStatus";
+import OverviewPanel from "./OverviewPanel";
+import { connectionRoute, connectionView, sessionInProgress, tunnelCommand } from "./connectionView";
 import { WorkspaceNavigation, WorkspaceSubnav, workspaceTitle } from "./WorkspaceNavigation";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -32,43 +29,35 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowDown,
   ArrowUp,
-  ChartColumn,
+  ScrollText,
+  Columns2,
+  Table2,
   Check,
   CircleStop,
   Copy,
   Eye,
   EyeOff,
   FolderOpen,
-  Gauge,
-  Globe,
-  Info,
   LayoutGrid,
-  Network,
   Play,
   Plus,
-  Power,
   RefreshCcw,
   Save,
   Search,
-  Server,
-  ShieldCheck,
-  Settings,
 } from "lucide-react";
 import TunnelMark from "./TunnelMark";
 import {
   Flag,
   LogDock,
-  RouteNode,
-  RouteRibbon,
   TrafficChart,
   countryName,
-  formatBitRate,
   formatBytes,
+  maskAddresses,
 } from "./components";
 import "./styles.css";
+import "./overview.css";
 
-type Appearance = "system" | "light" | "dark";
-type Accent = "blue" | "graphite" | "warm";
+const TerminalPanel = lazy(() => import("./TerminalPanel"));
 const appearanceKey = "secret-tunnel.appearance";
 
 function readAppearance(): Appearance {
@@ -87,39 +76,8 @@ const appAliases = (app: InstalledApp) => (app.source === "macos" ? app.patterns
  * bundle's own identifier counts. */
 const appOwnKeys = (app: InstalledApp) => (app.source === "macos" && app.primary ? [normalizeAppPattern(app.primary)] : appAliases(app));
 type CopyField = "proxy-ip" | "server-host" | "ipinfo-token" | "logs" | null;
-type Phase = "up" | "busy" | "down" | "error";
-
-function phaseOf(status: TunnelStatus): Phase {
-  if (status.state === "running") return "up";
-  if (["starting", "reconnecting", "stopping", "unknown"].includes(status.state)) return "busy";
-  if (status.state === "failed" || status.last_error) return "error";
-  return "down";
-}
-
-function stateTitle(state: string) {
-  switch (state) {
-    case "running": return t("Подключено");
-    case "starting": return t("Подключаемся");
-    case "reconnecting": return t("Переподключаемся");
-    case "stopping": return t("Отключаемся");
-    case "failed": return t("Не удалось подключиться");
-    case "unknown": return t("Проверяем");
-    default: return t("Отключено");
-  }
-}
-
 function engineLabel(engine: string) {
   return engine === "embedded" ? t("Встроенный SSH") : t("Системный OpenSSH");
-}
-
-function formatUptime(startedAt: number | null, now: number) {
-  if (!startedAt) return "—";
-  const seconds = Math.max(0, Math.floor(now / 1000 - startedAt));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours) return t("{0} ч {1} мин", hours, minutes);
-  if (minutes) return t("{0} мин", minutes);
-  return t("{0} с", seconds);
 }
 
 function dedupePatterns(patterns: string[]) {
@@ -156,16 +114,27 @@ function AppIcon({ app, icon }: { app: InstalledApp; icon?: string }) {
 }
 
 function App() {
-  const [language, changeLanguage] = useLanguage();
+  const [language] = useLanguage();
   useEffect(() => {
     document.documentElement.lang = language;
     invoke("set_ui_language", { language }).catch(() => undefined);
   }, [language]);
-  const [terminalVisited,setTerminalVisited]=useState(false);
+  const [terminalVisited, setTerminalVisited] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("connect");
   const [journalOpen, setJournalOpen] = useState(false);
-  useEffect(()=>{if(activeTab==="terminal")setTerminalVisited(true);},[activeTab]);
+  const workspace = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    workspace.current?.scrollTo(0, 0);
+  }, [activeTab]);
+  useEffect(() => {
+    const updateVisibility = () => document.documentElement.toggleAttribute("data-hidden", document.hidden);
+    updateVisibility();
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () => document.removeEventListener("visibilitychange", updateVisibility);
+  }, []);
+  useEffect(() => { if (activeTab === "terminal") setTerminalVisited(true); }, [activeTab]);
   const [filesAvailable, setFilesAvailable] = useState(false);
+  const [filesOperating, setFilesOperating] = useState(false);
   useEffect(() => {
     invoke<boolean>("desktop_files_available").then(setFilesAvailable).catch(() => undefined);
   }, []);
@@ -201,7 +170,7 @@ function App() {
   }, [appearance]);
 
   const desktop = useDesktopState();
-  const { config, status, sampledAt, traffic, logs, redirect, now, busy, message, setMessage, notify,
+  const { config, status, sampledAt, traffic, logs, redirect, fresh, busy, message, setMessage, notify,
     settingsDraft, settings: settingsEditor, updateSettings, persistSettings, persistApplications,
     getConfig, mutateConfig, reloadConfig, refreshAll, runAction } = desktop;
   const profiles = useProfileEditors(desktop);
@@ -236,7 +205,6 @@ function App() {
   const [setupPurchased, setSetupPurchased] = useState(false);
   const [transfer, setTransfer] = useState<{ serverId: string | null; driveTarget?: string } | null>(null);
   const [driveServerSelection, setDriveServerSelection] = useState<string | null>(null);
-  const [showIpinfoToken, setShowIpinfoToken] = useState(false);
   const [copiedField, setCopiedField] = useState<CopyField>(null);
   const appScanInFlightRef = useRef(false);
   const appsLoadedRef = useRef(false);
@@ -247,10 +215,12 @@ function App() {
     return [...scannedApps, ...addedApps.filter((app) => !scannedIds.has(app.id))];
   }, [scannedApps, addedApps]);
   const currentServer = useMemo(() => selectedServer(config), [config]);
+  const chain = serverChain(currentServer, config.servers) ?? [currentServer.name];
   const currentProxy = useMemo(() => selectedProxy(config), [config]);
-  const phase = phaseOf(status);
-  const connected = status.state === "running";
-  const sessionActive = ["running", "starting", "reconnecting", "stopping"].includes(status.state);
+  const { phase, title: connectionTitle } = connectionView(status, busy, fresh);
+  const { target } = connectionRoute(status, config);
+  const connected = fresh && status.state === "running";
+  const sessionActive = sessionInProgress(status.state);
   const isMac = redirect.platform === "macos";
   const callPriority = settingsDraft.ssh_tuning?.tcp_interactive_bytes;
   const embeddedForProfile = settingsDraft.ssh_engine === "embedded" || Boolean(currentServer.jump_server_id);
@@ -259,7 +229,6 @@ function App() {
     : redirect.platform === "windows" || navigator.userAgent.includes("Windows") ? t("Этот ПК") : t("Этот компьютер");
   const redirectActive = redirect.running || redirect.starting;
   const windowsRouteMode = redirect.platform === "windows" ? settingsDraft.windows_route_mode ?? "selected" : "selected";
-  const allWindowsApps = windowsRouteMode === "all_apps";
   const windowsTun = windowsRouteMode === "tun";
   const redirectComponentReady = windowsTun ? redirect.tun_available === true : redirect.component_available;
   const systemDnsRequested = redirect.platform === "windows" && Boolean(settingsDraft.windows_system_dns);
@@ -271,6 +240,11 @@ function App() {
     (!redirect.requires_administrator || redirect.administrator) &&
     (redirect.supports_system_ssh || status.ssh_engine === "embedded");
   const showSensitive = !config.settings.hide_sensitive;
+  const displayMessage = (text: string) => showSensitive ? translateMessage(text) : maskAddresses(translateMessage(text));
+  const inlineError = message?.error && (
+    (activeTab === "connect" && tunnelCommand(message.action)) ||
+    (activeTab === "applications" && message.text === appApplyError)
+  );
   const visibleIp = showSensitive ? status.ip || "—" : maskValue(status.ip);
   const country = countryName(status.country_code, status.country_name);
   const latest = traffic[traffic.length - 1];
@@ -284,9 +258,10 @@ function App() {
         executable: pattern, patterns: [pattern], source: "manual" }));
     return [...installedApps, ...custom].sort((a, b) => a.name.localeCompare(b.name));
   }, [installedApps, settingsDraft.redirect_processes]);
-  const visibleApps = appChoices
-    .filter((app) => (!selectedAppsOnly || isAppSelected(app)) && `${app.name} ${app.executable}`.toLowerCase().includes(appSearch.toLowerCase()))
-    .sort((a, b) => Number(isAppSelected(b)) - Number(isAppSelected(a)));
+  // Keep the row under the pointer while saving. The selected filter remains explicit.
+  const searchTerm = appSearch.trim().toLowerCase();
+  const visibleApps = appChoices.filter(app => (!selectedAppsOnly || isAppSelected(app)) &&
+    (!searchTerm || `${app.name} ${app.executable}`.toLowerCase().includes(searchTerm)));
   const selectedApps = appChoices.filter(isAppSelected);
   const priorityPatterns = new Set((settingsDraft.priority_udp_processes ?? []).map(normalizeAppPattern));
   const isPriorityApp = (app: InstalledApp) => appOwnKeys(app).some((pattern) => priorityPatterns.has(pattern));
@@ -323,14 +298,6 @@ function App() {
     });
     return [...found.values()];
   }, [installedApps, sessions]);
-
-  const chain = serverChain(currentServer, config.servers) ?? [currentServer.name];
-  const routeNames = connected && status.ssh_route?.length ? status.ssh_route : chain;
-  const routeNodes: RouteNode[] = [
-    { label: deviceLabel, kind: "device" },
-    ...routeNames.filter(Boolean).map((name, index, all) => ({ label: name, kind: index === all.length - 1 ? "exit" as const : "hop" as const })),
-    { label: t("Интернет"), kind: "internet", flag: connected ? status.country_code : undefined },
-  ];
 
   const scanApplications = useCallback(async (manual = false) => {
     if (appScanInFlightRef.current) {
@@ -416,8 +383,8 @@ function App() {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     window.clearTimeout(appTipTimer.current);
     appTipTimer.current = window.setTimeout(() => {
-      const below = box.bottom + 6 + 96 < window.innerHeight;
-      setAppTip({ app, x: Math.min(box.left, window.innerWidth - 440), y: below ? box.bottom + 6 : box.top - 102 });
+      const below = box.bottom + 6 + 110 < window.innerHeight;
+      setAppTip({ app, x: Math.max(8, Math.min(box.left, window.innerWidth - 440)), y: below ? box.bottom + 6 : Math.max(8, box.top - 116) });
     }, 450);
   }
 
@@ -429,7 +396,7 @@ function App() {
   function openAppMenu(event: React.MouseEvent, app: InstalledApp) {
     hideAppTip();
     event.preventDefault();
-    setAppMenu({ app, x: Math.min(event.clientX, window.innerWidth - 260), y: Math.min(event.clientY, window.innerHeight - 280) });
+    setAppMenu({ app, x: event.clientX, y: event.clientY });
   }
 
   // The keyboard's menu key and Shift+F10 open the same menu.
@@ -437,7 +404,7 @@ function App() {
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    setAppMenu({ app, x: Math.min(box.left + 24, window.innerWidth - 260), y: Math.min(box.bottom - 8, window.innerHeight - 280) });
+    setAppMenu({ app, x: box.left + 24, y: box.bottom - 8 });
   }
 
   function appMenuItems(app: InstalledApp): ({ label: string; run: () => void; disabled?: boolean; danger?: boolean } | "-")[] {
@@ -533,7 +500,7 @@ function App() {
 
   /** Saves the picked programs and starts interception; used on «Приложения» and «Подключение». */
   function startInterception() {
-    return runAction("connect", async () => {
+    return runAction("redirect", async () => {
       const settings = applicationSettings();
       await persistSettings(settingsEditor.snapshot(), settings);
       return invoke<string>("start_redirect");
@@ -647,9 +614,15 @@ function App() {
 
   useEffect(() => {
     if (!appMenu) return;
-    appMenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    const restore = document.activeElement;
+    appMenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     const close = (event: Event) => { if (!appMenuRef.current?.contains(event.target as Node)) setAppMenu(null); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setAppMenu(null); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAppMenu(null);
+        if (restore instanceof HTMLElement) restore.focus({ preventScroll: true });
+      }
+    };
     window.addEventListener("mousedown", close);
     window.addEventListener("scroll", close, true);
     window.addEventListener("keydown", escape);
@@ -708,7 +681,7 @@ function App() {
     <main className="app">
       <aside className="sidebar">
         <div className="brand">
-          <TunnelMark state={status.state}/>
+          <TunnelMark state={phase}/>
           <div>
             <h1>Secret Tunnel</h1>
             <p>{status.app_version ? t("Версия {0}", status.app_version) : t("SSH-туннель")}</p>
@@ -717,120 +690,61 @@ function App() {
 
         <WorkspaceNavigation activeTab={activeTab} onNavigate={setActiveTab} filesAvailable={filesAvailable} updateAvailable={!!release?.newer}/>
         <section className={`workspaceSession phase-${phase}`} aria-live="polite">
-          <div className="sideState"><span className="pulse" aria-hidden="true"/>{stateTitle(status.state)}</div>
-          <p>{(connected ? status.server_name : currentServer.name) || t("Сервер не выбран")}</p>
+          <div className="sideState"><span className="pulse" aria-hidden="true"/>{sampledAt === null && !desktop.unavailable ? t("Проверяем") : connectionTitle}</div>
+          <p title={target}>{target || t("Сервер не выбран")}</p>
         </section>
       </aside>
 
       <section className="workspace">
-        <div className={(activeTab === "connect" || activeTab === "terminal") ? "workspaceContent fill" : "workspaceContent"}>
+        <div ref={workspace} className={activeTab === "terminal" ? "workspaceContent fill" : "workspaceContent"} data-tab={activeTab}>
           <header className="workspaceHeader">
-            <div className="workspaceHeading"><div><p>{t("Рабочее пространство")}</p><h2>{workspaceTitle(activeTab)}</h2></div>
+            <div className="workspaceHeading">
+              <h2>{workspaceTitle(activeTab)}</h2>
+              <WorkspaceSubnav activeTab={activeTab} onNavigate={setActiveTab}/>
               <div className="workspaceHeaderActions">
-              {activeTab === "connect" && <button className="ghost" disabled={!connected || !!status.checks?.running}
-                onClick={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}>
-                <RefreshCcw size={14}/>{status.checks?.running ? t("Проверяем…") : t("Проверить соединение")}</button>}
-              <button className="ghost" onClick={() => setJournalOpen(value => !value)} aria-expanded={journalOpen}>{t("Журнал")}</button></div>
+                <button className="ghost" onClick={() => setJournalOpen(value => !value)} aria-expanded={journalOpen}>
+                  <ScrollText size={16}/>{t("Журнал")}
+                </button>
+              </div>
             </div>
-            <WorkspaceSubnav activeTab={activeTab} onNavigate={setActiveTab}/>
           </header>
-          {activeTab === "privacy" && <PrivacyPanel status={status} redirect={redirect} sampledAt={sampledAt} rxBps={latest?.rx_bps} txBps={latest?.tx_bps}
+          {activeTab === "privacy" && <PrivacyPanel status={status} redirect={redirect} sampledAt={sampledAt} latest={latest}
             onCheck={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}
             onApplications={() => setActiveTab("applications")} onSettings={() => setActiveTab("settings")}/>}
           {activeTab === "connect" && (
-            <section className="connect">
-              <div className={`hero phase-${phase}`}>
-                <div className="heroMain">
-                  <h2>{stateTitle(status.state)}</h2>
-                  <p className="heroSub">
-                    {connected ? <>{t("SSH до ")}{status.server_name || currentServer.name}{country ? <> · <Flag code={status.country_code} label={country} /> {country}</> : null}{t(". В сети ")}{formatUptime(status.started_at, now)}.</>
-                      : status.state === "stopping" ? (redirect.application_guard?.active
-                        ? t("Закрываем SSH. Защита приложений остаётся включённой.") : systemDnsProtected
-                          ? t("Закрываем SSH. Защита DNS остаётся включённой.") : t("Закрываем SSH и останавливаем перехват."))
-                      : phase === "busy" ? t("Устанавливаем SSH-соединение.")
-                      : phase === "error" ? (translateMessage(status.last_error) || t("Соединение прервалось. Подробности в журнале ниже."))
-                      : currentServer.id ? t("Нажмите «Подключить», чтобы направить трафик через {0}.", currentServer.name) : t("Добавьте SSH-сервер во вкладке «Серверы».")}
-                  </p>
-                  <RouteRibbon nodes={routeNodes} state={phase} />
-                  {connected && <dl className="heroFacts">
-                    <div><dt>{t("Выходной IP")}</dt><dd>{showSensitive ? status.ip || "—" : maskValue(status.ip || "")}</dd></div>
-                    <div><dt>{t("Локальный прокси")}</dt><dd>{currentProxy.host}:{currentProxy.port}</dd></div>
-                    <div><dt>{t("DNS текущего сеанса")}</dt><dd>{status.dns?.resolver || t("Нет данных в этом сеансе")}</dd></div>
-                    <div><dt>{t("Перехват приложений")}</dt><dd>{redirect.running ? t("Работает") : t("Выключен")}</dd></div>
-                    <div><dt>{t("Пинг до сервера")}</dt><dd>{latestPing === null ? "—" : t("{0} мс",latestPing)}</dd></div>
-                    <div><dt>{t("Трафик за сеанс")}</dt><dd>↓ {formatBytes(status.rx_total)} · ↑ {formatBytes(status.tx_total)}</dd></div>
-                  </dl>}
-
-                <label className="overviewServerPicker">
-                  <span>{t("Сервер")}</span>
-                  <select value={config.selected_server_id} disabled={sessionActive}
-                    onChange={event => { const id = event.target.value; void runAction("save", async () => { await mutateConfig("select_server", { id }); }); }}>
-                    {config.servers.map((server) => {
-                      const route = serverChain(server, config.servers);
-                      return <option key={server.id} value={server.id}>{route && route.length > 1 ? route.join(" → ") : server.name}</option>;
-                    })}
-                  </select>
-                </label>
-                </div>
-                <div className="heroActions">
-
-                  {!sessionActive ? (
-                    <button className="primary big" disabled={busy !== null || !currentServer.id || !currentProxy.id}
-                      onClick={() => runAction("connect", () => invoke<string>("start_tunnel"))}>
-                      <Play size={17} />{t("Подключить")}</button>
-                  ) : (
-                    <button className="danger big" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_tunnel"))}>
-                      <CircleStop size={17} />{t("Отключить")}</button>
-                  )}
-                  <details className="overviewMore"><summary>{t("Другие действия")}</summary><div>
-                  {!sessionActive && <button className="ghost" onClick={() => setSetupOpen(true)}>{t("Настроить подключение")}</button>}
-                  <button className="ghost" disabled={busy !== null || !currentServer.id || !currentProxy.id} onClick={() => runAction("restart", () => invoke<string>("restart_tunnel"))}>
-                    <RefreshCcw size={15} />{t("Переподключить")}</button>                  </div></details>
-
-                </div>
-              </div>
-
-              {status.failover?.enabled&&<div className="fieldNote" role="status">
-                <strong>{status.failover.backup?t("Резервный маршрут"):t("Основной маршрут")}: {status.failover.target_name}</strong>
-                {status.failover.retry_in_ms>0&&<span> · {t("Следующая попытка через {0} с",Math.ceil(status.failover.retry_in_ms/1000))}</span>}
-                <span> · {t("Переключений: {0}",status.failover.switches)}</span>
-              </div>}
-
-              <RecoveryStatus recovery={status.recovery}/>
-              <OverviewSummary status={status} redirect={redirect} sampledAt={sampledAt}
-                guardRequested={Boolean(isMac ? config.settings.macos_app_guard : config.settings.windows_app_guard)}
-                onApplications={() => setActiveTab("applications")} onPrivacy={() => setActiveTab("privacy")}/>
-              <div className="overviewInterceptionActions">                  {redirectSupported && (windowsRouteMode !== "selected" || selectedApps.length > 0 || redirectActive || systemDnsRequested) && (!redirectActive ? (
+            <OverviewPanel desktop={desktop} device={deviceLabel} onSetup={() => setSetupOpen(true)}
+              onImport={() => setTransfer({serverId: null})}
+              onNavigate={tab => {
+                if (tab === "servers" && !profiles.server.dirty && currentServer.id) openServerDraft(currentServer);
+                setActiveTab(tab);
+              }}
+              interceptionAction={redirectSupported && (windowsRouteMode !== "selected" || selectedApps.length > 0 || redirectActive || systemDnsRequested || domainRulesOn) && (!redirectActive ? (
                     <button className="ghost" disabled={!canStartInterception} onClick={startInterception}
                       title={!connected ? t("Сначала подключите туннель") : !redirectComponentReady ? t("Компонент перехвата не найден — подробности на вкладке «Приложения»") : undefined}>
                       <LayoutGrid size={15} />{windowsRouteMode === "selected" ? <>{t("Включить перехват · ")}{selectedApps.length}</> : t("Включить перехват")}
                     </button>
                   ) : (
-                    <button className="ghost" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>
-                      <CircleStop size={15} />{redirect.starting ? t("Отменить перехват") : t("Выключить перехват")}
+                    <button className="ghost" disabled={busy !== null} onClick={() => runAction("redirect", () => invoke<string>("stop_redirect"))}>
+                      <CircleStop size={15} />{redirect.application_guard?.active ? t("Остановить защиту приложений")
+                        : redirect.starting ? t("Отменить перехват") : t("Выключить перехват")}
                     </button>
-                  ))}</div>
-              <section className="overviewTraffic" aria-label={t("Трафик сейчас")}>
-                <div className="overviewRates">
-                  <div><span>{t("Скачивание сейчас")}</span><strong>{connected && latest ? formatBitRate(latest.rx_bps) : "—"}</strong></div>
-                  <div><span>{t("Отдача сейчас")}</span><strong>{connected && latest ? formatBitRate(latest.tx_bps) : "—"}</strong></div>
-                  <div><span>{t("Пинг до сервера")}</span><strong>{connected && latestPing !== null ? t("{0} мс", latestPing) : "—"}</strong></div>
-                </div>
-                <TrafficChart points={traffic}/>
-              </section>
-              <details className="overviewDetails"><summary>{t("Технические сведения и проверки")}</summary>
+                  ))}>
+              <div className="detailHeading">
+                <h3>{t("Состояние соединения")}</h3>
+                {!sessionActive && <button className="ghost" onClick={() => setSetupOpen(true)}>{t("Настроить подключение")}</button>}
+              </div>
               <ConnectionHealth
-                ssh={stateTitle(status.state)}
+                ssh={connectionTitle}
                 connected={connected}
-                interception={redirect.running ? (connected ? t("Включён") : t("Без SSH")) : redirect.starting ? t("Запускается")
+                interception={!fresh ? t("Нет свежих данных") : redirect.running ? (connected ? t("Включён") : t("Без SSH")) : redirect.starting ? t("Запускается")
                   : redirect.last_error ? t("Ошибка") : redirect.platform === "unknown" ? t("Проверяем")
                   : !redirectSupported || !redirectComponentReady ? t("Компонент недоступен") : t("Выключен")}
-                interceptionError={redirect.last_error}
-                directWarning={isMac && redirect.component_available
-                  ? redirect.application_guard?.active ? t("Правила сохраняются после выхода. Системный DNS macOS не входит в эту защиту.")
+                interceptionError={fresh && redirect.last_error ? displayMessage(redirect.last_error) : ""}
+                directWarning={fresh && isMac && redirect.component_available
+                  ? redirect.application_guard?.active && redirect.application_guard.ready && !redirect.application_guard.error ? t("Правила сохраняются после выхода. Системный DNS macOS не входит в эту защиту.")
                     : t("При остановке или сбое перехвата новые соединения могут идти напрямую.") : ""}
                 checks={status.checks}
-                dnsResolver={status.dns?.resolver} dnsDomains={status.dns?.domains}
+                dnsResolver={fresh ? status.dns?.resolver : undefined} dnsDomains={status.dns?.domains}
                 onCopyObservations={text=>void copyText(text,"logs")}
                 transportHealth={status.transport_health}
                 priorityHealth={status.priority_udp_health}
@@ -840,10 +754,9 @@ function App() {
                 onCheck={() => invoke("check_connection").then(() => refreshAll()).catch((error) => notify(String(error), true))}
               />
 
-              {redirect.platform === "windows" && <div className="fieldNote" role="status">
-                <strong>{windowsSystemDnsStatus(redirect)}</strong>
-                {systemDnsProtected && !redirectActive && !redirect.application_guard?.active && <button className="ghost" disabled={busy !== null}
-                  onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Выключить защиту DNS")}</button>}
+              {fresh && redirect.platform === "windows" && systemDnsProtected && !redirectActive && !redirect.application_guard?.active && <div className="fieldNote">
+                <button className="ghost" disabled={busy !== null}
+                  onClick={() => runAction("redirect", () => invoke<string>("stop_redirect"))}>{t("Выключить защиту DNS")}</button>
               </div>}
 
               <div className="pickers">
@@ -868,14 +781,6 @@ function App() {
                   <strong title={country}>{connected && status.country_code ? <><Flag code={status.country_code} label={country} /> {country}</> : "—"}</strong>
                 </div>
                 <div className="metric">
-                  <span>{t("Скачивание сейчас")}</span>
-                  <strong className="rx">{connected && latest ? formatBitRate(latest.rx_bps) : "—"}</strong>
-                </div>
-                <div className="metric">
-                  <span>{t("Отдача сейчас")}</span>
-                  <strong className="tx">{connected && latest ? formatBitRate(latest.tx_bps) : "—"}</strong>
-                </div>
-                <div className="metric">
                   <span>{t("Пинг до сервера")}</span>
                   <strong>{connected && latestPing !== null ? t("{0} мс", latestPing) : "—"}</strong>
                 </div>
@@ -893,49 +798,37 @@ function App() {
                 </div>
               </div>
 
-              </details>
-            </section>
+              <TrafficChart points={traffic}/>
+            </OverviewPanel>
           )}
 
-          {activeTab === "files" && filesAvailable && <FilesPanel servers={config.servers} defaultServer={currentServer.id} preferredServer={driveServerSelection} onImportProfile={id => setTransfer({serverId:null,driveTarget:id})} onEditServer={id => { const server=config.servers.find(item => item.id===id); if(server){openServerDraft(server);setActiveTab("servers");} }}/>}
-          {terminalVisited && <div className="terminalWorkspace" hidden={activeTab!=="terminal"}><Suspense fallback={<p>SSH Terminal…</p>}><TerminalPanel servers={config.servers} defaultServer={currentServer.id} active={activeTab==="terminal"}/></Suspense></div>}
+          {/* Keep the owner of the native transfer while navigating, without opening a second SSH session. */}
+          {filesAvailable && (activeTab === "files" || filesOperating) &&
+            <FilesPanel active={activeTab === "files"} operating={filesOperating} setOperating={setFilesOperating} notify={notify}
+              servers={config.servers} defaultServer={currentServer.id} preferredServer={driveServerSelection}
+              onImportProfile={id => setTransfer({serverId:null,driveTarget:id})}
+              onEditServer={id => {
+                const server = config.servers.find(item => item.id === id);
+                if (server) { openServerDraft(server); setActiveTab("servers"); }
+              }}/>}
+          {terminalVisited && <div className="terminalWorkspace" hidden={activeTab !== "terminal"}>
+            <Suspense fallback={<p>{t("SSH-терминал")}…</p>}>
+              <TerminalPanel servers={config.servers} defaultServer={currentServer.id} active={activeTab === "terminal"}/>
+            </Suspense>
+          </div>}
           {activeTab === "monitor" && <ServerMonitorPanel servers={config.servers} defaultServer={currentServer.id}/>}
           {activeTab === "catalog" && <HostingCatalog tunnelActive={sessionActive} onPurchased={() => { setSetupPurchased(true); setSetupOpen(true); }}/>}
           {activeTab === "servers" && <ServerProfilesPanel config={config} editor={profiles} busy={busy}
             sessionActive={sessionActive} showSensitive={showSensitive} copiedField={copiedField}
-            onCopy={value => copyText(value, "server-host")} onCatalog={() => setActiveTab("catalog")}
+            onCopy={value => copyText(value, "server-host")}
             onSetup={() => setSetupOpen(true)} onTransfer={serverId => setTransfer({ serverId })} />}
           {activeTab === "proxies" && <ProxyProfilesPanel config={config} editor={profiles} busy={busy} sessionActive={sessionActive || systemDnsProtected} />}
 
           {activeTab === "applications" && (
             <section className="panel appsPanel">
-              <header className="panelHead">
-                <div>
-                  <h2>{t("Приложения через туннель")}</h2>
-                  <p className="panelIntro">{windowsTun
-                    ? t("Windows направляет интернет-трафик в виртуальный адаптер Secret Tunnel.")
-                    : allWindowsApps
-                      ? t("Новые TCP- и UDP-соединения всех приложений и системный DNS идут через SSH.")
-                      : t("Отмеченные программы идут через SSH-туннель целиком, по TCP и UDP. Остальные работают напрямую.")}</p>
-                </div>
-                <div className="appsControl">
-                  <span className={redirect.running ? "chip good" : redirect.starting ? "chip busy" : "chip"}>
-                    {redirect.starting ? isMac ? t("Ждём разрешения macOS") : t("Запускаем перехват") : redirect.running
-                      ? windowsTun ? t("TUN включён") : allWindowsApps ? t("Перехват всех приложений включён") : t("Перехват включён · {0}", selectedApps.length)
-                      : t("Перехват выключен")}
-                  </span>
-                  {!redirectActive ? (
-                    <button className="primary" disabled={!canStartInterception}
-                      title={!connected ? t("Сначала подключите туннель") : undefined}
-                      onClick={startInterception}><Play size={15} />{t("Включить перехват")}</button>
-                  ) : (
-                    <button className="danger" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>
-                      <CircleStop size={15} />{redirect.starting ? t("Отменить") : t("Выключить")}
-                    </button>
-                  )}
-                </div>
-              </header>
-
+              <ApplicationControls desktop={desktop} count={selectedApps.length}
+                mode={windowsRouteMode} canStart={canStartInterception}
+                onStart={startInterception} onChange={applicationChanged} />
               <div className="notices">
 
                 {windowsTun && !redirect.tun_available && <div className="notice">{t("Для режима TUN нужен компонент Wintun из Windows-сборки.")}</div>}
@@ -967,7 +860,10 @@ function App() {
                     })}><Play size={15} />{t("Направить через туннель")}</button>
                   </div>
                 )}
-                {!connected && redirectSupported && <div className="notice info">{t("Перехват работает поверх подключённого туннеля. Подключитесь на вкладке «Подключение».")}</div>}
+                {!connected && redirectSupported && <div className="notice info connectFirst">
+                  <span>{t("Чтобы включить перехват, сначала запустите туннель.")}</span>
+                  <button className="ghost" onClick={() => setActiveTab("connect")}>{t("К обзору")}</button>
+                </div>}
                 {!redirectSupported && redirect.platform !== "unknown" && <div className="notice">{t("Перехват приложений доступен на macOS и Windows.")}</div>}
                 {redirect.requires_administrator && !redirect.administrator && <div className="notice">{t("Для перехвата запустите Secret Tunnel от имени администратора.")}</div>}
                 {!windowsTun && !redirect.component_available && <div className="notice">{isMac ? <>{t("Установите ")}<a href="https://github.com/InterceptSuite/ProxyBridge/releases" target="_blank" rel="noreferrer">{t("ProxyBridge 4.1.2 или новее")}</a> {t(" в «Программы» и разрешите его сетевое расширение в системных настройках. Окно ProxyBridge должно быть закрыто.")}</> : t("Компонент перехвата не установлен. Укажите путь к нему в разделе «Дополнительно» ниже.")}</div>}
@@ -976,82 +872,44 @@ function App() {
                 {isMac && (settingsDraft.domain_rules || []).some((r) => r.enabled) && <div className="notice">{t("Отключите доменные правила: на macOS они пока не применяются.")}</div>}
                 {isMac && settingsDraft.redirect_processes.some((id) => ["shipit", "chrome_crashpad_handler"].includes(id.toLowerCase())) && <div className="notice">{t("ShipIt и chrome_crashpad_handler есть во многих Electron-приложениях: правило направит в туннель и их одноимённые утилиты.")}</div>}
                 {isMac && redirectActive && redirect.setup_message && <div className="notice info" role="status">{redirect.setup_message}</div>}
-                {redirect.last_error && <div className="notice bad">{redirect.last_error}</div>}
-                {redirect.running && <div className="notice info">{t("Перехват действует на новые соединения. Перезапустите выбранные программы, если они были открыты до включения.")}</div>}
+                {redirect.last_error && <div className="notice bad" role="alert">{displayMessage(redirect.last_error)}</div>}
               </div>
 
-              <div className="appPolicyBar">
-                <div className="appApplyState" role="status" aria-live="polite">
-              {redirect.platform === "windows" && <label className="appRoutingMode">
-                <span>{t("Режим перехвата")}</span>
-                <select aria-label={t("Режим перехвата")} value={windowsRouteMode} disabled={busy !== null || redirectActive || systemDnsProtected || !!redirect.application_guard?.active}
-                  onChange={event => {
-                    applicationChanged();
-                    const mode = event.target.value as NonNullable<AppSettings["windows_route_mode"]>;
-                    settingsEditor.update(current => ({
-                      ...current, windows_route_mode: mode,
-                      ...(mode !== "selected" ? { ssh_engine: "embedded" } : {}),
-                      ...(mode === "all_apps" ? { windows_system_dns: true } : {}),
-                      ...(mode === "tun" ? { windows_system_dns: false, windows_app_guard: false } : {}),
-                    }));
-                  }}>
-                  <option value="selected">{t("Выбранные приложения")}</option>
-                  <option value="all_apps">{t("Все приложения (WinDivert)")}</option>
-                  <option value="tun">{t("Весь интернет (TUN)")}</option>
-                </select>
-              </label>}
-                  <strong>{appApplyState === "saving" ? t("Применяем изменения…") : appApplyState === "error" ? t("Не удалось применить изменения") : appApplyState === "saved" ? t("Изменения применены") : t("Выбор применяется автоматически")}</strong>
-                  {appApplyState === "error" && <><p className="fieldNote">{translateMessage(appApplyError)}</p><button className="ghost" disabled={busy !== null} onClick={applicationChanged}>{t("Повторить применение")}</button></>}
-                </div>
-
-                {isMac && <div className="appGuardSettings">
-                  <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.macos_app_guard ?? false}
-                    disabled={busy !== null || redirectActive || !!redirect.application_guard?.active}
-                    onChange={event=>{applicationChanged();updateSettings("macos_app_guard",event.target.checked);}}/>
-                    {t("Сохранять защиту приложений после выхода")}</label>
-                  <details className="appGuardHelp"><summary>{t("Как работает блокировка")}</summary>
-                  <p className="fieldNote">{t("После включения перехвата выбранные TCP/UDP-соединения остаются направлены в SSH при его обрыве и после закрытия приложения. Без работающего туннеля они не открываются. Явная остановка защиты разрешает прямой выход.")}</p>
-                  <p className="fieldNote">{t("Системный DNS macOS не входит в эту защиту. После перезагрузки Mac или отключения расширения запустите приложение и включите перехват заново.")}</p>
-                  </details>
-                  {redirect.application_guard?.active && <>
-                    <p className="fieldNote" role="status">{redirect.application_guard.ready
-                      ? t("Расширение подтвердило сохранённые правила") : t("Правила запрошены, состояние расширения пока не подтверждено")}</p>
-                    <button className="danger" disabled={busy!==null} onClick={()=>runAction("disconnect",()=>invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>
-                  </>}
-                </div>}
-                {redirect.platform === "windows" && !windowsTun && <div className="appGuardSettings">
-                  <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.windows_app_guard ?? false} disabled={busy !== null || redirectActive}
-                    onChange={event => { applicationChanged(); const checked=event.target.checked; settingsEditor.update(current=>({...current,windows_app_guard:checked,...(checked?{windows_system_dns:true,ssh_engine:"embedded"}:{})})); }} />
-                    {allWindowsApps ? t("Блокировать трафик всех приложений при сбое туннеля") : t("Блокировать выбранные приложения при сбое туннеля")}</label>
-                  <details className="appGuardHelp"><summary>{t("Как работает блокировка")}</summary>
-                  <p className="fieldNote">{t("Служба сохраняет защиту после выхода из программы. Остановить её можно здесь. DNS всего компьютера идёт через SSH и блокируется при его обрыве. При сбое перехватчика весь TCP/UDP блокируется до восстановления или явной остановки защиты. Требуются права администратора.")}</p>
-                  </details>
-                  {redirect.application_guard?.active && <p className="fieldNote" role="status">{redirect.application_guard.ready ? t("Служба защиты активна") : t("Служба удерживает трафик и восстанавливает перехватчик")}</p>}
-                  {redirect.application_guard && <button className="danger" disabled={busy !== null} onClick={() => runAction("disconnect", () => invoke<string>("stop_redirect"))}>{t("Остановить защиту приложений")}</button>}
-                </div>}
-              </div>
+              <div className="appPickerHead">
               <div className="appToolbar">
                 <label className="search">
                   <Search size={15} />
-                  <input aria-label={t("Поиск программы")} placeholder={t("Найти программу")} value={appSearch} onChange={(event) => setAppSearch(event.target.value)} />
+                  <input type="search" aria-label={t("Поиск программы")} placeholder={t("Найти программу")} value={appSearch} onChange={(event) => setAppSearch(event.target.value)} />
                 </label>
                 <div className="segmented" role="group" aria-label={t("Показать")}>
-                  <button className={!selectedAppsOnly ? "on" : ""} onClick={() => setSelectedAppsOnly(false)}>{t("Все · ")}{appChoices.length}</button>
-                  <button className={selectedAppsOnly ? "on" : ""} onClick={() => setSelectedAppsOnly(true)}>{t("Выбранные · ")}{selectedApps.length}</button>
+                  <button aria-pressed={!selectedAppsOnly} className={!selectedAppsOnly ? "on" : ""} onClick={() => setSelectedAppsOnly(false)}>{t("Все · ")}{appChoices.length}</button>
+                  <button aria-pressed={selectedAppsOnly} className={selectedAppsOnly ? "on" : ""} onClick={() => setSelectedAppsOnly(true)}>{t("Выбранные · ")}{selectedApps.length}</button>
                 </div>
-                <button className="ghost" disabled={appsScanning} onClick={() => scanApplications(true)} title={t("Найти установленные программы заново")}><RefreshCcw size={15} />{appsScanning ? t("Ищем…") : t("Обновить")}</button>
+                <button className="iconButton" disabled={appsScanning} aria-label={appsScanning ? t("Ищем…") : t("Обновить")}
+                  onClick={() => scanApplications(true)} title={t("Найти установленные программы заново")}><RefreshCcw size={16} className={appsScanning ? "spin" : ""}/></button>
                 <button className="ghost" disabled={busy !== null} onClick={addApplicationFile}><Plus size={15} />{t("Добавить ")}{isMac ? ".app" : ".exe"}</button>
                 <div className="segmented viewSwitch" role="group" aria-label={t("Вид списка")}>
                   {appViews.map((view) => (
-                    <button key={view.id} className={appView === view.id ? "on" : ""} title={view.hint} aria-pressed={appView === view.id} onClick={() => chooseAppView(view.id)}>{view.title}</button>
+                    <button key={view.id} className={appView === view.id ? "on" : ""} aria-label={view.title} title={view.hint} aria-pressed={appView === view.id} onClick={() => chooseAppView(view.id)}>
+                      {view.id === "tiles" ? <LayoutGrid size={16}/> : view.id === "table" ? <Table2 size={16}/> : <Columns2 size={16}/>}
+                    </button>
                   ))}
                 </div>
               </div>
-              {appsError && <div className="notice bad">{appsError}</div>}
+              {appsError && <div className="notice bad" role="alert">{translateMessage(appsError)}</div>}
+              <div className="appApplyState" data-state={appApplyState} role="status">
+                <span>{appApplyState === "saving" ? t("Применяем изменения…") : appApplyState === "error" ? t("Не удалось применить изменения")
+                  : appApplyState === "saved" ? t("Изменения применены") : t("Выбор применяется автоматически")}</span>
+                {appApplyState === "error" ? <>
+                  <span>{displayMessage(appApplyError)}</span>
+                  <button disabled={busy !== null} onClick={applicationChanged}>{t("Повторить применение")}</button>
+                </> : redirect.running && <span>{t("Правила действуют для новых соединений.")}</span>}
+              </div>
 
               {showPriorityChoices && (
-                <p className="fieldNote">{t("«Голос · UDP» выбирает приложения для второго SSH. Если изменили этот выбор, переподключите туннель; остальные правила применяются автоматически.")}</p>
+                <p className="fieldNote">{t("«Голос · UDP» начнёт использовать второй SSH после перезапуска туннеля.")}</p>
               )}
+              </div>
               {appView === "table" ? (
                 <div className="appTableWrap" aria-busy={appsScanning}>
                   <table className="appTable" aria-label={t("Установленные программы")}>
@@ -1063,7 +921,7 @@ function App() {
                         const added = settingsDraft.app_added_at?.[app.id];
                         return (
                           <tr key={app.id} className={selected ? "selected" : undefined} onContextMenu={(event) => openAppMenu(event, app)} onKeyDown={(event) => appMenuKey(event, app)}>
-                            <td><span className="appName"><AppIcon app={app} icon={appIcons[app.executable]} /><strong>{app.name}</strong></span></td>
+                            <td><span className="appName"><AppIcon app={app} icon={appIcons[app.executable]} /><strong title={app.name}>{app.name}</strong></span></td>
                             <td className="path" title={app.executable}>{app.executable}</td>
                             <td className="num">{app.patterns.length}</td>
                             <td className="num">{usage ? formatBytes(usage.rx + usage.tx) : "—"}</td>
@@ -1087,7 +945,9 @@ function App() {
                         onMouseEnter={(event) => showAppTip(event, app)} onMouseLeave={hideAppTip}>
                         <label htmlFor={`app-tunnel-${app.id}`}><AppIcon app={app} icon={appIcons[app.executable]} /></label>
                         <span className="appText">
-                          <label htmlFor={`app-tunnel-${app.id}`}><strong>{app.name}</strong><small>{appSubtitle(app)}</small></label>
+                          <label htmlFor={`app-tunnel-${app.id}`} title={app.name}><strong>{app.name}</strong>
+                            {(appView === "cards" || app.patterns.length > 1) && <small>{appSubtitle(app)}</small>}
+                          </label>
                           {appView === "cards" && (
                             <span className="appFacts">
                               <span className="path">{app.executable}</span>
@@ -1113,10 +973,10 @@ function App() {
                 </div>
               )}
               {appMenu && (
-                <div className="contextMenu" role="menu" aria-label={appMenu.app.name} style={{ left: appMenu.x, top: appMenu.y }} ref={appMenuRef}
+                <div className="contextMenu" role="menu" aria-label={appMenu.app.name} style={{ left: Math.max(6, Math.min(appMenu.x, window.innerWidth - 298)), top: Math.max(6, Math.min(appMenu.y, window.innerHeight - 326)) }} ref={appMenuRef}
                   onKeyDown={(event) => { if (event.key === "Escape") setAppMenu(null); }}>
                   <strong>{appMenu.app.name}</strong>
-                  {appMenuItems(appMenu.app).map((item) => item === "-" ? <hr key={Math.random()} /> : (
+                  {appMenuItems(appMenu.app).map((item,index) => item === "-" ? <hr key={index} /> : (
                     <button key={item.label} role="menuitem" className={item.danger ? "danger" : undefined} disabled={item.disabled} onClick={() => { setAppMenu(null); item.run(); }}>{item.label}</button>
                   ))}
                 </div>
@@ -1172,17 +1032,17 @@ function App() {
                   }
                   return t("Правила доменов сохранены. Включите перехват, чтобы применить их");
                 })}
-                onStart={() => runAction("connect", async () => {
+                onStart={() => runAction("redirect", async () => {
                   await persistSettings(settingsEditor.snapshot(), settingsDraft);
                   return invoke<string>("start_redirect");
                 })}
-                onStop={() => runAction("disconnect", () => invoke<string>("stop_redirect"))} />
+                onStop={() => runAction("redirect", () => invoke<string>("stop_redirect"))} />
             </>
           )}
 
           {activeTab === "speed" && (
             <SpeedPanel deviceLabel={deviceLabel} connected={connected} live={speedLive} history={speedHistory} serverPing={connected ? latestPing : null}
-              tunnelRoute={connected && status.ssh_route?.length ? status.ssh_route : chain.length > 1 ? chain : []} tunnelServer={currentServer.name}
+              tunnelRoute={connected && status.ssh_route?.length ? status.ssh_route : chain.length > 1 ? chain : []} tunnelServer={target}
               tunnelCountry={connected ? status.country_code : ""} hideAddresses={config.settings.hide_sensitive}
               onStart={(kind, direct, provider) => invoke("speedtest_start", { kind, direct, provider }).then(() => invoke<SpeedLive>("speedtest_status").then(setSpeedLive)).catch((error) => setMessage({ text: String(error), error: true }))}
               onCancel={() => invoke("speedtest_cancel").catch(() => undefined)}
@@ -1210,170 +1070,8 @@ function App() {
           )}
 
           {activeTab === "settings" && (
-            <section className="panel settingsPanel">
-              <header className="panelHead"><h2>{t("Настройки")}</h2></header>
-
-              <div className="settingsColumns">
-              <fieldset>
-                <legend>{t("Подключение")}</legend>
-                <label>
-                  <SettingLabel hint={t("Встроенный SSH работает внутри приложения, передаёт TCP и UDP и умеет цепочки серверов. Системный OpenSSH использует ssh из системы и передаёт только TCP.")}>{t("Движок SSH")}</SettingLabel>
-                  <select value={settingsDraft.ssh_engine} onChange={(event) => updateSettings("ssh_engine", event.target.value)}>
-                    <option value="embedded">{t("Встроенный SSH — TCP и UDP (рекомендуется)")}</option>
-                    <option value="system">{t("Системный OpenSSH — только TCP")}</option>
-                  </select>
-                </label>
-                {isMac && <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.bypass_vpn_for_ssh ?? true} onChange={(event) => updateSettings("bypass_vpn_for_ssh", event.target.checked)} />
-                  <SettingLabel hint={t("SSH-соединение к серверу идёт напрямую через Wi-Fi или Ethernet, даже если включён другой VPN (Clash, v2RayTun). Иначе туннель окажется внутри чужого VPN: двойное шифрование и ниже скорость. Выключите, если сервер доступен только через тот VPN.")}>{t("SSH мимо других VPN")}</SettingLabel></label>}
-                <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.close_to_tray ?? true} onChange={(event) => updateSettings("close_to_tray", event.target.checked)} />
-                  <SettingLabel hint={t("Закрытие окна прячет приложение {0}, туннель продолжает работать. Подключиться, отключиться и выйти можно из меню значка.", isMac ? t("в строку меню") : t("в трей"))}>{isMac ? t("Сворачивать в строку меню при закрытии окна") : t("Сворачивать в трей при закрытии окна")}</SettingLabel></label>
-                {redirectSupported && <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.follow_child_processes ?? true} onChange={(event) => updateSettings("follow_child_processes", event.target.checked)} />
-                  <SettingLabel hint={isMac
-                    ? t("Программы, которые запускают выбранные приложения (node, python, MCP-серверы, программы обновления), macOS опознаёт по их собственной подписи. Перехват замечает их за пару секунд и добавляет правило, не обрывая соединения. Командные оболочки и мелкие утилиты не добавляются.")
-                    : t("Новые соединения дочерних процессов тоже идут через туннель, если Windows может определить их связь с выбранным приложением. Настройка применяется при следующем запуске перехвата.")}>{t("Подхватывать программы, запущенные выбранными приложениями")}</SettingLabel></label>}
-                <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.auto_reconnect} onChange={(event) => updateSettings("auto_reconnect", event.target.checked)} />
-                  <SettingLabel hint={t("Если соединение оборвалось, приложение подключится снова с выбранным сервером и прокси.")}>{t("Переподключаться автоматически")}</SettingLabel></label>
-                <label>
-                  <span>{t("Резервный маршрут")}</span>
-                  <select value={settingsDraft.backup_server_id||""} onChange={event=>settingsEditor.update(current=>({...current,backup_server_id:event.target.value||null,...(event.target.value?{ssh_engine:"embedded"}:{})}))}>
-                    <option value="">{t("Выключен")}</option>
-                    {config.servers.map(server=><option key={server.id} value={server.id} disabled={server.id===config.selected_server_id}>{server.name}</option>)}
-                  </select>
-                </label>
-                <p className="fieldNote">{t("Резервные маршруты используют встроенный SSH для TCP и UDP.")}</p>
-                <p className="fieldNote">{t("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении.")}</p>
-                <DnsSettings value={settingsDraft.dns} onChange={dns=>updateSettings("dns",dns)} disabled={settingsDraft.ssh_engine!=="embedded"}/>
-                {redirect.platform === "windows" && <>
-                  <DnsSupportCheck key={JSON.stringify([config.selected_server_id, config.servers, settingsDraft.dns])}
-                    dns={settingsDraft.dns} serverName={config.servers.find(server => server.id === config.selected_server_id)?.name ?? ""}
-                    disabled={settingsDraft.ssh_engine !== "embedded" || busy !== null} />
-                  <label className="checkboxLine"><input type="checkbox" aria-label={t("Системный DNS Windows через SSH")}
-                    checked={settingsDraft.windows_system_dns ?? false} disabled={settingsDraft.ssh_engine !== "embedded" || settingsDraft.windows_app_guard || windowsRouteMode !== "selected"}
-                    onChange={event => updateSettings("windows_system_dns", event.target.checked)} />
-                    <span>{t("Системный DNS Windows через SSH")}</span></label>
-                  <p className="fieldNote">{t("Пока включён перехват, обычный DNS на порт 53 всех программ идёт через SSH. При сбое SSH или движка прямой DNS блокируется. Собственные DoH/DoT приложений не входят в этот режим.")}</p>
-                  <p className="fieldNote">{t("Нужны числовой IP первого SSH-сервера и порт SSH, отличный от 53, для основного и резервного маршрутов. Локальные имена могут стать недоступны.")}</p>
-                  <p className="fieldNote">{t("При работающем перехвате сохранение сразу применяет эту защиту DNS. Если перехват выключен, включённая защита сработает при его запуске.")}</p>
-                  <p className="fieldNote">{t("Кнопка «Отключить» останавливает SSH, сохраняя блокировку прямого DNS. После подключения DNS снова идёт через туннель. Для прямого доступа выключите эту настройку или явно остановите перехват.")}</p>
-                  {redirect.system_dns_protected && !settingsDraft.windows_system_dns && <p className="fieldNote">{t("Защита пока включена. Нажмите «Сохранить настройки», чтобы выключить её.")}</p>}
-                  <p className="fieldNote" role="status">{windowsSystemDnsStatus(redirect)}</p>
-                </>}
-                <label className="inlineNumber">
-                  <span>{t("Пауза перед переподключением, с")}</span>
-                  <input type="number" min={1} max={120} value={settingsDraft.reconnect_delay_seconds} onChange={(event) => updateSettings("reconnect_delay_seconds", Number(event.target.value))} />
-                </label>
-                <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.start_tunnel_on_launch} onChange={(event) => updateSettings("start_tunnel_on_launch", event.target.checked)} />
-                  <SettingLabel hint={t("При открытии приложения сразу подключает выбранный сервер. Включайте, когда туннель уже проверен.")}>{t("Подключаться при запуске приложения")}</SettingLabel></label>
-                <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.verify_proxy_on_start} onChange={(event) => updateSettings("verify_proxy_on_start", event.target.checked)} />
-                  <SettingLabel hint={t("Проверяет TCP, UDP, DNS и IPv6 через локальный SOCKS. Результаты видны в разделе «Подключение».")}>{t("Проверять прокси после подключения")}</SettingLabel></label>
-              </fieldset>
-                <div className="settingsAuxiliary">
-              <fieldset className="appearanceFields">
-                <legend>{t("Оформление")}</legend>
-                <label className="appearanceSetting">
-                  <span>{t("Язык")}</span>
-                  <select aria-label={t("Язык")} value={language} onChange={event => changeLanguage(event.target.value as "ru" | "en")}>
-                    <option value="ru">Русский</option><option value="en">English</option>
-                  </select>
-                </label>
-                <label className="appearanceSetting">
-                  <span>{t("Тема")}</span>
-                  <select value={appearance} onChange={(event) => setAppearance(event.target.value as Appearance)}>
-                    <option value="system">{t("Системная")}</option>
-                    <option value="light">{t("Светлая")}</option>
-                    <option value="dark">{t("Тёмная")}</option>
-                  </select>
-                </label>
-                <label><span>{t("Акцентный цвет")}</span>
-                  <select aria-label={t("Акцентный цвет")} value={accent} onChange={event => setAccent(event.target.value as Accent)}>
-                    <option value="blue">{t("Синий")}</option><option value="graphite">{t("Графитовый")}</option><option value="warm">{t("Тёплый")}</option>
-                  </select>
-                </label>
-              </fieldset>
-              <fieldset>
-                <legend>{t("Обновления")}</legend>
-                <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.check_updates ?? true} onChange={(event) => updateSettings("check_updates", event.target.checked)} />
-                  <SettingLabel hint={t("При запуске приложение спрашивает GitHub о новом релизе и предлагает скачать и установить его. Без вашего согласия ничего не скачивается.")}>{t("Проверять обновления при запуске")}</SettingLabel></label>
-                <p className="fieldNote">{t("Проверить вручную, обновить агент на сервере и почитать справку — в разделе «О программе».")}</p>
-              </fieldset>
-              <fieldset>
-                <legend>{t("Конфиденциальность")}</legend>
-                <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.hide_sensitive} onChange={(event) => updateSettings("hide_sensitive", event.target.checked)} />
-                  <SettingLabel hint={t("IP-адреса и токены скрыты, пока не нажать на глаз. Удобно для скриншотов и демонстраций.")}>{t("Скрывать IP-адреса и токены")}</SettingLabel></label>
-                <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.clear_logs_on_start} onChange={(event) => updateSettings("clear_logs_on_start", event.target.checked)} />
-                  <SettingLabel hint={t("Очищает журнал перед каждым подключением.")}>{t("Очищать журнал при подключении")}</SettingLabel></label>
-                <label>
-                  <SettingLabel hint={t("Токен IPinfo Lite нужен, чтобы показывать внешний IP и страну выхода. Можно оставить пустым.")}>{t("Токен IPinfo")}</SettingLabel>
-                  <div className="secretField">
-                    <input type={showIpinfoToken ? "text" : "password"} value={settingsDraft.ipinfo_token} onChange={(event) => updateSettings("ipinfo_token", event.target.value)} placeholder={t("Токен IPinfo Lite")} />
-                    <button type="button" className="iconButton" title={showIpinfoToken ? t("Скрыть токен") : t("Показать токен")} aria-label={showIpinfoToken ? t("Скрыть токен") : t("Показать токен")} onClick={() => setShowIpinfoToken((value) => !value)}>
-                      {showIpinfoToken ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                    <button type="button" className="iconButton" title={t("Скопировать токен")} aria-label={t("Скопировать токен")} disabled={!settingsDraft.ipinfo_token} onClick={() => copyText(settingsDraft.ipinfo_token, "ipinfo-token")}>
-                      {copiedField === "ipinfo-token" ? <Check size={16} /> : <Copy size={16} />}
-                    </button>
-                  </div>
-                </label>
-              </fieldset>
-              <fieldset>
-                <legend>{t("Для опытных: встроенный SSH")}</legend>
-                <p className="fieldNote">{t("Применяется при следующем подключении ко всем серверам цепочки.")}</p>
-                <label>
-                  <span>{t("Шифрование")}</span>
-                  <select value={settingsDraft.ssh_tuning?.cipher ?? "auto"} onChange={(event) => updateSettings("ssh_tuning", { ...defaultSshTuning, ...settingsDraft.ssh_tuning, cipher: event.target.value as SshTuning["cipher"] })}>
-                    <option value="auto">{t("Авто")}</option>
-                    <option value="aes128_gcm">AES-128-GCM</option>
-                    <option value="chacha20_poly1305">ChaCha20-Poly1305</option>
-                  </select>
-                </label>
-                <label>
-                  <SettingLabel hint={t("Стандартная очередь быстрее на дальних маршрутах. Уменьшенная нужна для сравнения задержек и может ограничить скорость.")}>{t("Очередь SSH")}</SettingLabel>
-                  <select value={settingsDraft.ssh_tuning?.channel_buffer_messages === 8 ? "small" : "default"} onChange={(event) => updateSettings("ssh_tuning", { ...defaultSshTuning, ...settingsDraft.ssh_tuning, channel_buffer_messages: event.target.value === "small" ? 8 : 32, channel_receive_window_bytes: event.target.value === "small" ? 1048576 : 4194304 })}>
-                    <option value="default">{t("Стандартная · 4 МиБ")}</option>
-                    <option value="small">{t("Уменьшенная · 1 МиБ · для тестов")}</option>
-                  </select>
-                </label>
-                <label>
-                  <SettingLabel hint={t("Во время звонков туннель придерживает загрузки, чтобы голос не прерывался. «Голос» придерживает сильнее, «Максимальная скорость» не придерживает и отключает контроль очереди.")}>{t("Приоритет звонков")}</SettingLabel>
-                  <select value={callPriority === undefined ? balancedTcpBudget : callPriority ?? 0} onChange={(event) => updateSettings("ssh_tuning", { ...defaultSshTuning, ...settingsDraft.ssh_tuning, tcp_interactive_bytes: Number(event.target.value) || null })}>
-                    <option value={balancedTcpBudget}>{t("Сбалансированный (рекомендуется)")}</option>
-                    <option value={voiceTcpBudget}>{t("Голос")}</option>
-                    <option value={0}>{t("Максимальная скорость")}</option>
-                  </select>
-                </label>
-                {redirectSupported && embeddedForProfile && callPriority === voiceTcpBudget && (
-                  <>
-                    <label className="checkboxLine">
-                      <input type="checkbox" checked={settingsDraft.priority_udp_ssh ?? false}
-                        onChange={(event) => updateSettings("priority_udp_ssh", event.target.checked)} />
-                      <span>{t("Отдельный SSH для UDP")}</span>
-                    </label>
-                    <p className="fieldNote">{t("Отделяет UDP отмеченных приложений от фонового трафика. Выберите приложения во вкладке «Приложения», затем переподключите туннель.")}</p>
-                  </>
-                )}
-                <UdpWindowField title={t("UDP · загрузка")} value={settingsDraft.udp_receive_window}
-                  hint={t("Сколько UDP-данных одного соединения туннель принимает без подтверждения. Больше окно — быстрее видео, звонки и QUIC на дальних маршрутах, но больше памяти. «По умолчанию» — 1 МиБ, у старого агента меньше.")}
-                  onChange={(value) => updateSettings("udp_receive_window", value)} />
-                <UdpWindowField title={t("UDP · отправка")} value={settingsDraft.agent_udp_receive_window}
-                  hint={t("То же для отправки: окно, которое агент на сервере держит для ваших UDP-данных. «По умолчанию» — значение агента.")}
-                  onChange={(value) => updateSettings("agent_udp_receive_window", value)} />
-              </fieldset>
-                </div>
-              </div>
-
-              <div className="actions">
-                <button className="primary" disabled={busy !== null || !validDnsPolicy(settingsDraft.dns)} onClick={() => runAction("save", async () => {
-                  await persistSettings(settingsEditor.snapshot(), settingsDraft);
-                  return t("Настройки сохранены");
-                })}><Save size={15} />{t("Сохранить настройки")}</button>
-                <button className="ghost" disabled={busy !== null} onClick={() => runAction("save", async () => {
-                  const request = settingsEditor.snapshot();
-                  const settings = await invoke<AppSettings>("default_settings");
-                  await persistSettings(request, settings);
-                  return t("Настройки сброшены");
-                })}><RefreshCcw size={15} />{t("Вернуть по умолчанию")}</button>
-              </div>
-            </section>
+            <SettingsPanel desktop={desktop} appearance={appearance} setAppearance={setAppearance} accent={accent}
+              setAccent={setAccent} copiedToken={copiedField === "ipinfo-token"} copyToken={() => copyText(settingsDraft.ipinfo_token, "ipinfo-token")}/>
           )}
         </div>
 
@@ -1437,9 +1135,9 @@ function App() {
         }}/>}
         {/* Messages sit above the journal, clear of the buttons at the top right. */}
         <div className="toastLane">
-          {message && (
+          {message && !inlineError && (
             <div className={message.error ? "toast error" : "toast"} role={message.error ? "alert" : "status"}>
-              <span>{translateMessage(message.text)}</span>
+              <span>{displayMessage(message.text)}</span>
               <button onClick={() => setMessage(null)} aria-label={t("Скрыть сообщение")}>×</button>
             </div>
           )}

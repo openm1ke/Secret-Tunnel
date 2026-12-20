@@ -1,4 +1,4 @@
-import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
+import { t, translateMessage, formatLocale } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, ArrowUpRight, Globe, RefreshCcw } from "lucide-react";

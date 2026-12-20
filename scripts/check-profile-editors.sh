@@ -34,11 +34,11 @@ while True:
             raise
         time.sleep(0.1)
 PY
-ui_suites=(profile-editors dns-ui windows-dns-ui route-failover-ui transport-health-ui connection-observations-ui privacy-status-ui macos-guard-ui files-ui server-monitor-ui terminal-ui)
+ui_suites=(profile-editors overview-ui workspace-layout dns-ui windows-dns-ui route-failover-ui transport-health-ui connection-observations-ui privacy-status-ui macos-guard-ui files-ui server-monitor-ui terminal-ui)
 if (( $# )); then ui_suites=("$@"); fi
 for ui_fixture in "${ui_suites[@]}"; do
   case "$ui_fixture" in
-    profile-editors|workspace-layout|dns-ui|windows-dns-ui|route-failover-ui|transport-health-ui|connection-observations-ui|privacy-status-ui|macos-guard-ui|files-ui|server-monitor-ui|terminal-ui) ;;
+    profile-editors|overview-ui|workspace-layout|dns-ui|windows-dns-ui|route-failover-ui|transport-health-ui|connection-observations-ui|privacy-status-ui|macos-guard-ui|files-ui|server-monitor-ui|terminal-ui) ;;
     *) echo "Unknown UI suite: $ui_fixture" >&2; exit 2 ;;
   esac
   ui_script="scripts/check-$ui_fixture.js"

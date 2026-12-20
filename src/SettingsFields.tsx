@@ -1,4 +1,5 @@
-import type React from "react";
+import React, { useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { HelpCircle } from "lucide-react";
 import { t } from "./i18n";
 import type { UdpWindow } from "./appModel";
@@ -11,12 +12,39 @@ const udpPresets: { id: string; label: string; value: UdpWindow | null }[] = [
 ];
 
 function SettingHint({ text }: { text: string }) {
-  return (
-    <span className="settingHint" tabIndex={0} aria-label={text}>
-      <HelpCircle size={14} />
-      <span className="tooltip" role="tooltip">{text}</span>
-    </span>
-  );
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
+  const id = useId();
+  useLayoutEffect(() => {
+    if (!open || !anchor.current || !tip.current) return;
+    const rect = anchor.current.getBoundingClientRect();
+    const box = tip.current.getBoundingClientRect();
+    const left = Math.max(12, Math.min(rect.left - box.width / 2, innerWidth - box.width - 12));
+    const top = rect.top >= box.height + 16 ? rect.top - box.height - 8 : rect.bottom + 8;
+    Object.assign(tip.current.style, { left: left + "px", top: Math.max(8, Math.min(innerHeight - box.height - 8, top)) + "px" });
+    const close = () => setOpen(false);
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [open, text]);
+  return <span ref={anchor} className="settingHint" tabIndex={0} role="button" aria-label={t("Подсказка")}
+    aria-expanded={open} aria-describedby={open ? id : undefined}
+    onClick={event => { event.preventDefault(); setOpen(true); }}
+    onKeyDown={event => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(value => !value); }
+    }}
+    onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}
+    onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}>
+    <HelpCircle size={14}/>
+    {open && createPortal(<span id={id} ref={tip} className="tooltip" role="tooltip">{text}</span>, document.body)}
+  </span>;
 }
 
 export function SettingLabel({ children, hint }: { children: React.ReactNode; hint: string }) {

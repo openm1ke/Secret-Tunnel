@@ -1,5 +1,5 @@
-import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
-import React, { useMemo, useState } from "react";
+import { t, formatLocale } from "./i18n";
+import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { Flag, countryName, formatBytes } from "./components";
 
@@ -125,12 +125,11 @@ export default function StatsPanel({ sessions, known, onClear }: { sessions: Ses
     <section className="statsPage">
       <header className="panelHead">
         <div>
-          <h2>{t("Статистика")}</h2>
-          <p className="panelIntro">{t("Сеансы туннеля и трафик, который через них прошёл. Хранится только на этом компьютере: время, серверы, объёмы и названия программ.")}</p>
+          <p className="panelIntro">{t("История сеансов, названия программ и объёмы трафика хранятся только на этом компьютере.")}</p>
         </div>
         <div className="segmented" role="group" aria-label={t("Период")}>
           {periods.map((item) => (
-            <button key={item.id} className={period === item.id ? "on" : ""} onClick={() => setPeriod(item.id)}>{item.label}</button>
+            <button key={item.id} aria-pressed={period === item.id} className={period === item.id ? "on" : ""} onClick={() => setPeriod(item.id)}>{item.label}</button>
           ))}
         </div>
       </header>
@@ -194,7 +193,7 @@ export default function StatsPanel({ sessions, known, onClear }: { sessions: Ses
           {shown.length === 0 ? (
             <p className="emptyHint">{t("За этот период сеансов не было.")}</p>
           ) : (
-            <ol className="sessionList">
+            <ol className="sessionList" tabIndex={0} aria-label={t("Сеансы")}>
               {shown.map((session) => {
                 const grouped = new Map<string, { label: string; icon?: string; rx: number; tx: number }>();
                 for (const usage of session.apps) {

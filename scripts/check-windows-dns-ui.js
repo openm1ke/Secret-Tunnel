@@ -72,12 +72,12 @@ async page => {
   if (await page.evaluate(()=>window.__dnsFixture.calls.includes('stop_redirect'))) throw Error('Apply releases DNS guard');
   await page.getByRole('button',{name:'Обзор',exact:true}).click();await page.locator('.overviewDetails > summary').click();
   await page.evaluate(()=>window.__dnsFixture.calls=[]);
-  await page.getByRole('button',{name:'Отключить',exact:true}).click();
+  await page.getByRole('button',{name:'Стоп',exact:true}).click();
   await page.getByText('Защита DNS включена: прямые запросы заблокированы, ожидаем SSH и перехват.',{exact:true}).first().waitFor();
   await page.getByRole('button',{name:'Выключить перехват',exact:true}).waitFor();
   if (await page.evaluate(()=>window.__dnsFixture.calls.includes('stop_redirect'))) throw Error('Disconnect releases interception');
   if (!await page.evaluate(()=>window.__dnsFixture.redirect.running)) throw Error('Disconnect stopped the retained redirector');
-  await page.getByRole('button',{name:'Подключить',exact:true}).click();
+  await page.getByRole('button',{name:'Старт',exact:true}).click();
   await page.getByText('Защита DNS включена: обычный DNS направляется через SSH.',{exact:true}).first().waitFor();
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
   await setting.uncheck();

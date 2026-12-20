@@ -1,19 +1,20 @@
-import { FolderOpen, Gauge, LayoutGrid, Power, Server, Settings } from "lucide-react";
+import { Activity, FolderOpen, Gauge, House, LayoutGrid, Server, Settings, SquareTerminal } from "lucide-react";
 import type { Tab } from "./appModel";
 import { t } from "./i18n";
 
 const sections = {
-  connect: { label: "Обзор", icon: Power, tabs: ["connect"] },
+  connect: { label: "Обзор", icon: House, tabs: ["connect"] },
+  servers: { label: "Серверы", icon: Server, tabs: ["servers", "catalog"] },
   applications: { label: "Приложения", icon: LayoutGrid, tabs: ["applications", "domains"] },
   files: { label: "Файлы", icon: FolderOpen, tabs: ["files"] },
-  servers: { label: "Серверы", icon: Server, tabs: ["servers", "terminal", "monitor", "catalog"] },
   privacy: { label: "Диагностика", icon: Gauge, tabs: ["privacy", "speed", "stats"] },
+  terminal: { label: "SSH-терминал", icon: SquareTerminal, tabs: ["terminal"] },
+  monitor: { label: "Монитор сервера", icon: Activity, tabs: ["monitor"] },
   settings: { label: "Настройки", icon: Settings, tabs: ["settings", "proxies", "about"] },
 } as const;
 type Section = keyof typeof sections;
-const labels: Record<Tab, string> = {
-  connect: "Обзор", applications: "Приложения", domains: "Домены", files: "Файлы",
-  servers: "Профили", terminal: "SSH-терминал", monitor: "Монитор сервера", catalog: "Каталог серверов",
+const labels: Partial<Record<Tab, string>> = {
+  applications: "Список", domains: "Домены", servers: "Профили", catalog: "Каталог серверов",
   privacy: "Приватность", speed: "Скорость", stats: "Статистика", settings: "Общие",
   proxies: "Локальный прокси", about: "О программе",
 };
@@ -29,16 +30,21 @@ export function WorkspaceNavigation({ activeTab, onNavigate, filesAvailable, upd
   const active = workspaceSection(activeTab);
   const button = (key: Section) => {
     const section = sections[key], Icon = section.icon;
-    return <button key={key} className={active === key ? "active" : ""}
+    const label = t(section.label);
+    return <button key={key} className={active === key ? "active" : ""} title={label} aria-label={label}
       aria-current={active === key ? "page" : undefined} onClick={() => onNavigate(key)}>
-      <Icon size={19}/><span>{t(section.label)}</span>
-      {key === "settings" && updateAvailable && <em>{t("новое")}</em>}
+      <Icon size={18} aria-hidden="true"/><span>{label}</span>
+      {key === "settings" && updateAvailable && <em title={t("Доступно обновление")}>{t("новое")}</em>}
     </button>;
   };
   return <>
     <nav className="tabs workspacePrimaryNav" aria-label={t("Разделы")}>
-      {(["connect", "applications", "files", "servers", "privacy"] as Section[])
+      {(["connect", "servers", "applications", "files", "privacy"] as Section[])
         .filter(key => key !== "files" || filesAvailable).map(button)}
+    </nav>
+    <nav className="tabs workspaceToolsNav" aria-label={t("Инструменты")}>
+      <h2>{t("Инструменты")}</h2>
+      {button("terminal")}{button("monitor")}
     </nav>
     <nav className="tabs workspaceSettingsNav" aria-label={t("Настройки приложения")}>{button("settings")}</nav>
   </>;
@@ -49,6 +55,6 @@ export function WorkspaceSubnav({ activeTab, onNavigate }: { activeTab: Tab; onN
   if (section.tabs.length === 1) return null;
   return <nav className="workspaceSubnav" aria-label={t("Страницы раздела")}>
     {section.tabs.map(tab => <button key={tab} onClick={() => onNavigate(tab)}
-      aria-current={tab === activeTab ? "page" : undefined}>{t(labels[tab])}</button>)}
+      aria-current={tab === activeTab ? "page" : undefined}>{t(labels[tab]!)}</button>)}
   </nav>;
 }

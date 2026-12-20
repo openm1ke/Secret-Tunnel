@@ -48,6 +48,15 @@ const screen = new Screen(
   },
   (text) => post({ type: "confirmPaste", text }),
 );
+// Only the desktop renderer is framed. Phones keep the touch layout and native bridge.
+if (window.parent !== window) {
+  document.body.classList.add("terminalEmbedded");
+  screen.term.options.theme = { background: "#141d2a", foreground: "#e2ebf7", cursor: "#a7c7ff" };
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const updateCursor = () => { screen.term.options.cursorBlink = !motion.matches; };
+  updateCursor();
+  motion.addEventListener("change", updateCursor);
+}
 const api = {
   language: (code: string) => {
     english = code === "en";

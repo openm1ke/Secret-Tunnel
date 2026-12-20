@@ -1,4 +1,4 @@
-import { t, translateMessage, formatLocale, getLanguage } from "./i18n";
+import { t } from "./i18n";
 import {useEffect, useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 

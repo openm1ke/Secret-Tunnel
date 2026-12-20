@@ -17,6 +17,14 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class ServerMonitorTest {
+    @Test fun diagnosticsAndFailures(){
+        val api=ServerApi(NativeBridge)
+        assertEquals("SecretTunnel-1.2.3-server-linux-x86_64.tar.gz",api.download("1.2.3").asset)
+        assertEquals(CoreEvidence.UNKNOWN,api.diagnostics().failClosed)
+        assertFalse(api.cancel("a".repeat(32)))
+        try { api.check("private");fail() }
+        catch(e:ServerApi.Failure){assertEquals(CoreErrorCode.INVALID_ENDPOINT,e.code);assertFalse(e.message.orEmpty().contains("private"))}
+    }
     @Test fun realSshSnapshotAndNativeScreen(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val fixture=File(context.filesDir,"monitor-qa/server.json")
@@ -24,7 +32,9 @@ class ServerMonitorTest {
         val config=JSONObject(fixture.readText())
         assertEquals("127.0.0.1",config.getString("host"))
         assertTrue(config.getString("user").startsWith("stmonitorqa"))
-        val result=JSONObject(NativeBridge.serverMonitor(config.toString(),false))
+        val api=ServerApi(NativeBridge)
+        assertNull(api.check(config.toString()).installed)
+        val result=api.inspect(config.toString(),"b".repeat(32),false).json()
         assertFalse(result.optString("error"),result.has("error"))
         assertEquals(1,result.getInt("schema"))
         assertTrue(result.getLong("memory_total")>0)

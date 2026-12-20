@@ -98,9 +98,10 @@ data class CoreSnapshot(
     val tx:Long,
     val configuredDns:CoreDnsPolicy?,
     val activeDns:CoreDnsPolicy?,
+    val probes:CoreProbes?,
     val error:CoreErrorCode?
 ) {
-    fun json():JSONObject=JSONObject().put("version",version).put("revision",revision).put("generation",generation).put("phase",phase.wire).put("rx",rx).put("tx",tx).put("configured_dns",configuredDns?.let { it.json() } ?: JSONObject.NULL).put("active_dns",activeDns?.let { it.json() } ?: JSONObject.NULL).put("error",error?.let { it.wire } ?: JSONObject.NULL)
+    fun json():JSONObject=JSONObject().put("version",version).put("revision",revision).put("generation",generation).put("phase",phase.wire).put("rx",rx).put("tx",tx).put("configured_dns",configuredDns?.let { it.json() } ?: JSONObject.NULL).put("active_dns",activeDns?.let { it.json() } ?: JSONObject.NULL).put("probes",probes?.let { it.json() } ?: JSONObject.NULL).put("error",error?.let { it.wire } ?: JSONObject.NULL)
     companion object {
         fun decode(raw:String):CoreSnapshot=decode(JSONObject(raw))
         fun decode(v:JSONObject):CoreSnapshot {
@@ -114,6 +115,7 @@ data class CoreSnapshot(
                 CoreWire.integer(v,"tx",Long.MAX_VALUE),
                 if(!v.has("configured_dns")||v.isNull("configured_dns")) null else CoreDnsPolicy.decode(v.getJSONObject("configured_dns")),
                 if(!v.has("active_dns")||v.isNull("active_dns")) null else CoreDnsPolicy.decode(v.getJSONObject("active_dns")),
+                if(!v.has("probes")||v.isNull("probes")) null else CoreProbes.decode(v.getJSONObject("probes")),
                 if(!v.has("error")||v.isNull("error")) null else CoreErrorCode.fromWire(CoreWire.string(v,"error"))
             )
         }
@@ -383,6 +385,218 @@ data class TerminalFrame(
                 if(!v.has("exit_code")||v.isNull("exit_code")) null else CoreWire.integer(v,"exit_code",4294967295L),
                 if(!v.has("reason")||v.isNull("reason")) null else CoreWire.string(v,"reason"),
                 if(!v.has("failure")||v.isNull("failure")) null else CoreErrorCode.fromWire(CoreWire.string(v,"failure"))
+            )
+        }
+    }
+}
+
+data class MonitorDisk(
+    val scope:String,
+    val totalBytes:Long?,
+    val freeBytes:Long?,
+    val totalInodes:Long?,
+    val freeInodes:Long?
+) {
+    fun json():JSONObject=JSONObject().put("scope",scope).put("total_bytes",totalBytes?.let { it } ?: JSONObject.NULL).put("free_bytes",freeBytes?.let { it } ?: JSONObject.NULL).put("total_inodes",totalInodes?.let { it } ?: JSONObject.NULL).put("free_inodes",freeInodes?.let { it } ?: JSONObject.NULL)
+    companion object {
+        fun decode(raw:String):MonitorDisk=decode(JSONObject(raw))
+        fun decode(v:JSONObject):MonitorDisk {
+            return MonitorDisk(
+                CoreWire.string(v,"scope"),
+                if(!v.has("total_bytes")||v.isNull("total_bytes")) null else CoreWire.integer(v,"total_bytes",Long.MAX_VALUE),
+                if(!v.has("free_bytes")||v.isNull("free_bytes")) null else CoreWire.integer(v,"free_bytes",Long.MAX_VALUE),
+                if(!v.has("total_inodes")||v.isNull("total_inodes")) null else CoreWire.integer(v,"total_inodes",Long.MAX_VALUE),
+                if(!v.has("free_inodes")||v.isNull("free_inodes")) null else CoreWire.integer(v,"free_inodes",Long.MAX_VALUE)
+            )
+        }
+    }
+}
+
+data class MonitorUpdates(
+    val status:String,
+    val available:Long?,
+    val security:Long?,
+    val cacheAt:Long?,
+    val checkedAt:Long?
+) {
+    fun json():JSONObject=JSONObject().put("status",status).put("available",available?.let { it } ?: JSONObject.NULL).put("security",security?.let { it } ?: JSONObject.NULL).put("cache_at",cacheAt?.let { it } ?: JSONObject.NULL).put("checked_at",checkedAt?.let { it } ?: JSONObject.NULL)
+    companion object {
+        fun decode(raw:String):MonitorUpdates=decode(JSONObject(raw))
+        fun decode(v:JSONObject):MonitorUpdates {
+            return MonitorUpdates(
+                CoreWire.string(v,"status"),
+                if(!v.has("available")||v.isNull("available")) null else CoreWire.integer(v,"available",Long.MAX_VALUE),
+                if(!v.has("security")||v.isNull("security")) null else CoreWire.integer(v,"security",Long.MAX_VALUE),
+                if(!v.has("cache_at")||v.isNull("cache_at")) null else CoreWire.integer(v,"cache_at",Long.MAX_VALUE),
+                if(!v.has("checked_at")||v.isNull("checked_at")) null else CoreWire.integer(v,"checked_at",Long.MAX_VALUE)
+            )
+        }
+    }
+}
+
+data class MonitorSnapshot(
+    val schema:Int,
+    val sampledAt:Long,
+    val collectionMs:Long,
+    val requestMs:Long,
+    val os:String?,
+    val uptimeSeconds:Long?,
+    val cpuPercent:Double?,
+    val cpuCount:Long?,
+    val load1:Double?,
+    val memoryTotal:Long?,
+    val memoryAvailable:Long?,
+    val swapTotal:Long?,
+    val swapFree:Long?,
+    val rxBytesPerSecond:Double?,
+    val txBytesPerSecond:Double?,
+    val disks:List<MonitorDisk>,
+    val ssh:String,
+    val fail2ban:String,
+    val sshdJail:String,
+    val banned:Long?,
+    val agentVersion:String?,
+    val updates:MonitorUpdates
+) {
+    fun json():JSONObject=JSONObject().put("schema",schema).put("sampled_at",sampledAt).put("collection_ms",collectionMs).put("request_ms",requestMs).put("os",os?.let { it } ?: JSONObject.NULL).put("uptime_seconds",uptimeSeconds?.let { it } ?: JSONObject.NULL).put("cpu_percent",cpuPercent?.let { it } ?: JSONObject.NULL).put("cpu_count",cpuCount?.let { it } ?: JSONObject.NULL).put("load1",load1?.let { it } ?: JSONObject.NULL).put("memory_total",memoryTotal?.let { it } ?: JSONObject.NULL).put("memory_available",memoryAvailable?.let { it } ?: JSONObject.NULL).put("swap_total",swapTotal?.let { it } ?: JSONObject.NULL).put("swap_free",swapFree?.let { it } ?: JSONObject.NULL).put("rx_bytes_per_second",rxBytesPerSecond?.let { it } ?: JSONObject.NULL).put("tx_bytes_per_second",txBytesPerSecond?.let { it } ?: JSONObject.NULL).put("disks",org.json.JSONArray(disks.map { it.json() })).put("ssh",ssh).put("fail2ban",fail2ban).put("sshd_jail",sshdJail).put("banned",banned?.let { it } ?: JSONObject.NULL).put("agent_version",agentVersion?.let { it } ?: JSONObject.NULL).put("updates",updates.json())
+    companion object {
+        fun decode(raw:String):MonitorSnapshot=decode(JSONObject(raw))
+        fun decode(v:JSONObject):MonitorSnapshot {
+            return MonitorSnapshot(
+                CoreWire.integer(v,"schema",255).toInt(),
+                CoreWire.integer(v,"sampled_at",Long.MAX_VALUE),
+                CoreWire.integer(v,"collection_ms",Long.MAX_VALUE),
+                if(!v.has("request_ms")) 0 else CoreWire.integer(v,"request_ms",Long.MAX_VALUE),
+                if(!v.has("os")||v.isNull("os")) null else CoreWire.string(v,"os"),
+                if(!v.has("uptime_seconds")||v.isNull("uptime_seconds")) null else CoreWire.integer(v,"uptime_seconds",Long.MAX_VALUE),
+                if(!v.has("cpu_percent")||v.isNull("cpu_percent")) null else v.get("cpu_percent").let { require(it is Number);it.toDouble().also { n -> require(n.isFinite()) } },
+                if(!v.has("cpu_count")||v.isNull("cpu_count")) null else CoreWire.integer(v,"cpu_count",Long.MAX_VALUE),
+                if(!v.has("load1")||v.isNull("load1")) null else v.get("load1").let { require(it is Number);it.toDouble().also { n -> require(n.isFinite()) } },
+                if(!v.has("memory_total")||v.isNull("memory_total")) null else CoreWire.integer(v,"memory_total",Long.MAX_VALUE),
+                if(!v.has("memory_available")||v.isNull("memory_available")) null else CoreWire.integer(v,"memory_available",Long.MAX_VALUE),
+                if(!v.has("swap_total")||v.isNull("swap_total")) null else CoreWire.integer(v,"swap_total",Long.MAX_VALUE),
+                if(!v.has("swap_free")||v.isNull("swap_free")) null else CoreWire.integer(v,"swap_free",Long.MAX_VALUE),
+                if(!v.has("rx_bytes_per_second")||v.isNull("rx_bytes_per_second")) null else v.get("rx_bytes_per_second").let { require(it is Number);it.toDouble().also { n -> require(n.isFinite()) } },
+                if(!v.has("tx_bytes_per_second")||v.isNull("tx_bytes_per_second")) null else v.get("tx_bytes_per_second").let { require(it is Number);it.toDouble().also { n -> require(n.isFinite()) } },
+                v.getJSONArray("disks").let { a -> List(a.length()) { i -> MonitorDisk.decode(a.getJSONObject(i)) } },
+                CoreWire.string(v,"ssh"),
+                CoreWire.string(v,"fail2ban"),
+                CoreWire.string(v,"sshd_jail"),
+                if(!v.has("banned")||v.isNull("banned")) null else CoreWire.integer(v,"banned",Long.MAX_VALUE),
+                if(!v.has("agent_version")||v.isNull("agent_version")) null else CoreWire.string(v,"agent_version"),
+                MonitorUpdates.decode(v.getJSONObject("updates"))
+            )
+        }
+    }
+}
+
+enum class CoreAgentStage(val wire:String) {
+    CHECK("check"),
+    DOWNLOAD("download"),
+    VERIFY("verify"),
+    INSTALL("install"),
+    CONFIRM("confirm"),
+    COMPLETE("complete");
+    companion object {fun fromWire(value:String):CoreAgentStage=entries.firstOrNull{it.wire==value}?:error("Invalid CoreAgentStage")}
+}
+
+data class CoreAgentReport(
+    val stage:CoreAgentStage,
+    val installed:String?
+) {
+    fun json():JSONObject=JSONObject().put("stage",stage.wire).put("installed",installed?.let { it } ?: JSONObject.NULL)
+    companion object {
+        fun decode(raw:String):CoreAgentReport=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreAgentReport {
+            return CoreAgentReport(
+                CoreAgentStage.fromWire(CoreWire.string(v,"stage")),
+                if(!v.has("installed")||v.isNull("installed")) null else CoreWire.string(v,"installed")
+            )
+        }
+    }
+}
+
+enum class CoreEvidence(val wire:String) {
+    UNKNOWN("unknown"),
+    CONFIRMED("confirmed"),
+    FAILED("failed");
+    companion object {fun fromWire(value:String):CoreEvidence=entries.firstOrNull{it.wire==value}?:error("Invalid CoreEvidence")}
+}
+
+data class CoreProbes(
+    val checkedAt:Long,
+    val tcp:CoreEvidence,
+    val udp:CoreEvidence,
+    val dns:CoreEvidence,
+    val ipv6:CoreEvidence,
+    val dnsResolver:String
+) {
+    fun json():JSONObject=JSONObject().put("checked_at",checkedAt).put("tcp",tcp.wire).put("udp",udp.wire).put("dns",dns.wire).put("ipv6",ipv6.wire).put("dns_resolver",dnsResolver)
+    companion object {
+        fun decode(raw:String):CoreProbes=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreProbes {
+            return CoreProbes(
+                CoreWire.integer(v,"checked_at",Long.MAX_VALUE),
+                CoreEvidence.fromWire(CoreWire.string(v,"tcp")),
+                CoreEvidence.fromWire(CoreWire.string(v,"udp")),
+                CoreEvidence.fromWire(CoreWire.string(v,"dns")),
+                CoreEvidence.fromWire(CoreWire.string(v,"ipv6")),
+                CoreWire.string(v,"dns_resolver")
+            )
+        }
+    }
+}
+
+data class CoreDiagnostics(
+    val version:Int,
+    val generation:Long,
+    val revision:Long,
+    val phase:CorePhase,
+    val rx:Long,
+    val tx:Long,
+    val error:CoreErrorCode?,
+    val probes:CoreProbes?,
+    val negotiatedDns:CoreDnsPolicy?,
+    val interception:CoreEvidence,
+    val failClosed:CoreEvidence,
+    val dnsCapture:CoreEvidence
+) {
+    fun json():JSONObject=JSONObject().put("version",version).put("generation",generation).put("revision",revision).put("phase",phase.wire).put("rx",rx).put("tx",tx).put("error",error?.let { it.wire } ?: JSONObject.NULL).put("probes",probes?.let { it.json() } ?: JSONObject.NULL).put("negotiated_dns",negotiatedDns?.let { it.json() } ?: JSONObject.NULL).put("interception",interception.wire).put("fail_closed",failClosed.wire).put("dns_capture",dnsCapture.wire)
+    companion object {
+        fun decode(raw:String):CoreDiagnostics=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreDiagnostics {
+            require(CoreWire.integer(v,"version",65535)==1L)
+            return CoreDiagnostics(
+                CoreWire.integer(v,"version",65535).toInt(),
+                CoreWire.integer(v,"generation",Long.MAX_VALUE),
+                CoreWire.integer(v,"revision",Long.MAX_VALUE),
+                CorePhase.fromWire(CoreWire.string(v,"phase")),
+                CoreWire.integer(v,"rx",Long.MAX_VALUE),
+                CoreWire.integer(v,"tx",Long.MAX_VALUE),
+                if(!v.has("error")||v.isNull("error")) null else CoreErrorCode.fromWire(CoreWire.string(v,"error")),
+                if(!v.has("probes")||v.isNull("probes")) null else CoreProbes.decode(v.getJSONObject("probes")),
+                if(!v.has("negotiated_dns")||v.isNull("negotiated_dns")) null else CoreDnsPolicy.decode(v.getJSONObject("negotiated_dns")),
+                CoreEvidence.fromWire(CoreWire.string(v,"interception")),
+                CoreEvidence.fromWire(CoreWire.string(v,"fail_closed")),
+                CoreEvidence.fromWire(CoreWire.string(v,"dns_capture"))
+            )
+        }
+    }
+}
+
+data class CoreAgentDownload(
+    val stage:CoreAgentStage,
+    val asset:String,
+    val maxBytes:Long
+) {
+    fun json():JSONObject=JSONObject().put("stage",stage.wire).put("asset",asset).put("max_bytes",maxBytes)
+    companion object {
+        fun decode(raw:String):CoreAgentDownload=decode(JSONObject(raw))
+        fun decode(v:JSONObject):CoreAgentDownload {
+            return CoreAgentDownload(
+                CoreAgentStage.fromWire(CoreWire.string(v,"stage")),
+                CoreWire.string(v,"asset"),
+                CoreWire.integer(v,"max_bytes",Long.MAX_VALUE)
             )
         }
     }

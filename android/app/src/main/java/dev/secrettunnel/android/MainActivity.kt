@@ -1303,13 +1303,14 @@ class MainActivity:LocalizedActivity() {
                     }
                     store.withSshConfig(route) { config ->
                         NativeBridge.requireAvailable()
-                        val response = JSONObject(NativeBridge.manageAgent(config.toString(), installedVersion, archive?.path.orEmpty()))
-                        require(!response.has("error")) { friendlyError(response.optString("error")) }
+                        val api=ServerApi(NativeBridge)
+                        val response=if(install) api.install(config.toString(),installedVersion,requireNotNull(archive).path)
+                                     else api.check(config.toString())
                         when {
-                            response.isNull("version") -> tr("Агент на сервере не найден.")
-                            install -> tr("Установлен агент {0}. Новые подключения используют его.", response.getString("version"))
-                            response.getString("version") == installedVersion -> tr("Агент {0} — та же версия, что у приложения.", installedVersion)
-                            else -> tr("На сервере агент {0}, приложение {1}.", response.getString("version"), installedVersion)
+                            response.installed==null -> tr("Агент на сервере не найден.")
+                            install -> tr("Установлен агент {0}. Новые подключения используют его.", response.installed)
+                            response.installed == installedVersion -> tr("Агент {0} — та же версия, что у приложения.", installedVersion)
+                            else -> tr("На сервере агент {0}, приложение {1}.", response.installed, installedVersion)
                         }
                     }
                 } finally {

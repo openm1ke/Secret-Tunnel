@@ -289,6 +289,7 @@ struct AppConfig {
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct TunnelStatus {
+    diagnostics: Option<secret_tunnel_core::diagnostics::Diagnostics>,
     state: String,
     state_emoji: String,
     app_version: String,
@@ -1499,6 +1500,7 @@ fn build_status(
         .map(|jumps| jumps.into_iter().chain(std::iter::once(&server)).map(|hop| hop.name.clone()).collect())
         .unwrap_or_default();
     TunnelStatus {
+        diagnostics: None,
         state: state_name.to_string(),
         state_emoji: status_emoji(state_name),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -2485,10 +2487,28 @@ fn tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
         .clone();
     status.state = snapshot.phase.label().into();
     status.state_emoji = status_emoji(&status.state);
-    status.checks = state.runtime.lock().map_err(|e| e.to_string())?.as_ref()
-        .filter(|runtime| snapshot.phase == Phase::Running && runtime.generation == snapshot.generation)
-        .map(|runtime| runtime.checks.snapshot())
-        .unwrap_or_default();
+    {
+        use secret_tunnel_core::session_api::{Phase as CorePhase, Snapshot};
+        let runtime = state.runtime.lock().map_err(|e| e.to_string())?;
+        let live = runtime.as_ref().filter(|r| snapshot.phase == Phase::Running && r.generation == snapshot.generation);
+        status.checks = live.map(|r| r.checks.snapshot()).unwrap_or_default();
+        let phase = match snapshot.phase {
+            Phase::Running if live.is_some() => CorePhase::Connected,
+            Phase::Running | Phase::Starting => CorePhase::Connecting,
+            Phase::Reconnecting => CorePhase::Reconnecting,
+            Phase::Stopping => CorePhase::Stopping,
+            Phase::Stopped => CorePhase::Stopped,
+            Phase::Failed => CorePhase::Failed,
+        };
+        let sample = Snapshot {
+            phase, generation: snapshot.generation,
+            rx: status.rx_total, tx: status.tx_total,
+            probes: status.checks.probes(),
+            active_dns: live.filter(|r| r.ssh_engine()=="embedded").map(TunnelRuntime::dns_policy),
+            ..Default::default()
+        };
+        status.diagnostics = Some(secret_tunnel_core::diagnostics::project(&sample,None));
+    }
     #[cfg(windows)]
     {
         status.recovery = state.recovery.lock().map_err(|e| e.to_string())?
@@ -2747,16 +2767,28 @@ fn terminal_io(request:serde_json::Value)->Result<serde_json::Value,String>{
 
 /// A separate read-only snapshot of the explicitly selected saved SSH route.
 #[tauri::command]
-async fn server_health(server_id: String, include_updates: Option<bool>) -> Result<serde_json::Value, String> {
+async fn server_health(server_id: String, include_updates: Option<bool>, request_id: Option<String>) -> Result<serde_json::Value, String> {
     #[cfg(feature = "embedded-ssh")]
     {
         let config = load_config()?;
         let server = server_by_id(&config, &server_id)?;
-        let snapshot = server_monitor::inspect_desktop(embedded_server(&server), embedded_route(&config, &server)?,include_updates.unwrap_or(false)).await?;
+        let target = embedded_server(&server);
+        let options = embedded_route(&config, &server)?;
+        let updates = include_updates.unwrap_or(false);
+        let snapshot = match request_id {
+            Some(id) => secret_tunnel_core::server_api::inspect(id, target, options, updates,
+                embedded_ssh::HostTrust::DesktopKnownHosts).await.map_err(|e|e.message)?,
+            None => server_monitor::inspect_desktop(target, options, updates).await?,
+        };
         return serde_json::to_value(snapshot).map_err(|_| "Не удалось прочитать состояние сервера.".into());
     }
     #[cfg(not(feature = "embedded-ssh"))]
-    {let _ = (server_id,include_updates); Err("Встроенный SSH недоступен в этой сборке".into())}
+    {let _ = (server_id,include_updates,request_id); Err("Встроенный SSH недоступен в этой сборке".into())}
+}
+
+#[tauri::command]
+fn cancel_server_health(request_id:String)->bool {
+    secret_tunnel_core::server_api::cancel(&request_id).unwrap_or(false)
 }
 
 /// The agent version on a server, read over SSH.
@@ -2766,13 +2798,10 @@ async fn agent_version(server_id: String, state: State<'_, AppState>) -> Result<
     {
         let config = load_config()?;
         let server = server_by_id(&config, &server_id)?;
-        let (status, stdout, stderr) = embedded_ssh::run_on_server(embedded_server(&server), embedded_route(&config, &server)?,
-            agent_update::AGENT_VERSION_COMMAND, Vec::new(), Duration::from_secs(15)).await?;
-        if status != 0 {
-            return Err(format!("Не удалось прочитать версию агента (код {status}). {}", stderr.trim()));
-        }
-        let version = agent_update::agent_version_from_output(&stdout)?.unwrap_or_default().to_owned();
-        log_line(&state.logs, format!("Агент на «{}»: {}", server.name, stdout.trim()));
+        let (report, _) = agent_update::execute(embedded_server(&server), embedded_route(&config, &server)?,
+            embedded_ssh::HostTrust::DesktopKnownHosts, None, |_|{}).await.map_err(|e|e.message)?;
+        let version = report.installed.unwrap_or_default();
+        log_line(&state.logs, format!("Агент на «{}»: {}", server.name, version));
         return Ok(version);
     }
     #[cfg(not(feature = "embedded-ssh"))]
@@ -2804,20 +2833,12 @@ async fn update_agent(server_id: String, state: State<'_, AppState>) -> Result<S
             Ok::<_, String>((release.version, archive))
         }).await.map_err(|e| e.to_string())??;
         log_line(&state.logs, format!("Подпись и контрольная сумма проверены. Устанавливаем агент на «{}»…", server.name));
-        let (status, stdout, stderr) = embedded_ssh::run_on_server(embedded_server(&server), route,
-            &agent_update::agent_install_command(&version), archive, Duration::from_secs(90)).await?;
-        if status != 0 {
-            let reason = stderr.trim();
-            log_line(&state.logs, format!("Агент не установлен: {reason}"));
-            return Err(if reason.contains("archive requires Linux x86_64") { "Для сервера нет готового агента. Требуется Linux x86_64.".into() } else { format!("Агент не установлен (код {status}). {reason}") });
-        }
-        let installed = agent_update::agent_version_from_output(&stdout)?
-            .filter(|installed| *installed == version)
-            .ok_or_else(|| format!("Сервер не подтвердил установку агента {version}"))?
-            .to_owned();
+        let (report, _stdout) = agent_update::execute(embedded_server(&server), route,
+            embedded_ssh::HostTrust::DesktopKnownHosts, Some((&version,archive)), |_|{}).await.map_err(|e|e.message)?;
+        let installed = report.installed.ok_or("Сервер не подтвердил версию установленного агента.")?;
         log_line(&state.logs, format!("Агент {installed} установлен на «{}». Новые подключения используют его", server.name));
         #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
-        log_line(&state.logs, desktop_files::setup::installation_notice(&stdout).to_owned());
+        log_line(&state.logs, desktop_files::setup::installation_notice(&_stdout).to_owned());
         return Ok(installed);
     }
     #[cfg(not(feature = "embedded-ssh"))]
@@ -3376,6 +3397,7 @@ pub fn run() {
             install_update,
             agent_version,
             server_health,
+            cancel_server_health,
             terminal_viewer_url,
             terminal_api,
             terminal_open,

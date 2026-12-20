@@ -455,7 +455,9 @@
       "summary": "Read-only VPS CPU, RAM, disk, services and package cache",
       "entry": [
         "src/ServerMonitorPanel.tsx",
-        "tunnel-core/src/server_monitor.rs#inspect_desktop",
+        "tunnel-core/src/server_api.rs#inspect",
+        "tunnel-core/src/server_monitor.rs#inspect_with_trust",
+        "tunnel-core/src/server_api.rs#cancel",
         "tunnel-core/src/monitor.rs",
         "android/app/src/main/java/dev/secrettunnel/android/ServerMonitorActivity.kt",
         "ios/App/ServerMonitorView.swift",
@@ -465,6 +467,9 @@
       "watch": [
         "src/ServerMonitorPanel.tsx",
         "tunnel-core/src/server_monitor.rs",
+        "tunnel-core/src/server_api.rs",
+        "tunnel-core/tests/server_monitor.rs",
+        "ios/Tests/ServerApiTests.swift",
         "tunnel-core/src/monitor.rs",
         "android/app/src/main/java/dev/secrettunnel/android/ServerMonitorActivity.kt",
         "ios/App/ServerMonitorView.swift",
@@ -485,6 +490,7 @@
       ],
       "guidance": [
         "src-tauri/AGENTS.md",
+        "docs/development/SERVER-API.md",
         "docs/SERVER-MONITOR.md"
       ]
     },
@@ -793,6 +799,12 @@
     "core-api": {
       "summary": "Typed Rust contracts, tunnel/DNS snapshots and native event adapters",
       "entry": [
+        "tunnel-core/src/server_api.rs#dispatch",
+        "tunnel-core/src/agent_update.rs#execute",
+        "tunnel-core/src/diagnostics.rs#project",
+        "android/app/src/main/java/dev/secrettunnel/android/ServerApi.kt",
+        "ios/Shared/ServerApi.swift",
+        "scripts/package-native-sdk.py",
         "tunnel-core/src/session_api.rs#Config",
         "tunnel-core/src/session_api.rs#Source",
         "tunnel-core/src/session_api.rs#dispatch",
@@ -814,6 +826,11 @@
       "flow": "Typed commands → shared validation → OS backend → one Rust SSH engine; generation-scoped latest snapshots → JNI/C → native UI. Diagnostics projections remain compatible; SOCKS readiness is not OS protection proof.",
       "watch": [
         "tunnel-core/src/session_api.rs",
+        "tunnel-core/src/server_api.rs",
+        "tunnel-core/src/agent_update.rs",
+        "tunnel-core/src/diagnostics.rs",
+        "scripts/package-native-sdk.py",
+        "ios/Tests/ServerApiTests.swift",
         "tunnel-core/src/drive/api.rs",
         "tunnel-core/src/drive/error.rs",
         "android/native/src/session.rs",
@@ -849,6 +866,7 @@
         "docs/development/CORE-NATIVE-ROADMAP.md",
         "docs/development/TYPED-CORE-ERRORS.md",
         "docs/development/TUNNEL-DNS-API.md",
+        "docs/development/NATIVE-SDK.md",
         "docs/development/CORE-SOURCE-SDK.md"
       ]
     }

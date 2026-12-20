@@ -2,6 +2,7 @@
 //! belong to adapters. SOCKS readiness never attests to OS interception.
 pub use crate::drive::api::{DriveError as ApiError, ErrorCode};
 use crate::{
+    diagnostics::Probes,
     dns_policy::DnsPolicy,
     embedded_ssh::{self, EmbeddedJump, EmbeddedServer, FlowWindow},
 };
@@ -134,6 +135,8 @@ pub struct Snapshot {
     pub configured_dns: Option<DnsPolicy>,
     /// Negotiated session policy, not an independent resolver or leak test.
     pub active_dns: Option<DnsPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probes: Option<Probes>,
     pub error: Option<ErrorCode>,
 }
 impl Default for Snapshot {
@@ -147,6 +150,7 @@ impl Default for Snapshot {
             tx: 0,
             configured_dns: None,
             active_dns: None,
+            probes: None,
             error: None,
         }
     }
@@ -182,6 +186,7 @@ impl Source {
             value.generation = generation;
             value.configured_dns = Some(dns);
             value.active_dns = None;
+            value.probes = None;
             value.error = None;
             if new_session {
                 value.rx = 0;
@@ -211,6 +216,7 @@ impl Source {
             }
             value.phase = Phase::Failed;
             value.active_dns = None;
+            value.probes = None;
             value.error = Some(error);
         });
     }
@@ -222,6 +228,7 @@ impl Source {
             value.generation = generation;
             value.phase = Phase::Stopping;
             value.active_dns = None;
+            value.probes = None;
             value.error = None;
         });
     }
@@ -240,7 +247,17 @@ impl Source {
             value.generation = generation;
             value.phase = Phase::Stopped;
             value.active_dns = None;
+            value.probes = None;
             value.error = None;
+        });
+    }
+    pub fn measured(&self, generation:u64, rx:u64, tx:u64, probes:Option<Probes>) {
+        self.update(|value| {
+            if generation==value.generation && value.phase==Phase::Connected {
+                value.rx=rx;
+                value.tx=tx;
+                value.probes=probes;
+            }
         });
     }
     pub fn totals(&self, generation: u64, rx: u64, tx: u64) {
@@ -367,7 +384,13 @@ pub fn dispatch(raw: &str, backend: &mut impl Backend) -> String {
                 backend.stop();
                 Ok(Output::Success {})
             }
-            Command::Snapshot {} => Ok(Output::Snapshot(Box::new(backend.status()))),
+            Command::Snapshot {} => {
+                let mut status=backend.status();
+                if let Some(details)=status.details.as_object_mut(){
+                    details.insert("diagnostics".into(),serde_json::json!(crate::diagnostics::project(&status.snapshot,None)));
+                }
+                Ok(Output::Snapshot(Box::new(status)))
+            },
             Command::CheckAgent { config } => {
                 config.validate(false)?;
                 Ok(Output::Agent {

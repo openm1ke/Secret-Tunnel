@@ -141,8 +141,7 @@ internal class SshSetupSession(private val context: Context) {
                 ReleaseUpdates.download(release,asset,archive,proxy)
                 progress(tr("Устанавливаем агент в домашнюю папку пользователя…"))
                 store.withSshConfig(route) { config ->
-                    val result = JSONObject(NativeBridge.manageAgent(config.toString(),version,archive.path))
-                    require(!result.has("error")) { result.optString("error") }
+                    ServerApi(NativeBridge).install(config.toString(),version,archive.path)
                 }
             } finally { ReleaseUpdates.removeDownload(archive) }
         }

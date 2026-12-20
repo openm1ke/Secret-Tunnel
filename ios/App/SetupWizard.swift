@@ -130,7 +130,7 @@ final class SSHSetupModel: ObservableObject {
                 let archive = try await SetupAgentRelease.download(version: version)
                 defer { SetupAgentRelease.remove(archive) }
                 log(tr("Устанавливаем агент в домашнюю папку пользователя…"))
-                _ = try result(await Task.detached { RustCore.installAgent(config, version: version, archive: archive.path) }.value)
+                _ = try await Task.detached { try ServerApi.install(config, version: version, archive: archive.path) }.value
             }
             log(tr("Проверяем серверный агент и поддержку TCP/UDP…"))
             _ = try result(await Task.detached { RustCore.check(config) }.value)

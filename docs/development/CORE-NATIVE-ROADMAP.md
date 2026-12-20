@@ -120,3 +120,16 @@ Version 0.4.7 consolidates PR #16–#19 and the previously unpublished 0.4.6 que
 events. Release/publication is now explicitly authorized by the user; previous
 no-release notes above describe the scope of their individual development stages.
 Remaining extraction: monitor, agent-update, diagnostics and binary SDK acceptance.
+
+## Server API and binary SDK — codex/core-typed-monitor
+
+The shared core now owns monitor execution and cancellation, agent download
+planning and SSH confirmation, session diagnostic projection and typed probe
+results. See [server API](SERVER-API.md) and [binary SDK](NATIVE-SDK.md).
+The binary SDK has independent Kotlin/Swift consumers. Existing application
+screens and compatibility exports remain in place.
+
+Acceptance is separate from extracting code. Physical Android Doze, signed iOS
+Packet Tunnel, Windows network transitions and real OS interception still need
+their own environment. The optional external OpenSSH error boundary and cold
+SSH startup investigation are separate follow-ups. No release in this branch.

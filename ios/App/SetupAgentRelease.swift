@@ -14,7 +14,8 @@ enum SetupAgentRelease {
               metadata["prerelease"] as? Bool == false, let assets = metadata["assets"] as? [[String: Any]] else {
             throw SetupFailure(tr("GitHub вернул неподходящий релиз."))
         }
-        let filename = "SecretTunnel-\(version)-server-linux-x86_64.tar.gz"
+        let plan = try ServerApi.download(version)
+        let filename = plan.asset
         func assetSize(_ name: String, limit: Int) throws -> Int {
             guard let asset = assets.first(where: { $0["name"] as? String == name && $0["browser_download_url"] as? String == base + name }),
                   let size = asset["size"] as? Int, (1...limit).contains(size) else {
@@ -22,7 +23,7 @@ enum SetupAgentRelease {
             }
             return size
         }
-        let size = try assetSize(filename, limit: 32 * 1024 * 1024)
+        let size = try assetSize(filename, limit: Int(plan.maxBytes))
         let sums = try await receive(base + "SHA256SUMS.txt", limit: assetSize("SHA256SUMS.txt", limit: 64 * 1024))
         let signature = try await receive(base + "SHA256SUMS.txt.sig", limit: assetSize("SHA256SUMS.txt.sig", limit: 1024))
         let verified = jsonObject(RustCore.verifyRelease(String(decoding: sums, as: UTF8.self),

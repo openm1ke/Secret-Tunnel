@@ -63,7 +63,7 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_sessionObserve
             let Ok(mut env) = vm.attach_current_thread() else {
                 return false;
             };
-            let Ok(raw) = serde_json::to_string(&snapshot) else {
+            let Ok(raw) = serde_json::to_string(&secret_tunnel_core::diagnostics::event(&snapshot)) else {
                 return false;
             };
             let Ok(raw) = env.new_string(raw) else {

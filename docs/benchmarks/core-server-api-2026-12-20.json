@@ -1,0 +1,20 @@
+{
+  "base": "1d6508e",
+  "branch": "codex/core-typed-monitor",
+  "local": true,
+  "core_unit_pass_each_ring_aws_lc": 157,
+  "desktop_native": {"passed": 77, "ignored": 24},
+  "desktop_mock_ipc_suites": 11,
+  "android": {"mobile_jvm":48, "tv_jvm":48, "emulator_monitor":2, "independent_aar_consumer":"pass"},
+  "apple": {"host_xctest_pass":21, "skipped":"unrelated disposable PTY", "simulator_swift_consumer":"pass", "swift_app_typecheck":"pass", "xcframework_arm64_link":["iphoneos","iphonesimulator"]},
+  "ubuntu_local_ssh": {
+    "monitor_direct_ms":[4245,4061],
+    "monitor_jump_ms":[2629,18560],
+    "monitor_jump_collector_ms":[490,606],
+    "apt_cache":["unavailable","cached"],
+    "signed_agent_install_readback":"0.4.7",
+    "note":"Two local runs during other builds. No performance guarantee or attribution of SSH latency."
+  },
+  "sdk":{"isolated_source_files":145,"matched_repack_payload_files":544,"reused_native_libraries_for_repack":true,"zip_sha256":"4a88e103e2ce5a7ce62838e62acadc7ca6c88c30c945f10cdaf2cb21a5f624b6"},
+  "not_covered":["physical Android Doze","physical iOS NetworkExtension","Windows interception and sleep","production SSH hosts","independent clean toolchain rebuild"]
+}

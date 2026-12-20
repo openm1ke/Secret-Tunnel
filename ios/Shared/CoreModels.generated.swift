@@ -81,9 +81,10 @@ struct CoreSnapshot:Codable {
     let tx:UInt64
     let configuredDns:CoreDnsPolicy?
     let activeDns:CoreDnsPolicy?
+    let probes:CoreProbes?
     let error:CoreErrorCode?
-    enum CodingKeys:String,CodingKey {case version,revision,generation,phase,rx,tx,configuredDns,activeDns,error}
-    init(version:UInt16,revision:UInt64,generation:UInt64,phase:CorePhase,rx:UInt64,tx:UInt64,configuredDns:CoreDnsPolicy? = nil,activeDns:CoreDnsPolicy? = nil,error:CoreErrorCode? = nil) {
+    enum CodingKeys:String,CodingKey {case version,revision,generation,phase,rx,tx,configuredDns,activeDns,probes,error}
+    init(version:UInt16,revision:UInt64,generation:UInt64,phase:CorePhase,rx:UInt64,tx:UInt64,configuredDns:CoreDnsPolicy? = nil,activeDns:CoreDnsPolicy? = nil,probes:CoreProbes? = nil,error:CoreErrorCode? = nil) {
         self.version=version
         self.revision=revision
         self.generation=generation
@@ -92,6 +93,7 @@ struct CoreSnapshot:Codable {
         self.tx=tx
         self.configuredDns=configuredDns
         self.activeDns=activeDns
+        self.probes=probes
         self.error=error
     }
     init(from decoder:Decoder)throws {
@@ -104,6 +106,7 @@ struct CoreSnapshot:Codable {
         tx=try c.decode(UInt64.self,forKey:.tx)
         configuredDns=try c.decodeIfPresent(CoreDnsPolicy.self,forKey:.configuredDns)
         activeDns=try c.decodeIfPresent(CoreDnsPolicy.self,forKey:.activeDns)
+        probes=try c.decodeIfPresent(CoreProbes.self,forKey:.probes)
         error=try c.decodeIfPresent(CoreErrorCode.self,forKey:.error)
         guard version==1 else {throw DecodingError.dataCorrupted(.init(codingPath:decoder.codingPath,debugDescription:"Unsupported snapshot version"))}
     }
@@ -333,4 +336,192 @@ struct TerminalFrame:Codable {
         reason=try c.decodeIfPresent(String.self,forKey:.reason)
         failure=try c.decodeIfPresent(CoreErrorCode.self,forKey:.failure)
     }
+}
+
+struct MonitorDisk:Codable {
+    let scope:String
+    let totalBytes:UInt64?
+    let freeBytes:UInt64?
+    let totalInodes:UInt64?
+    let freeInodes:UInt64?
+}
+
+struct MonitorUpdates:Codable {
+    let status:String
+    let available:UInt64?
+    let security:UInt64?
+    let cacheAt:UInt64?
+    let checkedAt:UInt64?
+    enum CodingKeys:String,CodingKey {case status,available,security,cacheAt,checkedAt}
+    init(status:String,available:UInt64? = nil,security:UInt64? = nil,cacheAt:UInt64? = nil,checkedAt:UInt64? = nil) {
+        self.status=status
+        self.available=available
+        self.security=security
+        self.cacheAt=cacheAt
+        self.checkedAt=checkedAt
+    }
+    init(from decoder:Decoder)throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        status=try c.decode(String.self,forKey:.status)
+        available=try c.decodeIfPresent(UInt64.self,forKey:.available)
+        security=try c.decodeIfPresent(UInt64.self,forKey:.security)
+        cacheAt=try c.decodeIfPresent(UInt64.self,forKey:.cacheAt)
+        checkedAt=try c.decodeIfPresent(UInt64.self,forKey:.checkedAt)
+    }
+}
+
+struct MonitorSnapshot:Codable {
+    let schema:UInt8
+    let sampledAt:UInt64
+    let collectionMs:UInt64
+    let requestMs:UInt64
+    let os:String?
+    let uptimeSeconds:UInt64?
+    let cpuPercent:Double?
+    let cpuCount:UInt64?
+    let load1:Double?
+    let memoryTotal:UInt64?
+    let memoryAvailable:UInt64?
+    let swapTotal:UInt64?
+    let swapFree:UInt64?
+    let rxBytesPerSecond:Double?
+    let txBytesPerSecond:Double?
+    let disks:[MonitorDisk]
+    let ssh:String
+    let fail2ban:String
+    let sshdJail:String
+    let banned:UInt64?
+    let agentVersion:String?
+    let updates:MonitorUpdates
+    enum CodingKeys:String,CodingKey {case schema,sampledAt,collectionMs,requestMs,os,uptimeSeconds,cpuPercent,cpuCount,load1,memoryTotal,memoryAvailable,swapTotal,swapFree,rxBytesPerSecond,txBytesPerSecond,disks,ssh,fail2ban,sshdJail,banned,agentVersion,updates}
+    init(schema:UInt8,sampledAt:UInt64,collectionMs:UInt64,requestMs:UInt64 = 0,os:String? = nil,uptimeSeconds:UInt64? = nil,cpuPercent:Double? = nil,cpuCount:UInt64? = nil,load1:Double? = nil,memoryTotal:UInt64? = nil,memoryAvailable:UInt64? = nil,swapTotal:UInt64? = nil,swapFree:UInt64? = nil,rxBytesPerSecond:Double? = nil,txBytesPerSecond:Double? = nil,disks:[MonitorDisk],ssh:String,fail2ban:String,sshdJail:String,banned:UInt64? = nil,agentVersion:String? = nil,updates:MonitorUpdates) {
+        self.schema=schema
+        self.sampledAt=sampledAt
+        self.collectionMs=collectionMs
+        self.requestMs=requestMs
+        self.os=os
+        self.uptimeSeconds=uptimeSeconds
+        self.cpuPercent=cpuPercent
+        self.cpuCount=cpuCount
+        self.load1=load1
+        self.memoryTotal=memoryTotal
+        self.memoryAvailable=memoryAvailable
+        self.swapTotal=swapTotal
+        self.swapFree=swapFree
+        self.rxBytesPerSecond=rxBytesPerSecond
+        self.txBytesPerSecond=txBytesPerSecond
+        self.disks=disks
+        self.ssh=ssh
+        self.fail2ban=fail2ban
+        self.sshdJail=sshdJail
+        self.banned=banned
+        self.agentVersion=agentVersion
+        self.updates=updates
+    }
+    init(from decoder:Decoder)throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        schema=try c.decode(UInt8.self,forKey:.schema)
+        sampledAt=try c.decode(UInt64.self,forKey:.sampledAt)
+        collectionMs=try c.decode(UInt64.self,forKey:.collectionMs)
+        requestMs=c.contains(.requestMs) ? try c.decode(UInt64.self,forKey:.requestMs) : 0
+        os=try c.decodeIfPresent(String.self,forKey:.os)
+        uptimeSeconds=try c.decodeIfPresent(UInt64.self,forKey:.uptimeSeconds)
+        cpuPercent=try c.decodeIfPresent(Double.self,forKey:.cpuPercent)
+        cpuCount=try c.decodeIfPresent(UInt64.self,forKey:.cpuCount)
+        load1=try c.decodeIfPresent(Double.self,forKey:.load1)
+        memoryTotal=try c.decodeIfPresent(UInt64.self,forKey:.memoryTotal)
+        memoryAvailable=try c.decodeIfPresent(UInt64.self,forKey:.memoryAvailable)
+        swapTotal=try c.decodeIfPresent(UInt64.self,forKey:.swapTotal)
+        swapFree=try c.decodeIfPresent(UInt64.self,forKey:.swapFree)
+        rxBytesPerSecond=try c.decodeIfPresent(Double.self,forKey:.rxBytesPerSecond)
+        txBytesPerSecond=try c.decodeIfPresent(Double.self,forKey:.txBytesPerSecond)
+        disks=try c.decode([MonitorDisk].self,forKey:.disks)
+        ssh=try c.decode(String.self,forKey:.ssh)
+        fail2ban=try c.decode(String.self,forKey:.fail2ban)
+        sshdJail=try c.decode(String.self,forKey:.sshdJail)
+        banned=try c.decodeIfPresent(UInt64.self,forKey:.banned)
+        agentVersion=try c.decodeIfPresent(String.self,forKey:.agentVersion)
+        updates=try c.decode(MonitorUpdates.self,forKey:.updates)
+    }
+}
+
+enum CoreAgentStage:String,Codable,CaseIterable {
+    case check="check"
+    case download="download"
+    case verify="verify"
+    case install="install"
+    case confirm="confirm"
+    case complete="complete"
+}
+
+struct CoreAgentReport:Codable {
+    let stage:CoreAgentStage
+    let installed:String?
+}
+
+enum CoreEvidence:String,Codable,CaseIterable {
+    case unknown="unknown"
+    case confirmed="confirmed"
+    case failed="failed"
+}
+
+struct CoreProbes:Codable {
+    let checkedAt:UInt64
+    let tcp:CoreEvidence
+    let udp:CoreEvidence
+    let dns:CoreEvidence
+    let ipv6:CoreEvidence
+    let dnsResolver:String
+}
+
+struct CoreDiagnostics:Codable {
+    let version:UInt16
+    let generation:UInt64
+    let revision:UInt64
+    let phase:CorePhase
+    let rx:UInt64
+    let tx:UInt64
+    let error:CoreErrorCode?
+    let probes:CoreProbes?
+    let negotiatedDns:CoreDnsPolicy?
+    let interception:CoreEvidence
+    let failClosed:CoreEvidence
+    let dnsCapture:CoreEvidence
+    enum CodingKeys:String,CodingKey {case version,generation,revision,phase,rx,tx,error,probes,negotiatedDns,interception,failClosed,dnsCapture}
+    init(version:UInt16,generation:UInt64,revision:UInt64,phase:CorePhase,rx:UInt64,tx:UInt64,error:CoreErrorCode? = nil,probes:CoreProbes? = nil,negotiatedDns:CoreDnsPolicy? = nil,interception:CoreEvidence,failClosed:CoreEvidence,dnsCapture:CoreEvidence) {
+        self.version=version
+        self.generation=generation
+        self.revision=revision
+        self.phase=phase
+        self.rx=rx
+        self.tx=tx
+        self.error=error
+        self.probes=probes
+        self.negotiatedDns=negotiatedDns
+        self.interception=interception
+        self.failClosed=failClosed
+        self.dnsCapture=dnsCapture
+    }
+    init(from decoder:Decoder)throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        version=try c.decode(UInt16.self,forKey:.version)
+        generation=try c.decode(UInt64.self,forKey:.generation)
+        revision=try c.decode(UInt64.self,forKey:.revision)
+        phase=try c.decode(CorePhase.self,forKey:.phase)
+        rx=try c.decode(UInt64.self,forKey:.rx)
+        tx=try c.decode(UInt64.self,forKey:.tx)
+        error=try c.decodeIfPresent(CoreErrorCode.self,forKey:.error)
+        probes=try c.decodeIfPresent(CoreProbes.self,forKey:.probes)
+        negotiatedDns=try c.decodeIfPresent(CoreDnsPolicy.self,forKey:.negotiatedDns)
+        interception=try c.decode(CoreEvidence.self,forKey:.interception)
+        failClosed=try c.decode(CoreEvidence.self,forKey:.failClosed)
+        dnsCapture=try c.decode(CoreEvidence.self,forKey:.dnsCapture)
+        guard version==1 else {throw DecodingError.dataCorrupted(.init(codingPath:decoder.codingPath,debugDescription:"Unsupported snapshot version"))}
+    }
+}
+
+struct CoreAgentDownload:Codable {
+    let stage:CoreAgentStage
+    let asset:String
+    let maxBytes:UInt64
 }

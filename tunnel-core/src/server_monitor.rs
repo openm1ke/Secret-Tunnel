@@ -1,5 +1,6 @@
 //! Fixed read-only collector over the same pinned SSH route as the tunnel.
 use crate::embedded_ssh::{self as ssh, EmbeddedOptions, EmbeddedServer};
+use crate::session_api::{ApiError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 const SCRIPT: &[u8] = include_bytes!("../../scripts/server-monitor.py");
@@ -94,10 +95,15 @@ fn parse(raw: &str) -> Result<Snapshot, String> {
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
         })
-        || value
-            .disks
-            .iter()
-            .any(|d| !["root", "home"].contains(&d.scope.as_str()))
+        || value.disks.iter().any(|d| {
+            !["root", "home"].contains(&d.scope.as_str())
+                || d.free_bytes
+                    .zip(d.total_bytes)
+                    .is_some_and(|(free, total)| free > total)
+                || d.free_inodes
+                    .zip(d.total_inodes)
+                    .is_some_and(|(free, total)| free > total)
+        })
         || value
             .memory_available
             .zip(value.memory_total)
@@ -116,7 +122,9 @@ pub async fn inspect(
     options: EmbeddedOptions,
     include_updates: bool,
 ) -> Result<Snapshot, String> {
-    inspect_with_trust(server, options, include_updates, ssh::HostTrust::Pinned).await
+    inspect_with_trust(server, options, include_updates, ssh::HostTrust::Pinned)
+        .await
+        .map_err(|e| e.message)
 }
 pub async fn inspect_desktop(
     server: EmbeddedServer,
@@ -130,18 +138,24 @@ pub async fn inspect_desktop(
         ssh::HostTrust::DesktopKnownHosts,
     )
     .await
+    .map_err(|e| e.message)
 }
-async fn inspect_with_trust(
+pub async fn inspect_with_trust(
     server: EmbeddedServer,
     options: EmbeddedOptions,
     include_updates: bool,
     policy: ssh::HostTrust,
-) -> Result<Snapshot, String> {
+) -> Result<Snapshot, ApiError> {
     static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    let _permit = REQUESTS
-        .try_acquire()
-        .map_err(|_| "Монитор занят. Дождитесь завершения текущей проверки.")?;
-    let (server, options) = ssh::verified_route(server, options, policy)?;
+    let _permit = REQUESTS.try_acquire().map_err(|_| ApiError {
+        code: ErrorCode::Busy,
+        message: "Монитор занят. Дождитесь завершения текущей проверки.".into(),
+    })?;
+    let (server, options) =
+        ssh::verified_route(server, options, policy).map_err(|message| ApiError {
+            code: ErrorCode::InvalidEndpoint,
+            message,
+        })?;
     let started = Instant::now();
     let input = [
         if include_updates {
@@ -153,7 +167,7 @@ async fn inspect_with_trust(
     ]
     .concat();
     let command=format!("python3 -I -c 'import sys; exec(compile(sys.stdin.buffer.read({}),\"server-monitor\",\"exec\"))'",input.len());
-    let result = ssh::run_on_server(
+    let result = ssh::run_on_server_typed(
         server,
         options,
         &command,
@@ -161,15 +175,19 @@ async fn inspect_with_trust(
         Duration::from_secs(if include_updates { 24 } else { 12 }),
     )
     .await;
-    let (code, raw, _) = result.map_err(|_| {
-        "Не удалось получить состояние сервера. Проверьте SSH-соединение и ключи доступа."
-    })?;
+    let (code, raw, _) = result?;
     if code != 0 {
-        return Err(
-            "Монитор недоступен. На сервере нужен Python 3 и доступ к системным счётчикам.".into(),
-        );
+        return Err(ApiError {
+            code: ErrorCode::OperationFailed,
+            message:
+                "Монитор недоступен. На сервере нужен Python 3 и доступ к системным счётчикам."
+                    .into(),
+        });
     }
-    let mut snapshot = parse(&raw)?;
+    let mut snapshot = parse(&raw).map_err(|message| ApiError {
+        code: ErrorCode::Integrity,
+        message,
+    })?;
     snapshot.request_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
     Ok(snapshot)
 }

@@ -67,7 +67,10 @@ internal object ReleaseUpdates {
 
     fun exact(version: String, proxy: Int?): AppRelease {
         releaseVersion(version)
-        return release("tags/v$version", version, proxy)
+        val plan=ServerApi(NativeBridge).download(version)
+        val result=release("tags/v$version", version, proxy)
+        result.agent?.let { require(it.name==plan.asset && it.size in 1..plan.maxBytes) }
+        return result
     }
 
     private fun release(path: String, expected: String?, proxy: Int?, tv: Boolean = false): AppRelease =

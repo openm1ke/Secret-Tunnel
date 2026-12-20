@@ -7,4 +7,5 @@ enum CoreNativeWire {
     static func driveApi(_ config:String,root:String,request:String)->String {config.withCString {p0 in root.withCString {p1 in request.withCString {p2 in owned(st_ios_drive_api(p0,p1,p2))}}}}
     static func recoveryPolicy(_ request:String)->String {request.withCString {p0 in owned(st_ios_recovery_policy(p0))}}
     static func terminalApi(_ config:String,request:String)->String {config.withCString {p0 in request.withCString {p1 in owned(st_ios_terminal_api(p0,p1))}}}
+    static func serverApi(_ config:String,request:String,archive:String)->String {config.withCString {p0 in request.withCString {p1 in archive.withCString {p2 in owned(st_ios_server_api(p0,p1,p2))}}}}
 }

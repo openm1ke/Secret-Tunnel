@@ -41,10 +41,15 @@ export default function ServerMonitorPanel({servers,defaultServer}:{servers:{id:
   const [received,setReceived]=useState(0);
   const [now,setNow]=useState(Date.now());
   const generation=useRef(0);
+  const requestId=useRef("");
   const active=useRef(false);
   useEffect(()=>{
     generation.current++;active.current=false;setLoading(false);setSnapshot(null);setReceived(0);setError("");
-    return()=>{generation.current++;};
+    return()=>{
+      generation.current++;
+      if(requestId.current) void invoke("cancel_server_health",{requestId:requestId.current}).catch(()=>{});
+      requestId.current="";
+    };
   },[server]);
   useEffect(()=>{if(!servers.some(s=>s.id===server))setServer(servers[0]?.id??"")},[servers,server]);
   async function refresh(includeUpdates=false) {
@@ -52,13 +57,14 @@ export default function ServerMonitorPanel({servers,defaultServer}:{servers:{id:
     const token=generation.current;
     active.current=true;setLoading(true);setError("");
     try {
-      const result=await invoke<ServerSnapshot>("server_health",{serverId:server,includeUpdates});
+      requestId.current=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+      const result=await invoke<ServerSnapshot>("server_health",{serverId:server,includeUpdates,requestId:requestId.current});
       if(generation.current===token){
         setSnapshot(previous=>result.updates.status==="not_requested"&&previous?{...result,updates:previous.updates}:result);
         setReceived(Date.now());
       }
     } catch(e) {if(generation.current===token){setSnapshot(null);setReceived(0);setError(translateMessage(String(e)));}}
-    finally {if(generation.current===token){active.current=false;setLoading(false);}}
+    finally {if(generation.current===token){requestId.current="";active.current=false;setLoading(false);}}
   }
   const refreshRef=useRef(refresh);refreshRef.current=refresh;
   useEffect(()=>{

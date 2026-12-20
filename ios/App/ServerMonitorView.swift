@@ -6,14 +6,30 @@ import SwiftUI
     @Published var busy=false
     @Published var error=""
     @Published var received=Date.distantPast
+    private var request:String?
+    func cancel(){
+        guard let token=request else{return}
+        request=nil;busy=false
+        Task.detached { _ = try? ServerApi.cancel(token) }
+    }
     func refresh(includeUpdates:Bool=false){
         guard !busy,let selected=Shared.profiles.first(where:{$0.id==server}) else{return}
         let config:String
         do{config=try selected.settings.rustConfig(keyPath:Shared.keyURL(for:selected).path)}
         catch{self.error=error.localizedDescription;snapshot=nil;return}
         let id=server;busy=true;error=""
+        let token=UUID().uuidString.replacingOccurrences(of:"-",with:"")
+        request=token
         Task {
-            var value=await Task.detached(priority:.userInitiated){jsonObject(RustCore.serverMonitor(config,includeUpdates:includeUpdates))}.value
+            guard request==token else{return}
+            var value=await Task.detached(priority:.userInitiated){ ()->[String:Any] in
+                do {
+                    let sample=try ServerApi.inspect(config,id:token,updates:includeUpdates)
+                    return jsonObject(String(decoding:try CoreWire.encoder.encode(sample),as:UTF8.self))
+                } catch {return ["error":error.localizedDescription]}
+            }.value
+            guard request==token else{return}
+            request=nil
             if server==id {
                 if let failure=value["error"] as? String {error=tr(failure);snapshot=nil}
                 else{
@@ -102,7 +118,8 @@ struct ServerMonitorView:View {
                 }
             }else if !model.busy && model.error.isEmpty{Text(tr("Выберите сервер и обновите состояние. Активный туннель не требуется."))}
         }.foregroundColor(palette.text)
-        .onChange(of:model.server){_ in model.snapshot=nil;model.error=""}
+        .onDisappear{model.cancel()}
+        .onChange(of:model.server){_ in model.cancel();model.snapshot=nil;model.error=""}
     }
 }
 

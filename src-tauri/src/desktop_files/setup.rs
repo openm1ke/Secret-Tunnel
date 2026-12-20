@@ -93,8 +93,10 @@ async fn exec(
 }
 
 async fn provision(target: Target, proxy: Proxy) -> Result<bool, String> {
-    let output = exec(&target, agent_update::AGENT_VERSION_COMMAND, vec![], 15).await?;
-    let installed = agent_update::agent_version_from_output(&output)?;
+    let (report, _) = agent_update::execute(
+        target.0.clone(), target.1.clone(), embedded_ssh::HostTrust::DesktopKnownHosts, None, |_| {},
+    ).await.map_err(|e| e.message)?;
+    let installed = report.installed.as_deref();
     if installed.is_some_and(|version| updater::is_newer(version, VERSION)) {
         return Err("Версия агента новее приложения. Обновите Secret Tunnel.".into());
     }
@@ -112,16 +114,10 @@ async fn provision(target: Target, proxy: Proxy) -> Result<bool, String> {
 }
 
 async fn install(target: &Target, package: Vec<u8>) -> Result<(), String> {
-    let output = exec(
-        target,
-        &agent_update::agent_install_command(VERSION),
-        package,
-        100,
-    )
-    .await?;
-    if agent_update::agent_version_from_output(&output)? != Some(VERSION) {
-        return Err("Сервер не подтвердил версию агента.".into());
-    }
+    agent_update::execute_with_limit(
+        target.0.clone(), target.1.clone(), embedded_ssh::HostTrust::DesktopKnownHosts,
+        Some((VERSION, package)), |_| {}, 100,
+    ).await.map_err(|e| e.message)?;
     Ok(())
 }
 

@@ -20,8 +20,14 @@ fn monitor_reads_direct_and_jump_routes_without_an_installed_agent() {
             "Monitor route with {} intermediate hops",
             config["ssh_jumps"].as_array().map_or(0, Vec::len)
         );
-        let v: Value =
-            serde_json::from_str(&monitor::inspect_json(&config.to_string(), false)).unwrap();
+        let raw = secret_tunnel_core::server_api::dispatch(
+            &config.to_string(),
+            r#"{"version":1,"action":{"op":"inspect","id":"dddddddddddddddddddddddddddddddd","include_updates":false}}"#,
+            "",
+        );
+        let reply: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(reply["status"], "ok", "{reply}");
+        let v = &reply["value"];
         assert!(v.get("error").is_none(), "{}", v);
         assert_eq!(v["schema"], 1);
         assert!(v["memory_total"].as_u64().unwrap() > 0);
@@ -56,4 +62,29 @@ fn monitor_reads_direct_and_jump_routes_without_an_installed_agent() {
         serde_json::from_str(&monitor::inspect_json(&wrong_pin.to_string(), false)).unwrap();
     assert!(v.get("error").is_some());
     assert!(v.get("schema").is_none());
+}
+
+#[test]
+#[ignore = "Installs a signed agent only in a dedicated local VM account"]
+fn signed_agent_install_and_readback() {
+    use secret_tunnel_core::server_api::dispatch;
+    let config = std::fs::read_to_string(std::env::var("ST_MONITOR_QA").unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&config).unwrap();
+    assert_eq!(v["host"], "127.0.0.1");
+    assert_eq!(v["user"], "stmonitorqa_core");
+    assert!(v.get("ssh_jumps").is_none());
+    let archive = std::env::var("ST_QA_INSTALL_AGENT").unwrap();
+    let version = std::env::var("ST_QA_AGENT_VERSION").unwrap();
+    let install = serde_json::json!({"version":1,"action":{"op":"install","version":version}});
+    let reply: Value =
+        serde_json::from_str(&dispatch(&config, &install.to_string(), &archive)).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    assert_eq!(reply["value"]["installed"], version);
+    let status: Value = serde_json::from_str(&dispatch(
+        &config,
+        r#"{"version":1,"action":{"op":"check"}}"#,
+        "",
+    ))
+    .unwrap();
+    assert_eq!(status["value"]["installed"], version);
 }

@@ -120,6 +120,52 @@
       "source": "tunnel-core/src/ssh_terminal.rs",
       "rust": "Frame",
       "name": "TerminalFrame"
+    },
+    {
+      "source": "tunnel-core/src/server_monitor.rs",
+      "rust": "Disk",
+      "name": "MonitorDisk"
+    },
+    {
+      "source": "tunnel-core/src/server_monitor.rs",
+      "rust": "Updates",
+      "name": "MonitorUpdates"
+    },
+    {
+      "source": "tunnel-core/src/server_monitor.rs",
+      "rust": "Snapshot",
+      "name": "MonitorSnapshot"
+    },
+    {
+      "source": "tunnel-core/src/agent_update.rs",
+      "rust": "AgentStage",
+      "name": "CoreAgentStage"
+    },
+    {
+      "source": "tunnel-core/src/agent_update.rs",
+      "rust": "AgentReport",
+      "name": "CoreAgentReport"
+    },
+    {
+      "source": "tunnel-core/src/diagnostics.rs",
+      "rust": "Evidence",
+      "name": "CoreEvidence"
+    },
+    {
+      "source": "tunnel-core/src/diagnostics.rs",
+      "rust": "Probes",
+      "name": "CoreProbes"
+    },
+    {
+      "source": "tunnel-core/src/diagnostics.rs",
+      "rust": "Diagnostics",
+      "name": "CoreDiagnostics",
+      "root_version": 1
+    },
+    {
+      "source": "tunnel-core/src/agent_update.rs",
+      "rust": "AgentDownload",
+      "name": "CoreAgentDownload"
     }
   ],
   "bridge": [
@@ -310,6 +356,40 @@
         ]
       ],
       "c_return": "string"
+    },
+    {
+      "kotlin": "serverApi",
+      "args": [
+        [
+          "config",
+          "string"
+        ],
+        [
+          "request",
+          "string"
+        ],
+        [
+          "archive",
+          "string"
+        ]
+      ],
+      "c": "st_ios_server_api",
+      "c_args": [
+        [
+          "config",
+          "string"
+        ],
+        [
+          "request",
+          "string"
+        ],
+        [
+          "archive",
+          "string"
+        ]
+      ],
+      "c_return": "string",
+      "return": "string"
     }
   ],
   "callbacks": [

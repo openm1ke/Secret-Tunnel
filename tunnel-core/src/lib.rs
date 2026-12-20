@@ -36,3 +36,5 @@ pub mod session_api;
 pub mod recovery_policy;
 
 pub mod desktop_recovery;
+pub mod server_api;
+pub mod diagnostics;

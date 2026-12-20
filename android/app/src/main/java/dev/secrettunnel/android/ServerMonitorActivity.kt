@@ -19,18 +19,27 @@ internal class ServerMonitorSession(context:Context) {
     var busy=false
     var received=0L
     var changed:(()->Unit)?=null
+    @Volatile private var request:String?=null
+    fun cancel(){
+        val token=request?:return
+        request=null;busy=false
+        Thread {runCatching {ServerApi(NativeBridge).cancel(token)}}.start()
+    }
     fun refresh(includeUpdates:Boolean=false){
         if(busy||server.isEmpty())return
         busy=true;error=""
         val id=server
+        val token=java.util.UUID.randomUUID().toString().replace("-","")
+        request=token
         Thread {
             var data:JSONObject?=null;var fault=""
             try {
                 NativeBridge.requireAvailable()
-                data=store.withSshConfig(store.route(id)){JSONObject(NativeBridge.serverMonitor(it.toString(),includeUpdates))}
-                check(!data.has("error")){data.optString("error")}
+                data=store.withSshConfig(store.route(id)){check(request==token);ServerApi(NativeBridge).inspect(it.toString(),token,includeUpdates).json()}
             } catch(e:Exception) {data=null;fault=ConnectionMessages.describe(e.message.orEmpty())}
             Handler(Looper.getMainLooper()).post {
+                if(request!=token)return@post
+                request=null
                 if(server==id){
                     data?.let{fresh->if(fresh.optJSONObject("updates")?.optString("status")=="not_requested"){
                         snapshot?.optJSONObject("updates")?.let{fresh.put("updates",it)}
@@ -64,7 +73,7 @@ class ServerMonitorActivity:LocalizedActivity(){
     override fun onRetainNonConfigurationInstance():Any=session
     override fun onResume(){super.onResume();handler.postDelayed(tick,30_000);render()}
     override fun onPause(){handler.removeCallbacks(tick);super.onPause()}
-    override fun onDestroy(){session.changed=null;super.onDestroy()}
+    override fun onDestroy(){session.changed=null;if(isFinishing)session.cancel();super.onDestroy()}
     private fun text(value:String,size:Float=15f)=TextView(this).apply{text=value;textSize=size;setTextColor(palette.text);setPadding(dp(4),dp(8),dp(4),dp(8));setTextIsSelectable(true)}
     private fun button(value:String,action:()->Unit)=Button(this).apply{
         text=value;isAllCaps=false;minHeight=dp(48);isEnabled=!session.busy;setTextColor(palette.accent)
@@ -89,7 +98,7 @@ class ServerMonitorActivity:LocalizedActivity(){
             onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent:AdapterView<*>?) {}
                 override fun onItemSelected(parent:AdapterView<*>?,view:View?,n:Int,id:Long){
-                    if(session.server!=profiles[n].id){session.server=profiles[n].id;session.snapshot=null;session.error="";render()}
+                    if(session.server!=profiles[n].id){session.cancel();session.server=profiles[n].id;session.snapshot=null;session.error="";render()}
                 }
             }
         })

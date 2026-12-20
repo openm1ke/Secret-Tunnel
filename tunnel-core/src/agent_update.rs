@@ -55,3 +55,163 @@ pub fn agent_version_from_output(output: &str) -> Result<Option<&str>, String> {
         })
         .unwrap_or_else(|| Err("Агент вернул неизвестную версию".into()))
 }
+
+use crate::{
+    embedded_ssh as ssh,
+    session_api::{ApiError, ErrorCode},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStage {
+    Check,
+    Download,
+    Verify,
+    Install,
+    Confirm,
+    Complete,
+}
+
+#[derive(Serialize, Debug)]
+pub struct AgentDownload {
+    pub stage: AgentStage,
+    pub asset: String,
+    pub max_bytes: u64,
+}
+
+pub fn download(version: &str) -> Result<AgentDownload, ApiError> {
+    if !valid_version(version) {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(AgentDownload {
+        stage: AgentStage::Download,
+        asset: format!("SecretTunnel-{version}-server-linux-x86_64.tar.gz"),
+        max_bytes: 32 * 1024 * 1024,
+    })
+}
+
+#[derive(Serialize, Debug)]
+pub struct AgentReport {
+    pub stage: AgentStage,
+    pub installed: Option<String>,
+}
+
+fn confirm(
+    status: u32,
+    stdout: &str,
+    stderr: &str,
+    expected: Option<&str>,
+) -> Result<AgentReport, ApiError> {
+    if status != 0 {
+        return Err(if stderr.contains("archive requires Linux x86_64") {
+            ApiError {
+                code: ErrorCode::AgentIncompatible,
+                message: "Для этого сервера нет готового агента. Требуется Linux x86_64.".into(),
+            }
+        } else {
+            ApiError {
+                code: ErrorCode::OperationFailed,
+                message: format!("Операция с агентом завершилась с кодом {status}."),
+            }
+        });
+    }
+    let installed = agent_version_from_output(stdout).map_err(|message| ApiError {
+        code: ErrorCode::Integrity,
+        message,
+    })?;
+    if expected.is_some() && installed != expected {
+        return Err(ApiError {
+            code: ErrorCode::Integrity,
+            message: "Сервер не подтвердил версию установленного агента.".into(),
+        });
+    }
+    Ok(AgentReport {
+        stage: AgentStage::Complete,
+        installed: installed.map(str::to_owned),
+    })
+}
+
+/// The host downloads the signed release. Only verified bytes may reach this boundary.
+/// Keep provisioning output local to the desktop adapter, never in the wire report.
+pub async fn execute(
+    server: ssh::EmbeddedServer,
+    options: ssh::EmbeddedOptions,
+    trust: ssh::HostTrust,
+    verified: Option<(&str, Vec<u8>)>,
+    progress: impl FnMut(AgentStage),
+) -> Result<(AgentReport, String), ApiError> {
+    execute_with_limit(server, options, trust, verified, progress, 90).await
+}
+
+pub async fn execute_with_limit(
+    server: ssh::EmbeddedServer,
+    options: ssh::EmbeddedOptions,
+    trust: ssh::HostTrust,
+    verified: Option<(&str, Vec<u8>)>,
+    mut progress: impl FnMut(AgentStage),
+    install_seconds: u64,
+) -> Result<(AgentReport, String), ApiError> {
+    let (server, options) =
+        ssh::verified_route(server, options, trust).map_err(|message| ApiError {
+            code: ErrorCode::InvalidEndpoint,
+            message,
+        })?;
+    let (command, input, seconds, expected) = match verified {
+        Some((version, bytes)) if valid_version(version) && !bytes.is_empty() => {
+            progress(AgentStage::Install);
+            (
+                agent_install_command(version),
+                bytes,
+                install_seconds.clamp(1, 100),
+                Some(version),
+            )
+        }
+        Some(_) => return Err(ErrorCode::InvalidRequest.into()),
+        None => {
+            progress(AgentStage::Check);
+            (AGENT_VERSION_COMMAND.into(), Vec::new(), 15, None)
+        }
+    };
+    let (status, out, err) = ssh::run_on_server_typed(
+        server,
+        options,
+        &command,
+        input,
+        std::time::Duration::from_secs(seconds),
+    )
+    .await?;
+    if status == 0 {
+        progress(AgentStage::Confirm);
+    }
+    let report = confirm(status, &out, &err, expected)?;
+    progress(report.stage);
+    Ok((report, out))
+}
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    #[test]
+    fn verify_confirmation_and_redaction() {
+        let output = "secret-tunnel-agent 1.2.3";
+        assert_eq!(
+            confirm(0, output, "", Some("1.2.3"))
+                .unwrap()
+                .installed
+                .as_deref(),
+            Some("1.2.3")
+        );
+        assert_eq!(
+            confirm(0, output, "", Some("1.2.4")).unwrap_err().code,
+            ErrorCode::Integrity
+        );
+        assert!(confirm(0, "secret-tunnel-agent нет", "", None)
+            .unwrap()
+            .installed
+            .is_none());
+        assert!(!confirm(1, output, "private", None)
+            .unwrap_err()
+            .message
+            .contains("private"));
+    }
+}

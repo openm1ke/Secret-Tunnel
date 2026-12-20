@@ -3,7 +3,6 @@ use jni::{
     sys::jstring,
     JNIEnv,
 };
-use secret_tunnel_core::agent_update;
 use secret_tunnel_core::release_trust;
 use secret_tunnel_core::profile_exchange;
 use secret_tunnel_core::embedded_ssh::{
@@ -16,7 +15,6 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex, OnceLock,
 };
-use std::time::Duration;
 
 use secret_tunnel_core::session_api::{self, Config, JumpConfig};
 
@@ -450,7 +448,7 @@ fn status_value()->serde_json::Value {
     let checks = if running { s.checks.snapshot() } else { Default::default() };
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
     let value=json!({"ssh_security":s.tunnel.as_ref().filter(|_|running).map(|t|t.primary.ssh_security()),"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()});
-    session_api::source().totals(GENERATION.load(Ordering::SeqCst),totals.0,totals.1);
+    session_api::source().measured(GENERATION.load(Ordering::SeqCst),totals.0,totals.1,checks.probes());
     value
 }
 #[no_mangle]
@@ -589,59 +587,15 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_manageAgent(
     version: JString,
     archive: JString,
 ) -> jstring {
-    let result = (|| -> Result<Option<String>, String> {
-        let raw: String = env.get_string(&config).map_err(|e| e.to_string())?.into();
-        let cfg: Config = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        let version: String = env.get_string(&version).map_err(|e| e.to_string())?.into();
-        let archive: String = env.get_string(&archive).map_err(|e| e.to_string())?.into();
-        if cfg.host.trim().is_empty() || cfg.port == 0 || cfg.user.trim().is_empty()
-            || cfg.host_key_sha256.is_empty() || cfg.key_path.is_empty()
-        {
-            return Err("Укажите сервер, ключ и подтверждённый отпечаток".into());
-        }
-        let server = EmbeddedServer {
-            name: cfg.name,
-            host: cfg.host,
-            port: cfg.port,
-            user: cfg.user,
-            key_path: cfg.key_path,
-            strict_host_key_checking: "yes".into(),
-        };
-        let options = EmbeddedOptions {
-            host_key_sha256: Some(cfg.host_key_sha256),
-            jumps: ssh_jumps(cfg.ssh_jumps)?,
-            ..Default::default()
-        };
-        let installing = !archive.is_empty();
-        let (command, input, limit) = if installing {
-            if !agent_update::valid_version(&version) {
-                return Err("Некорректная версия агента".into());
-            }
-            let input = release_trust::read_verified_agent(std::path::Path::new(&archive), &version)?;
-            (agent_update::agent_install_command(&version), input, 90)
-        } else {
-            (agent_update::AGENT_VERSION_COMMAND.into(), Vec::new(), 15)
-        };
-        let (status, stdout, stderr) = embedded_ssh::run_on_server_blocking(
-            server, options, &command, input, Duration::from_secs(limit),
-        )?;
-        if status != 0 {
-            return Err(if stderr.contains("archive requires Linux x86_64") {
-                "Для этого сервера нет готового агента. Требуется Linux x86_64.".into()
-            } else {
-                format!("Операция с агентом завершилась с кодом {status}. {}", stderr.trim())
-            });
-        }
-        let installed = agent_update::agent_version_from_output(&stdout)?.map(str::to_owned);
-        if installing && installed.as_deref() != Some(version.as_str()) {
-            return Err(format!("Сервер не подтвердил установку агента {version}"));
-        }
-        Ok(installed)
-    })();
-    output(&mut env, match result {
-        Ok(version) => json!({"version":version}).to_string(),
-        Err(error) => json!({"error":error}).to_string(),
-    })
+    let run=|| -> Result<String,()> {
+        let config:String=env.get_string(&config).map_err(|_|())?.into();
+        let version:String=env.get_string(&version).map_err(|_|())?.into();
+        let archive:String=env.get_string(&archive).map_err(|_|())?.into();
+        Ok(secret_tunnel_core::server_api::legacy_agent(&config,&version,&archive,false))
+    };
+    let reply=std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).ok().and_then(Result::ok)
+        .unwrap_or_else(||json!({"error":"Не удалось обработать ответ ядра."}).to_string());
+    output(&mut env,reply)
 }
 
 #[no_mangle]
@@ -734,5 +688,18 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_terminalApi(mu
     };
     let reply=std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_|Err(secret_tunnel_core::session_api::ErrorCode::Internal.into()))
         .unwrap_or_else(|error|secret_tunnel_core::terminal::response(Err(error)));
+    output(&mut env,reply)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_serverApi(mut env:JNIEnv,_:JObject,config:JString,request:JString,archive:JString)->jstring {
+    let run=|| -> Result<String,secret_tunnel_core::session_api::ApiError> {
+        let config:String=env.get_string(&config).map_err(|_|secret_tunnel_core::session_api::ErrorCode::InvalidRequest)?.into();
+        let request:String=env.get_string(&request).map_err(|_|secret_tunnel_core::session_api::ErrorCode::InvalidRequest)?.into();
+        let archive:String=env.get_string(&archive).map_err(|_|secret_tunnel_core::session_api::ErrorCode::InvalidRequest)?.into();
+        Ok(secret_tunnel_core::server_api::dispatch(&config,&request,&archive))
+    };
+    let reply=std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_|Err(secret_tunnel_core::session_api::ErrorCode::Internal.into()))
+        .unwrap_or_else(|error|secret_tunnel_core::server_api::failure(error,None));
     output(&mut env,reply)
 }

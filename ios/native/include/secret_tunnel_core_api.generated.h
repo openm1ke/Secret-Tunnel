@@ -16,6 +16,7 @@ uint64_t st_ios_drive_observe(const char *root, void (*callback)(const char *, v
 void st_ios_drive_unobserve(uint64_t handle);
 char *st_ios_recovery_policy(const char *request);
 char *st_ios_terminal_api(const char *config, const char *request);
+char *st_ios_server_api(const char *config, const char *request, const char *archive);
 void st_ios_free(char *value);
 #ifdef __cplusplus
 }

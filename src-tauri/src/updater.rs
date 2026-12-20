@@ -290,7 +290,7 @@ fn parse_release(json: &serde_json::Value, expected: Option<&str>) -> Result<Rel
             .unwrap_or_default()
             .to_string(),
         app: app_suffix().and_then(|suffix| find(format!("SecretTunnel-{version}{suffix}"))),
-        agent: find(format!("SecretTunnel-{version}-server-linux-x86_64.tar.gz")),
+        agent: crate::agent_update::download(&version).ok().and_then(|plan| find(plan.asset).filter(|a| a.size <= plan.max_bytes)),
         sums: find("SHA256SUMS.txt".into()),
         signature: find(trust::SIGNATURE_NAME.into()),
         installable: installed_with_installer(),

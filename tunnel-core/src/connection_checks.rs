@@ -72,6 +72,27 @@ pub struct Snapshot {
     report: Option<Report>,
 }
 
+impl Snapshot {
+    /// Keep a timestamp for freshness; an unsupported test has no verdict.
+    pub fn probes(&self) -> Option<crate::diagnostics::Probes> {
+        use crate::diagnostics::{Evidence, Probes};
+        let report = self.report.as_ref()?;
+        let evidence = |outcome: &Outcome| match outcome {
+            Outcome::Passed { .. } => Evidence::Confirmed,
+            Outcome::Failed { .. } => Evidence::Failed,
+            Outcome::Unsupported | Outcome::Unverified { .. } => Evidence::Unknown,
+        };
+        Some(Probes {
+            checked_at: report.checked_at,
+            tcp: evidence(&report.tcp),
+            udp: evidence(&report.udp),
+            dns: evidence(&report.dns),
+            ipv6: evidence(&report.ipv6),
+            dns_resolver: report.dns_resolver.clone(),
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct Checks(Mutex<Snapshot>);
 

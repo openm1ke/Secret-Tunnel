@@ -384,29 +384,9 @@ pub extern "C" fn st_ios_install_agent(config_json: *const c_char, version: *con
     let raw = input(config_json);
     let version = input(version);
     let archive = input(archive_path);
-    guarded(|| {
-        let result = (|| -> Result<(), String> {
-            use secret_tunnel_core::agent_update;
-            let cfg: Config = serde_json::from_str(&raw?).map_err(|e| e.to_string())?;
-            let version = version?;
-            if !agent_update::valid_version(&version) || cfg.host_key_sha256.is_empty() {
-                return Err("Укажите версию агента и подтверждённый отпечаток сервера".into());
-            }
-            let bytes = secret_tunnel_core::release_trust::read_verified_agent(std::path::Path::new(&archive?), &version)?;
-            let (status, stdout, _) = embedded_ssh::run_on_server_blocking(
-                server(cfg.name, cfg.host, cfg.port, cfg.user, cfg.key_path),
-                EmbeddedOptions { host_key_sha256: Some(cfg.host_key_sha256), jumps: ssh_jumps(cfg.ssh_jumps)?, ..Default::default() },
-                &agent_update::agent_install_command(&version), bytes, std::time::Duration::from_secs(90),
-            )?;
-            if status != 0 || agent_update::agent_version_from_output(&stdout)? != Some(version.as_str()) {
-                return Err("Не удалось установить агент. Требуется Linux x86_64 и доступ на запись в домашнюю папку.".into());
-            }
-            Ok(())
-        })();
-        match result {
-            Ok(()) => json!({"ok": true}).to_string(),
-            Err(error) => json!({"error": embedded_ssh::setup::friendly_error(&error)}).to_string(),
-        }
+    guarded(||match(raw,version,archive){
+        (Ok(config),Ok(version),Ok(archive))=>secret_tunnel_core::server_api::legacy_agent(&config,&version,&archive,true),
+        _=>json!({"error":"Не удалось обработать ответ ядра."}).to_string(),
     })
 }
 
@@ -541,7 +521,7 @@ pub extern "C" fn st_ios_session_observe(callback:Option<extern "C" fn(*const c_
     std::panic::catch_unwind(||{
         let Some(callback)=callback else{return 0;};let context=context as usize;
         session_api::events::start(move|snapshot|{
-            let Ok(raw)=serde_json::to_string(&snapshot) else{return false;};let Ok(raw)=CString::new(raw) else{return false;};
+            let Ok(raw)=serde_json::to_string(&secret_tunnel_core::diagnostics::event(&snapshot)) else{return false;};let Ok(raw)=CString::new(raw) else{return false;};
             callback(raw.as_ptr(),context as *mut std::ffi::c_void);true
         }).unwrap_or(0)
     }).unwrap_or(0)
@@ -563,5 +543,15 @@ pub extern "C" fn st_ios_terminal_api(config:*const c_char,request:*const c_char
         (Ok(config),Ok(request))=>secret_tunnel_core::terminal::dispatch_endpoint(&config,&request),
         _=>secret_tunnel_core::terminal::response(Err(session_api::ErrorCode::InvalidRequest.into())),
     }).unwrap_or_else(|_|secret_tunnel_core::terminal::response(Err(session_api::ErrorCode::Internal.into())));
+    output(reply)
+}
+
+#[no_mangle]
+pub extern "C" fn st_ios_server_api(config:*const c_char,request:*const c_char,archive:*const c_char)->*mut c_char {
+    use secret_tunnel_core::server_api;
+    let reply=std::panic::catch_unwind(||match (input(config),input(request),input(archive)) {
+        (Ok(config),Ok(request),Ok(archive))=>server_api::dispatch(&config,&request,&archive),
+        _=>server_api::failure(session_api::ErrorCode::InvalidRequest.into(),None),
+    }).unwrap_or_else(|_|server_api::failure(session_api::ErrorCode::Internal.into(),None));
     output(reply)
 }

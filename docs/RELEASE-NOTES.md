@@ -1,23 +1,20 @@
-## Secret Tunnel 0.4.7
+## Secret Tunnel 0.4.8
 
-Общее Rust-ядро, восстановление соединений и единый API терминала:
+Монитор сервера, обновление агента и диагностика используют общее Rust-ядро.
 
-- Собраны накопленные доработки после 0.4.5, включая события Drive из отменённого выпуска 0.4.6. Android и iOS получают полный снимок очереди: прогресс, паузу, ожидание сети, повтор и завершение. Частые обновления объединяются, в простое подписки спят.
-- Политика повторов и восстановления после длительной приостановки вынесена в Rust. Desktop сохраняет прежние интервалы повторов; iOS ограничивает начальные временные сбои тремя попытками и защищает новый сеанс от запоздавших callbacks. Ошибки доверия и авторизации не очищаются сменой сети.
-- Причины ошибок SSH сохраняются до контроллера восстановления. Тайм-аут, отказ аутентификации, ключ хоста и несовместимость агента различаются по кодам; общее уведомление о выходе worker не скрывает точную причину.
-- Desktop, Android и iOS используют единый типизированный API SSH-терминала. Сохраняются проверка ключей, ограниченные очереди, подтверждение прочитанного вывода, отмена подключения и изоляция экрана. Автоматического переподключения с повтором команд нет.
-- Подготовлены генерируемые контракты Kotlin/Swift и проверяемый исходный SDK для дальнейшей разработки нативных клиентов. Ключи, шифрованные файлы и существующие журналы очередей сохраняют совместимость.
+- Android, iOS и десктоп получают проверенный снимок ресурсов и служб сервера. Запрос монитора можно отменить при смене экрана или сервера.
+- Общая логика проверяет подписанный архив агента и подтверждает установленную версию. Проверка ключей всех SSH-узлов сохраняется.
+- Диагностика различает результаты TCP/UDP/DNS-проб и подтверждение системного перехвата. Готовый SSH сам по себе не подтверждает блокировку утечек.
+- Подготовлены Android AAR и Apple XCFramework с отдельными примерами клиентов для дальнейшей разработки нативного интерфейса.
 
-Проверки текущего этапа: 152 теста ядра на каждом криптобэкенде, 77 desktop-тестов, 20 JNI-проверок, 20 Swift/C host XCTest, настоящий PTY напрямую и через промежуточный узел, Android Activity/WebView, проверка типов iOS-интерфейса по SDK и тестовые сборки Android/Windows. Эти проверки не доказывают работу сна, Doze или NetworkExtension на физических устройствах. Первый холодный запуск локальной VM иногда превышает дедлайн открытия SSH-канала; причина остаётся отдельной задачей. Рост пропускной способности SSH не заявляется.
+Локально прошли 157 модульных тестов на каждом Rust-бэкенде, 77 desktop-тестов, по 48 Android/TV-тестов, проверки Android Emulator и Swift/C, независимый клиент iOS Simulator и установка подписанного агента на временной Ubuntu. Физические устройства, сон и смена сети требуют отдельной проверки. Задержка открытия SSH-канала через промежуточный узел остаётся нерешённой.
 
-Обновите приложение и серверный агент до **0.4.7**. Выпуск включает Windows x64 setup/portable, macOS universal DMG/ZIP, Android, Android TV и Linux-агент. Публичная IPA не выпускается.
+Обновите приложение и агент до **0.4.8**. В выпуск входят Windows x64 setup/portable, macOS universal DMG/ZIP, Android, Android TV и Linux x86_64 агент. Публичная IPA не выпускается.
 
 ## English
 
-This release consolidates the shared Rust engine work since 0.4.5, including Drive queue events from the cancelled 0.4.6 release. Mobile queues deliver complete coalesced snapshots rather than polling progress. Generated Kotlin/Swift contracts and an isolated source SDK support future native clients.
+Server monitoring, agent installation confirmation and session diagnostics now share typed Rust contracts across clients. Monitoring is cancellable and bounded. Signed archives and SSH host verification remain mandatory. Proxy probe success does not establish OS interception or fail-closed protection.
 
-Android, iOS Packet Tunnel and desktop share retry/suspension policy while native adapters retain OS networking, packet engines and credentials. Desktop backoff is preserved; iOS bounds initial transient retries and rejects stale completion after Stop or path changes. Structural SSH failure codes survive worker/native boundaries, so recovery does not classify embedded startup failures by translated messages.
+Android AAR and Apple XCFramework packaging supports independent native consumers. Local Rust, desktop, Android/TV, Swift/C, simulator and disposable SSH checks passed. Physical-device sleep/network acceptance and intermittent SSH channel latency remain open.
 
-One versioned terminal API serves all clients. It retains verified SSH routes, bounded ACK output/input, cancellation, renderer isolation and no shell input replay. Real disposable PTY, mobile bridge/WebView and Android/Windows candidate checks passed. Physical-device sleep/Doze/NetworkExtension QA and the cold local-VM SSH channel-admission timeout remain explicit open work; no SSH throughput gain is claimed.
-
-Update applications and the server agent to **0.4.7**. No public iOS IPA.
+Update applications and the server agent to **0.4.8**. No public iOS IPA.

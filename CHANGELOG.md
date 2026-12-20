@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.8 — 2026-12-20
+
+- Share typed server monitoring with cancellation and bounded responses across desktop, Android and iOS.
+- Consolidate signed agent download planning, installation and version confirmation in Rust.
+- Project session and probe diagnostics from the same generation. Keep OS interception and fail-closed evidence unknown without independent confirmation.
+- Add Android AAR and Apple XCFramework packaging with independent native consumers. Validate disposable direct/jump SSH and signed agent installation. Physical-device sleep/network acceptance and intermittent SSH channel latency remain open.
+
 ## 0.4.7 — 2026-12-18
 
 - Consolidate the unreleased 0.4.6 Drive events with the standalone shared Rust engine, typed execution/errors, generated Kotlin/Swift contracts and isolated source SDK checks.

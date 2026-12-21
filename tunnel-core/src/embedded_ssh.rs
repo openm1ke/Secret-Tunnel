@@ -2073,7 +2073,10 @@ async fn handshake<A: ToSocketAddrs>(
             *slot = text;
         }
     }
-    handshake_stream(server, ObservedStream::new(stream, observer), options).await
+    let stream = ObservedStream::new(stream, observer);
+    #[cfg(target_os = "linux")]
+    let stream = if progress.is_some_and(|route| route.total > 1) { stream.jump() } else { stream };
+    handshake_stream(server, stream, options).await
 }
 
 async fn handshake_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(

@@ -131,10 +131,22 @@ impl TcpObserver {
 
 pub(super) struct ObservedStream {
     stream: TcpStream,
+    #[cfg(target_os = "linux")]
+    immediate_ack: bool,
     observer: Arc<TcpObserver>,
 }
 
 impl ObservedStream {
+    #[cfg(target_os = "linux")]
+    pub(super) fn jump(mut self) -> Self {
+        self.immediate_ack = true;
+        #[cfg(test)]
+        if std::env::var("ST_LAB_ACK").as_deref() == Ok("off") {
+            self.immediate_ack = false;
+        }
+        self
+    }
+
     pub(super) fn new(stream: TcpStream, observer: Arc<TcpObserver>) -> Self {
         #[cfg(unix)]
         use std::os::fd::AsRawFd;
@@ -149,7 +161,12 @@ impl ObservedStream {
             *observer.peer.lock().unwrap() = stream.peer_addr().ok();
         }
         *observer.socket.lock().unwrap() = Some(socket);
-        Self { stream, observer }
+        Self {
+            stream,
+            observer,
+            #[cfg(target_os = "linux")]
+            immediate_ack: false,
+        }
     }
 }
 
@@ -167,7 +184,16 @@ impl AsyncRead for ObservedStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stream).poll_read(cx, buf)
+        #[cfg(target_os = "linux")]
+        let previous = buf.filled().len();
+        let result = Pin::new(&mut self.stream).poll_read(cx, buf);
+        #[cfg(target_os = "linux")]
+        // An SSH forwarder can wait for an ACK before sending the remainder
+        // of a short response. Skip the four-byte packet length and bulk reads.
+        if self.immediate_ack && (5..=2048).contains(&(buf.filled().len() - previous)) {
+            let _ = self.stream.set_quickack(true);
+        }
+        result
     }
 }
 
@@ -360,7 +386,8 @@ mod tests {
         let tuning: SshTuning = serde_json::from_str(r#"{"channel_buffer_messages":8}"#).unwrap();
         assert_eq!(tuning.tcp_receive_window_bytes, 1024 * 1024);
         tuning.validate().unwrap();
-        let tuning: SshTuning = serde_json::from_str(r#"{"tcp_receive_window_bytes":2097152}"#).unwrap();
+        let tuning: SshTuning =
+            serde_json::from_str(r#"{"tcp_receive_window_bytes":2097152}"#).unwrap();
         assert!(tuning.validate().is_err());
         let mut config = russh::client::Config::default();
         let tuning = SshTuning {

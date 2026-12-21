@@ -27,6 +27,8 @@ mod agent_preflight_tests;
 mod tls_target;
 #[path = "ssh_transport.rs"]
 mod ssh_transport;
+#[path = "jump_stream.rs"]
+mod jump_stream;
 #[path = "ssh_security.rs"]
 pub mod ssh_security;
 #[path = "ssh_identity.rs"]
@@ -2612,7 +2614,7 @@ async fn handshake_via(
             .await
             .map_err(|error| format!("SSH-проброс до {}:{} отклонён или недоступен: {error}", server.host, server.port))?;
         progress.enter(hop, &server.name, "route_handshake");
-        handshake_stream(server, channel.into_stream(), options).await
+        handshake_stream(server, jump_stream::JumpStream::new(channel.into_stream()), options).await
     } else {
         progress.enter(hop, &server.name, "route_entry");
         handshake(server, (server.host.as_str(), server.port), options, observer, Some(progress)).await

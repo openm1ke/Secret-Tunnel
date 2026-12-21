@@ -3,49 +3,86 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Релизы Secret Tunnel</title>
-  <meta name="description" content="Все версии Secret Tunnel для macOS, Windows, Android, Android TV и серверный агент.">
-  <link rel="icon" href="assets/logo.svg?v=0.4.2" type="image/svg+xml">
+  <title>Скачать Secret Tunnel для компьютера, телефона и ТВ</title>
+  <meta name="description" content="Выберите установщик для Windows, сборку для Mac, APK для Android или Android TV и серверный агент из того же релиза.">
+  <link rel="canonical" href="https://openm1ke.github.io/Secret-Tunnel/releases.html">
+  <meta property="og:url" content="https://openm1ke.github.io/Secret-Tunnel/releases.html">
+  <meta property="og:title" content="Скачать Secret Tunnel для компьютера, телефона и ТВ">
+  <meta property="og:description" content="Выберите установщик для Windows, сборку для Mac, APK для Android или Android TV и серверный агент из того же релиза.">
+  <meta property="og:image" content="https://openm1ke.github.io/Secret-Tunnel/assets/icon-512.png">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-  <script src="assets/appearance.js"></script>
-  <link rel="stylesheet" href="assets/site.css?v=0.4.2">
+  <script src="assets/appearance.js?v=5"></script>
+  <link rel="stylesheet" href="assets/fonts.css">
+  <link rel="stylesheet" href="assets/site.css?v=5">
+  <link rel="stylesheet" href="assets/manual.css?v=5">
 </head>
-<body>
+<body class="releases-page">
   <a class="skip" href="#main">К содержанию</a>
   <header class="top">
     <div class="wrap">
-      <a class="brand" href="./"><img src="assets/logo.svg?v=0.4.2" alt="">Secret Tunnel</a>
-      <button class="menu" aria-expanded="false" aria-controls="nav">Меню</button>
-      <nav id="nav" aria-label="Разделы">
+      <a class="brand" href="./"><img src="assets/logo.svg" width="38" height="38" alt="">Secret Tunnel</a>
+      <button class="menu icon-button" type="button" aria-label="Меню" aria-expanded="false" aria-controls="nav"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
+      <nav id="nav" aria-label="Основное меню">
         <a href="./#features">Возможности</a>
-        <a href="./#devices">Скриншоты</a>
         <a href="guide.html">Установка</a>
         <a href="knowledge.html">База знаний</a>
-        <a href="releases.html" aria-current="page">Релизы</a>
+        <a href="https://github.com/openm1ke/Secret-Tunnel">GitHub <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
       </nav>
-      <select class="appearance" id="appearance" aria-label="Тема сайта">
-        <option value="system">Системная</option>
-        <option value="light">Светлая</option>
-        <option value="dark">Тёмная</option>
-      </select>
+      <label class="theme icon-button" title="Тема сайта">
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+        <select id="appearance" aria-label="Тема сайта">
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+      <a class="button top-download" href="releases.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg> Скачать</a>
     </div>
   </header>
-  <main id="main" class="wrap releases">
-    <header>
-      <h1>Релизы</h1>
-      <p>Каждая версия выходит сразу для всех платформ, а серверный агент носит тот же номер. Обновляйте приложение и агент вместе.</p>
-      <p>Для macOS скачайте <code>.dmg</code>, для Windows выберите установщик <code>setup.exe</code> или переносной <code>.zip</code>. Для телефона используйте <code>-android.apk</code>.</p>
-      <p id="android-tv"><strong>Android TV.</strong> Для телевизоров и приставок предусмотрен отдельный файл <code>-android-tv.apk</code>. В списке ниже он появится в группе Android TV после публикации релиза, в который входит эта сборка. <a href="guide.html#android-tv">Установка на Android TV</a></p>
-      <p>Агент для сервера поставляется в архиве. Контрольные суммы находятся в <code>SHA256SUMS.txt</code>. <a href="knowledge.html#agent">Установка агента</a></p>
-    </header>
-    <div id="release-list" aria-live="polite"><p class="state">Загружаем список релизов с GitHub…</p></div>
+  <main id="main">
+    <div class="page-head">
+      <div class="wrap">
+        <h1>Скачать Secret Tunnel</h1>
+        <p>Выберите устройство. После установки обновите агент на сервере до той же версии.</p>
+        <a class="text-link" href="guide.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#book"/></svg> Инструкция по установке <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a>
+      </div>
+    </div>
+    <div class="wrap downloads-page">
+      <div id="release-list" aria-live="polite">
+        <p class="state"><span id="release-state">Версии и файлы доступны на GitHub.</span> <a href="https://github.com/openm1ke/Secret-Tunnel/releases/latest">Открыть последний релиз</a></p>
+      </div>
+      <section class="download-notes" aria-label="Подсказки по загрузке">
+        <div id="android-tv">
+          <h2>Телефон или телевизор?</h2>
+          <p>Для телефона выберите <code>-android.apk</code>. Для приставки или телевизора нужен <code>-android-tv.apk</code> с управлением пультом.</p>
+          <a class="text-link" href="guide.html#android-tv">Установка на Android TV <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a>
+        </div>
+        <div>
+          <h2>Обновление агента</h2>
+          <p>В разделе «О программе» выберите сервер и проверьте версию агента. Перед установкой приложение сверит подпись и контрольную сумму.</p>
+          <a class="text-link" href="knowledge.html#agent">Как обновить агент <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a>
+        </div>
+      </section>
+      <section class="archive">
+        <h2>Предыдущие версии</h2>
+        <div id="release-archive"></div>
+        <a class="text-link" href="https://github.com/openm1ke/Secret-Tunnel/releases">Все релизы на GitHub <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </section>
+    </div>
   </main>
   <footer class="foot">
     <div class="wrap">
-      <span>Список обновляется сам: страница берёт релизы прямо с GitHub</span>
-      <span><a href="https://github.com/openm1ke/Secret-Tunnel/releases">Релизы на GitHub</a></span>
+      <a class="brand" href="./"><img src="assets/logo.svg" width="32" height="32" alt="">Secret Tunnel</a>
+      <nav aria-label="Ссылки в подвале">
+        <a href="guide.html">Установка</a>
+        <a href="knowledge.html">База знаний</a>
+        <a href="releases.html">Все релизы</a>
+        <a href="https://github.com/openm1ke/Secret-Tunnel">Исходный код <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </nav>
     </div>
   </footer>
-  <script src="assets/site.js?v=android-tv"></script>
+  <script src="assets/site.js?v=5"></script>
+  <script src="assets/releases.js?v=5"></script>
 </body>
 </html>

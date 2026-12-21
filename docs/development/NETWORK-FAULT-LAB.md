@@ -1,4 +1,4 @@
-# Network Fault Lab · B1 и A1
+# Network Fault Lab · B1, A1, A2 и A3
 
 Постоянный стенд для регрессий сети. [Согласованный план](../architecture/SECRET-TUNNEL-TECHNICAL-ROADMAP.md) · [Протокол измерений и исходные данные](../benchmarks/fault-lab-2026-12-21/README.md).
 
@@ -75,3 +75,30 @@ test "$LIMA_HOME" = "$labdir/lima" && test -f "$LIMA_HOME/lab.json" && limactl d
 ## Когда повторять
 
 При изменении SSH/Core запускать локальные сценарии, cold и штатные тесты Core обеих конфигураций. После изменения STMUX дополнительно тестировать stream-mux, а после изменения агента заново собирать гостевой бинарник и проверять его digest. При изменении адаптера повторять пакетную калибровку и отдельно F3–F6 из §13 roadmap на соответствующей ОС. Понадобятся настоящий процесс с его helper, независимый uplink-контроль, наблюдение ниже фильтра и приёмник, отметки поколения, активного правила, сна, смены интерфейса и снятия защиты. Сравнение по соответствующей платформе остаётся открытым, пока нет этих данных. Обязательной внешней телеметрии нет.
+
+## A2 и A3 · восстановление после отказа
+
+[Матрица, методика и результаты](../benchmarks/recovery-2026-12-21/README.md). Используйте отдельную Lima VM из раздела выше. Выполняйте до её удаления. Требуются sudo внутри гостя, Python 3, OpenSSH, iproute2 с netem, iptables и util-linux. Для клиента нужны тот же NDK, rust-lld и установленный Linux musl target. В корне проекта после vm.py выполните следующие команды.
+
+```sh
+export CC_aarch64_unknown_linux_musl="$ndk/clang"
+export AR_aarch64_unknown_linux_musl="$ndk/llvm-ar"
+export CFLAGS_aarch64_unknown_linux_musl="-ffreestanding -nostdlibinc"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/rust-lld"
+export CARGO_PROFILE_DEV_DEBUG=0
+cargo test --manifest-path tunnel-core/Cargo.toml --locked --lib --no-run \
+  --target aarch64-unknown-linux-musl --message-format=json > "$labdir/artifacts.jsonl"
+worker=$(python3 -c 'import json,sys
+print(next(r["executable"] for r in map(json.loads,sys.stdin)
+           if r.get("executable") and r["target"]["name"]=="secret_tunnel_core"))' < "$labdir/artifacts.jsonl")
+python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/recovery"
+python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/kill" --cases kill --repeat 20
+python3 scripts/fault_lab/recovery_report.py "$run/recovery" "$run/kill" > "$run/recovery.json"
+python3 -m unittest discover -s scripts/tests -p test_fault_lab.py
+```
+
+Каждая попытка создаёт новые PID/net namespaces внутри гостя. Внешний namespace содержит клиент, два sshd для входа и промежуточного узла, независимый UDP-контроль и AF_PACKET. Два veth ведут в отдельные пространства выходов с собственными sshd, echo и DNS. Одинаковый loopback-адрес за каждым выходом даёт разные ответы. Клиент проверяет три host pin основного пути либо pin резерва. Агент запускается штатным exec. Ключи и временные процессы остаются внутри гостя. Не запускайте внутренний режим --guest самостоятельно.
+
+Флаг --cases принимает имена из --help. Без него запускается вся матрица. Для повторного сравнения выбирайте новые каталоги и одинаковый набор сценариев. Сохраняйте SHA клиента, агента, ревизию и состав стенда. Для сравнения с 7fbb738 перенесите в изолированный экспорт этой версии только тестовый tunnel-core/src/fault_lab.rs, соберите worker и используйте текущий Python runner. При смене агента создайте новую VM. Для повторной обработки архива распакуйте его и передайте recovery_report.py каталоги verified, shutdown, paired-before и paired-after.
+
+Время в JSONL монотонное в микросекундах. Сопоставляйте us наблюдателя внутри одной попытки. Поле core_us начинается с другого нуля. JSON-сводка использует миллисекунды от fault. null означает отсутствие соответствующего события. При ошибке запуска или тайм-ауте сохраняются доступные строки и harness_error. Проверяйте и код возврата, и verdict по каждому измерению. UNKNOWN не даёт разрешения объявить защиту. Пакетный контроль проверяет только синтетические назначения на lo клиента. Для системного перехвата нужен отдельный запуск с реальным адаптером и независимым наблюдением вне устройства.

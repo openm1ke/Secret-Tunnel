@@ -5,7 +5,7 @@ async page => {
   await page.addInitScript(()=>{
     localStorage.setItem('secret-tunnel.language',localStorage.getItem('secret-tunnel.language')||'ru');localStorage.setItem('secret-tunnel.appearance',localStorage.getItem('secret-tunnel.appearance')||'light');
     const config={selected_server_id:'demo',selected_proxy_id:'local',servers:[{id:'demo',name:'Demo',host:'203.0.113.10',port:22,user:'demo',key_path:'demo',jump_server_id:null,strict_host_key_checking:'yes'}],proxies:[{id:'local',name:'Local',host:'127.0.0.1',port:1080}],settings:{dns:{resolver:'1.1.1.1',domains:'selected'},redirect_cli_path:'',redirect_processes:['org.example.Probe'],domain_rules:[],ipinfo_token:'',ssh_engine:'embedded',hide_sensitive:true,verify_proxy_on_start:false,auto_reconnect:false,reconnect_delay_seconds:3,start_tunnel_on_launch:false,clear_logs_on_start:false,check_updates:false}};
-    window.__macGuard={running:false,starting:false,platform:'macos',requires_administrator:false,supports_system_ssh:true,supports_domains:false,component_available:true,last_error:'',application_guard:null};
+    window.__macGuard={running:false,starting:false,platform:'macos',requires_administrator:false,supports_domains:false,component_available:true,last_error:'',application_guard:null};
     window.__macGuardConfig=config;window.__macGuardStops=0;
     window.__TAURI_INTERNALS__={transformCallback:()=>0,unregisterCallback:()=>{},metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},invoke:async(command,args)=>{
       switch(command){

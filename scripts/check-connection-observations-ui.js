@@ -36,7 +36,7 @@ async page => {
         case 'get_config': return config;
         case 'tunnel_status': return window.__transportFixture;
         case 'traffic_history': case 'get_logs': case 'scan_installed_applications': case 'session_history': return [];
-        case 'redirect_status': return {running:false,starting:false,platform:'macos',requires_administrator:false,supports_system_ssh:true,supports_domains:false,component_available:false,last_error:''};
+        case 'redirect_status': return {running:false,starting:false,platform:'macos',requires_administrator:false,supports_domains:false,component_available:false,last_error:''};
         case 'update_status': return {running:false,ready:false,error:''};
         case 'application_icons': return {};
         default: return null;

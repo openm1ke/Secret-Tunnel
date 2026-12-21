@@ -34,7 +34,7 @@ or a stopping/stopped session cannot be overwritten by a later notification.
 
 ## Deliberate compatibility limits
 
-The optional external System OpenSSH engine and old platform/OS exceptions still
+Legacy platform/OS exceptions still
 have an explicit legacy string-classification boundary. Shell diagnostics from
 pre-metadata agents also keep the existing legacy-version detection in the
 protocol parser. The normal shared embedded engine does not use these rendered

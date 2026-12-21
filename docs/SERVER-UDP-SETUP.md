@@ -104,6 +104,6 @@ src-tauri/target/debug/examples/check_embedded.exe "$env:APPDATA/secret-tunnel/c
 python scripts/check_socks_udp.py 1082
 ```
 
-Для GUI требуется новая UDP-сборка и SSH engine `Embedded Rust SSH`. System OpenSSH остаётся TCP-only. Локальный SOCKS UDP ещё не означает автоматический перехват Discord: выбор приложений Windows будет отдельным этапом.
+Для TCP и UDP нужен совместимый агент на выходе. Локальный SOCKS UDP ещё не означает автоматический перехват Discord: выбор приложений Windows будет отдельным этапом.
 
 Не проверены голос Discord, длительная нагрузка, восстановление после разрыва и качество при потерях TCP. Текущая проверка подтверждает работоспособность транспорта, но не гарантирует качество голоса.

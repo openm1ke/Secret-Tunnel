@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, Eye, EyeOff, Globe, Laptop, Palette, RefreshCcw, Save, Shield, Waypoints } from "lucide-react";
-import { AppSettings, SshTuning, balancedTcpBudget, voiceTcpBudget, defaultSshTuning, selectedServer } from "./appModel";
+import { AppSettings, SshTuning, balancedTcpBudget, voiceTcpBudget, defaultSshTuning } from "./appModel";
 import DnsSettings, { DnsSupportCheck, validDnsPolicy, windowsSystemDnsStatus } from "./DnsSettings";
 import { SettingLabel, UdpWindowField } from "./SettingsFields";
 import type { useDesktopState } from "./hooks/useDesktopState";
@@ -20,7 +20,6 @@ export default function SettingsPanel({ desktop, appearance, setAppearance, acce
   const isMac = redirect.platform === "macos";
   const redirectSupported = isMac || redirect.platform === "windows";
   const windowsRouteMode = settingsDraft.windows_route_mode ?? "selected";
-  const embeddedForProfile = settingsDraft.ssh_engine === "embedded" || Boolean(selectedServer(config).jump_server_id);
   const callPriority = settingsDraft.ssh_tuning?.tcp_interactive_bytes;
   const valid = validDnsPolicy(settingsDraft.dns);
 
@@ -29,13 +28,6 @@ export default function SettingsPanel({ desktop, appearance, setAppearance, acce
       <div className="settingsColumn">
         <fieldset>
           <legend><Waypoints size={17}/>{t("Подключение")}</legend>
-          <label>
-            <SettingLabel hint={t("Встроенный SSH работает внутри приложения, передаёт TCP и UDP и умеет цепочки серверов. Системный OpenSSH использует ssh из системы и передаёт только TCP.")}>{t("Движок SSH")}</SettingLabel>
-            <select value={settingsDraft.ssh_engine} onChange={(event) => updateSettings("ssh_engine", event.target.value)}>
-              <option value="embedded">{t("Встроенный SSH — TCP и UDP (рекомендуется)")}</option>
-              <option value="system">{t("Системный OpenSSH — только TCP")}</option>
-            </select>
-          </label>
           {isMac && <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.bypass_vpn_for_ssh ?? true} onChange={(event) => updateSettings("bypass_vpn_for_ssh", event.target.checked)} />
             <SettingLabel hint={t("SSH-соединение к серверу идёт напрямую через Wi-Fi или Ethernet, даже если включён другой VPN (Clash, v2RayTun). Иначе туннель окажется внутри чужого VPN: двойное шифрование и ниже скорость. Выключите, если сервер доступен только через тот VPN.")}>{t("SSH мимо других VPN")}</SettingLabel></label>}
           <label className="checkboxLine"><input type="checkbox" checked={settingsDraft.start_tunnel_on_launch} onChange={(event) => updateSettings("start_tunnel_on_launch", event.target.checked)} />
@@ -50,7 +42,7 @@ export default function SettingsPanel({ desktop, appearance, setAppearance, acce
           </label>
           <label>
             <span>{t("Резервный маршрут")}</span>
-            <select value={settingsDraft.backup_server_id||""} onChange={event=>settingsEditor.update(current=>({...current,backup_server_id:event.target.value||null,...(event.target.value?{ssh_engine:"embedded"}:{})}))}>
+            <select value={settingsDraft.backup_server_id||""} onChange={event=>settingsEditor.update(current=>({...current,backup_server_id:event.target.value||null}))}>
               <option value="">{t("Выключен")}</option>
               {config.servers.map(server=><option key={server.id} value={server.id} disabled={server.id===config.selected_server_id}>{server.name}</option>)}
             </select>
@@ -63,13 +55,13 @@ export default function SettingsPanel({ desktop, appearance, setAppearance, acce
         </fieldset>
         <fieldset className="dnsFields">
           <legend><Globe size={17}/>DNS</legend>
-          <DnsSettings value={settingsDraft.dns} onChange={dns=>updateSettings("dns",dns)} disabled={settingsDraft.ssh_engine!=="embedded"}/>
+          <DnsSettings value={settingsDraft.dns} onChange={dns=>updateSettings("dns",dns)} disabled={false}/>
           {redirect.platform === "windows" && <>
             <DnsSupportCheck key={JSON.stringify([config.selected_server_id, config.servers, settingsDraft.dns])}
               dns={settingsDraft.dns} serverName={config.servers.find(server => server.id === config.selected_server_id)?.name ?? ""}
-              disabled={settingsDraft.ssh_engine !== "embedded" || busy !== null} />
+              disabled={busy !== null} />
             <label className="checkboxLine"><input type="checkbox" aria-label={t("Системный DNS Windows через SSH")}
-              checked={settingsDraft.windows_system_dns ?? false} disabled={settingsDraft.ssh_engine !== "embedded" || settingsDraft.windows_app_guard || windowsRouteMode !== "selected"}
+              checked={settingsDraft.windows_system_dns ?? false} disabled={settingsDraft.windows_app_guard || windowsRouteMode !== "selected"}
               onChange={event => updateSettings("windows_system_dns", event.target.checked)} />
               <span>{t("Системный DNS Windows через SSH")}</span></label>
             <details className="settingHelp">
@@ -165,7 +157,7 @@ export default function SettingsPanel({ desktop, appearance, setAppearance, acce
                 <option value={0}>{t("Максимальная скорость")}</option>
               </select>
             </label>
-            {redirectSupported && embeddedForProfile && callPriority === voiceTcpBudget && (
+            {redirectSupported && callPriority === voiceTcpBudget && (
               <>
                 <label className="checkboxLine">
                   <input type="checkbox" checked={settingsDraft.priority_udp_ssh ?? false}

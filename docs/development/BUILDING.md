@@ -35,7 +35,7 @@ cargo -V
 nasm -v
 ```
 
-If PowerShell blocks `npm.ps1`, use `npm.cmd` for the commands below. The embedded engine works without a system SSH client. For System OpenSSH, check `ssh -V` and install the optional OpenSSH Client feature if needed.
+If PowerShell blocks `npm.ps1`, use `npm.cmd` for the commands below. The embedded engine works without a system SSH client.
 
 </details>
 
@@ -54,7 +54,7 @@ Choose the [Cargo feature](../../src-tauri/Cargo.toml) for the code you are test
 | --- | --- |
 | `npm run tauri -- dev --features desktop-files` | Embedded SSH, TCP, UDP, server chains and Drive. Public desktop releases use this feature. |
 | `npm run tauri -- dev --features embedded-ssh` | Embedded transport without the desktop file module. |
-| `npm run tauri:dev` | System OpenSSH development with TCP forwarding. Requires `ssh` on the system path. |
+| `npm run tauri:dev` | Rust Core SSH with TCP and UDP. |
 
 `npm run dev` starts the Vite frontend on its own. Use Tauri for native commands, SSH sessions and system integration. Windows per-app routing also needs the packaged ProxyBridge/WinDivert component and administrator privileges. See the [Windows preparation script](../../scripts/prepare-windows-component.ps1) and [release workflow](../../.github/workflows/release.yml) for the packaging steps.
 
@@ -90,7 +90,9 @@ For distribution, see [packaging and release instructions](../RELEASES.md) and [
 
 The [React frontend](../../src/) calls the [Tauri backend](../../src-tauri/). Desktop and mobile clients use [tunnel-core](../../tunnel-core/) for SSH. The embedded engine starts [the agent](../../udp-agent/) on the final server via SSH exec. The [multiplexer](../../stream-mux/) carries TCP streams and UDP associations with per-flow credit and bounded queues. Update the agent and clients together.
 
-System OpenSSH uses dynamic TCP forwarding. The desktop app relays the configured local SOCKS port to a private loopback listener. Its counters include SOCKS negotiation and proxy checks. Embedded mode counts forwarded bytes inside the forwarding loop. Neither counter measures encrypted bytes on the network.
+Rust Core counts bytes inside the forwarding loop. Existing profiles with `ssh_engine: "system"` load as `embedded`. A compatible agent is required at the exit, including for TCP. External client configuration, forwarding commands, compression and client-specific timers are not used. Explicit profile pins and strict known_hosts checks remain in effect. The Cargo flag `embedded-ssh` is accepted for build compatibility.
+
+Build the development helper with `cargo build --locked --manifest-path tunnel-core/Cargo.toml --example core_ssh`. Set ST_CORE_SSH to the absolute path of the resulting executable for the ignored file roundtrip and session-load.py. The file test accepts ST_FILE_QA_SSH_HOST, ST_FILE_QA_SSH_PORT, ST_FILE_QA_SSH_USER, ST_FILE_QA_SSH_KEY, ST_FILE_QA_SSH_PIN and ST_FILE_QA_REMOTE_COMMAND for a disposable fixture. For authorized deployments use `scripts/deploy-agent.sh user@host -i path/to/key [-p port] [--pin SHA256:...]`. Without a pin, the host must already be trusted. The helper has no interactive passphrase prompt.
 
 ### Settings and profiles
 

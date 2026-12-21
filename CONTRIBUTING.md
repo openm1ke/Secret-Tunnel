@@ -19,8 +19,8 @@ Navigation design and limits: [developer guide](docs/development/README.md).
 
 For a fresh desktop UI checkout: `npm ci && npm run build`. For the complete
 native desktop app, build with feature `desktop-files`; it includes embedded SSH
-and file operations. System OpenSSH supports TCP; the shared embedded engine
-supports TCP/UDP and server chains. Mobile uses the shared Rust engine.
+and file operations. All clients and SSH checks use Rust Core for TCP, UDP and
+server chains. Keep the final server agent compatible with the client.
 
 Keep changes focused. Never commit private keys, tokens, real server addresses,
 local configs or generated build artifacts. Include verification and platform

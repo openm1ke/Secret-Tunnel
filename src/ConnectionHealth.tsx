@@ -76,7 +76,7 @@ export default function ConnectionHealth({
               <dd className={expired || running ? undefined : outcome?.status}>
                 {running ? t("Проверяем…") : expired ? t("Результат устарел") : outcome?.status === "passed" ? t("{0} мс", outcome.ms)
                   : outcome?.status === "failed" ? translateMessage(outcome.detail)
-                  : outcome?.status === "unverified" ? t("Не подтверждено") : outcome?.status === "unsupported" ? t("Недоступно в OpenSSH") : t("Нет проверки")}
+                  : outcome?.status === "unverified" ? t("Не подтверждено") : outcome?.status === "unsupported" ? t("Проверка недоступна") : t("Нет проверки")}
               </dd>
             </div>
           ))}

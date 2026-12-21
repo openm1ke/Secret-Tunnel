@@ -15,26 +15,19 @@ pub struct AccessRequest {
 
 #[tauri::command]
 pub async fn wizard_probe(host: String, port: u16) -> Result<String, String> {
-    #[cfg(feature = "embedded-ssh")]
     return tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         if host.trim().is_empty() || port == 0 { return Err("Укажите адрес и SSH-порт сервера".into()); }
         embedded_ssh::probe_server(host.trim(), port, Vec::new()).map_err(|e| embedded_ssh::setup::friendly_error(&e))
     }).await.map_err(|e| e.to_string())?;
-    #[cfg(not(feature = "embedded-ssh"))]
-    { let _ = (host, port); Err("Мастер требует сборку со встроенным SSH".into()) }
 }
 
 #[tauri::command]
 pub async fn wizard_access(request: AccessRequest, progress: Channel<String>) -> Result<String, String> {
-    #[cfg(feature = "embedded-ssh")]
     return tauri::async_runtime::spawn_blocking(move || access(request, progress))
         .await.map_err(|_| "Мастер не завершил проверку. Повторите попытку.".to_string())?
         .map_err(|e| embedded_ssh::setup::friendly_error(&e));
-    #[cfg(not(feature = "embedded-ssh"))]
-    { let _ = (request, progress); Err("Мастер требует сборку со встроенным SSH".into()) }
 }
 
-#[cfg(feature = "embedded-ssh")]
 fn access(request: AccessRequest, progress: Channel<String>) -> Result<String, String> {
     let notify = |text: &str| { let _ = progress.send(text.to_owned()); };
     if request.id.len() < 12 || request.id.len() > 64 || !request.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
@@ -122,7 +115,6 @@ fn access(request: AccessRequest, progress: Channel<String>) -> Result<String, S
 
 #[tauri::command]
 pub async fn wizard_finish(server_id: String, install: bool, progress: Channel<String>) -> Result<String, String> {
-    #[cfg(feature = "embedded-ssh")]
     return tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let notify = |text: &str| { let _ = progress.send(text.to_owned()); };
         let config = load_config()?;
@@ -149,11 +141,9 @@ pub async fn wizard_finish(server_id: String, install: bool, progress: Channel<S
         Ok(summary)
     }).await.map_err(|_| "Проверка агента прервалась. Повторите попытку.".to_string())?
         .map_err(|e| embedded_ssh::setup::friendly_error(&e));
-    #[cfg(not(feature = "embedded-ssh"))]
-    { let _ = (server_id, install, progress); Err("Мастер требует сборку со встроенным SSH".into()) }
 }
 
-#[cfg(all(test, feature = "embedded-ssh"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

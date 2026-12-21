@@ -11,7 +11,7 @@ Secret Tunnel manages SSH SOCKS proxy profiles and reads the private key path co
 
 ## SSH Host Keys
 
-- `System OpenSSH` uses the host key behavior of the installed `ssh` client.
+- Rust Core checks the pinned SHA256 fingerprint when present. A mismatch fails the connection without a fallback.
 - `Embedded Rust SSH` supports `StrictHostKeyChecking` style behavior:
   - `yes` requires a matching key in `~/.ssh/known_hosts`.
     On a nonstandard port, an existing host-wide entry may match only if no port-specific entry exists; a changed port-specific key is rejected.

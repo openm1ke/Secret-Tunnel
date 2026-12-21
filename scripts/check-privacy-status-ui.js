@@ -13,7 +13,7 @@ async page => {
       dns:{resolver:'9.9.9.9',domains:'selected'},checks:{running:false,report:{checked_at:Date.now()/1000,tcp:{status:'passed',ms:21},udp:{status:'failed',detail:'fixture UDP timeout'},dns:{status:'passed',ms:32},ipv6:{status:'unsupported'}}},
       ssh_security:{bootstrap_dns:true,hops:[{name:'Entry',trust:'pinned',algorithms},{name:'Live exit',trust:'unverified',algorithms}]},
       transport_health:{heartbeat:'confirmed',ack_age_ms:100,rtt_ms:20,pending_ms:null,timeout_ms:60000,payload_age_ms:200,active_flows:2,flow_limit:512,rejected_total:0,queues:{send_bytes:0,send_budget:8388608,receive_bytes:0,receive_budget:268435456},peer:null},priority_udp_ssh:{separate:true,error:null},priority_udp_security:{bootstrap_dns:false,hops:[{name:'Second exit',trust:'pinned',algorithms:{...algorithms,cipher:'aes128-gcm@openssh.com'}}]}};
-    window.__privacyRedirect={running:true,starting:false,platform:'macos',requires_administrator:false,supports_system_ssh:true,supports_domains:false,component_available:true,last_error:''};
+    window.__privacyRedirect={running:true,starting:false,platform:'macos',requires_administrator:false,supports_domains:false,component_available:true,last_error:''};
     window.__privacyNoPoll=false;window.__probeCount=0;
     window.__TAURI_INTERNALS__={transformCallback:()=>0,unregisterCallback:()=>{},metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},invoke:async command=>{
       if(window.__privacyNoPoll&&command==='tunnel_status')throw new Error('fixture IPC lost');
@@ -106,7 +106,7 @@ async page => {
   if(await panel.locator('.privacyConfirmed').count())throw new Error('IPC gap retained a confirmed status');
   if(await routedDns.count())throw new Error('IPC gap retained a confirmed DNS route');
   if(await panel.getByText('После смены сетевого маршрута',{exact:true}).count())throw new Error('IPC gap retained a recovery verdict');
-  await page.evaluate(()=>{window.__privacyNoPoll=false;window.__privacy.ssh_engine='system';window.__privacy.ssh_security=null;window.__privacy.priority_udp_ssh=null;window.__privacy.priority_udp_security=null;});
+  await page.evaluate(()=>{window.__privacyNoPoll=false;window.__privacy.ssh_engine='embedded';window.__privacy.ssh_security=null;window.__privacy.priority_udp_ssh=null;window.__privacy.priority_udp_security=null;});
   await panel.getByText('Нет наблюдаемых параметров SSH',{exact:true}).waitFor();
   await page.evaluate(()=>localStorage.setItem('secret-tunnel.appearance','dark'));
   await page.reload();await page.getByRole('button',{name:'Диагностика',exact:true}).click();
@@ -122,5 +122,5 @@ async page => {
   await page.getByRole('heading',{name:'Privacy',exact:true}).scrollIntoViewIfNeeded();
   await page.screenshot({path:'output/playwright/privacy-en.png'});
   if(errors.length)throw new Error(errors.join('\n'));
-  return 'PASS: observed route/DNS/KEX, unverified host, second SSH, stale probes and IPC, reconnect, Windows DNS routed/blocked/unconfirmed/off, macOS DNS boundary, system SSH, manual probes, themes, English and narrow desktop; IPC mocked.';
+  return 'PASS: observed route/DNS/KEX, unverified host, second SSH, stale probes and IPC, reconnect, Windows DNS routed/blocked/unconfirmed/off, macOS DNS boundary, missing SSH telemetry, manual probes, themes, English and narrow desktop; IPC mocked.';
 }

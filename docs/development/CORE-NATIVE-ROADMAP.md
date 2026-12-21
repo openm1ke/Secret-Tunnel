@@ -101,8 +101,7 @@ independent reliability investigation rather than an accepted recovery fix.
 
 
 Typed embedded-SSH startup is implemented on `codex/core-typed-startup-errors`:
-see [TYPED-SSH-STARTUP.md](TYPED-SSH-STARTUP.md). The optional System OpenSSH and
-native OS exception compatibility boundaries remain explicit. Next extraction
+see [TYPED-SSH-STARTUP.md](TYPED-SSH-STARTUP.md). Native OS exception compatibility boundaries remain explicit. Next extraction
 stage is typed terminal/monitor/update contracts; physical-device acceptance and
 the cold-VM diagnostic-channel investigation remain separate open work.
 
@@ -131,5 +130,4 @@ screens and compatibility exports remain in place.
 
 Acceptance is separate from extracting code. Physical Android Doze, signed iOS
 Packet Tunnel, Windows network transitions and real OS interception still need
-their own environment. The optional external OpenSSH error boundary and cold
-SSH startup investigation are separate follow-ups. No release in this branch.
+their own environment. Cold SSH startup is tracked separately. No release in this branch.

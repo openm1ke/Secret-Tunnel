@@ -22,11 +22,8 @@ const PROXY_ID: &str = "secret-tunnel-socks";
 const PRIORITY_UDP_PROXY_ID: &str = "secret-tunnel-discord-udp";
 const BYPASS: &[&str] = &[
     "dev.secrettunnel.desktop",
-    "com.apple.ssh",
-    "org.openbsd.ssh",
     "com.interceptsuite.ProxyBridge",
     "com.interceptsuite.ProxyBridge.extension",
-    "ssh",
     "secret-tunnel",
     "ProxyBridge",
 ];
@@ -145,7 +142,7 @@ pub(crate) fn profile_with_priority_udp(
         } else {
             rules.push(rule(id, if udp { "BOTH" } else { "TCP" }, PROXY_ID));
         }
-        // OpenSSH -D has no UDP support. Do not silently let selected UDP go direct.
+        // Keep unsupported datagrams blocked even for a TCP-only rule.
         if !udp {
             rules.push(rule(id, "UDP", "BLOCK"));
         }
@@ -693,7 +690,6 @@ impl RedirectState {
             tun_available: false,
             platform: "macos".into(),
             requires_administrator: false,
-            supports_system_ssh: true,
             supports_domains: false,
             setup_message: progress.message.clone(),
             domain_stats: DomainStats::default(),
@@ -809,7 +805,6 @@ impl RedirectState {
             let observations = self.plan.as_ref().and_then(|p|p.observations.clone());
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    #[cfg(feature = "embedded-ssh")]
                     crate::embedded_ssh::app_usage::note_route(&line);
                     if let Some(flow) = flow_line(&line) {
                         #[cfg(feature = "macos-discord-udp-test")]
@@ -1302,10 +1297,19 @@ mod tests {
         assert!(GuardLock::acquire(&path).is_err());
     }
     #[test]
+    fn system_clients_are_ordinary_selected_apps() {
+        let config = profile(&["com.apple.ssh".into()], &[], "127.0.0.1", 1080, true).unwrap();
+        let rules = config["proxyRules"].as_array().unwrap();
+        assert!(!rules[0]["processNames"].as_str().unwrap().contains("com.apple.ssh"));
+        assert_eq!(rules[1]["processNames"], "com.apple.ssh");
+        assert_eq!(rules[1]["action"], PROXY_ID);
+    }
+
+    #[test]
     fn exact_rules_bypass_transport_and_block_unsupported_udp() {
         let p = profile(&["org.example.App".into()], &[], "127.0.0.1", 1080, false).unwrap();
         let r = p["proxyRules"].as_array().unwrap();
-        assert!(r[0]["processNames"]
+        assert!(!r[0]["processNames"]
             .as_str()
             .unwrap()
             .contains("com.apple.ssh"));
@@ -1347,7 +1351,6 @@ mod tests {
             "com.a;com.b",
             "Discord.exe/path",
             "com..app",
-            "com.apple.ssh",
             "dev.secrettunnel.desktop",
         ] {
             assert!(validate_ids(&[id.into()]).is_err(), "{id}");

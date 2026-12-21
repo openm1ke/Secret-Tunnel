@@ -8,10 +8,10 @@ use secret_tunnel_core::desktop_recovery::DesktopRetry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::io::{BufRead, BufReader, Read};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -31,11 +31,8 @@ fn background_command(program: &str) -> Command {
     command
 }
 
-#[cfg(feature = "embedded-ssh")]
 use secret_tunnel_core::embedded_ssh;
-#[cfg(feature = "embedded-ssh")]
 use secret_tunnel_core::server_monitor;
-#[cfg(feature = "embedded-ssh")]
 use secret_tunnel_core::ssh_terminal;
 use secret_tunnel_core::connection_checks;
 #[cfg(any(windows, test))]
@@ -44,14 +41,13 @@ use secret_tunnel_core::dns_policy;
 mod windows_dns_guard;
 #[cfg(windows)]
 mod windows_recovery;
-#[cfg(all(windows, feature = "embedded-ssh"))]
+#[cfg(windows)]
 mod windows_tun;
 pub use secret_tunnel_core::connection_observations;
 mod speedtest;
 mod updater;
 #[cfg(any(windows, test))]
 mod windows_update;
-#[cfg_attr(not(feature = "embedded-ssh"), allow(dead_code))]
 use secret_tunnel_core::agent_update;
 mod icon_png;
 mod stats;
@@ -101,12 +97,10 @@ pub fn run_windows_guard_qa()->bool {
 pub fn application_catalog() -> Result<Vec<InstalledApp>, String> {
     installed_apps::scan()
 }
-mod traffic_relay;
 
 mod setup_wizard;
 mod terminal_viewer;
 mod key_unlock;
-#[cfg(feature="embedded-ssh")]
 mod key_store;
 mod profile_transfer;
 #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
@@ -177,7 +171,7 @@ struct AppSettings {
     #[serde(default)]
     domain_rules: Vec<secret_tunnel_routing::DomainRule>,
     ipinfo_token: String,
-    #[serde(default = "default_ssh_engine")]
+    #[serde(default = "default_ssh_engine", deserialize_with = "read_ssh_engine")]
     ssh_engine: String,
     #[serde(default)]
     ssh_tuning: Option<Value>,
@@ -297,15 +291,10 @@ struct TunnelStatus {
     server_id: String,
     server_name: String,
     ssh_route: Vec<String>,
-    #[cfg(feature = "embedded-ssh")]
     ssh_transport: Option<embedded_ssh::SshSnapshot>,
-    #[cfg(feature = "embedded-ssh")]
     ssh_security: Option<embedded_ssh::ssh_security::Snapshot>,
-    #[cfg(feature = "embedded-ssh")]
     priority_udp_security: Option<embedded_ssh::ssh_security::Snapshot>,
-    #[cfg(feature = "embedded-ssh")]
     transport_health: Option<embedded_ssh::transport_health::TransportHealth>,
-    #[cfg(feature = "embedded-ssh")]
     priority_udp_health: Option<embedded_ssh::transport_health::TransportHealth>,
     proxy_id: String,
     proxy_name: String,
@@ -369,15 +358,9 @@ struct IpInfo {
     country_name: String,
 }
 
-enum TunnelHandle {
-    System(Child, traffic_relay::TrafficRelay),
-    #[cfg(feature = "embedded-ssh")]
-    Embedded(embedded_ssh::EmbeddedTunnelHandle),
-}
-
 struct TunnelRuntime {
     generation: u64,
-    handle: TunnelHandle,
+    handle: embedded_ssh::EmbeddedTunnelHandle,
     server: ServerProfile,
     proxy: ProxyProfile,
     started_at: u64,
@@ -387,55 +370,24 @@ struct TunnelRuntime {
     probe_cursor: u64,
     probe_failures: u32,
     next_probe: Instant,
-    #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
+    #[cfg(any(target_os = "macos", windows))]
     priority_udp: Option<embedded_ssh::EmbeddedTunnelHandle>,
-    #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
+    #[cfg(any(target_os = "macos", windows))]
     priority_udp_error: Option<String>,
 }
 
 impl TunnelRuntime {
     fn dns_policy(&self) -> dns_policy::DnsPolicy {
-        match &self.handle {
-            #[cfg(feature = "embedded-ssh")]
-            TunnelHandle::Embedded(handle) => handle.dns_policy(),
-            _ => Default::default(),
-        }
+        self.handle.dns_policy()
     }
     fn check_connection(&self) -> Result<bool, String> {
         let ip = self.proxy.host.parse::<std::net::IpAddr>().map_err(|e| e.to_string())?;
         self.checks
-            .start_with_dns((ip, self.proxy.port).into(), self.ssh_engine() == "embedded", self.dns_policy())
+            .start_with_dns((ip, self.proxy.port).into(), true, self.dns_policy())
             .map_err(|e| e.to_string())
     }
 
-    fn ssh_engine(&self) -> String {
-        match &self.handle {
-            TunnelHandle::System(..) => "system".to_string(),
-            #[cfg(feature = "embedded-ssh")]
-            TunnelHandle::Embedded(_) => "embedded".to_string(),
-        }
-    }
-
-    fn pid(&self) -> Option<u32> {
-        match &self.handle {
-            TunnelHandle::System(child, _) => Some(child.id()),
-            #[cfg(feature = "embedded-ssh")]
-            TunnelHandle::Embedded(_) => None,
-        }
-    }
-
-    fn try_wait(&mut self) -> Result<Option<String>, String> {
-        match &mut self.handle {
-            TunnelHandle::System(child, _) => child
-                .try_wait()
-                .map(|status| status.map(|status| format!("ssh exited with {status}")))
-                .map_err(|error| error.to_string()),
-            #[cfg(feature = "embedded-ssh")]
-            TunnelHandle::Embedded(handle) => Ok(handle.try_wait()),
-        }
-    }
-
-    #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
+    #[cfg(any(target_os = "macos", windows))]
     fn check_priority_udp(&mut self, logs: &Arc<Mutex<Vec<String>>>) {
         if self.priority_udp_error.is_none() {
             if let Some(error) = self.priority_udp.as_ref().and_then(|handle| handle.try_wait()) {
@@ -448,26 +400,21 @@ impl TunnelRuntime {
     }
 
     fn traffic_totals(&self) -> Result<Option<(u64, u64)>, String> {
-        match &self.handle {
-            TunnelHandle::System(_, relay) => Ok(Some(relay.totals())),
-            #[cfg(feature = "embedded-ssh")]
-            TunnelHandle::Embedded(handle) => {
-                #[cfg(all(target_os = "macos", feature = "macos-discord-udp-test"))]
-                if self.priority_udp.is_some() || macos_redirect::discord_trace_enabled() {
-                    self.log_discord_sample("main", self.proxy.port, handle);
-                    if let Some((port, udp)) = handle.priority_udp_port().zip(self.priority_udp.as_ref()) {
-                        self.log_discord_sample("discord-udp", port, udp);
-                    }
-                }
-                #[cfg(any(target_os = "macos", windows))]
-                if let Some(udp) = &self.priority_udp {
-                    let (rx, tx) = handle.traffic_totals();
-                    let (udp_rx, udp_tx) = udp.traffic_totals();
-                    return Ok(Some((rx.saturating_add(udp_rx), tx.saturating_add(udp_tx))));
-                }
-                Ok(Some(handle.traffic_totals()))
+        let handle = &self.handle;
+        #[cfg(all(target_os = "macos", feature = "macos-discord-udp-test"))]
+        if self.priority_udp.is_some() || macos_redirect::discord_trace_enabled() {
+            self.log_discord_sample("main", self.proxy.port, handle);
+            if let Some((port, udp)) = handle.priority_udp_port().zip(self.priority_udp.as_ref()) {
+                self.log_discord_sample("discord-udp", port, udp);
             }
         }
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(udp) = &self.priority_udp {
+            let (rx, tx) = handle.traffic_totals();
+            let (udp_rx, udp_tx) = udp.traffic_totals();
+            return Ok(Some((rx.saturating_add(udp_rx), tx.saturating_add(udp_tx))));
+        }
+        Ok(Some(handle.traffic_totals()))
     }
 
     #[cfg(all(target_os = "macos", feature = "macos-discord-udp-test"))]
@@ -488,35 +435,17 @@ impl TunnelRuntime {
     }
 
     fn stop(self, logs: &Arc<Mutex<Vec<String>>>) {
-        #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
+        #[cfg(any(target_os = "macos", windows))]
         if let Some(handle) = self.priority_udp {
             handle.stop();
         }
-        match self.handle {
-            TunnelHandle::System(mut child, relay) => {
-                drop(relay);
-                log_line(
-                    logs,
-                    format!("Stopping tunnel '{}', pid={}", self.server.name, child.id()),
-                );
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            #[cfg(feature = "embedded-ssh")]
-            TunnelHandle::Embedded(handle) => {
-                log_line(
-                    logs,
-                    format!("Stopping embedded tunnel '{}'", self.server.name),
-                );
-                handle.stop();
-            }
-        }
+        log_line(logs, format!("Stopping embedded tunnel '{}'", self.server.name));
+        self.handle.stop();
         log_line(logs, "Tunnel stopped");
     }
 
     #[cfg(any(target_os = "macos", windows))]
     fn priority_udp_status(&self) -> Option<PriorityUdpStatus> {
-        #[cfg(feature = "embedded-ssh")]
         if self.priority_udp.is_some() || self.priority_udp_error.is_some() {
             return Some(PriorityUdpStatus {
                 separate: self.priority_udp.is_some() && self.priority_udp_error.is_none(),
@@ -624,12 +553,15 @@ fn migrate_legacy_redirect_cli(path: &mut String, config_dir: &Path, bundled: Op
 }
 
 fn default_ssh_engine() -> String {
-    if cfg!(feature = "embedded-ssh") {
-        "embedded"
-    } else {
-        "system"
+    "embedded".into()
+}
+
+// Accept the old setting without ever starting an external process.
+fn read_ssh_engine<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    match String::deserialize(input)?.as_str() {
+        "system" | "embedded" => Ok(default_ssh_engine()),
+        _ => Err(serde::de::Error::custom("Unknown SSH engine")),
     }
-    .to_string()
 }
 
 fn default_strict_host_key_checking() -> String {
@@ -1022,9 +954,6 @@ fn server_jumps<'a>(config: &'a AppConfig, destination: &ServerProfile) -> Resul
 }
 
 fn validate_system_dns_bootstrap(config: &AppConfig) -> Result<(), String> {
-    if config.settings.ssh_engine != "embedded" {
-        return Err("Для защиты системного DNS выберите встроенный SSH".into());
-    }
     let primary = selected_server(config)?;
     let backup = config.settings.backup_server_id.as_ref().map(|id|
         config.servers.iter().find(|s| &s.id == id).ok_or("Резервный сервер не найден")
@@ -1046,7 +975,6 @@ fn system_dns_protected(state: &AppState) -> bool {
     { let _ = state; false }
 }
 
-#[cfg(feature = "embedded-ssh")]
 fn embedded_server(profile: &ServerProfile) -> embedded_ssh::EmbeddedServer {
     embedded_ssh::EmbeddedServer {
         name: profile.name.clone(),
@@ -1058,7 +986,6 @@ fn embedded_server(profile: &ServerProfile) -> embedded_ssh::EmbeddedServer {
     }
 }
 
-#[cfg(feature = "embedded-ssh")]
 fn embedded_route(config: &AppConfig, destination: &ServerProfile) -> Result<embedded_ssh::EmbeddedOptions, String> {
     let profiles = server_jumps(config, destination)?;
     if !profiles.is_empty() {
@@ -1097,7 +1024,7 @@ fn embedded_route(config: &AppConfig, destination: &ServerProfile) -> Result<emb
     })
 }
 
-#[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
+#[cfg(any(target_os = "macos", windows))]
 fn priority_udp_requested(settings: &AppSettings, tuning: &embedded_ssh::SshTuning) -> bool {
     settings.priority_udp_ssh
         && tuning.tcp_interactive_bytes == Some(64 * 1024)
@@ -1128,7 +1055,6 @@ fn validate_proxy(proxy: &ProxyProfile) -> Result<(), String> {
 
 fn validate_settings(settings: &AppSettings) -> Result<(), String> {
     settings.dns.validate()?;
-    #[cfg(feature = "embedded-ssh")]
     if let Some(value) = &settings.ssh_tuning {
         let tuning: embedded_ssh::SshTuning = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
         tuning.validate()?;
@@ -1159,12 +1085,8 @@ fn validate_settings(settings: &AppSettings) -> Result<(), String> {
             )?;
         }
     }
-    match settings.ssh_engine.as_str() {
-        "system" | "embedded" => {}
-        _ => return Err("SSH engine must be system or embedded".to_string()),
-    }
-    if settings.backup_server_id.is_some() && settings.ssh_engine!="embedded" {
-        return Err("Для резервного маршрута выберите встроенный SSH".into());
+    if settings.ssh_engine != "embedded" {
+        return Err("Unknown SSH engine".into());
     }
     if settings.reconnect_delay_seconds == 0 || settings.reconnect_delay_seconds > 120 {
         return Err("Reconnect delay must be in range 1..120 seconds".to_string());
@@ -1215,26 +1137,14 @@ fn tcp_latency_ms(host: &str, port: u16, timeout: Duration) -> Option<u64> {
     None
 }
 
-fn attach_log_reader(
-    label: &'static str,
-    reader: impl std::io::Read + Send + 'static,
-    logs: Arc<Mutex<Vec<String>>>,
-) -> std::sync::mpsc::Receiver<String> {
-    let (sender, receiver) = std::sync::mpsc::channel();
+fn attach_log_reader(label: &'static str, reader: impl Read + Send + 'static, logs: Arc<Mutex<Vec<String>>>) {
     thread::spawn(move || {
-        let mut diagnostic = String::new();
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
             if !line.trim().is_empty() {
-                // Retain a terminal SSH diagnostic even if later lines are generic.
-                if diagnostic.is_empty() || !secret_tunnel_session_control::retryable(&line) {
-                    diagnostic = line.chars().take(4096).collect();
-                }
                 log_line(&logs, format!("{label}: {line}"));
             }
         }
-        let _ = sender.send(diagnostic);
     });
-    receiver
 }
 
 fn update_traffic(state: &AppState, runtime: &mut TunnelRuntime) {
@@ -1280,13 +1190,10 @@ fn update_traffic(state: &AppState, runtime: &mut TunnelRuntime) {
 
 /// Keep the running session's totals and per-application traffic in history.
 fn record_session(state: &AppState, runtime: &TunnelRuntime, rx: u64, tx: u64, now: u64) {
-    #[cfg(feature = "embedded-ssh")]
     let apps = embedded_ssh::app_usage::snapshot()
         .into_iter()
         .map(|(name, rx, tx, flows)| stats::AppUsage { name, rx, tx, flows })
         .collect();
-    #[cfg(not(feature = "embedded-ssh"))]
-    let apps = Vec::new();
     let (route, country) = state
         .cached_status
         .lock()
@@ -1318,7 +1225,7 @@ fn speedtest_start(app: tauri::AppHandle, state: State<'_, AppState>, kind: Stri
         let (host, port, server) = {
             let mut runtime = state.runtime.lock().map_err(|e| e.to_string())?;
             let runtime = runtime.as_mut().ok_or("Сначала подключите туннель")?;
-            if let Some(error) = runtime.try_wait()? {
+            if let Some(error) = runtime.handle.try_wait() {
                 return Err(format!("Туннель завершился: {error}"));
             }
             (runtime.proxy.host.clone(), runtime.proxy.port, runtime.server.name.clone())
@@ -1504,32 +1411,19 @@ fn build_status(
         state: state_name.to_string(),
         state_emoji: status_emoji(state_name),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
-        ssh_engine: runtime
-            .map(TunnelRuntime::ssh_engine)
-            .unwrap_or_else(|| if requires_embedded_ssh(&server) { "embedded".into() } else { config.settings.ssh_engine.clone() }),
+        ssh_engine: default_ssh_engine(),
         server_id: server.id,
         server_name: server.name,
         ssh_route,
-        #[cfg(feature = "embedded-ssh")]
-        ssh_transport: runtime.and_then(|runtime| match &runtime.handle {
-            TunnelHandle::Embedded(tunnel) => Some(tunnel.ssh_stats()),
-            _ => None,
-        }),
-        #[cfg(feature = "embedded-ssh")]
-        ssh_security: runtime.and_then(|runtime| match &runtime.handle { TunnelHandle::Embedded(tunnel) => Some(tunnel.ssh_security()), _ => None }),
-        #[cfg(feature = "embedded-ssh")]
+        ssh_transport: runtime.map(|r| r.handle.ssh_stats()),
+        ssh_security: runtime.map(|r| r.handle.ssh_security()),
         priority_udp_security: {
             #[cfg(any(target_os = "macos", windows))]
             { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).map(|t| t.ssh_security()) }
             #[cfg(not(any(target_os = "macos", windows)))]
             { None }
         },
-        #[cfg(feature = "embedded-ssh")]
-        transport_health: runtime.and_then(|runtime| match &runtime.handle {
-            TunnelHandle::Embedded(tunnel) => Some(tunnel.transport_health()),
-            _ => None,
-        }),
-        #[cfg(feature = "embedded-ssh")]
+        transport_health: runtime.map(|r| r.handle.transport_health()),
         priority_udp_health: {
             #[cfg(any(target_os = "macos", windows))]
             { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).map(|t| t.transport_health()) }
@@ -1540,7 +1434,7 @@ fn build_status(
         proxy_name: proxy.name,
         proxy_host: proxy.host,
         proxy_port: proxy.port,
-        pid: runtime.and_then(|runtime| runtime.pid()),
+        pid: None,
         started_at: runtime.map(|runtime| runtime.started_at),
         ip: ip_info.ip,
         country_flag: country_code_to_flag(&ip_info.country_code),
@@ -1554,7 +1448,7 @@ fn build_status(
         checks: Default::default(), failover: Default::default(),
         #[cfg(windows)]
         recovery: None,
-        dns: runtime.filter(|r| r.ssh_engine()=="embedded").map(TunnelRuntime::dns_policy),
+        dns: runtime.map(TunnelRuntime::dns_policy),
         #[cfg(any(target_os = "macos", windows))]
         priority_udp_ssh: runtime.and_then(TunnelRuntime::priority_udp_status),
     }
@@ -1678,9 +1572,9 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
             return Err("Сначала явно остановите защиту приложений macOS, затем измените настройку".into());
         }
     }
-    if cfg!(windows) && settings.windows_app_guard && (!settings.windows_system_dns || settings.ssh_engine != "embedded"
+    if cfg!(windows) && settings.windows_app_guard && (!settings.windows_system_dns
         || (settings.windows_route_mode == WindowsRouteMode::Selected && settings.redirect_processes.is_empty())) {
-        return Err("Для защиты выберите приложения, встроенный SSH и системный DNS через SSH".into());
+        return Err("Для защиты выберите приложения и системный DNS через SSH".into());
     }
     #[cfg(windows)]
     if settings.windows_route_mode == WindowsRouteMode::AllApps && !settings.windows_system_dns {
@@ -1692,9 +1586,6 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
     }
     #[cfg(windows)]
     if settings.windows_system_dns {
-        if settings.ssh_engine != "embedded" {
-            return Err("Для защиты системного DNS выберите Embedded Rust SSH".into());
-        }
         let applying = {
             let mut redirect = state.redirect.lock().map_err(|e| e.to_string())?;
             !redirect.protects_system_dns() && redirect.status().running
@@ -1776,7 +1667,7 @@ fn reset_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
 async fn test_server(server: ServerProfile, state: State<'_, AppState>) -> Result<String, String> {
     let name = server.name.clone();
     let logs = Arc::clone(&state.logs);
-    // The embedded diagnostic owns its own Tokio runtime, and OpenSSH blocks on a child.
+    // The Rust Core diagnostic owns its own Tokio runtime.
     let result = tauri::async_runtime::spawn_blocking(move || check_server(&server, &logs))
         .await
         .map_err(|error| format!("Проверка SSH прервалась. {error}"))
@@ -1790,7 +1681,6 @@ async fn test_server(server: ServerProfile, state: State<'_, AppState>) -> Resul
 #[tauri::command]
 async fn check_dns_support(dns: dns_policy::DnsPolicy) -> Result<(), String> {
     dns.validate()?;
-    #[cfg(feature = "embedded-ssh")]
     {
         let mut config = load_config()?;
         config.settings.dns = dns;
@@ -1806,102 +1696,23 @@ async fn check_dns_support(dns: dns_policy::DnsPolicy) -> Result<(), String> {
         .await
         .map_err(|error| error.to_string())?
     }
-    #[cfg(not(feature = "embedded-ssh"))]
-    Err("Встроенный SSH недоступен в этой сборке".into())
 }
 
 fn check_server(server: &ServerProfile, logs: &Arc<Mutex<Vec<String>>>) -> Result<String, String> {
     validate_server(server)?;
     let config = load_config()?;
-    if requires_embedded_ssh(server) || config.settings.ssh_engine == "embedded" {
-        #[cfg(feature = "embedded-ssh")]
-        {
-            log_line(
-                logs,
-                "Проверяем SSH, ключ и совместимость агента встроенным движком…",
-            );
-            let is_relay = config.servers.iter().any(|profile| profile.jump_server_id.as_deref() == Some(server.id.as_str()));
-            let result = embedded_ssh::diagnose_server_with_options(
-                embedded_server(server), embedded_route(&config, server)?, !is_relay,
-            );
-            if let Ok(message) = &result {
-                log_line(logs, message);
-            }
-            return result;
-        }
-        #[cfg(not(feature = "embedded-ssh"))]
-        return Err("Встроенный SSH недоступен в этой сборке".into());
+    log_line(
+        logs,
+        "Проверяем SSH, ключ и совместимость агента встроенным движком…",
+    );
+    let is_relay = config.servers.iter().any(|profile| profile.jump_server_id.as_deref() == Some(server.id.as_str()));
+    let result = embedded_ssh::diagnose_server_with_options(
+        embedded_server(server), embedded_route(&config, server)?, !is_relay,
+    );
+    if let Ok(message) = &result {
+        log_line(logs, message);
     }
-    let key_path = expand_home(&server.key_path);
-    let destination = format!("{}@{}", server.user, server.host);
-    log_line(logs, "Testing SSH key authentication...");
-    // A file also works when ProxyCommand or another child inherits stderr.
-    let mut stderr = tempfile::tempfile().map_err(|error| error.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(u64::from(server.connect_timeout) + 5);
-    let child = background_command("ssh")
-        .arg("-o")
-        .arg("BatchMode=yes")
-        .arg("-o")
-        .arg("ControlMaster=no")
-        .arg("-o")
-        .arg("ControlPath=none")
-        .arg("-o")
-        .arg("PasswordAuthentication=no")
-        .arg("-o")
-        .arg("IdentitiesOnly=yes")
-        .arg("-o")
-        .arg(format!("ConnectTimeout={}", server.connect_timeout))
-        .arg("-o")
-        .arg(format!(
-            "StrictHostKeyChecking={}",
-            server.strict_host_key_checking
-        ))
-        .arg("-p")
-        .arg(server.port.to_string())
-        .arg("-i")
-        .arg(key_path)
-        .arg("--")
-        .arg(destination)
-        .arg("exit")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr.try_clone().map_err(|error| error.to_string())?)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let mut child = SshChildGuard(Some(child));
-    let exit_status = loop {
-        if let Some(status) = child.0.as_mut().unwrap().try_wait().map_err(|error| error.to_string())? {
-            child.0.take();
-            break status;
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(format!("OpenSSH не завершил проверку за {} с.", server.connect_timeout + 5));
-        }
-        thread::sleep(remaining.min(Duration::from_millis(50)));
-    };
-
-    if exit_status.success() {
-        log_line(logs, "SSH key authentication OK");
-        Ok("TCP and SSH key authentication OK".to_string())
-    } else {
-        stderr.rewind().map_err(|error| error.to_string())?;
-        let mut output = Vec::new();
-        stderr.take(16 * 1024).read_to_end(&mut output).map_err(|error| error.to_string())?;
-        let stderr = String::from_utf8_lossy(&output);
-        let stderr = stderr.trim();
-        let message = if stderr.is_empty() {
-            format!("OpenSSH завершил проверку с ошибкой ({exit_status}).")
-        } else {
-            stderr.to_string()
-        };
-        Err(message)
-    }
-}
-
-fn requires_embedded_ssh(server: &ServerProfile) -> bool {
-    // OpenSSH's known_hosts does not enforce the fingerprint carried by a profile.
-    server.jump_server_id.is_some() || server.host_key_sha256.is_some()
+    result
 }
 
 #[tauri::command(async)]
@@ -1945,17 +1756,6 @@ fn start_tunnel(state: State<'_, AppState>) -> Result<String, String> {
     Ok("Tunnel startup requested".into())
 }
 
-// OpenSSH must not outlive a failed or cancelled start or check.
-struct SshChildGuard(Option<Child>);
-impl Drop for SshChildGuard {
-    fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
 fn start_session_workers(app: tauri::AppHandle) {
     let telemetry_app = app.clone();
     thread::spawn(move || {
@@ -1979,18 +1779,10 @@ fn start_session_workers(app: tauri::AppHandle) {
                     let plan=failover_plan(&plan,&state);
                     if let (Ok(server), Ok(proxy)) = (selected_server(&plan), selected_proxy(&plan))
                     {
-                        #[cfg(feature = "embedded-ssh")]
                         let embedded_latency = state.runtime.lock().ok().and_then(|slot| {
                             slot.as_ref().filter(|runtime| runtime.generation == snapshot.generation)
-                                .and_then(|runtime| match &runtime.handle {
-                                    TunnelHandle::Embedded(tunnel) => {
-                                        Some(tunnel.transport_health().rtt_ms)
-                                    },
-                                    _ => None,
-                                })
+                                .map(|runtime| runtime.handle.transport_health().rtt_ms)
                         });
-                        #[cfg(not(feature = "embedded-ssh"))]
-                        let embedded_latency: Option<Option<u64>> = None;
                         let latency = embedded_latency.unwrap_or_else(|| server_jumps(&plan, &server).ok().and_then(|jumps| {
                             let entry = jumps.first().copied().unwrap_or(&server);
                             tcp_latency_ms(&entry.host, entry.port, Duration::from_secs(2))
@@ -2058,29 +1850,24 @@ fn start_session_workers(app: tauri::AppHandle) {
                         let path_error = if snapshot.plan.as_ref().is_some_and(|p| p.settings.backup_server_id.is_some()) {
                             let mut f=state.failover.lock().unwrap(); let now=f.now();f.policy.healthy(now);drop(f);
                             if Instant::now() >= runtime.next_probe { let _=runtime.check_connection();runtime.next_probe=Instant::now()+Duration::from_secs(30); }
-                            let supports_udp=runtime.ssh_engine()=="embedded";
-                            match runtime.checks.route_result(&mut runtime.probe_cursor, supports_udp) {
+                            match runtime.checks.route_result(&mut runtime.probe_cursor, true) {
                                 Some(Ok(()))=>{runtime.probe_failures=0;None},
                                 Some(Err(e))=>{runtime.probe_failures+=1;(runtime.probe_failures>=2).then_some(e)}, _=>None,
                             }
                         } else {None};
                         let outcome = if let Some(error) = path_error {
                             cause = Some(error.code);
-                            Ok(Some(error.message))
+                            Some(error.message)
                         } else {
-                            match &runtime.handle {
-                                #[cfg(feature = "embedded-ssh")]
-                                TunnelHandle::Embedded(handle) => Ok(handle.try_wait_typed().map(|error| {
-                                    cause = Some(error.code);
-                                    error.message
-                                })),
-                                TunnelHandle::System(..) => runtime.try_wait(),
-                            }
+                            runtime.handle.try_wait_typed().map(|error| {
+                                cause = Some(error.code);
+                                error.message
+                            })
                         };
                         match outcome {
-                            Ok(None) => {
+                            None => {
                                 healthy_generation = Some(runtime.generation);
-                                #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
+                                #[cfg(any(target_os = "macos", windows))]
                                 runtime.check_priority_udp(&state.logs);
                                 if last_sample.elapsed() >= Duration::from_secs(1) {
                                     update_traffic(&state, runtime);
@@ -2092,12 +1879,8 @@ fn start_session_workers(app: tauri::AppHandle) {
                                 }
                                 None
                             }
-                            result => {
-                                failure = Some(match result {
-                                    Ok(Some(error)) => error,
-                                    Err(error) => error,
-                                    _ => unreachable!(),
-                                });
+                            Some(error) => {
+                                failure = Some(error);
                                 slot.take()
                             }
                         }
@@ -2144,26 +1927,13 @@ fn start_session_workers(app: tauri::AppHandle) {
                 let result = (|| {
                     let server = selected_server(&plan).map_err(|e|secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidEndpoint,e))?;
                     let proxy = selected_proxy(&plan).map_err(|e|secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidEndpoint,e))?;
-                    let engine = if requires_embedded_ssh(&server) { "embedded" } else { plan.settings.ssh_engine.as_str() };
-                    match engine {
-                        "system" => {
-                            start_system_ssh_tunnel(&state, server, proxy, generation).map_err(|error| secret_tunnel_core::session_api::ApiError::new(if secret_tunnel_session_control::retryable(&error) {secret_tunnel_core::session_api::ErrorCode::SshUnavailable}else{secret_tunnel_core::session_api::ErrorCode::PermissionDenied},error))
-                        }
-                        "embedded" => start_embedded_ssh_tunnel(
-                            &state,
-                            plan.clone(),
-                            server,
-                            proxy,
-                            generation,
-                        ),
-                        _ => Err("Unknown SSH engine".into()),
-                    }
+                    start_embedded_ssh_tunnel(&state, plan.clone(), server, proxy, generation)
                 })();
                 match result {
                     Ok(runtime) => {
                         let path = if plan.settings.backup_server_id.is_some() {
                             runtime.proxy.host.parse::<std::net::IpAddr>().map_err(|e: std::net::AddrParseError| secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidEndpoint,e.to_string())).and_then(|ip|
-                                connection_checks::verify_route_typed((ip, runtime.proxy.port).into(), runtime.ssh_engine() == "embedded", runtime.dns_policy()))
+                                connection_checks::verify_route_typed((ip, runtime.proxy.port).into(), true, runtime.dns_policy()))
                         } else { Ok(()) };
                         if let Err(error) = path {
                             runtime.stop(&state.logs);
@@ -2177,16 +1947,14 @@ fn start_session_workers(app: tauri::AppHandle) {
                             }
                         }
                         let mut runtime = Some(runtime);
-                        #[cfg(all(target_os="macos",feature="embedded-ssh"))]
-                        let guard_ports=runtime.as_ref().map(|r| (r.proxy.host.clone(),r.proxy.port,match &r.handle {
-                            TunnelHandle::Embedded(h)=>h.priority_udp_port(), _=>None,
-                        })).unwrap();
+                        #[cfg(target_os="macos")]
+                        let guard_ports=runtime.as_ref().map(|r| (r.proxy.host.clone(),r.proxy.port,r.handle.priority_udp_port())).unwrap();
                         if !state.control.publish(generation, || {
                             *state.runtime.lock().unwrap() = runtime.take();
                         }) {
                             runtime.unwrap().stop(&state.logs);
                         } else {
-                            #[cfg(all(target_os="macos",feature="embedded-ssh"))]
+                            #[cfg(target_os="macos")]
                             if let Err(error)=state.redirect.lock().map_err(|e|e.to_string())
                                 .and_then(|mut r|r.refresh_transport(&guard_ports.0,guard_ports.1,guard_ports.2)) {
                                 log_line(&state.logs,format!("Не удалось обновить сохранённый перехват macOS: {error}"));
@@ -2223,20 +1991,6 @@ fn start_session_workers(app: tauri::AppHandle) {
     });
 }
 
-#[cfg(not(feature = "embedded-ssh"))]
-fn start_embedded_ssh_tunnel(
-    state: &AppState,
-    _config: AppConfig,
-    _server: ServerProfile,
-    _proxy: ProxyProfile,
-    _generation: u64,
-) -> Result<TunnelRuntime, secret_tunnel_core::session_api::ApiError> {
-    let message = "Embedded Rust SSH engine is disabled in this build. Build with Cargo feature 'embedded-ssh' or switch SSH engine to System OpenSSH.".to_string();
-    log_line(&state.logs, &message);
-    Err(secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidRequest,message))
-}
-
-#[cfg(feature = "embedded-ssh")]
 fn start_embedded_ssh_tunnel(
     state: &AppState,
     config: AppConfig,
@@ -2323,7 +2077,7 @@ fn start_embedded_ssh_tunnel(
 
     Ok(TunnelRuntime {
         generation,
-        handle: TunnelHandle::Embedded(handle),
+        handle,
         server,
         proxy,
         started_at: now_epoch(),
@@ -2335,142 +2089,6 @@ fn start_embedded_ssh_tunnel(
         #[cfg(any(target_os = "macos", windows))]
         priority_udp_error,
     })
-}
-
-fn start_system_ssh_tunnel(
-    state: &AppState,
-    server: ServerProfile,
-    proxy: ProxyProfile,
-    generation: u64,
-) -> Result<TunnelRuntime, String> {
-    state.observations.begin_session(vec![server.name.clone()], false);
-    if tcp_connects(&proxy.host, proxy.port, Duration::from_millis(200)) {
-        return Err(format!(
-            "Local proxy {}:{} is already occupied",
-            proxy.host, proxy.port
-        ));
-    }
-
-    if let Ok(mut traffic) = state.traffic.lock() {
-        traffic.clear();
-    }
-    let key_path = expand_home(&server.key_path);
-    // OpenSSH listens privately; the public relay owns the configured SOCKS port.
-    let reservation = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-    let upstream = reservation.local_addr().map_err(|e| e.to_string())?;
-    let listener =
-        TcpListener::bind((proxy.host.as_str(), proxy.port)).map_err(|e| e.to_string())?;
-    let relay =
-        traffic_relay::TrafficRelay::start(listener, upstream).map_err(|e| e.to_string())?;
-    let proxy_addr = upstream.to_string();
-    let destination = format!("{}@{}", server.user, server.host);
-
-    log_line(
-        &state.logs,
-        format!(
-            "Starting '{}' with System OpenSSH on SSH port {} -> {} ({})",
-            server.name, server.port, proxy_addr, proxy.name
-        ),
-    );
-
-    let mut command = background_command("ssh");
-    command
-        .arg("-NT")
-        .arg("-o")
-        .arg("ExitOnForwardFailure=yes")
-        .arg("-o")
-        .arg(format!(
-            "ServerAliveInterval={}",
-            server.server_alive_interval
-        ))
-        .arg("-o")
-        .arg(format!(
-            "ServerAliveCountMax={}",
-            server.server_alive_count_max
-        ))
-        .arg("-o")
-        .arg(format!("ConnectTimeout={}", server.connect_timeout))
-        .arg("-o")
-        .arg("TCPKeepAlive=yes")
-        .arg("-o")
-        .arg("IdentitiesOnly=yes")
-        .arg("-o")
-        .arg("PasswordAuthentication=no")
-        .arg("-o")
-        .arg("BatchMode=yes")
-        .arg("-o")
-        .arg(format!(
-            "StrictHostKeyChecking={}",
-            server.strict_host_key_checking
-        ));
-    if server.compression {
-        command.arg("-C");
-    }
-    drop(reservation);
-    let mut child = command
-        .arg("-p")
-        .arg(server.port.to_string())
-        .arg("-D")
-        .arg(&proxy_addr)
-        .arg("-i")
-        .arg(&key_path)
-        .arg("--")
-        .arg(destination)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-
-    if let Some(stdout) = child.stdout.take() {
-        attach_log_reader("ssh stdout", stdout, Arc::clone(&state.logs));
-    }
-    let stderr = child
-        .stderr
-        .take()
-        .map(|reader| attach_log_reader("ssh stderr", reader, Arc::clone(&state.logs)));
-
-    let mut startup = SshChildGuard(Some(child));
-    let child = startup.0.as_mut().unwrap();
-    let pid = child.id();
-    for _ in 0..120 {
-        if !state.control.current(generation) || state.closing.load(Ordering::SeqCst) {
-            return Err("Tunnel startup cancelled".into());
-        }
-        thread::sleep(Duration::from_millis(50));
-        if let Some(exit_status) = child.try_wait().map_err(|error| error.to_string())? {
-            let diagnostic = stderr
-                .as_ref()
-                .and_then(|reader| reader.recv_timeout(Duration::from_millis(100)).ok())
-                .unwrap_or_default();
-            let message = format!("ssh exited during startup with {exit_status}: {diagnostic}");
-            log_line(&state.logs, &message);
-            return Err(message);
-        }
-        if tcp_connects("127.0.0.1", upstream.port(), Duration::from_millis(200)) {
-            log_line(&state.logs, format!("Tunnel is running, ssh pid={pid}"));
-            return Ok(TunnelRuntime {
-                generation,
-                handle: TunnelHandle::System(startup.0.take().unwrap(), relay),
-                server,
-                proxy,
-                started_at: now_epoch(),
-                last_error: String::new(),
-                last_traffic: None,
-                checks: Default::default(), probe_cursor: 0, probe_failures: 0, next_probe: Instant::now()+Duration::from_secs(30),
-                #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
-                priority_udp: None,
-                #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
-                priority_udp_error: None,
-            });
-        }
-    }
-
-    let _ = child.kill();
-    let _ = child.wait();
-    let message = "Timed out waiting for local SOCKS listener".to_string();
-    log_line(&state.logs, &message);
-    Err(message)
 }
 
 #[tauri::command(async)]
@@ -2520,7 +2138,7 @@ fn tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
             phase, generation: snapshot.generation, error: snapshot.error_code,
             rx: status.rx_total, tx: status.tx_total,
             probes: status.checks.probes(),
-            active_dns: live.filter(|r| r.ssh_engine()=="embedded").map(TunnelRuntime::dns_policy),
+            active_dns: live.map(TunnelRuntime::dns_policy),
             ..Default::default()
         };
         status.diagnostics = Some(secret_tunnel_core::diagnostics::project(&sample,None));
@@ -2542,7 +2160,6 @@ fn tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
         }
     }
     if snapshot.phase != Phase::Running {
-        #[cfg(feature = "embedded-ssh")]
         { status.transport_health = None; status.priority_udp_health = None; status.ssh_security = None; status.priority_udp_security = None; }
         status.pid = None;
         status.started_at = None;
@@ -2621,7 +2238,7 @@ fn redirect_status(state: State<'_, AppState>) -> Result<app_redirect::RedirectS
     }
     #[cfg(not(target_os = "macos"))]
     {
-        #[cfg(all(windows, feature = "embedded-ssh"))]
+        #[cfg(windows)]
         { status.tun_available = crate::windows_tun::component().is_some(); }
         status.component_available = cfg!(windows)
             && Path::new(&executable).is_file()
@@ -2679,7 +2296,7 @@ fn resolve_application_paths(paths: Vec<String>) -> Result<Vec<InstalledApp>, St
 fn tunnel_proxy(state: &State<'_, AppState>) -> Option<(String, u16)> {
     let mut runtime = state.runtime.lock().ok()?;
     let runtime = runtime.as_mut()?;
-    if runtime.try_wait().ok().flatten().is_some() {
+    if runtime.handle.try_wait().is_some() {
         return None;
     }
     Some((runtime.proxy.host.clone(), runtime.proxy.port))
@@ -2732,7 +2349,6 @@ fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(
     Ok(())
 }
 
-#[cfg(feature = "embedded-ssh")]
 fn server_by_id(config: &AppConfig, id: &str) -> Result<ServerProfile, String> {
     config.servers.iter().find(|server| server.id == id).cloned().ok_or_else(|| "Сервер не найден".to_string())
 }
@@ -2746,45 +2362,35 @@ fn terminal_viewer_url()->&'static str {
 async fn terminal_api(server_id:Option<String>,request:String)->String {
     secret_tunnel_core::terminal::dispatch(&request,|id,size|{
         use secret_tunnel_core::session_api::{ApiError,ErrorCode};
-        #[cfg(feature="embedded-ssh")]
         {
             let config=load_config().map_err(|error|ApiError::new(ErrorCode::InvalidEndpoint,error))?;
             let server=server_by_id(&config,server_id.as_deref().ok_or(ErrorCode::InvalidEndpoint)?).map_err(ApiError::endpoint)?;
             let options=embedded_route(&config,&server).map_err(ApiError::endpoint)?;
             ssh_terminal::start_desktop_typed(id,embedded_server(&server),options,size)
         }
-        #[cfg(not(feature="embedded-ssh"))]
-        {let _=(server_id.as_ref(),id,size);Err(ApiError::new(ErrorCode::InvalidRequest,"Встроенный SSH недоступен в этой сборке"))}
     })
 }
 /// A separate PTY connection using the explicitly selected saved SSH route.
 #[tauri::command]
 async fn terminal_open(server_id:String,id:String,size:serde_json::Value)->Result<serde_json::Value,String>{
-    #[cfg(feature="embedded-ssh")]
     {
         let config=load_config()?;let server=server_by_id(&config,&server_id)?;
         let size=serde_json::from_value(size).map_err(|_|"Размер терминала вне допустимого диапазона.")?;
         let frame=ssh_terminal::start_desktop(id,embedded_server(&server),embedded_route(&config,&server)?,size)?;
         return serde_json::to_value(frame).map_err(|_|"Не удалось запустить терминал.".into());
     }
-    #[cfg(not(feature="embedded-ssh"))]
-    {let _=(server_id,id,size);Err("Встроенный SSH недоступен в этой сборке".into())}
 }
 #[tauri::command]
 fn terminal_io(request:serde_json::Value)->Result<serde_json::Value,String>{
-    #[cfg(feature="embedded-ssh")]
     {
         let request=serde_json::from_value(request).map_err(|_|"Некорректный запрос терминала.")?;
         return serde_json::to_value(ssh_terminal::action(request)?).map_err(|_|"Не удалось прочитать терминал.".into());
     }
-    #[cfg(not(feature="embedded-ssh"))]
-    {let _=request;Err("Встроенный SSH недоступен в этой сборке".into())}
 }
 
 /// A separate read-only snapshot of the explicitly selected saved SSH route.
 #[tauri::command]
 async fn server_health(server_id: String, include_updates: Option<bool>, request_id: Option<String>) -> Result<serde_json::Value, String> {
-    #[cfg(feature = "embedded-ssh")]
     {
         let config = load_config()?;
         let server = server_by_id(&config, &server_id)?;
@@ -2798,8 +2404,6 @@ async fn server_health(server_id: String, include_updates: Option<bool>, request
         };
         return serde_json::to_value(snapshot).map_err(|_| "Не удалось прочитать состояние сервера.".into());
     }
-    #[cfg(not(feature = "embedded-ssh"))]
-    {let _ = (server_id,include_updates,request_id); Err("Встроенный SSH недоступен в этой сборке".into())}
 }
 
 #[tauri::command]
@@ -2810,7 +2414,6 @@ fn cancel_server_health(request_id:String)->bool {
 /// The agent version on a server, read over SSH.
 #[tauri::command]
 async fn agent_version(server_id: String, state: State<'_, AppState>) -> Result<String, String> {
-    #[cfg(feature = "embedded-ssh")]
     {
         let config = load_config()?;
         let server = server_by_id(&config, &server_id)?;
@@ -2820,18 +2423,12 @@ async fn agent_version(server_id: String, state: State<'_, AppState>) -> Result<
         log_line(&state.logs, format!("Агент на «{}»: {}", server.name, version));
         return Ok(version);
     }
-    #[cfg(not(feature = "embedded-ssh"))]
-    {
-        let _ = (server_id, state);
-        Err("Встроенный SSH недоступен в этой сборке".into())
-    }
 }
 
 /// Installs the desktop release's matching agent on a server: downloaded and checked
 /// here, sent over SSH, installed by its own script with self-test and backup.
 #[tauri::command]
 async fn update_agent(server_id: String, state: State<'_, AppState>) -> Result<String, String> {
-    #[cfg(feature = "embedded-ssh")]
     {
         let config = load_config()?;
         let server = server_by_id(&config, &server_id)?;
@@ -2856,11 +2453,6 @@ async fn update_agent(server_id: String, state: State<'_, AppState>) -> Result<S
         #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
         log_line(&state.logs, desktop_files::setup::installation_notice(&_stdout).to_owned());
         return Ok(installed);
-    }
-    #[cfg(not(feature = "embedded-ssh"))]
-    {
-        let _ = (server_id, state);
-        Err("Встроенный SSH недоступен в этой сборке".into())
     }
 }
 
@@ -2992,9 +2584,6 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
     let config = load_config()?;
     #[cfg(windows)]
     if config.settings.windows_route_mode == WindowsRouteMode::Tun {
-        #[cfg(not(feature = "embedded-ssh"))]
-        return Err("Для TUN нужен встроенный SSH".into());
-        #[cfg(feature = "embedded-ssh")]
         {
             if config.settings.windows_system_dns || config.settings.windows_app_guard {
                 return Err("Для TUN сначала выключите перехват WinDivert и его защиту DNS".into());
@@ -3013,9 +2602,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
                 let slot = state.runtime.lock().map_err(|error| error.to_string())?;
                 let runtime = slot.as_ref().ok_or("Сначала запустите SSH-туннель")?;
                 validate_interception_dns(&config.settings.dns, Some(runtime))?;
-                let TunnelHandle::Embedded(handle) = &runtime.handle else {
-                    return Err("Для TUN нужен встроенный SSH".into());
-                };
+                let handle = &runtime.handle;
                 let peer = handle.first_peer().ok_or("Первый узел SSH ещё недоступен")?;
                 if peer.ip() != first_ip || peer.port() != first.port {
                     return Err("Проверьте первый узел SSH и адрес DNS для TUN".into());
@@ -3035,20 +2622,14 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
         let runtime = runtime.as_mut().ok_or("Сначала запустите SSH-туннель")?;
         #[cfg(windows)]
         validate_interception_dns(&config.settings.dns, Some(runtime))?;
-        if let Some(error) = runtime.try_wait()? {
+        if let Some(error) = runtime.handle.try_wait() {
             return Err(format!("SSH-туннель уже завершился: {error}"));
         }
-        if !cfg!(target_os = "macos") && runtime.ssh_engine() != "embedded" {
-            return Err("Для TCP и UDP выберите Embedded Rust SSH и перезапустите туннель".into());
-        }
-        #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
-        let priority_udp_port = match &runtime.handle {
-            TunnelHandle::Embedded(handle) => handle.priority_udp_port(),
-            _ => None,
-        };
-        #[cfg(not(all(any(target_os = "macos", windows), feature = "embedded-ssh")))]
+        #[cfg(any(target_os = "macos", windows))]
+        let priority_udp_port = runtime.handle.priority_udp_port();
+        #[cfg(not(any(target_os = "macos", windows)))]
         let priority_udp_port = None::<u16>;
-        (runtime.proxy.clone(), runtime.ssh_engine() == "embedded", priority_udp_port)
+        (runtime.proxy.clone(), true, priority_udp_port)
     };
     let (proxy, udp, _priority_udp_port) = proxy;
     #[cfg(target_os = "macos")]
@@ -3228,7 +2809,7 @@ fn validate_interception_dns(dns: &dns_policy::DnsPolicy, runtime: Option<&Tunne
         return Ok(());
     }
     // The running session negotiated the capabilities for its immutable DNS policy.
-    if runtime.is_some_and(|session| session.ssh_engine() == "embedded" && session.dns_policy() == *dns) {
+    if runtime.is_some_and(|session| session.dns_policy() == *dns) {
         return Ok(());
     }
     Err("Сначала переподключите SSH с сохранёнными настройками DNS, затем включите перехват.".into())
@@ -3251,7 +2832,6 @@ pub fn run() {
         eprintln!("Refusing to start non-isolated QA app: {error}");
         std::process::exit(2);
     }
-    #[cfg(feature="embedded-ssh")]
     embedded_ssh::identity::set_saved_phrase_loader(key_store::load);
     let context = tauri::generate_context!();
     #[cfg(feature = "qa-webdriver")]
@@ -3459,7 +3039,6 @@ pub fn run() {
         .run(|app, event| {
             // Quitting from the menu or with Cmd+Q closes no window first.
             if matches!(event, tauri::RunEvent::Exit) {
-                #[cfg(feature="embedded-ssh")]
                 ssh_terminal::close_all();
                 shutdown(&app.state::<AppState>());
             }
@@ -3672,9 +3251,6 @@ mod recovery_storage_tests {
         let old=serde_json::from_value::<AppSettings>(old).unwrap();
         assert!(!old.windows_system_dns && !old.windows_app_guard && !old.macos_app_guard);
         let mut config = default_config();
-        config.settings.ssh_engine = "system".into();
-        assert!(validate_system_dns_bootstrap(&config).is_err());
-        config.settings.ssh_engine = "embedded".into();
         assert!(validate_system_dns_bootstrap(&config).is_err());
         config.servers[0].host = "203.0.113.10".into();
         assert!(validate_system_dns_bootstrap(&config).is_ok());
@@ -3703,7 +3279,7 @@ mod recovery_storage_tests {
         assert_eq!(serde_json::from_value::<AppSettings>(saved).unwrap().dns,custom.dns);
     }
 
-    #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn second_ssh_requires_opt_in_voice_and_a_selected_priority_rule() {
         let mut settings = AppSettings::default();
@@ -3724,17 +3300,18 @@ mod recovery_storage_tests {
     }
 
     #[test]
-    fn openssh_startup_preserves_terminal_auth_errors_for_retry_policy() {
-        let logs = Arc::new(Mutex::new(Vec::new()));
-        let output = std::io::Cursor::new(
-            b"user@fixture: Permission denied (publickey).\nConnection closed\n".to_vec(),
-        );
-        let diagnostic = attach_log_reader("fixture", output, logs.clone())
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap();
-        assert!(!secret_tunnel_session_control::retryable(&diagnostic));
-        assert!(diagnostic.contains("Permission denied"));
-        assert_eq!(logs.lock().unwrap().len(), 2);
+    fn legacy_engine_is_normalized_without_changing_trust_or_routes() {
+        let config = default_config();
+        let original = serde_json::to_value(&config).unwrap();
+        let mut old = original.clone();
+        old["settings"]["ssh_engine"] = "system".into();
+        let loaded: AppConfig = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(loaded).unwrap(), original);
+        old["settings"].as_object_mut().unwrap().remove("ssh_engine");
+        let loaded: AppConfig = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(loaded.settings.ssh_engine, "embedded");
+        old["settings"]["ssh_engine"] = "invalid".into();
+        assert!(serde_json::from_value::<AppConfig>(old).is_err());
     }
     #[test]
     fn corrupt_primary_restores_backup_and_does_not_overwrite_it_with_corruption() {
@@ -3795,7 +3372,7 @@ use secret_tunnel_core::drive_key_crypto;
 #[cfg(feature="desktop-files")]
 use secret_tunnel_core::drive as mobile_drive;
 
-#[cfg(all(test,feature="embedded-ssh"))]
+#[cfg(test)]
 mod shared_core_boundary_tests {
     #[test]
     fn desktop_uses_the_library_engine_and_usage_registry() {

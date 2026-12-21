@@ -41,7 +41,7 @@ async page => {
       if(command==='scan_installed_applications')output=f.apps || [];
       if(['get_logs','traffic_history','session_history','speedtest_history'].includes(command))output=[];
       if(['start_redirect','restart_redirect'].includes(command))output='applied';
-      if(command==='redirect_status')output=f.redirectOverride || {running:false,starting:false,platform:'windows',requires_administrator:true,supports_system_ssh:true,supports_domains:true,administrator:false,component_available:false,last_error:''};
+      if(command==='redirect_status')output=f.redirectOverride || {running:false,starting:false,platform:'windows',requires_administrator:true,supports_domains:true,administrator:false,component_available:false,last_error:''};
       if(command==='application_icons')output={};
       if(command==='update_status')output={running:false,ready:false,error:''};
       if(f.holds[command]) {f.holds[command]--;return new Promise(resolve => (f.pending[command] ||= []).push({resolve,output}));}
@@ -245,11 +245,10 @@ async page => {
     await page.locator('.checkResult.error').waitFor();assert(await page.getByRole('button',{name:'Проверить SSH и агент',exact:true}).isEnabled(),'check stayed blocked after timeout');await release('test_server');await page.waitForTimeout(50);
     assert(await page.locator('.checkResult.ok').count()===0,'late native success replaced timeout');await page.clock.resume();
   });
-  await caseOf('pinned profiles use the embedded diagnostic even with system SSH selected',async()=>{
-    await reset();await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('combobox',{name:/^Движок SSH/}).selectOption('system');
-    await page.getByRole('button',{name:'Сохранить настройки',exact:true}).click();await page.waitForFunction(()=>![...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сохранить настройки')?.disabled);
+  await caseOf('only the Rust Core diagnostic is available',async()=>{
+    await reset();await page.getByRole('button',{name:'Настройки',exact:true}).click();assert(await page.getByRole('combobox',{name:/^Движок SSH/}).count()===0,'unexpected engine selector');
     await nav('Серверы').click();await option('Beta SSH').click();await hold('test_server');const check=page.getByRole('button',{name:'Проверить SSH и агент',exact:true});await check.click();await pending('test_server');
-    await page.clock.fastForward(12000);assert(await page.locator('.checkResult.running').count()===1,'embedded diagnostic used the shorter OpenSSH timeout');
+    await page.clock.fastForward(12000);assert(await page.locator('.checkResult.running').count()===1,'Rust Core diagnostic ended too early');
     await release('test_server');await page.locator('.checkResult.ok').waitFor();await page.clock.resume();
   });
   const encryptedBeta = async (remember=false) => {

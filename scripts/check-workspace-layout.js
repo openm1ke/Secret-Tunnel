@@ -42,7 +42,7 @@ async page => {
       if(command==='scan_installed_applications')output=f.apps || [];
       if(['get_logs','traffic_history','session_history','speedtest_history'].includes(command))output=[];
       if(['start_redirect','restart_redirect'].includes(command))output='applied';
-      if(command==='redirect_status')output=f.redirectOverride || {running:false,starting:false,platform:'windows',requires_administrator:true,supports_system_ssh:true,supports_domains:true,administrator:false,component_available:false,last_error:''};
+      if(command==='redirect_status')output=f.redirectOverride || {running:false,starting:false,platform:'windows',requires_administrator:true,supports_domains:true,administrator:false,component_available:false,last_error:''};
       if(command==='application_icons')output={};
       if(command==='update_status')output={running:false,ready:false,error:''};
       if(f.holds[command]) {f.holds[command]--;return new Promise(resolve => (f.pending[command] ||= []).push({resolve,output}));}
@@ -90,7 +90,7 @@ async page => {
             assert(await page.locator('.profileItem').first().evaluate(el=>[...el.children].every(row=>row.clientHeight>=12)),'profile metadata clipped');
             const advanced = page.locator('.serverEditor .advanced > summary');
             await advanced.click();
-            assert(await page.locator('.serverEditor .advanced .checkboxLine').evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.querySelector('input').clientWidth<30),'compression label exceeds form');
+            assert(await page.locator('.serverEditor .advanced select').first().evaluate(el=>el.clientWidth<=el.parentElement.clientWidth+1),'host verification selector exceeds form');
             await advanced.click();
             assert(await page.locator('.serverEditor > .formGrid').evaluate(el=>[...el.querySelectorAll('input,select')].every(input=>input.getBoundingClientRect().right<=el.getBoundingClientRect().right+1)),'server input exceeds form');
           }

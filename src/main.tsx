@@ -76,10 +76,6 @@ const appAliases = (app: InstalledApp) => (app.source === "macos" ? app.patterns
  * bundle's own identifier counts. */
 const appOwnKeys = (app: InstalledApp) => (app.source === "macos" && app.primary ? [normalizeAppPattern(app.primary)] : appAliases(app));
 type CopyField = "proxy-ip" | "server-host" | "ipinfo-token" | "logs" | null;
-function engineLabel(engine: string) {
-  return engine === "embedded" ? t("Встроенный SSH") : t("Системный OpenSSH");
-}
-
 function dedupePatterns(patterns: string[]) {
   return [...new Map(patterns.filter((pattern) => pattern.trim()).map((pattern) => [normalizeAppPattern(pattern), pattern.trim()])).values()];
 }
@@ -223,7 +219,6 @@ function App() {
   const sessionActive = sessionInProgress(status.state);
   const isMac = redirect.platform === "macos";
   const callPriority = settingsDraft.ssh_tuning?.tcp_interactive_bytes;
-  const embeddedForProfile = settingsDraft.ssh_engine === "embedded" || Boolean(currentServer.jump_server_id);
   // Before the first status arrives the browser's guess names the device.
   const deviceLabel = isMac || (redirect.platform === "unknown" && navigator.userAgent.includes("Mac")) ? t("Этот Mac")
     : redirect.platform === "windows" || navigator.userAgent.includes("Windows") ? t("Этот ПК") : t("Этот компьютер");
@@ -234,11 +229,10 @@ function App() {
   const systemDnsRequested = redirect.platform === "windows" && Boolean(settingsDraft.windows_system_dns);
   const systemDnsProtected = Boolean(redirect.system_dns_protected);
   const redirectSupported = isMac || redirect.platform === "windows";
-  const showPriorityChoices = redirectSupported && embeddedForProfile && settingsDraft.priority_udp_ssh
+  const showPriorityChoices = redirectSupported && settingsDraft.priority_udp_ssh
     && callPriority === voiceTcpBudget;
   const canRedirect = redirectSupported && connected && !redirectActive && redirectComponentReady &&
-    (!redirect.requires_administrator || redirect.administrator) &&
-    (redirect.supports_system_ssh || status.ssh_engine === "embedded");
+    (!redirect.requires_administrator || redirect.administrator);
   const showSensitive = !config.settings.hide_sensitive;
   const displayMessage = (text: string) => showSensitive ? translateMessage(text) : maskAddresses(translateMessage(text));
   const inlineError = message?.error && (
@@ -794,7 +788,7 @@ function App() {
                 </div>
                 <div className="metric">
                   <span>{t("Движок")}</span>
-                  <strong>{engineLabel(status.ssh_engine)}</strong>
+                  <strong>{t("Встроенный SSH")}</strong>
                 </div>
               </div>
 
@@ -867,8 +861,6 @@ function App() {
                 {!redirectSupported && redirect.platform !== "unknown" && <div className="notice">{t("Перехват приложений доступен на macOS и Windows.")}</div>}
                 {redirect.requires_administrator && !redirect.administrator && <div className="notice">{t("Для перехвата запустите Secret Tunnel от имени администратора.")}</div>}
                 {!windowsTun && !redirect.component_available && <div className="notice">{isMac ? <>{t("Установите ")}<a href="https://github.com/InterceptSuite/ProxyBridge/releases" target="_blank" rel="noreferrer">{t("ProxyBridge 4.1.2 или новее")}</a> {t(" в «Программы» и разрешите его сетевое расширение в системных настройках. Окно ProxyBridge должно быть закрыто.")}</> : t("Компонент перехвата не установлен. Укажите путь к нему в разделе «Дополнительно» ниже.")}</div>}
-                {isMac && status.ssh_engine !== "embedded" && <div className="notice">{t("Системный OpenSSH передаёт только TCP, UDP выбранных приложений будет заблокирован. Для TCP и UDP выберите встроенный SSH в настройках.")}</div>}
-                {!isMac && status.ssh_engine !== "embedded" && <div className="notice">{t("Для TCP и UDP выберите встроенный SSH в настройках и переподключитесь.")}</div>}
                 {isMac && (settingsDraft.domain_rules || []).some((r) => r.enabled) && <div className="notice">{t("Отключите доменные правила: на macOS они пока не применяются.")}</div>}
                 {isMac && settingsDraft.redirect_processes.some((id) => ["shipit", "chrome_crashpad_handler"].includes(id.toLowerCase())) && <div className="notice">{t("ShipIt и chrome_crashpad_handler есть во многих Electron-приложениях: правило направит в туннель и их одноимённые утилиты.")}</div>}
                 {isMac && redirectActive && redirect.setup_message && <div className="notice info" role="status">{redirect.setup_message}</div>}

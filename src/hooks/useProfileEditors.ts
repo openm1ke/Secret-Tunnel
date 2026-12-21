@@ -114,9 +114,7 @@ export function useProfileEditors(state: DesktopState) {
     }
   }
 
-  // Match requires_embedded_ssh in the backend: OpenSSH cannot enforce a profile's pin.
-  const usesEmbeddedCheck = (value: ServerProfile) => Boolean(value.jump_server_id || value.host_key_sha256) || config.settings.ssh_engine === "embedded";
-  const checksAgent = (value: ServerProfile) => usesEmbeddedCheck(value) && !config.servers.some(item => item.jump_server_id === value.id);
+  const checksAgent = (value: ServerProfile) => !config.servers.some(item => item.jump_server_id === value.id);
 
   async function checkServer() {
     if (checkRunning.current) return;
@@ -126,7 +124,7 @@ export function useProfileEditors(state: DesktopState) {
     const draft = server.snapshot();
     const owner = currentEnvironment.current;
     const base = { id: draft.value.id, draft, environment: owner };
-    const timeout = usesEmbeddedCheck(draft.value) ? (draft.value.jump_server_id ? 45 : 35) : draft.value.connect_timeout + 10;
+    const timeout = draft.value.jump_server_id ? 45 : 35;
     setCheck({ ...base, state: "running", at: Math.floor(Date.now() / 1000),
       text: checksAgent(draft.value) ? t("Проверяем вход по ключу и совместимость агента.") : t("Проверяем вход на сервер по ключу.") });
     const ownsLifetime = () => alive.current && requestLifetime === lifetime.current;

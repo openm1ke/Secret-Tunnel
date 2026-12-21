@@ -12,7 +12,7 @@ use std::{
 
 #[derive(Default)]
 pub struct RedirectState {
-    #[cfg(all(windows, feature = "embedded-ssh"))]
+    #[cfg(windows)]
     tun: Option<crate::windows_tun::Session>,
     service_mode: bool,
     child: Option<Child>,
@@ -37,7 +37,6 @@ pub struct RedirectStatus {
     pub starting: bool,
     pub platform: String,
     pub requires_administrator: bool,
-    pub supports_system_ssh: bool,
     pub supports_domains: bool,
     pub setup_message: String,
     pub pid: Option<u32>,
@@ -206,7 +205,7 @@ pub fn profile(
             || base.starts_with("secret-tunnel")
             || matches!(
                 base,
-                "ssh.exe" | "proxybridge_cli.exe" | "proxybridge.exe" | "proxybridgesvc.exe"
+                "proxybridge_cli.exe" | "proxybridge.exe" | "proxybridgesvc.exe"
             )
         {
             return Err("Нельзя перехватывать собственный транспорт или движок".into());
@@ -218,7 +217,7 @@ pub fn profile(
     let rule = |name: &str, process: &str, action: &str| json!({"Name":name,"ProcessName":process,"TargetHosts":"*","TargetPorts":"*","TargetDomains":"*","Protocol":"BOTH","Action":action,"IsEnabled":true,"ProxyConfigId":1,"LocalhostViaProxy":false});
     let mut rules = vec![rule(
         "Transport bypass",
-        &format!("{own_exe};ssh.exe;ProxyBridge_CLI.exe;ProxyBridgeSvc.exe"),
+        &format!("{own_exe};ProxyBridge_CLI.exe;ProxyBridgeSvc.exe"),
         "DIRECT",
     )];
     let mut chunk = String::new();
@@ -389,7 +388,7 @@ impl RedirectState {
     }
 
     pub fn status(&mut self) -> RedirectStatus {
-        #[cfg(all(windows, feature = "embedded-ssh"))]
+        #[cfg(windows)]
         if self.tun.as_ref().is_some_and(|tun| tun.is_finished()) {
             let result = self.tun.take().expect("finished TUN session").finish();
             self.error = result.err().unwrap_or_else(|| "Перехват TUN завершился".into());
@@ -399,13 +398,13 @@ impl RedirectState {
             Ok(Some(guard)) if guard.active => {
                 self.service_mode=true;
                 return RedirectStatus{running:guard.ready,starting:!guard.ready,platform:"windows".into(),requires_administrator:true,
-                    supports_system_ssh:false,supports_domains:true,setup_message:"Защита работает в системной службе".into(),pid:guard.pid,
+                    supports_domains:true,setup_message:"Защита работает в системной службе".into(),pid:guard.pid,
                     administrator:administrator(),last_error:guard.error.clone(),error_code:(!guard.ready && !guard.error.is_empty()).then_some(secret_tunnel_core::session_api::ErrorCode::OsCaptureFailed),component_available:true,tun_available:false,
                     domain_stats:DomainStats::default(),system_dns_protected:true,system_dns_blocking:!guard.ready,
                     application_guard:serde_json::to_value(guard).ok()};
             }
             Err(error) if self.service_mode => return RedirectStatus{running:false,starting:false,platform:"windows".into(),requires_administrator:true,
-                supports_system_ssh:false,supports_domains:true,setup_message:"Состояние службы защиты не подтверждено".into(),pid:None,
+                supports_domains:true,setup_message:"Состояние службы защиты не подтверждено".into(),pid:None,
                 administrator:administrator(),last_error:error.clone(),error_code:Some(secret_tunnel_core::session_api::ErrorCode::OsCaptureFailed),component_available:true,tun_available:false,domain_stats:DomainStats::default(),
                 system_dns_protected:false,system_dns_blocking:false,application_guard:Some(json!({"active":false,"ready":false,"error":error}))},
             Ok(_) => self.service_mode=false,
@@ -428,7 +427,6 @@ impl RedirectState {
             starting: false,
             platform: std::env::consts::OS.into(),
             requires_administrator: cfg!(windows),
-            supports_system_ssh: false,
             supports_domains: cfg!(windows) && !tun,
             setup_message: if tun { "Виртуальный адаптер TUN включён".into() } else { String::new() },
             pid: self.child.as_ref().map(Child::id),
@@ -508,7 +506,6 @@ impl RedirectState {
             let rules = value["ProxyRules"].as_array().cloned().unwrap_or_default();
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    #[cfg(feature = "embedded-ssh")]
                     crate::embedded_ssh::app_usage::note_route(&line);
                     if line.contains("ProxyBridge is running.") {
                         let _ = ready.send(());
@@ -667,7 +664,7 @@ impl RedirectState {
         Ok(true)
     }
     pub fn stop(&mut self) {
-        #[cfg(all(windows, feature = "embedded-ssh"))]
+        #[cfg(windows)]
         self.tun.take();
         if self.service_mode { return; } // GUI exit is not explicit policy release.
         self.stop_child();
@@ -677,7 +674,7 @@ impl RedirectState {
         self.dns_guard.is_some() || self.service_mode
     }
     pub fn stop_for_reload(&mut self) {
-        #[cfg(all(windows, feature = "embedded-ssh"))]
+        #[cfg(windows)]
         self.tun.take();
         if self.service_mode { return; }
         self.stop_child();
@@ -718,12 +715,12 @@ impl RedirectState {
         if self.dns_guard.is_none() && !self.tun_running() { self.stop(); }
     }
     fn tun_running(&self) -> bool {
-        #[cfg(all(windows, feature = "embedded-ssh"))]
+        #[cfg(windows)]
         return self.tun.is_some();
-        #[cfg(not(all(windows, feature = "embedded-ssh")))]
+        #[cfg(not(windows))]
         false
     }
-    #[cfg(all(windows, feature = "embedded-ssh"))]
+    #[cfg(windows)]
     pub fn start_tun(&mut self, proxy: std::net::SocketAddr, peer: std::net::SocketAddr, dns: std::net::IpAddr) -> Result<(), String> {
         let status = self.status();
         if !status.administrator || status.running || status.starting || self.protects_system_dns() || self.service_mode {
@@ -878,11 +875,19 @@ mod tests {
     }
 
     #[test]
+    fn system_clients_are_ordinary_selected_apps() {
+        let config = profile(&["ssh.exe".into()], "127.0.0.1", 1080, "client.exe").unwrap();
+        let rules = config["ProxyRules"].as_array().unwrap();
+        assert!(!rules[0]["ProcessName"].as_str().unwrap().contains("ssh.exe"));
+        assert_eq!(rules[1]["ProcessName"], "ssh.exe");
+        assert_eq!(rules[1]["Action"], "PROXY");
+    }
+
+    #[test]
     fn scoped_processes_and_transport() {
         for name in [
             "*.exe",
             "Discord.exe;*",
-            "ssh.exe",
             "C:Discord.exe",
             r"C:\Tools\..\Discord.exe",
             r"\\server\share\App.exe",

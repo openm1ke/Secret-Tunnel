@@ -22,7 +22,7 @@ assignees: ""
 
 - OS:
 - Secret Tunnel version:
-- SSH engine: System OpenSSH / Embedded Rust SSH
+- SSH route (number of hops, no addresses):
 
 ## Logs
 

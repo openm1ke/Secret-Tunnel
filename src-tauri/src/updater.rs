@@ -647,7 +647,6 @@ fn prepare_install() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "embedded-ssh")]
     use crate::agent_update::agent_version_from_output;
 
     #[cfg(target_os = "macos")]
@@ -763,7 +762,6 @@ mod tests {
         assert_eq!(value, 42);
     }
 
-    #[cfg(feature = "embedded-ssh")]
     #[test]
     fn agent_version_requires_a_valid_agent_response() {
         assert_eq!(

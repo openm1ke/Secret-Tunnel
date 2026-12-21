@@ -110,7 +110,7 @@ export type Followed = { app: string; process: string; rule: string };
 export type Tab = "connect" | "privacy" | "servers" | "monitor" | "terminal" | "catalog" | "files" | "proxies" | "applications" | "domains" | "stats" | "speed" | "settings" | "about";
 export type DomainRule = { id: string; pattern: string; enabled: boolean; action: "tunnel" | "direct" };
 export type DomainStats = { events: number; unknown: number; rules: { id: string; observed: number; tunnel: number; direct: number }[] };
-export type RedirectStatus = { error_code?: "os_capture_failed" | null; running: boolean; starting: boolean; platform: string; requires_administrator: boolean; supports_system_ssh: boolean; supports_domains: boolean; setup_message: string; pid: number | null; administrator: boolean; component_available: boolean; tun_available?: boolean; last_error: string; domain_stats?: DomainStats; system_dns_protected?: boolean; system_dns_blocking?: boolean; application_guard?: { active: boolean; ready: boolean; error: string; restarts?: number } | null };
+export type RedirectStatus = { error_code?: "os_capture_failed" | null; running: boolean; starting: boolean; platform: string; requires_administrator: boolean; supports_domains: boolean; setup_message: string; pid: number | null; administrator: boolean; component_available: boolean; tun_available?: boolean; last_error: string; domain_stats?: DomainStats; system_dns_protected?: boolean; system_dns_blocking?: boolean; application_guard?: { active: boolean; ready: boolean; error: string; restarts?: number } | null };
 export type InstalledApp = { id: string; name: string; executable: string; patterns: string[]; source: string; primary?: string };
 
 export type BusyAction = "connect" | "disconnect" | "restart" | "redirect" | "save" | "delete" | "logs" | null;
@@ -180,4 +180,4 @@ export function serverChain(server: ServerProfile, servers: ServerProfile[]): st
 export function maskValue(value: string) {
   return value ? "••••••••" : "—";
 }
-export const emptyRedirect: RedirectStatus = { running: false, starting: false, platform: "unknown", requires_administrator: true, supports_system_ssh: false, supports_domains: false, setup_message: "", pid: null, administrator: false, component_available: false, last_error: "" };
+export const emptyRedirect: RedirectStatus = { running: false, starting: false, platform: "unknown", requires_administrator: true, supports_domains: false, setup_message: "", pid: null, administrator: false, component_available: false, last_error: "" };

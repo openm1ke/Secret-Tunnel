@@ -6,7 +6,6 @@ pub struct ExportedProfiles { link: String, code: String, qr_svg: Option<String>
 
 #[tauri::command]
 pub async fn transfer_export(server_ids: Vec<String>) -> Result<ExportedProfiles, String> {
-    #[cfg(feature = "embedded-ssh")]
     return tauri::async_runtime::spawn_blocking(move || {
         if server_ids.is_empty() || server_ids.len() > 32 { return Err("Выберите от 1 до 32 серверов".into()); }
         let config = load_config()?;
@@ -58,22 +57,16 @@ pub async fn transfer_export(server_ids: Vec<String>) -> Result<ExportedProfiles
         let qr_svg = exchange::qr_svg(&link);
         Ok(ExportedProfiles { link, code, qr_svg, server_count: document.servers.len(), encrypted_keys, skipped })
     }).await.map_err(|_| "Не удалось подготовить перенос".to_string())?;
-    #[cfg(not(feature = "embedded-ssh"))]
-    { let _ = server_ids; Err("Перенос ключей требует сборку со встроенным SSH".into()) }
 }
 
 #[tauri::command]
 pub async fn transfer_preview(payload: String, code: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let document = exchange::decrypt(&payload, &code)?;
-        #[cfg(feature = "embedded-ssh")]
         return preview_document(&document);
-        #[cfg(not(feature = "embedded-ssh"))]
-        serde_json::to_value(document.preview()).map_err(|e| e.to_string())
     }).await.map_err(|_| "Не удалось расшифровать серверы".to_string())?
 }
 
-#[cfg(feature = "embedded-ssh")]
 fn preview_document(document: &exchange::Document) -> Result<Value, String> {
     let mut value = serde_json::to_value(document.preview()).map_err(|e| e.to_string())?;
     for (server, item) in document.servers.iter().zip(value["servers"].as_array_mut().ok_or("Не удалось прочитать перенос")?) {
@@ -84,14 +77,10 @@ fn preview_document(document: &exchange::Document) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn transfer_import(payload: String, code: String) -> Result<Vec<String>, String> {
-    #[cfg(feature = "embedded-ssh")]
     return tauri::async_runtime::spawn_blocking(move || import_document(exchange::decrypt(&payload, &code)?))
         .await.map_err(|_| "Не удалось сохранить серверы".to_string())?;
-    #[cfg(not(feature = "embedded-ssh"))]
-    { let _ = (payload, code); Err("Перенос ключей требует сборку со встроенным SSH".into()) }
 }
 
-#[cfg(feature = "embedded-ssh")]
 fn import_document(document: exchange::Document) -> Result<Vec<String>, String> {
     document.validate()?;
     let mut prepared = Vec::new();
@@ -157,7 +146,7 @@ pub async fn transfer_write_file(path: String, payload: String) -> Result<(), St
     }).await.map_err(|_| "Не удалось сохранить файл".to_string())?
 }
 
-#[cfg(all(test, feature = "embedded-ssh"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -181,7 +170,7 @@ mod tests {
         relay.key_path = directory.join("relay.key").to_string_lossy().into_owned(); fs::write(&relay.key_path, &first_key).unwrap();
         let mut target = relay.clone(); target.id = "target".into(); target.name = "Demo FR".into(); target.host = "203.0.113.20".into(); target.jump_server_id = Some(relay.id.clone());
         target.key_path = directory.join("target.key").to_string_lossy().into_owned(); fs::write(&target.key_path, &second_key).unwrap();
-        config.servers = vec![relay.clone(), target.clone()]; config.selected_server_id = relay.id.clone(); config.settings.ssh_engine = "system".into();
+        config.servers = vec![relay.clone(), target.clone()]; config.selected_server_id = relay.id.clone();
         save_config(config.clone()).unwrap();
         let exported = tauri::async_runtime::block_on(transfer_export(vec![target.id.clone()])).unwrap();
         assert_eq!(exported.server_count, 2); assert!(exported.qr_svg.is_some());
@@ -197,7 +186,7 @@ mod tests {
         let updated = load_config().unwrap(); assert_eq!(updated.servers.len(), 4); assert_eq!(updated.selected_server_id, "relay");
         assert_eq!(serde_json::to_value(&updated.settings).unwrap(), serde_json::to_value(&config.settings).unwrap());
         let imported = server_by_id(&updated, &roots[0]).unwrap();
-        assert_ne!(imported.id, target.id); assert!(requires_embedded_ssh(&imported));
+        assert_ne!(imported.id, target.id); assert!(imported.jump_server_id.is_some());
         let hop = server_by_id(&updated, imported.jump_server_id.as_ref().unwrap()).unwrap();
         assert_ne!(hop.id, relay.id); assert_eq!(fs::read_to_string(&hop.key_path).unwrap(), first_key);
         assert_eq!(fs::read_to_string(&imported.key_path).unwrap(), second_key);

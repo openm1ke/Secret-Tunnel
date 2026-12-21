@@ -16,7 +16,7 @@ let browser;
    case 'get_config':return cfg;
    case 'tunnel_status':return {state:'running',state_emoji:'🟢',app_version:'test',ssh_engine:'embedded',server_name:'Server',proxy_host:'127.0.0.1',proxy_port:1080,rx_total:0,tx_total:0,ip:'',country_code:'',country_name:'',country_flag:'',last_error:''};
    case 'traffic_history':case 'get_logs':return [];
-   case 'redirect_status':return {running:captures,starting:false,platform:'windows',requires_administrator:true,supports_system_ssh:false,supports_domains:true,setup_message:'',pid:null,administrator:true,component_available:true,last_error:''};
+   case 'redirect_status':return {running:captures,starting:false,platform:'windows',requires_administrator:true,supports_domains:true,setup_message:'',pid:null,administrator:true,component_available:true,last_error:''};
    case 'scan_installed_applications':return apps;
    case 'check_domain_rule': { if(args.pattern.includes('(?=')||args.pattern.includes('[')&&!args.pattern.includes(']'))throw Error('Invalid regex'); const re=new RegExp('^(?:'+args.pattern+')$','i');return !!args.domain&&re.test(args.domain.replace(/\.$/,'')); }
    case 'save_settings':cfg.settings=args.settings;return cfg;

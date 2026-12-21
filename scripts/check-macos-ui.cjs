@@ -13,9 +13,9 @@ let browser;
     servers:[{id:'test',name:'Test SSH',host:'server.test',port:22,user:'user',key_path:'~/.ssh/test',compression:false,strict_host_key_checking:'yes',connect_timeout:8,server_alive_interval:15,server_alive_count_max:3}],
     proxies:[{id:'local',name:'Local',host:'127.0.0.1',port:1080}],
     settings:{redirect_cli_path:'/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge',redirect_processes:[],domain_rules:[],
-      ipinfo_token:'',ssh_engine:'system',hide_sensitive:true,verify_proxy_on_start:true,auto_reconnect:false,reconnect_delay_seconds:3,start_tunnel_on_launch:false,clear_logs_on_start:false}};
+      ipinfo_token:'',ssh_engine:'embedded',hide_sensitive:true,verify_proxy_on_start:true,auto_reconnect:false,reconnect_delay_seconds:3,start_tunnel_on_launch:false,clear_logs_on_start:false}};
   const routing = {running:false,starting:false,platform:'macos',requires_administrator:false,
-    supports_system_ssh:true,supports_domains:false,setup_message:'',pid:null,administrator:false,component_available:true,last_error:''};
+    supports_domains:false,setup_message:'',pid:null,administrator:false,component_available:true,last_error:''};
   let starts = 0, stops = 0;
   let tunnelPhase = 'running', tunnelStops = 0;
   const errors = [];
@@ -25,7 +25,7 @@ let browser;
   await page.exposeFunction('mockInvoke',(command,args) => {
     switch(command) {
       case 'get_config': return cfg;
-      case 'tunnel_status': return {state:tunnelPhase,state_emoji:'🟢',app_version:'0.2.3',ssh_engine:'system',
+      case 'tunnel_status': return {state:tunnelPhase,state_emoji:'🟢',app_version:'0.2.3',ssh_engine:'embedded',
         server_name:'Test SSH',proxy_name:'Local',proxy_host:'127.0.0.1',proxy_port:1080,rx_total:0,tx_total:0,
         ip:'',country_code:'',country_name:'',country_flag:'',last_error:''};
       case 'traffic_history': case 'get_logs': return [];
@@ -51,7 +51,7 @@ let browser;
   await page.getByRole('button',{name:'Сохранить выбор',exact:true}).click();
   await page.getByText('Выбор приложений сохранён',{exact:true}).waitFor();
   assert.deepEqual(cfg.settings.redirect_processes,apps[0].patterns,'include exact helper IDs');
-  assert(await start.isEnabled(),'macOS + system SSH does not require administrator mode');
+  assert(await start.isEnabled(),'macOS + Rust Core SSH does not require administrator mode');
   await start.click();
   await page.getByText('Ждём разрешения macOS',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Отменить',exact:true}).click();

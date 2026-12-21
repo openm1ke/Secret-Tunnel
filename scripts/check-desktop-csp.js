@@ -9,7 +9,7 @@ async page => {
         case 'get_config': return config;
         case 'tunnel_status': return {state:'stopped',app_version:'0.3.40',ssh_engine:'embedded',server_name:'Demo',ssh_route:[],proxy_host:'127.0.0.1',proxy_port:1080,ip:'',country_code:'',rx_total:0,tx_total:0,checks:{running:false,report:null}};
         case 'traffic_history': case 'get_logs': case 'scan_installed_applications': return [];
-        case 'redirect_status': return {running:false,starting:false,platform:'macos',requires_administrator:false,supports_system_ssh:true,supports_domains:false,component_available:false,last_error:''};
+        case 'redirect_status': return {running:false,starting:false,platform:'macos',requires_administrator:false,supports_domains:false,component_available:false,last_error:''};
         case 'update_status': return {running:false,ready:false,error:''};
         case 'application_icons': return {};
         default: return null;

@@ -90,11 +90,11 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
               <button type="button" className="iconButton" title={t("Выбрать файл ключа")} aria-label={t("Выбрать файл ключа")} onClick={choosePrivateKey}><FolderOpen size={16} /></button>
             </div>
           </label>
-          {(config.settings.ssh_engine === "embedded" || serverDraft.host_key_sha256) && <SSHKeyUnlock
-            key={JSON.stringify([serverDraft.id, serverDraft.key_path])} path={serverDraft.key_path} />}
+          <SSHKeyUnlock
+            key={JSON.stringify([serverDraft.id, serverDraft.key_path])} path={serverDraft.key_path} />
         </div>
         <details className="advanced">
-          <summary>{t("Дополнительно — ID, проверка ключа хоста и таймауты")}</summary>
+          <summary>{t("Дополнительно — ID, проверка ключа хоста")}</summary>
           <div className="formGrid">
             <label><span>ID</span><input value={serverDraft.id} onChange={(event) => updateServer("id", event.target.value)} placeholder="fr" /></label>
             <label>
@@ -105,10 +105,6 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
                 <option value="no">{t("Не проверять (no)")}</option>
               </select>
             </label>
-            <label><span>{t("Таймаут подключения, с")}</span><input type="number" min={1} max={120} value={serverDraft.connect_timeout} onChange={(event) => updateServer("connect_timeout", Number(event.target.value))} /></label>
-            <label><span>{t("Проверка связи каждые, с")}</span><input type="number" min={1} max={300} value={serverDraft.server_alive_interval} onChange={(event) => updateServer("server_alive_interval", Number(event.target.value))} /></label>
-            <label><span>{t("Пропусков до разрыва")}</span><input type="number" min={1} max={20} value={serverDraft.server_alive_count_max} onChange={(event) => updateServer("server_alive_count_max", Number(event.target.value))} /></label>
-            <label className="checkboxLine wide"><input type="checkbox" checked={serverDraft.compression} onChange={(event) => updateServer("compression", event.target.checked)} />{t("Сжатие SSH (только для системного OpenSSH)")}</label>
           </div>
         </details>
         <div className="actions">

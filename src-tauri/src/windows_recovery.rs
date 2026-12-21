@@ -71,13 +71,7 @@ impl Monitor {
             let resumed = sleep_elapsed_ms()
                 .and_then(|current| self.sleep_ms.replace(current).map(|previous| resumed(previous, current)))
                 .unwrap_or(false);
-            #[cfg(feature = "embedded-ssh")]
-            let peer = runtime.and_then(|session| match &session.handle {
-                crate::TunnelHandle::Embedded(handle) => handle.first_peer(),
-                _ => None,
-            });
-            #[cfg(not(feature = "embedded-ssh"))]
-            let peer = None;
+            let peer = runtime.and_then(|session| session.handle.first_peer());
             let peer = peer.or_else(|| self.path.map(|(peer, _)| peer));
             let changed = peer
                 .map(|peer| {
@@ -124,7 +118,7 @@ impl Recovery {
             self.status.stage = Stage::Checking;
         }
         if self.probing {
-            let Some(result) = runtime.checks.recovery_result(runtime.ssh_engine() == "embedded") else {
+            let Some(result) = runtime.checks.recovery_result(true) else {
                 return;
             };
             self.probing = false;

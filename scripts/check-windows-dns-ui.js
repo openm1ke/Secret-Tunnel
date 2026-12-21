@@ -13,7 +13,7 @@ async page => {
     window.__dnsFixture = {
       config, calls: [],
       status: {state:'running',app_version:'0.3.44',ssh_engine:'embedded',server_name:'Test exit',ssh_route:['Test exit'],proxy_host:'127.0.0.1',proxy_port:1080,ip:'',country_code:'',rx_total:0,tx_total:0,checks:{running:false,report:null}},
-      redirect: {running:false,starting:false,platform:'windows',requires_administrator:true,administrator:true,supports_system_ssh:true,supports_domains:true,component_available:true,last_error:'',system_dns_protected:false,system_dns_blocking:false},
+      redirect: {running:false,starting:false,platform:'windows',requires_administrator:true,administrator:true,supports_domains:true,component_available:true,last_error:'',system_dns_protected:false,system_dns_blocking:false},
     };
     window.__TAURI_INTERNALS__ = {
       transformCallback:()=>0,unregisterCallback:()=>{},

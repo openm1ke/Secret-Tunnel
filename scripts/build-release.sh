@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="current"
-EMBEDDED_SSH=0
+DESKTOP_FILES=0
 
 for arg in "$@"; do
   case "$arg" in
@@ -11,7 +11,7 @@ for arg in "$@"; do
       TARGET="$arg"
       ;;
     --embedded|--embedded-ssh)
-      EMBEDDED_SSH=1
+      DESKTOP_FILES=1
       ;;
     -h|--help|help)
       TARGET="$arg"
@@ -37,8 +37,7 @@ Notes:
   Cross-packaging Windows/Linux/macOS installers from one host is not handled by
   this script because Tauri bundles depend on native system toolchains.
 
-  --embedded builds with Cargo feature embedded-ssh, enabling the experimental
-  in-process russh engine in addition to the stable System OpenSSH engine.
+  All builds use Rust Core SSH. --embedded also enables desktop-files.
 EOF
 }
 
@@ -90,7 +89,7 @@ run_current_build() {
 
   local tauri_args
   tauri_args=(build)
-  if [[ "$EMBEDDED_SSH" == "1" ]]; then
+  if [[ "$DESKTOP_FILES" == "1" ]]; then
     tauri_args+=(--features desktop-files)
     echo "==> Building Secret Tunnel with embedded Rust SSH"
   else

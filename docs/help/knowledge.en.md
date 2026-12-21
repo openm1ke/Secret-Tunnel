@@ -10,7 +10,7 @@ Compare the displayed SSH host key fingerprint with your provider's control pane
 
 ## App selection
 
-On macOS and Windows, select applications under **Apps** and enable interception after connecting the tunnel. Restart apps that already had open connections. Embedded SSH carries both TCP and UDP; system OpenSSH carries TCP only.
+On macOS and Windows, select applications under **Apps** and enable interception after connecting the tunnel. Restart apps that already had open connections. Rust Core SSH carries TCP and UDP through the agent on the exit server.
 
 macOS requires ProxyBridge and its network extension. Nested helper apps may have their own signing identifiers. Windows interception requires the supported ProxyBridge/WinDivert component and administrator privileges.
 

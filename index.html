@@ -1,17 +1,140 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Secret Tunnel — ваши приложения и файлы на своём сервере</title>
-<meta name="description" content="Подключайте нужные приложения через свой SSH-сервер. Храните файлы и управляйте сервером в Secret Tunnel. Windows, macOS, Android и Android TV.">
-<meta property="og:title" content="Secret Tunnel"><meta property="og:image" content="assets/icon-512.png">
-<link rel="icon" href="assets/logo.svg?v=0.4.2" type="image/svg+xml"><script src="assets/appearance.js"></script>
-<link rel="stylesheet" href="assets/site.css?v=0.4.2"><link rel="stylesheet" href="assets/home.css?v=0.4.2"></head>
-<body class="home-v4"><a class="skip" href="#main">К содержанию</a>
-<header class="top"><div class="wrap"><a class="brand" href="./"><img src="assets/logo.svg?v=0.4.2" alt="">Secret Tunnel</a><button class="menu" aria-expanded="false" aria-controls="nav">Меню</button><nav id="nav" aria-label="Разделы"><a href="#start">Как начать</a><a href="guide.html">Инструкция</a><a href="knowledge.html">Справка</a><a href="releases.html">Скачать</a></nav><label class="theme-control">Тема <select class="appearance" id="appearance" aria-label="Тема"><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label></div></header>
-<main id="main"><section class="wrap welcome"><div><p class="kicker">Ваш сервер. Ваши подключения.</p><h1>Свои приложения.<br>Свой туннель.</h1><p class="lead">Направляйте нужные программы через свой SSH-сервер. Остальные могут работать напрямую. Подключение, файлы и инструменты сервера — в одном приложении.</p><div class="home-actions"><a class="button primary" href="releases.html">Скачать приложение</a><a class="button" href="guide.html#add-server">Настроить свой сервер →</a></div><p class="smallprint">Windows · macOS · Android · Android TV<br>Открытый исходный код. Для туннеля нужен свой сервер с SSH.</p></div><div class="welcome-mark"><img src="assets/logo.svg?v=0.4.2" alt="Три арки туннеля и тёплый свет в глубине"><span>Свет в конце туннеля</span></div></section>
-<section class="wrap home-preview" aria-label="Интерфейс приложения"><img src="assets/guide/connect-on.webp" width="1280" height="900" alt="Обзор Secret Tunnel: маршрут, отдельные статусы перехвата, блокировки и DNS"><p>Пример интерфейса с демонстрационными данными.</p></section>
-<section class="wrap home-section" id="devices"><h2>Одно пространство на ваших устройствах</h2><p class="lead">На компьютере — просторный обзор и инструменты сервера. На телефоне — основные действия под рукой. На телевизоре — крупные элементы с управлением пультом.</p><div class="device-previews"><figure><img src="assets/screens/android-home.png" alt="Обзор Android 0.4.1" loading="lazy"><figcaption>Android</figcaption></figure><figure><img src="assets/screens/ios-home.webp" alt="Обзор iOS 0.4.1 в симуляторе" loading="lazy"><figcaption>iOS · в разработке</figcaption></figure></div><figure class="tv-preview"><img src="assets/screens/android-tv-home.webp" alt="TV-компоновка Secret Tunnel 0.4.1 с фокусом пульта" loading="lazy"><figcaption>Android TV · TV-сборка на тестовом Android-эмуляторе</figcaption></figure></section>
-<section class="wrap home-section" id="features"><p class="kicker">Понятно с первого запуска</p><h2>Главное — под рукой</h2><div class="home-grid"><article><span>01</span><h3>Подключайте нужные приложения</h3><p>Выберите программы и включите перехват. В поддерживаемых режимах можно сохранять блокировку выбранного трафика при обрыве туннеля.</p><a href="guide.html#apps">Как выбрать приложения →</a></article><article><span>02</span><h3>Держите файлы на своём сервере</h3><p>Папки, загрузка нескольких файлов и зашифрованное хранилище Drive. Подключайтесь к своему хранилищу с разных устройств.</p><a href="knowledge.html">Возможности хранилища →</a></article><article><span>03</span><h3>Понимайте, что происходит</h3><p>Проверки соединения, DNS, монитор сервера и SSH-терминал. Подробности доступны тогда, когда нужны.</p><a href="knowledge.html">Открыть справку →</a></article></div></section>
-<section class="wrap home-section" id="start"><p class="kicker">Три шага</p><h2>Начните со своего сервера</h2><ol class="home-steps"><li><b>Установите приложение</b><p>Выберите сборку для своего устройства на странице загрузок.</p></li><li><b>Откройте мастер настройки</b><p>Укажите адрес сервера и существующий SSH-ключ либо логин и пароль. Мастер поможет создать ключ, проверить сервер и установить агент.</p></li><li><b>Выберите приложения</b><p>Подключите туннель и включите нужный режим трафика. Статусы покажут отдельно SSH, перехват и блокировку.</p></li></ol><a class="button primary" href="guide.html">Пошаговая инструкция →</a><p class="smallprint">Нет сервера? В приложении есть каталог хостеров для сравнения. Покупка и оплата выполняются у выбранного провайдера.</p></section>
-<section class="wrap home-section home-faq"><h2>Перед началом</h2><details><summary>Что такое SSH?</summary><p>SSH создаёт зашифрованное соединение с вашим сервером. Secret Tunnel передаёт через него TCP и UDP с помощью серверного агента. Приватный ключ остаётся на ваших устройствах; серверу нужен публичный ключ.</p></details><details><summary>Весь трафик устройства защищён?</summary><p>Это зависит от выбранного режима и платформы. Успешный SSH не доказывает перехват всех приложений. DNS, блокировка при сбое и результаты проверок отображаются отдельно. Системный DNS macOS может идти мимо туннеля.</p></details><details><summary>Нужны команды в терминале?</summary><p>Для обычной настройки используйте встроенный мастер. Он показывает этапы и ошибки. Терминал остаётся доступен для самостоятельного управления сервером.</p></details><details><summary>Есть версия для iPhone и iPad?</summary><p>iOS-клиент развивается и проверяется отдельно. Готовая публичная IPA пока не входит в релизы. Для установки на устройство нужна подпись Apple.</p></details></section>
-<section class="wrap use-notice"><strong>Условия использования.</strong> Используйте Secret Tunnel для подключения к серверам и ресурсам, к которым у вас есть право доступа. Соблюдайте применимое законодательство, в том числе установленные в России ограничения доступа к информации.</section>
-</main><footer class="foot"><div class="wrap"><span>Secret Tunnel · открытый исходный код</span><span><a href="https://github.com/openm1ke/Secret-Tunnel">GitHub</a> · <a href="releases.html">Загрузки</a> · <a href="knowledge.html">Справка</a></span></div></footer><script src="assets/site.js"></script></body></html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secret Tunnel — свой SSH-туннель для выбранных приложений</title>
+  <meta name="description" content="Направляйте трафик выбранных приложений через свой SSH-сервер, храните файлы и следите за подключением. Для Windows, macOS, Android и Android TV.">
+  <link rel="canonical" href="https://openm1ke.github.io/Secret-Tunnel/">
+  <meta property="og:url" content="https://openm1ke.github.io/Secret-Tunnel/">
+  <meta property="og:title" content="Secret Tunnel — свой SSH-туннель для выбранных приложений">
+  <meta property="og:description" content="Направляйте трафик выбранных приложений через свой SSH-сервер, храните файлы и следите за подключением. Для Windows, macOS, Android и Android TV.">
+  <meta property="og:image" content="https://openm1ke.github.io/Secret-Tunnel/assets/icon-512.png">
+  <link rel="preload" href="assets/pass.svg" as="image" fetchpriority="high">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <script src="assets/appearance.js?v=5"></script>
+  <link rel="stylesheet" href="assets/fonts.css">
+  <link rel="stylesheet" href="assets/site.css?v=5">
+  <link rel="stylesheet" href="assets/home.css?v=5">
+</head>
+<body class="index-page">
+  <a class="skip" href="#main">К содержанию</a>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="./" aria-current="page"><img src="assets/logo.svg" width="38" height="38" alt="">Secret Tunnel</a>
+      <button class="menu icon-button" type="button" aria-label="Меню" aria-expanded="false" aria-controls="nav"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
+      <nav id="nav" aria-label="Основное меню">
+        <a href="#features">Возможности</a>
+        <a href="guide.html">Установка</a>
+        <a href="knowledge.html">База знаний</a>
+        <a href="https://github.com/openm1ke/Secret-Tunnel">GitHub <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </nav>
+      <label class="theme icon-button" title="Тема сайта">
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+        <select id="appearance" aria-label="Тема сайта">
+          <option value="system">Системная</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+      </label>
+      <a class="button top-download" href="releases.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg> Скачать</a>
+    </div>
+  </header>
+  <main id="main">
+    <section class="welcome" aria-labelledby="headline">
+      <div class="landscape" aria-hidden="true"></div>
+      <div class="wrap">
+        <h1 id="headline">Свой сервер.<br>Свой туннель.</h1>
+        <p>Выберите приложения, которые будут работать через ваш SSH-сервер. Остальные подключатся к интернету напрямую.</p>
+        <div class="actions">
+          <a class="button primary" href="releases.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#download"/></svg> Скачать приложение</a>
+          <a class="text-link" href="guide.html">Как настроить <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a>
+        </div>
+        <ul class="systems" aria-label="Доступные платформы">
+          <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#windows"/></svg> Windows</li>
+          <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mac"/></svg> macOS</li>
+          <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#android"/></svg> Android</li>
+          <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#tv"/></svg> Android TV</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="wrap tour" id="features" aria-labelledby="tour-title">
+      <div class="tour-head" id="devices">
+        <h2 id="tour-title">Как это выглядит</h2>
+        <div class="device-choice" role="group" aria-label="Устройство" hidden>
+          <button type="button" data-device="desktop" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#computer"/></svg> Компьютер</button>
+          <button type="button" data-device="android" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#phone"/></svg> Android</button>
+          <button type="button" data-device="tv" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#tv"/></svg> Android TV</button>
+          <button type="button" data-device="ios" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#mac"/></svg> iOS</button>
+        </div>
+      </div>
+      <div class="tour-body" data-platform="desktop">
+        <div class="tour-copy">
+          <div class="tour-topics" role="group" aria-label="Раздел приложения">
+            <div class="tour-feature">
+              <h3>Обзор</h3>
+              <p>Выберите сервер и нажмите «Старт». Следите за маршрутом, скоростью и временем соединения.</p>
+            </div>
+          </div>
+          <a class="text-link" id="tour-help" href="knowledge.html#connection-screen">Подробнее в базе знаний <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a>
+        </div>
+        <figure class="tour-image">
+          <a href="assets/screens/desktop-connect.png" class="expand">
+            <img id="product" src="assets/screens/desktop-connect.png" alt="Обзор на компьютере с маршрутом через Хельсинки и Франкфурт" width="1280" height="800">
+            <span class="zoom"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#zoom"/></svg></span>
+          </a>
+          <figcaption aria-live="polite">Компьютер · Обзор · Демонстрационные данные</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="start" class="start">
+      <div class="wrap">
+        <h2>Первое подключение</h2>
+        <ol>
+          <li><h3>Установите приложение</h3><p>Скачайте версию для своего устройства. Для телефона и телевизора есть отдельные APK.</p><a class="text-link" href="releases.html">Выбрать версию <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a></li>
+          <li><h3>Добавьте сервер</h3><p>Укажите адрес и способ входа. Мастер поможет проверить SSH-ключ и установить агент.</p><a class="text-link" href="guide.html#quick-start">Открыть инструкцию <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a></li>
+          <li><h3>Выберите приложения</h3><p>Отметьте нужные программы и включите перехват. На телефоне подтвердите запрос Android на VPN.</p><a class="text-link" href="guide.html#apps">Настроить перехват <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="wrap faq" aria-labelledby="faq-title">
+      <div>
+        <h2 id="faq-title">Частые вопросы</h2>
+        <a class="text-link" href="knowledge.html">Открыть базу знаний <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a>
+      </div>
+      <div>
+        <details><summary>Какой сервер нужен?</summary>
+          <p>Подойдёт свой сервер на Linux x86_64 с доступом по SSH. Если у вас его ещё нет, в приложении можно <a href="knowledge.html#hosting-catalog">сравнить предложения хостеров</a>. Аренду вы оформляете у провайдера.</p></details>
+        <details><summary>Нужно ли работать в терминале?</summary>
+          <p>Для обычной настройки достаточно <a href="guide.html#quick-start">мастера подключения</a>. Он проверит вход и поможет установить агент. Если вы предпочитаете настраивать сервер вручную, в инструкции есть команды для вашей системы.</p></details>
+        <details><summary>Как понять, что трафик идёт через туннель?</summary>
+          <p>Свет в туннеле означает, что SSH подключён. Проверьте отдельно перехват нужных программ, блокировку при обрыве и DNS. На macOS системный DNS может идти напрямую. <a href="knowledge.html#diagnostics">Как читать результаты проверок</a></p></details>
+        <details><summary>Можно ли пользоваться одним сервером на нескольких устройствах?</summary>
+          <p>Да. Перенесите профиль через <a href="knowledge.html#profile-transfer">QR-код, ссылку или файл</a>. Код для расшифровки передайте отдельно. Если доступ нужно отзывать по устройствам, создайте для каждого отдельный SSH-ключ.</p></details>
+        <details><summary>Где хранятся файлы?</summary>
+          <p>На вашем сервере. Во вкладке «Файлы» можно открыть Drive, создать папки, отправить файлы и следить за очередью. <a href="knowledge.html#desktop-files">Как пользоваться Drive</a></p></details>
+        <details><summary>Когда можно будет скачать версию для iPhone?</summary>
+          <p>Приложение для iOS в разработке. Даты публичного выпуска пока нет. Снимки в галерее сделаны в симуляторе.</p></details>
+      </div>
+    </section>
+    <p class="wrap use-notice">Используйте Secret Tunnel для подключения к серверам и ресурсам, к которым у вас есть право доступа. Соблюдайте применимое законодательство, в том числе установленные в России ограничения доступа к информации.</p>
+  </main>
+  <footer class="foot">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="assets/logo.svg" width="32" height="32" alt="">Secret Tunnel</a>
+      <nav aria-label="Ссылки в подвале">
+        <a href="guide.html">Установка</a>
+        <a href="knowledge.html">База знаний</a>
+        <a href="releases.html">Все релизы</a>
+        <a href="https://github.com/openm1ke/Secret-Tunnel">Исходный код <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </nav>
+    </div>
+  </footer>
+  <script src="assets/site.js?v=5"></script>
+  <script src="assets/home.js?v=5"></script>
+</body>
+</html>

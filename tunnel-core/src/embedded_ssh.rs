@@ -622,6 +622,12 @@ fn check_desktop_host_key(
 }
 
 impl client::Handler for SshClient {
+    #[cfg(test)]
+    async fn data(&mut self, _: russh::ChannelId, data: &[u8], _: &mut client::Session) -> Result<(), Self::Error> {
+        agent_preflight_tests::lab::lab_io::delivered(self.port, data.len());
+        Ok(())
+    }
+
     type Error = russh::Error;
 
     async fn kex_done(&mut self, _shared_secret: Option<&[u8]>, names: &russh::Names, _session: &mut client::Session) -> Result<(), Self::Error> {
@@ -1802,7 +1808,10 @@ async fn start_agent_transport_qos_typed(
             .map_err(|e| StartupError::new(StartupCode::NetworkUnavailable, e.to_string()))?;
         #[cfg(test)]
         agent_preflight_tests::lab::mark("mux_exec_queued");
-        let mut stream = channel.into_stream();
+        let stream = channel.into_stream();
+        #[cfg(test)]
+        let stream = agent_preflight_tests::lab::lab_io::Meter::new(stream, 3);
+        let mut stream = stream;
         if discovery.domain_dns {
             agent::write_dns_settings(&mut stream, dns)
                 .await
@@ -2075,7 +2084,13 @@ async fn handshake<A: ToSocketAddrs>(
     }
     let stream = ObservedStream::new(stream, observer);
     #[cfg(target_os = "linux")]
-    let stream = if progress.is_some_and(|route| route.total > 1) { stream.jump() } else { stream };
+    let stream = if progress.is_some_and(|route| route.total > 1) {
+        stream.jump()
+    } else {
+        stream
+    };
+    #[cfg(test)]
+    let stream = agent_preflight_tests::lab::lab_io::Meter::new(stream, 0);
     handshake_stream(server, stream, options).await
 }
 
@@ -2094,6 +2109,10 @@ async fn handshake_stream<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         ..Default::default()
     };
     options.ssh_tuning.configure(&mut config);
+    #[cfg(test)]
+    if server.port == 32101 && std::env::var("ST_LAB_FRAGMENT").as_deref() == Ok("1") {
+        config.maximum_packet_size = 4096;
+    }
     let config = Arc::new(config);
     let handler = SshClient {
         host: server.host.clone(),
@@ -2617,7 +2636,16 @@ async fn handshake_via(
             .await
             .map_err(|error| format!("SSH-проброс до {}:{} отклонён или недоступен: {error}", server.host, server.port))?;
         progress.enter(hop, &server.name, "route_handshake");
-        handshake_stream(server, jump_stream::JumpStream::new(channel.into_stream()), options).await
+        let stream = channel.into_stream();
+        #[cfg(test)]
+        let stream = agent_preflight_tests::lab::lab_io::Meter::new(stream, hop - 1);
+        #[cfg(test)]
+        let bypass = std::env::var("ST_LAB_ORIGINAL").as_deref() == Ok("1");
+        #[cfg(test)]
+        if bypass {
+            return handshake_stream(server, stream, options).await;
+        }
+        handshake_stream(server, jump_stream::JumpStream::new(stream), options).await
     } else {
         progress.enter(hop, &server.name, "route_entry");
         handshake(server, (server.host.as_str(), server.port), options, observer, Some(progress)).await

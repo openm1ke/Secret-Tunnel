@@ -1,5 +1,7 @@
 //! One isolated libtest process per attempt. Never included in a client build.
 use super::*;
+#[path = "lab_io.rs"]
+pub(crate) mod lab_io;
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -167,19 +169,36 @@ fn recovery_worker() {
         })
         .is_ok());
     let control = Arc::new(PolicyController::<(), DesktopRetry>::default());
-    let candidate = std::env::var("ST_LAB_POLICY").as_deref() == Ok("candidate");
+    let policy = std::env::var("ST_LAB_POLICY").unwrap_or_default();
+    let candidate = policy == "candidate";
+    let mut preflight = policy == "preflight";
+    let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
+    let (signal, changed) = std::sync::mpsc::sync_channel(1);
     let hops = std::env::var("ST_LAB_HOPS").map_or(3, |v| v.parse::<usize>().unwrap());
     assert!((1..=3).contains(&hops));
     let mut routes = Failover::new(matches!(
         mode.as_str(),
-        "backup" | "blackhole_backup" | "soak"
+        "backup" | "blackhole_backup" | "bad_backup" | "soak"
     ));
     assert!(control.request(()));
     let stop = control.clone();
     std::thread::spawn(move || {
         let mut line = String::new();
-        let _ = std::io::stdin().read_line(&mut line);
+        // The lab injects one confirmed address replacement. A burst of
+        // notifications must not invalidate a second transport.
+        let mut armed = policy == "signal";
+        while let Ok(n) = std::io::stdin().read_line(&mut line) {
+            if n == 0 || line.trim() != "address_changed" {
+                break;
+            }
+            if armed {
+                let _ = signal.try_send(());
+                armed = false;
+            }
+            line.clear();
+        }
         stop.cancel();
+        let _ = cancel.send(());
         mark("stop_requested");
     });
     let server = |host: &str, port| EmbeddedServer {
@@ -218,6 +237,9 @@ fn recovery_worker() {
             Ok("aes") => CipherPolicy::Aes128Gcm,
             _ => CipherPolicy::Auto,
         };
+        if let Ok(depth) = std::env::var("ST_LAB_DEPTH") {
+            options.ssh_tuning.channel_buffer_messages = depth.parse().unwrap();
+        }
         if let Ok(window) = std::env::var("ST_LAB_WINDOW") {
             options.ssh_tuning.tcp_receive_window_bytes = window.parse().unwrap();
         }
@@ -263,7 +285,17 @@ fn recovery_worker() {
                         break None;
                     }
                     if let Some(error) = handle.try_wait_typed() {
+                        let stage = match error.message.as_str() {
+                            "Transport write failed or timed out" => "write_failed",
+                            s if s.starts_with("Transport read:") => "read_failed",
+                            _ => "other_failure",
+                        };
+                        mark(stage);
                         break Some(error);
+                    }
+                    if mode == "readdress" && changed.try_recv().is_ok() {
+                        mark("address_invalidated");
+                        break Some(StartupCode::NetworkUnavailable.into());
                     }
                     if Instant::now() >= sample {
                         sample = Instant::now() + Duration::from_millis(250);
@@ -273,7 +305,7 @@ fn recovery_worker() {
                         println!(
                             "STMETRIC {}",
                             serde_json::json!({
-                                "active":stats.active, "peak":stats.peak, "limit":stats.limit,
+                                "io":lab_io::sample(),"tcp":handle.ssh_stats().outer_tcp,"active":stats.active, "peak":stats.peak, "limit":stats.limit,
                                 "rejected":stats.rejected, "frames_tx":stats.frames_tx,
                                 "frames_rx":stats.frames_rx,"write_batches":stats.write_batches,
                                 "tx_peak":stats.send_queue_peak, "rx_peak":stats.receive_queue_peak,
@@ -304,7 +336,49 @@ fn recovery_worker() {
         }
         mark(&format!("detected_{:?}", error.code));
         let retry = error.code.retryable();
-        if routes.failed(retry, elapsed()) {
+        // Only in the isolated worker. Retire the existing owner first and
+        // require an authenticated, pinned probe without an agent or listener.
+        if preflight && routes.enabled && !routes.backup && retry {
+            preflight = false;
+            mark("preflight_start");
+            let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let options = EmbeddedOptions {
+                host_key_rejected: Some(rejected.clone()),
+                host_key_sha256: Some(get("ST_LAB_BACKUP")),
+                ..Default::default()
+            };
+            let backup = server("198.51.100.2", 32103);
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let verified = rt.block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = &mut cancelled => None,
+                    result = tokio::time::timeout(Duration::from_secs(2), async {
+                        let route = connect_route(&backup, options).await?;
+                        route.disconnect().await;
+                        Ok::<_, String>(())
+                    }) => Some(result),
+                }
+            });
+            if !control.current(gen) {
+                break;
+            }
+            if !matches!(verified, Some(Ok(Ok(())))) {
+                if rejected.load(std::sync::atomic::Ordering::Relaxed) {
+                    mark("preflight_key_rejected");
+                }
+                mark("preflight_denied");
+                control.failed(gen, "reserve not verified".into(), None, Instant::now());
+                mark("terminal");
+                break;
+            }
+            mark("preflight_verified");
+            routes.backup = true;
+            mark("failover");
+        } else if routes.failed(retry, elapsed()) {
             mark("failover");
         }
         control.failed(

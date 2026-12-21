@@ -262,7 +262,7 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),se
         let observation_scope = state().lock().unwrap().observations.begin_session(observation_route, false);
         let options = EmbeddedOptions {
             host_key_rejected: None,
-            on_exit:Some(Arc::new(move||session_api::source().failed(generation,session_api::ErrorCode::OperationFailed))),
+            on_exit:Some(Arc::new(move|code|session_api::source().failed(generation,code))),
             terminal_session: false,
             security_observer: None,
             dns: cfg.dns,

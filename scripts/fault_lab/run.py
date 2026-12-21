@@ -72,6 +72,10 @@ def probe(proxy, dest, udp):
 
 
 def classify(phases):
+    if "failed_ChannelOpenTimeout" in phases:
+        return "open_timeout"
+    if "failed_AgentResponseTimeout" in phases:
+        return "exec_timeout"
     if "failed_Timeout" in phases:
         if "open_start" in phases and "open_confirmed" not in phases:
             return "open_timeout"

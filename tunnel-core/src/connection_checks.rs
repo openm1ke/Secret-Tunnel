@@ -2,6 +2,7 @@
 use crate::udp_protocol::{self, PacketAddress};
 use crate::dns_policy::DnsPolicy;
 use serde::Serialize;
+use crate::session_api::{ApiError, ErrorCode};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
@@ -178,7 +179,16 @@ pub fn verify_route(proxy: SocketAddr, supports_udp: bool) -> Result<(), String>
 }
 
 pub fn verify_route_with_dns(proxy: SocketAddr, supports_udp: bool, dns: DnsPolicy) -> Result<(), String> {
-    dns.validate()?;
+    verify_route_typed(proxy, supports_udp, dns).map_err(|error| error.message)
+}
+
+fn route_error(name: &str, detail: &str) -> ApiError {
+    let code = if name == "DNS" { ErrorCode::DnsFailed } else { ErrorCode::RecoveryFailed };
+    ApiError::new(code, format!("ROUTE_DATA_FAILED: {name}: {detail}"))
+}
+
+pub fn verify_route_typed(proxy: SocketAddr, supports_udp: bool, dns: DnsPolicy) -> Result<(), ApiError> {
+    dns.validate().map_err(|e| ApiError::new(ErrorCode::InvalidRequest, e))?;
     let (tcp, udp) = std::thread::scope(|scope| {
         let tcp = scope.spawn(|| check_tcp_any(proxy, &[TCP4, TCP4_BACKUP]));
         let udp = if supports_udp { Some(check_policy_dns(proxy, &dns)) } else { None };
@@ -187,13 +197,13 @@ pub fn verify_route_with_dns(proxy: SocketAddr, supports_udp: bool, dns: DnsPoli
     let mut checks = vec![("TCP", tcp)];
     if let Some((udp, dns)) = udp { checks.extend([("UDP", udp), ("DNS", dns)]); }
     for (name, outcome) in checks {
-        if let Outcome::Failed { detail } = outcome { return Err(format!("ROUTE_DATA_FAILED: {name}: {detail}")); }
+        if let Outcome::Failed { detail } = outcome { return Err(route_error(name, &detail)); }
     }
     Ok(())
 }
 impl Checks {
     /// A report is counted once; polling an old failed report is not another failure.
-    pub fn route_result(&self, cursor: &mut u64, supports_udp: bool) -> Option<Result<(), String>> {
+    pub fn route_result(&self, cursor: &mut u64, supports_udp: bool) -> Option<Result<(), ApiError>> {
         let state = self.0.lock().unwrap();
         let report = state.report.as_ref()?;
         if report.checked_at <= *cursor { return None; }
@@ -201,7 +211,7 @@ impl Checks {
         let mut outcomes = vec![("TCP", &report.tcp)];
         if supports_udp { outcomes.extend([("UDP", &report.udp), ("DNS", &report.dns)]); }
         for (name, result) in outcomes {
-            if let Outcome::Failed { detail } = result { return Some(Err(format!("ROUTE_DATA_FAILED: {name}: {detail}"))); }
+            if let Outcome::Failed { detail } = result { return Some(Err(route_error(name, &detail))); }
         }
         Some(Ok(()))
     }
@@ -462,10 +472,14 @@ mod tests {
         let checks=Checks::default();let mut cursor=0;
         let make=|at,tcp| Snapshot {running:false,report:Some(Report {tcp,udp:Outcome::Passed{ms:1},dns:Outcome::Passed{ms:1},ipv6:Outcome::Failed{detail:"no IPv6".into()},checked_at:at,dns_resolver:"1.1.1.1".into()})};
         *checks.0.lock().unwrap()=make(1,Outcome::Failed{detail:"TCP timeout".into()});
-        assert!(checks.route_result(&mut cursor,true).unwrap().is_err());
+        assert_eq!(checks.route_result(&mut cursor,true).unwrap().unwrap_err().code,ErrorCode::RecoveryFailed);
         assert!(checks.route_result(&mut cursor,true).is_none());
         *checks.0.lock().unwrap()=make(2,Outcome::Passed{ms:1});
         assert!(checks.route_result(&mut cursor,true).unwrap().is_ok());
+        let mut failed = make(3,Outcome::Passed{ms:1});
+        failed.report.as_mut().unwrap().dns=Outcome::Failed{detail:"TCP timeout".into()};
+        *checks.0.lock().unwrap()=failed;
+        assert_eq!(checks.route_result(&mut cursor,true).unwrap().unwrap_err().code,ErrorCode::DnsFailed);
     }
     #[test]
     fn a_single_unreachable_tcp_operator_does_not_fail_the_route() {

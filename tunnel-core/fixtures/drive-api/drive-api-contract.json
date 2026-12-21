@@ -1057,6 +1057,86 @@
       "version": 1,
       "status": "error",
       "value": {
+        "code": "tcp_connect_failed",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "ssh_handshake_failed",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "channel_open_timeout",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "agent_response_timeout",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "stmux_handshake_failed",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "transport_heartbeat_timeout",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "agent_exec_failed",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "os_capture_failed",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "dns_failed",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
+        "code": "recovery_failed",
+        "message": "Проверочная ошибка"
+      }
+    },
+    {
+      "version": 1,
+      "status": "error",
+      "value": {
         "code": "ssh_unavailable",
         "message": "Проверочная ошибка"
       }

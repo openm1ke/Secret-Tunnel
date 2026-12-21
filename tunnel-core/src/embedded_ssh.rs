@@ -115,7 +115,7 @@ impl From<CommandError> for String {
 #[derive(Clone, Default)]
 pub struct EmbeddedOptions {
     #[doc(hidden)]
-    pub on_exit:Option<Arc<dyn Fn()+Send+Sync>>,
+    pub on_exit:Option<Arc<dyn Fn(StartupCode)+Send+Sync>>,
     #[doc(hidden)]
     pub host_key_rejected: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Interactive shells use SSH keepalive failure detection without a short idle timeout.
@@ -1047,11 +1047,11 @@ pub fn start_priority_udp_transport(
         })
 }
 
-struct ExitNotification(Option<Arc<dyn Fn()+Send+Sync>>);
+struct ExitNotification(Option<Arc<dyn Fn(StartupCode)+Send+Sync>>);
 impl ExitNotification {
-    fn notify(&mut self) {if let Some(callback)=self.0.take(){let _=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||callback()));}}
+    fn notify(&mut self,code:StartupCode) {if let Some(callback)=self.0.take(){let _=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||callback(code)));}}
 }
-impl Drop for ExitNotification {fn drop(&mut self){self.notify();}}
+impl Drop for ExitNotification {fn drop(&mut self){self.notify(StartupCode::OperationFailed);}}
 
 fn start_embedded_worker(
     listener: Option<SocksReservation>,
@@ -1077,7 +1077,7 @@ fn start_embedded_worker(
         let runtime = match builder.enable_all().build() {
             Ok(runtime) => runtime,
             Err(error) => {
-                exit.notify();
+                exit.notify(StartupCode::Internal);
                 let _ = outcome_tx.send(Err(StartupError::new(StartupCode::Internal,error.to_string())));
                 return;
             }
@@ -1092,7 +1092,7 @@ fn start_embedded_worker(
             }
         });
         // Publish terminal state before Runtime::drop can wait for blocking tasks.
-        exit.notify();
+        exit.notify(result.as_ref().err().map_or(StartupCode::OperationFailed, |error| error.code));
         let _ = outcome_tx.send(result);
     });
 
@@ -1456,7 +1456,14 @@ async fn run_embedded_tunnel(
                 });
             }
             _ = stop.changed() => { transport.shutdown(); route.disconnect().await; return Ok(()); }
-            _ = transport.closed() => return Err(StartupError::new(StartupCode::NetworkUnavailable,transport.error().unwrap_or_else(|| "Transport stopped".into()))),
+            _ = transport.closed() => {
+                let code = if transport.snapshot().diagnostics.heartbeat.timeouts > 0 {
+                    StartupCode::TransportHeartbeatTimeout
+                } else {
+                    StartupCode::NetworkUnavailable
+                };
+                return Err(StartupError::new(code, transport.error().unwrap_or_else(|| "Transport stopped".into())));
+            },
         }
     }
 }
@@ -1523,8 +1530,8 @@ async fn discover_command_typed(
         .await
         .map_err(|_| {
             StartupError::new(
-                StartupCode::Timeout,
-                "AGENT_CHECK_TIMEOUT: SSH и ключ проверены; канал диагностики не ответил",
+                StartupCode::ChannelOpenTimeout,
+                "AGENT_CHECK_TIMEOUT: SSH-аутентификация успешна, но сервер не подтвердил открытие канала.",
             )
         })?
         .map_err(|e| {
@@ -1600,7 +1607,7 @@ async fn probe_command_typed(
                 russh::ChannelMsg::Close => break,
                 russh::ChannelMsg::Failure => {
                     return Err(StartupError::new(
-                        StartupCode::PermissionDenied,
+                        StartupCode::AgentExecFailed,
                         "AGENT_CHECK_FAILED: Сервер запретил запуск диагностики агента",
                     ))
                 }
@@ -1612,7 +1619,7 @@ async fn probe_command_typed(
     .await
     .map_err(|_| {
         StartupError::new(
-            StartupCode::Timeout,
+            StartupCode::AgentResponseTimeout,
             "AGENT_CHECK_TIMEOUT: SSH и ключ проверены; агент не ответил за 4 секунды",
         )
     });
@@ -1836,14 +1843,14 @@ async fn start_agent_transport_qos_typed(
         .await
         .map_err(|error| {
             let code = match &error {
-                secret_tunnel_mux::StartError::Timeout => StartupCode::Timeout,
+                secret_tunnel_mux::StartError::Timeout => StartupCode::StmuxHandshakeFailed,
                 secret_tunnel_mux::StartError::InvalidConfig(_) => StartupCode::InvalidRequest,
                 secret_tunnel_mux::StartError::Handshake(error)
                     if error.kind() == std::io::ErrorKind::InvalidData =>
                 {
                     StartupCode::AgentIncompatible
                 }
-                _ => StartupCode::NetworkUnavailable,
+                _ => StartupCode::StmuxHandshakeFailed,
             };
             StartupError::new(code, error.to_string())
         })?;
@@ -1990,6 +1997,7 @@ async fn handshake<A: ToSocketAddrs>(
     addrs: A,
     options: EmbeddedOptions,
     observer: Arc<TcpObserver>,
+    progress: Option<&RouteProgress>,
 ) -> Result<client::Handle<SshClient>, String> {
     // Create and protect the transport before connect: VPN routes must never
     // capture their own SSH connection. No extra transport connection is made.
@@ -2040,7 +2048,11 @@ async fn handshake<A: ToSocketAddrs>(
             Err(e) => last_error = e.to_string(),
         }
     }
-    let stream = connected.ok_or(last_error)?;
+    let stream = connected.ok_or_else(|| {
+        if let Some(progress) = progress { progress.unavailable(StartupCode::TcpConnectFailed); }
+        last_error
+    })?;
+    if let Some(progress) = progress { progress.enter(1, &server.name, "route_entry_handshake"); }
     #[cfg(test)]
     agent_preflight_tests::lab::mark("tcp_connected");
     let _ = stream.set_nodelay(true);
@@ -2395,7 +2407,7 @@ async fn connect_ssh<A: ToSocketAddrs>(
     options: EmbeddedOptions,
 ) -> Result<client::Handle<SshClient>, String> {
     let key_pair = load_identity(server)?;
-    let mut session = handshake(server, addrs, options, Arc::new(TcpObserver::default())).await?;
+    let mut session = handshake(server, addrs, options, Arc::new(TcpObserver::default()), None).await?;
     authenticate_ssh(server, &mut session, key_pair).await?;
     Ok(session)
 }
@@ -2453,6 +2465,7 @@ fn route_connect_timeout(options: &EmbeddedOptions) -> Duration {
 
 /// A timeout must identify the blocked hop, without publishing keys or addresses.
 struct RouteProgress {
+    unavailable_code: std::sync::Mutex<Option<StartupCode>>,
     failure: std::sync::Mutex<Option<CommandErrorKind>>,
     total: usize,
     current: std::sync::Mutex<Option<(usize, String, &'static str, std::time::Instant)>>,
@@ -2460,7 +2473,7 @@ struct RouteProgress {
 }
 impl RouteProgress {
     fn new(total: usize, trace: Option<SocksTrace>) -> Self {
-        Self { total, current: Default::default(), trace, failure: Default::default() }
+        Self { unavailable_code: Default::default(), total, current: Default::default(), trace, failure: Default::default() }
     }
     fn enter(&self, hop: usize, name: &str, phase: &'static str) {
         *self.current.lock().unwrap() = Some((hop, name.into(), phase, std::time::Instant::now()));
@@ -2469,6 +2482,9 @@ impl RouteProgress {
         }
     }
     fn failed(&self, kind: CommandErrorKind) { if let Ok(mut failure)=self.failure.lock() { *failure=Some(kind); } }
+    fn unavailable(&self, code: StartupCode) {
+        *self.unavailable_code.lock().unwrap() = Some(code);
+    }
     fn waiting(&self) -> String {
         let current = self.current.lock().unwrap();
         let Some((hop, name, phase, since)) = current.as_ref() else {
@@ -2478,7 +2494,8 @@ impl RouteProgress {
             "route_key_load" => "загрузка ключа",
             "route_direct_tcpip" => "открытие direct-tcpip на предыдущем сервере",
             "route_handshake" => "SSH-handshake через промежуточный сервер",
-            "route_entry" => "TCP и SSH-handshake входного сервера",
+            "route_entry_handshake" => "SSH-handshake входного сервера",
+            "route_entry" => "TCP входного сервера",
             "route_authentication" => "аутентификация SSH",
             _ => "подключение SSH",
         };
@@ -2561,7 +2578,7 @@ async fn connect_route_startup(
                     CommandErrorKind::KeyUnavailable => StartupCode::KeyUnavailable,
                     CommandErrorKind::Authentication => StartupCode::SshAuthentication,
                     CommandErrorKind::Timeout => StartupCode::Timeout,
-                    CommandErrorKind::Unavailable => StartupCode::SshUnavailable,
+                    CommandErrorKind::Unavailable => progress.unavailable_code.lock().unwrap().unwrap_or(StartupCode::SshUnavailable),
                 },
                 message,
             ))
@@ -2589,7 +2606,7 @@ async fn handshake_via(
     progress: &RouteProgress,
     hop: usize,
 ) -> Result<client::Handle<SshClient>, String> {
-    if let Some(previous) = previous {
+    let result = if let Some(previous) = previous {
         progress.enter(hop, &server.name, "route_direct_tcpip");
         let channel = previous.channel_open_direct_tcpip(&server.host, server.port.into(), "127.0.0.1", 0)
             .await
@@ -2598,8 +2615,12 @@ async fn handshake_via(
         handshake_stream(server, channel.into_stream(), options).await
     } else {
         progress.enter(hop, &server.name, "route_entry");
-        handshake(server, (server.host.as_str(), server.port), options, observer).await
+        handshake(server, (server.host.as_str(), server.port), options, observer, Some(progress)).await
+    };
+    if result.is_err() && progress.current.lock().unwrap().as_ref().is_some_and(|v| matches!(v.2,"route_handshake" | "route_entry_handshake")) {
+        progress.unavailable(StartupCode::SshHandshakeFailed);
     }
+    result
 }
 
 async fn route_handshake(server: &EmbeddedServer, options: EmbeddedOptions) -> Result<SshRoute, String> {

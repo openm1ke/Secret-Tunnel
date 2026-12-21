@@ -14,6 +14,16 @@ pub enum ErrorCode {
     Internal,
     NetworkUnavailable,
     Timeout,
+    TcpConnectFailed,
+    SshHandshakeFailed,
+    ChannelOpenTimeout,
+    AgentResponseTimeout,
+    StmuxHandshakeFailed,
+    TransportHeartbeatTimeout,
+    AgentExecFailed,
+    OsCaptureFailed,
+    DnsFailed,
+    RecoveryFailed,
     SshUnavailable,
     SshAuthentication,
     HostKeyRejected,
@@ -60,6 +70,18 @@ impl From<ErrorCode> for DriveError {
             ErrorCode::OperationFailed => super::ERROR,
             ErrorCode::NetworkUnavailable => "Соединение прервано. Проверьте сеть.",
             ErrorCode::Timeout => "Сервер не ответил вовремя.",
+            ErrorCode::TcpConnectFailed => "Не удалось установить TCP-соединение.",
+            ErrorCode::SshHandshakeFailed => "Не удалось согласовать параметры SSH.",
+            ErrorCode::ChannelOpenTimeout => {
+                "SSH-аутентификация успешна, но сервер не подтвердил открытие канала."
+            }
+            ErrorCode::AgentResponseTimeout => "Агент не ответил вовремя.",
+            ErrorCode::StmuxHandshakeFailed => "Не удалось запустить STMUX003.",
+            ErrorCode::TransportHeartbeatTimeout => "Не получен ответ heartbeat STMUX003.",
+            ErrorCode::AgentExecFailed => "Сервер отклонил запуск агента.",
+            ErrorCode::OsCaptureFailed => "Перехват трафика недоступен.",
+            ErrorCode::DnsFailed => "Не удалось получить ответ DNS.",
+            ErrorCode::RecoveryFailed => "Не удалось восстановить соединение.",
             ErrorCode::SshUnavailable => "Не удалось открыть соединение SSH.",
             ErrorCode::SshAuthentication => {
                 "Сервер отклонил ключ SSH. Проверьте пользователя и доступ."
@@ -109,7 +131,16 @@ impl ErrorCode {
     pub fn retryable(self) -> bool {
         matches!(
             self,
-            Self::NetworkUnavailable | Self::Timeout | Self::SshUnavailable | Self::OperationFailed
+            Self::TcpConnectFailed
+                | Self::SshHandshakeFailed
+                | Self::ChannelOpenTimeout
+                | Self::AgentResponseTimeout
+                | Self::StmuxHandshakeFailed
+                | Self::TransportHeartbeatTimeout
+                | Self::NetworkUnavailable
+                | Self::Timeout
+                | Self::SshUnavailable
+                | Self::OperationFailed
         )
     }
 }

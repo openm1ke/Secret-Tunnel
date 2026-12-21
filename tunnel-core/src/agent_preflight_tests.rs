@@ -30,6 +30,7 @@ enum Mode {
     Oversized,
     Hung,
     RejectAuth,
+    RejectExec,
     Upload,
 }
 struct Handler {
@@ -122,6 +123,10 @@ impl server::Handler for Handler {
         if command == agent::QUERY_COMMAND {
             lab::mark("server_exec");
             lab::delay("exec").await;
+        }
+        if matches!(self.mode, Mode::RejectExec) {
+            session.channel_failure(id)?;
+            return Ok(());
         }
         session.channel_success(id)?;
         if matches!(self.mode, Mode::Upload) {
@@ -1240,11 +1245,13 @@ async fn dot_rejects_an_agent_without_tls_before_opening_a_data_channel() {
 async fn typed_startup_keeps_real_ssh_failures_across_worker_boundary() {
     for (mode,wrong_pin,missing_key,code) in [
         (Mode::RejectAuth,false,false,StartupCode::SshAuthentication),
+        (Mode::RejectExec,false,false,StartupCode::AgentExecFailed),
+        (Mode::Hung,false,false,StartupCode::AgentResponseTimeout),
         (Mode::Current,true,false,StartupCode::HostKeyRejected),
         (Mode::Current,false,true,StartupCode::KeyUnavailable),
         (Mode::Missing,false,false,StartupCode::AgentIncompatible),
         (Mode::BadJson,false,false,StartupCode::AgentIncompatible),
-        (Mode::NetworkDrop,false,false,StartupCode::NetworkUnavailable),
+        (Mode::NetworkDrop,false,false,StartupCode::StmuxHandshakeFailed),
     ] {
         let fixture=fixture(mode).await;let mut server=fixture.server.clone();let mut options=fixture.options.clone();
         options.probe_ipv6=false;options.ssh_tuning.tcp_interactive_bytes=None;
@@ -1286,4 +1293,20 @@ async fn terminal_frames_preserve_auth_and_host_pin_failures_without_agent_comma
         }
         ssh_terminal::close(&id);assert!(fixture.commands.lock().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn tcp_refusal_and_ssh_handshake_are_distinct() {
+    let fixture = fixture(Mode::Current).await;
+    let mut server = fixture.server.clone();
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    server.port = socket.local_addr().unwrap().port();
+    let close = tokio::spawn(async move { drop(socket.accept().await.unwrap()); });
+    for expected in [StartupCode::SshHandshakeFailed, StartupCode::TcpConnectFailed] {
+        let error = connect_route_startup(&server, fixture.options.clone(), Some(Duration::from_secs(3)), None)
+            .await.err().unwrap();
+        assert_eq!(error.code, expected);
+        assert!(error.code.retryable());
+    }
+    close.await.unwrap();
 }

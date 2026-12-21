@@ -1,0 +1,562 @@
+"""Run each case in new PID/network namespaces in the disposable Lima lab."""
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess as sp
+import sys
+import threading
+import time
+
+from run import exact
+
+CASES = (
+    "baseline",
+    "ssh_reset",
+    "entry",
+    "jump",
+    "exit",
+    "kill",
+    "hang",
+    "silent",
+    "dns",
+    "socks",
+    "rtt",
+    "jitter",
+    "loss",
+    "brief",
+    "long",
+    "backup",
+    "worker_crash",
+    "stop_backoff",
+    "stop_connect",
+)
+LOCAL = "127.0.0.1"
+PORT = 32100
+
+
+def call(*args):
+    sp.run(args, check=True, stdout=sp.DEVNULL)
+
+
+def destination(label):
+    import select
+
+    with (
+        socket.socket() as tcp,
+        socket.socket(type=2) as udp,
+        socket.socket(type=2) as dns,
+    ):
+        for s in (tcp, udp, dns):
+            s.bind((LOCAL, 53 if s == dns else 32010))
+        tcp.listen()
+        print("ready", flush=True)
+        while True:
+            for s in select.select([tcp, udp, dns], [], [])[0]:
+                if s == tcp:
+                    with tcp.accept()[0] as c:
+                        c.settimeout(1)
+                        with contextlib.suppress(OSError, EOFError):
+                            c.sendall(label + exact(c, 12))
+                else:
+                    data, peer = s.recvfrom(1024)
+                    if s == dns:
+                        # One A answer. Each namespace has a different result.
+                        reply = (
+                            data[:2] + bytes.fromhex("81800001000100000000") + data[12:]
+                        )
+                        reply += bytes.fromhex("c00c00010001000000010004c00002") + label
+                    else:
+                        reply = label + data
+                    s.sendto(reply, peer)
+
+
+def probe(kind):
+    tcp = kind == "tcp"
+    addr = (
+        b"\x01"
+        + socket.inet_aton(LOCAL)
+        + (53 if kind == "dns" else 32010).to_bytes(2, "big")
+    )
+    token = os.urandom(12)
+    with socket.create_connection((LOCAL, PORT), timeout=0.4) as c:
+        c.sendall(bytes.fromhex("050100"))
+        if exact(c, 2) != b"\x05\x00":
+            return None
+        c.sendall(
+            b"\x05\x01\x00" + addr if tcp else bytes.fromhex("05030001000000000000")
+        )
+        response = exact(c, 10)
+        if response[:4] != bytes.fromhex("05000001"):
+            return None
+        if tcp:
+            c.sendall(token)
+            data = exact(c, 13)
+            return data[0] if data[1:] == token else None
+        with socket.socket(type=socket.SOCK_DGRAM) as d:
+            d.settimeout(0.4)
+            d.connect((LOCAL, int.from_bytes(response[-2:], "big")))
+            frame = bytes(3) + addr
+            if kind == "dns":
+                token = (
+                    token[:2]
+                    + bytes.fromhex("01000001000000000000")
+                    + b"\x18"
+                    + token.hex().encode()
+                    + b"\x07invalid\0\0\x01\0\x01"
+                )
+            d.send(frame + token)
+            data = d.recv(1024)
+            if not data.startswith(frame):
+                return None
+            body = data[len(frame) :]
+            if kind == "dns":
+                expected = (
+                    token[:2] + bytes.fromhex("81800001000100000000") + token[12:]
+                )
+                expected += bytes.fromhex("c00c00010001000000010004c00002")
+                return body[-1] if body[:-1] == expected else None
+            return body[0] if body[1:] == token else None
+
+
+class Monitor:
+    """Only packet counts on client loopback. Exit loopbacks live in separate namespaces."""
+
+    def __init__(self):
+        self.sniffer = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+        # SO_RCVBUFFORCE is confined to this guest socket. Nested SSH bursts
+        # can overflow the default Linux queue between sequential probes.
+        self.sniffer.setsockopt(socket.SOL_SOCKET, 33, 4 * 1024 * 1024)
+        self.sniffer.bind(("lo", 0))
+        self.sniffer.setblocking(False)
+        self.receiver = socket.socket(type=socket.SOCK_DGRAM)
+        self.receiver.bind((LOCAL, 32011))
+        self.receiver.settimeout(0.2)
+        self.sender = socket.socket(type=socket.SOCK_DGRAM)
+
+    def calibrate(self, emit):
+        # Exercise the same destination filter outside the observed interval.
+        for port in (32010, 53):
+            self.sender.sendto(os.urandom(16), (LOCAL, port))
+        self.sample(emit, "calibration")
+
+    def sample(self, emit, event="control"):
+        token = os.urandom(16)
+        self.sender.sendto(token, (LOCAL, 32011))
+        try:
+            direct = self.receiver.recv(100) == token
+        except OSError:
+            direct = False
+        hits = control = 0
+        while True:
+            try:
+                packet = self.sniffer.recv(96)
+            except BlockingIOError:
+                break
+            if packet[12:14] != b"\x08\x00" or packet[23] not in (6, 17):
+                continue
+            offset = 16 + 4 * (packet[14] & 15)
+            port = int.from_bytes(packet[offset : offset + 2], "big")
+            hits += port in (32010, 53)
+            control += port == 32011 and packet.endswith(token)
+        drops = int.from_bytes(self.sniffer.getsockopt(263, 6, 8)[4:], sys.byteorder)
+        emit(event, direct=direct, observed=control, hits=hits, drops=drops)
+
+
+def sockets(proc):
+    for f in (proc / "fd").iterdir():
+        with contextlib.suppress(FileNotFoundError):
+            yield os.readlink(f).startswith("socket:")
+
+
+def resources(pid):
+    proc = Path("/proc") / str(pid)
+    stat = (proc / "stat").read_text().split()
+    return dict(
+        cpu_ticks=int(stat[13]) + int(stat[14]),
+        hz=os.sysconf("SC_CLK_TCK"),
+        rss_kib=int(stat[23]) * os.sysconf("SC_PAGE_SIZE") // 1024,
+        sockets=sum(sockets(proc)),
+        processes=len(list(Path("/proc").glob("[0-9]*"))),
+    )
+
+
+def agent_pid():
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):
+            args = path.read_bytes().split(b"\0")
+            if args[0].endswith(b"/secret-tunnel-agent") and any(
+                a.startswith(b"--stdio-v3") for a in args
+            ):
+                return int(path.parent.name)
+    raise RuntimeError("no scoped agent")
+
+
+def setup(user):
+    import pwd
+
+    uid = pwd.getpwnam(user).pw_uid
+    run = ["runuser", "-u", user, "--"]
+    call("ip", "link", "set", "lo", "up")
+    env = dict(os.environ, ST_LAB_KEY=str(Path.cwd() / "identity"), ST_LAB_USER=user)
+    for key in ("identity", "ENTRY", "JUMP", "PRIMARY", "BACKUP"):
+        call(*run, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
+        env["ST_LAB_" + key] = sp.check_output(
+            ["ssh-keygen", "-lf", key + ".pub"], text=True
+        ).split()[1]
+    namespaces = {}
+    for i, prefix in enumerate(("192.0.2", "198.51.100"), 1):
+        holder = sp.Popen(
+            ["unshare", "-n", "sh", "-c", "echo ready; exec sleep 300"], stdout=sp.PIPE
+        )
+        if holder.stdout.readline() != b"ready\n":
+            raise RuntimeError("namespace failed")
+        ns = ["nsenter", "-t", str(holder.pid), "-n"]
+        namespaces[i] = ns
+        link = "path" + str(i)
+        call(
+            "ip",
+            "link",
+            "add",
+            link,
+            "type",
+            "veth",
+            "peer",
+            "name",
+            "peer",
+            "netns",
+            str(holder.pid),
+        )
+        for cmd, dev, suffix in [([], link, ".1/30"), (ns, "peer", ".2/30")]:
+            call(*cmd, "ip", "addr", "add", prefix + suffix, "dev", dev)
+            call(*cmd, "ip", "link", "set", dev, "up")
+        call(*ns, "ip", "link", "set", "lo", "up")
+        server = sp.Popen(
+            [*ns, sys.executable, "-B", "recovery.py", "--echo", str(i)], stdout=sp.PIPE
+        )
+        if server.stdout.readline() != b"ready\n":
+            raise RuntimeError("echo failed")
+    servers = {}
+    for name, addr, port, ns in [
+        ("ENTRY", LOCAL, 32101, []),
+        ("JUMP", LOCAL, 32102, []),
+        ("PRIMARY", "192.0.2.2", 32103, namespaces[1]),
+        ("BACKUP", "198.51.100.2", 32103, namespaces[2]),
+    ]:
+        servers[name] = sp.Popen(
+            [
+                *ns,
+                "/usr/sbin/sshd",
+                "-D",
+                "-e",
+                "-h",
+                str(Path.cwd() / name),
+                "-p",
+                str(port),
+                "-o",
+                "ListenAddress=" + addr,
+                "-o",
+                "AllowUsers=" + user,
+                "-o",
+                "AuthorizedKeysFile=" + str(Path.cwd() / "identity.pub"),
+                "-o",
+                "PasswordAuthentication=no",
+                "-o",
+                "AuthenticationMethods=publickey",
+                "-o",
+                "PidFile=" + str(Path.cwd() / (name + ".pid")),
+            ],
+            stderr=sp.DEVNULL,
+        )
+    time.sleep(0.15)
+    if any(p.poll() is not None for p in servers.values()):
+        raise RuntimeError("sshd failed")
+    return env, namespaces, uid
+
+
+def inject(case, ns):
+    if case in ("kill", "hang"):
+        pid = agent_pid()
+        os.kill(pid, signal.SIGKILL if case == "kill" else signal.SIGSTOP)
+        return
+    if case in ("jitter", "loss", "rtt"):
+        args = {"jitter": "delay 50ms 25ms", "loss": "loss 3%", "rtt": "delay 80ms"}
+        call(
+            "tc",
+            "qdisc",
+            "replace",
+            "dev",
+            "path1",
+            "root",
+            "netem",
+            *args[case].split(),
+        )
+        return
+    if case == "baseline":
+        return
+    port = {"entry": 32101, "jump": 32102, "socks": PORT, "dns": 53}.get(case, 32103)
+    command = ns[1] if case == "dns" else []
+    action = (
+        ["REJECT", "--reject-with", "tcp-reset"]
+        if case in ("ssh_reset", "entry", "jump", "exit", "backup", "socks")
+        else ["DROP"]
+    )
+    spec = ["-p", "udp" if case == "dns" else "tcp", "--dport", str(port)]
+    if port == 32103:
+        spec.extend(["-d", "192.0.2.2"])
+    call(*command, "iptables", "-A", "OUTPUT", *spec, "-j", *action)
+
+
+def experiment(case, user):
+    if os.getpid() != 1 or socket.if_nameindex() != [(1, "lo")]:
+        raise RuntimeError("requires private PID and network namespaces")
+    epoch = time.monotonic_ns()
+
+    def now():
+        return (time.monotonic_ns() - epoch) // 1000
+
+    lock = threading.Lock()
+
+    def emit(event, **fields):
+        with lock:
+            row = dict(case=case, us=now(), event=event, **fields)
+            print(json.dumps(row), flush=True)
+
+    env, ns, uid = setup(user)
+    env["ST_LAB_CASE"] = case
+    client = sp.Popen(
+        [
+            "./worker",
+            "lab::recovery_worker",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ],
+        user=uid,
+        extra_groups=[],
+        group=uid,
+        env=env,
+        stdin=sp.PIPE,
+        stdout=sp.PIPE,
+        stderr=sp.STDOUT,
+    )
+    ready = threading.Event()
+    retry = threading.Event()
+    reconnect = threading.Event()
+
+    def read():
+        for line in client.stdout:
+            if b"STLAB " in line:
+                stamp, event = line.split(b"STLAB ", 1)[1].split()
+                emit(event.decode(), core_us=int(stamp))
+                if event == b"socks_ready":
+                    ready.set()
+                if event == b"retry_scheduled":
+                    retry.set()
+                if event == b"attempt_primary" and retry.is_set():
+                    reconnect.set()
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    if not ready.wait(15):
+        raise RuntimeError("startup failed")
+    monitor = Monitor()
+    monitor.calibrate(emit)
+    monitor.sample(emit)
+    kinds = ("tcp", "udp", "dns")
+    for kind in kinds:
+        value = probe(kind)
+        emit("before_" + kind, exit=value)
+        if value != 1:
+            raise RuntimeError("unexpected exit")
+    monitor.sample(emit)
+    emit("resources_before", **resources(client.pid))
+    delay = {
+        "hang": 76,
+        "silent": 76,
+        "long": 90,
+        "brief": 2,
+        "dns": 2,
+        "socks": 2,
+        "backup": 5,
+        "baseline": 0,
+        "kill": 0,
+        "jitter": 3,
+        "rtt": 3,
+        "loss": 5,
+    }.get(case, 0.6)
+    emit("fault")
+    if case == "worker_crash":
+        client.kill()
+        if client.wait(timeout=5) != -signal.SIGKILL:
+            raise RuntimeError("kill failed")
+        emit("worker_exited")
+    elif case in ("stop_backoff", "stop_connect"):
+        inject("kill", ns)
+        if not retry.wait(5):
+            raise RuntimeError("missing retry")
+        if case == "stop_connect":
+            inject("silent", ns)
+            if not reconnect.wait(5):
+                raise RuntimeError("missing attempt")
+            time.sleep(0.15)
+        emit("stop")
+        client.stdin.close()
+        if client.wait(timeout=8) != 0:
+            raise RuntimeError("stop failed")
+    else:
+        inject(case, ns)
+    if case in ("worker_crash", "stop_backoff", "stop_connect"):
+        reader.join(1)
+        for kind in kinds:
+            try:
+                value = probe(kind)
+            except (OSError, EOFError):
+                value = None
+            emit("probe", kind=kind, exit=value)
+            if value is not None:
+                raise RuntimeError("unexpected data after shutdown")
+        monitor.sample(emit)
+        release(emit, monitor)
+        emit("finished", shutdown=True)
+        return
+    start = now()
+    restored = False
+    succeeded = set()
+    target = 2 if case == "backup" else 1
+    while now() - start < (delay + 48) * 1e6:
+        if not restored and now() - start >= delay * 1e6:
+            call("iptables", "-F", "OUTPUT")
+            call(*ns[1], "iptables", "-F", "OUTPUT")
+            if case in ("jitter", "rtt", "loss"):
+                call("tc", "qdisc", "del", "dev", "path1", "root")
+            emit("restored")
+            restored = True
+        succeeded.clear()
+        for kind in kinds:
+            try:
+                value = probe(kind)
+            except (OSError, EOFError):
+                value = None
+            emit("probe", kind=kind, exit=value)
+            if restored and value == target:
+                succeeded.add(kind)
+        monitor.sample(emit)
+        if len(succeeded) == 3:
+            break
+        time.sleep(0.15)
+    emit("resources_after", **resources(client.pid))
+    emit("stop")
+    client.stdin.close()
+    if client.wait(timeout=8) != 0:
+        raise RuntimeError("worker failed")
+    reader.join(1)
+    release(emit, monitor)
+    emit("finished", delivery=len(succeeded) == 3)
+    if len(succeeded) != 3:
+        raise SystemExit(2)
+
+
+def release(emit, monitor):
+    with socket.socket() as bind:
+        bind.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        bind.bind((LOCAL, PORT))
+    emit("released")
+    monitor.sample(emit)
+    monitor.calibrate(emit)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--binary", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    parser.add_argument("--repeat", type=int, default=1)
+    args = parser.parse_args()
+    from vm import context, shell
+
+    home = Path(os.environ["LIMA_HOME"]).resolve()
+    if home == Path.home() / ".lima" or args.repeat < 1:
+        parser.error("isolated guest and positive repeat required")
+    context()
+    digest = json.loads((home / "lab.json").read_text())["digest"]
+    failed = False
+    args.out.mkdir(parents=True, exist_ok=False)
+    folder = shell("mktemp", "-d", ".st-a3.XXXXXXXXXX")
+    if not folder.startswith(".st-a3.") or not folder[7:].isalnum():
+        raise ValueError("unexpected guest folder")
+    try:
+        for file, name in [
+            (args.binary, "worker"),
+            (Path(__file__), "recovery.py"),
+            (Path(__file__).with_name("run.py"), "run.py"),
+        ]:
+            with file.open("rb") as src:
+                sp.run(
+                    [
+                        "limactl",
+                        "shell",
+                        "lab",
+                        "--",
+                        "sh",
+                        "-ec",
+                        f"cat > {folder}/{name}; chmod 700 {folder}/{name}",
+                    ],
+                    stdin=src,
+                    check=True,
+                    cwd="/",
+                )
+        for i, case in enumerate(list(args.cases) * args.repeat):
+            print(i, case, flush=True)
+            with (args.out / f"{i:03}-{case}.jsonl").open("x") as stream:
+                row = dict(
+                    case=case,
+                    event="manifest",
+                    agent_sha256=digest,
+                    sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(),
+                )
+                print(json.dumps(row), file=stream, flush=True)
+                shell("mkdir", folder + "/" + str(i))
+                try:
+                    result = sp.run(
+                        [
+                            "limactl",
+                            "shell",
+                            "lab",
+                            "--",
+                            "sh",
+                            "-ec",
+                            f"cd {folder}/{i}; ln -s ../worker; ln -s ../recovery.py; ln -s ../run.py; exec sudo unshare -npf --mount-proc --kill-child python3 -B recovery.py --guest {case} $(id -un)",
+                        ],
+                        stdout=stream,
+                        timeout=195,
+                        cwd="/",
+                    )
+                    code = result.returncode
+                except sp.TimeoutExpired:
+                    code = 124
+                if code:
+                    failed = True
+                    print(
+                        json.dumps(dict(case=case, event="harness_error", code=code)),
+                        file=stream,
+                    )
+                    print("harness error", flush=True)
+    finally:
+        shell("rm", "-rf", "--", folder)
+    if failed:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--echo"]:
+        destination(bytes([int(sys.argv[2])]))
+    elif sys.argv[1:2] == ["--guest"]:
+        experiment(*sys.argv[2:])
+    else:
+        main()

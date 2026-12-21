@@ -43,6 +43,7 @@ pub struct RedirectStatus {
     pub pid: Option<u32>,
     pub administrator: bool,
     pub last_error: String,
+    pub error_code: Option<secret_tunnel_core::session_api::ErrorCode>,
     pub component_available: bool,
     pub tun_available: bool,
     pub domain_stats: DomainStats,
@@ -399,13 +400,13 @@ impl RedirectState {
                 self.service_mode=true;
                 return RedirectStatus{running:guard.ready,starting:!guard.ready,platform:"windows".into(),requires_administrator:true,
                     supports_system_ssh:false,supports_domains:true,setup_message:"Защита работает в системной службе".into(),pid:guard.pid,
-                    administrator:administrator(),last_error:guard.error.clone(),component_available:true,tun_available:false,
+                    administrator:administrator(),last_error:guard.error.clone(),error_code:(!guard.ready && !guard.error.is_empty()).then_some(secret_tunnel_core::session_api::ErrorCode::OsCaptureFailed),component_available:true,tun_available:false,
                     domain_stats:DomainStats::default(),system_dns_protected:true,system_dns_blocking:!guard.ready,
                     application_guard:serde_json::to_value(guard).ok()};
             }
             Err(error) if self.service_mode => return RedirectStatus{running:false,starting:false,platform:"windows".into(),requires_administrator:true,
                 supports_system_ssh:false,supports_domains:true,setup_message:"Состояние службы защиты не подтверждено".into(),pid:None,
-                administrator:administrator(),last_error:error.clone(),component_available:true,tun_available:false,domain_stats:DomainStats::default(),
+                administrator:administrator(),last_error:error.clone(),error_code:Some(secret_tunnel_core::session_api::ErrorCode::OsCaptureFailed),component_available:true,tun_available:false,domain_stats:DomainStats::default(),
                 system_dns_protected:false,system_dns_blocking:false,application_guard:Some(json!({"active":false,"ready":false,"error":error}))},
             Ok(_) => self.service_mode=false,
             _=>{},
@@ -433,6 +434,7 @@ impl RedirectState {
             pid: self.child.as_ref().map(Child::id),
             administrator: administrator(),
             last_error: self.error.clone(),
+            error_code: (!self.error.is_empty()).then_some(secret_tunnel_core::session_api::ErrorCode::OsCaptureFailed),
             component_available: false,
             tun_available: false,
             domain_stats: self.stats.lock().map(|s| s.clone()).unwrap_or_default(),

@@ -656,7 +656,7 @@ fn default_reconnect_delay_seconds() -> u16 {
 struct AppState {
     redirect: Mutex<platform_redirect::RedirectState>,
     runtime: Mutex<Option<TunnelRuntime>>,
-    control: Controller<AppConfig, DesktopRetry>,
+    control: Controller<AppConfig, DesktopRetry, secret_tunnel_core::session_api::ErrorCode>,
     cached_status: Mutex<TunnelStatus>,
     #[cfg(windows)]
     recovery: Mutex<Option<(u64, windows_recovery::Status)>>,
@@ -2035,6 +2035,7 @@ fn start_session_workers(app: tauri::AppHandle) {
             }
             let snapshot = state.control.snapshot();
             let mut failure = None;
+            let mut cause = None;
             let mut healthy_generation = None;
             let retired = {
                 let mut slot = state.runtime.lock().unwrap();
@@ -2063,7 +2064,20 @@ fn start_session_workers(app: tauri::AppHandle) {
                                 Some(Err(e))=>{runtime.probe_failures+=1;(runtime.probe_failures>=2).then_some(e)}, _=>None,
                             }
                         } else {None};
-                        match path_error.map(|e|Ok(Some(e))).unwrap_or_else(||runtime.try_wait()) {
+                        let outcome = if let Some(error) = path_error {
+                            cause = Some(error.code);
+                            Ok(Some(error.message))
+                        } else {
+                            match &runtime.handle {
+                                #[cfg(feature = "embedded-ssh")]
+                                TunnelHandle::Embedded(handle) => Ok(handle.try_wait_typed().map(|error| {
+                                    cause = Some(error.code);
+                                    error.message
+                                })),
+                                TunnelHandle::System(..) => runtime.try_wait(),
+                            }
+                        };
+                        match outcome {
                             Ok(None) => {
                                 healthy_generation = Some(runtime.generation);
                                 #[cfg(all(any(target_os = "macos", windows), feature = "embedded-ssh"))]
@@ -2097,12 +2111,14 @@ fn start_session_workers(app: tauri::AppHandle) {
             }
             if let Some(runtime) = retired {
                 if let Some(error) = failure {
+                    let retryable = cause.filter(|code| !matches!(code, secret_tunnel_core::session_api::ErrorCode::DnsFailed | secret_tunnel_core::session_api::ErrorCode::RecoveryFailed))
+                        .map_or_else(|| secret_tunnel_session_control::retryable(&error), |code| code.retryable());
                     let retry = snapshot.plan.as_ref()
-                        .filter(|plan| (plan.settings.auto_reconnect || plan.settings.backup_server_id.is_some()) && secret_tunnel_session_control::retryable(&error))
+                        .filter(|plan| (plan.settings.auto_reconnect || plan.settings.backup_server_id.is_some()) && retryable)
                         .map(|plan| Duration::from_secs(plan.settings.reconnect_delay_seconds.max(1).into()));
                     log_line(&state.logs, format!("Tunnel failed: {error}"));
-                    route_failed(&state, runtime.generation, &error);
-                    state.control.failed(runtime.generation, error, retry, Instant::now());
+                    route_failed_cause(&state, runtime.generation, &error, retryable);
+                    state.control.failed_with_code(runtime.generation, error, cause, retry, Instant::now());
                 }
                 runtime.stop(&state.logs);
                 finish_session(&state);
@@ -2146,13 +2162,13 @@ fn start_session_workers(app: tauri::AppHandle) {
                 match result {
                     Ok(runtime) => {
                         let path = if plan.settings.backup_server_id.is_some() {
-                            runtime.proxy.host.parse::<std::net::IpAddr>().map_err(|e: std::net::AddrParseError| e.to_string()).and_then(|ip|
-                                connection_checks::verify_route_with_dns((ip, runtime.proxy.port).into(), runtime.ssh_engine() == "embedded", runtime.dns_policy()))
+                            runtime.proxy.host.parse::<std::net::IpAddr>().map_err(|e: std::net::AddrParseError| secret_tunnel_core::session_api::ApiError::new(secret_tunnel_core::session_api::ErrorCode::InvalidEndpoint,e.to_string())).and_then(|ip|
+                                connection_checks::verify_route_typed((ip, runtime.proxy.port).into(), runtime.ssh_engine() == "embedded", runtime.dns_policy()))
                         } else { Ok(()) };
                         if let Err(error) = path {
                             runtime.stop(&state.logs);
-                            route_failed(&state, generation, &error);
-                            state.control.failed(generation, error, Some(Duration::from_secs(plan.settings.reconnect_delay_seconds.into())), Instant::now());
+                            route_failed(&state, generation, &error.message);
+                            state.control.failed_with_code(generation, error.message, Some(error.code), Some(Duration::from_secs(plan.settings.reconnect_delay_seconds.into())), Instant::now());
                             continue;
                         }
                         if plan.settings.verify_proxy_on_start && state.control.current(generation) {
@@ -2195,7 +2211,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                         route_failed_cause(&state,generation,&error.message,error.code.retryable());
                         state
                             .control
-                            .failed(generation, error.message, retry, Instant::now());
+                            .failed_with_code(generation, error.message, Some(error.code), retry, Instant::now());
                     }
                 }
             }
@@ -2501,7 +2517,7 @@ fn tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
             Phase::Failed => CorePhase::Failed,
         };
         let sample = Snapshot {
-            phase, generation: snapshot.generation,
+            phase, generation: snapshot.generation, error: snapshot.error_code,
             rx: status.rx_total, tx: status.tx_total,
             probes: status.checks.probes(),
             active_dns: live.filter(|r| r.ssh_engine()=="embedded").map(TunnelRuntime::dns_policy),

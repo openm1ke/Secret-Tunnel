@@ -79,12 +79,14 @@
       ]
     },
     "fault-lab": {
-      "summary": "B1/A1 SSH phase deadlines, cold VM and packet control calibration",
+      "summary": "B1/A1 SSH deadlines and cold VM, A2/A3 packet controls and recovery",
       "entry": [
         "scripts/fault_lab/run.py#attempt",
         "tunnel-core/src/fault_lab.rs#measured_startup",
         "scripts/fault_lab/packets.py#verdict",
         "scripts/fault_lab/cold.py#cycle",
+        "scripts/fault_lab/recovery.py#experiment",
+        "scripts/fault_lab/recovery_report.py#summarize",
         "docs/development/NETWORK-FAULT-LAB.md"
       ],
       "flow": "Isolated worker → pinned SSH → STMUX → TCP/UDP echo. Separate packet witnesses calibrate positive and negative controls.",

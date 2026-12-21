@@ -40,7 +40,7 @@ pub fn enroll_password(server: EmbeddedServer, pin: String, password: String, bi
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(35), async {
             let options = EmbeddedOptions { host_key_sha256: Some(pin.clone()), bind_physical_interface: bind_physical, ..Default::default() };
-            let mut session = handshake(&server, (server.host.as_str(), server.port), options.clone(), Arc::new(TcpObserver::default())).await?;
+            let mut session = handshake(&server, (server.host.as_str(), server.port), options.clone(), Arc::new(TcpObserver::default()), None).await?;
             let result = async {
                 let auth = session.authenticate_password(&server.user, password).await.map_err(|_| "Ошибка входа по паролю. Проверьте логин и настройки SSH.".to_string())?;
                 if !auth.success() { return Err("Сервер не принял логин или пароль. Проверьте данные из письма хостера. Если вход по паролю выключен, выберите готовый SSH-ключ.".into()); }
@@ -49,7 +49,7 @@ pub fn enroll_password(server: EmbeddedServer, pin: String, password: String, bi
             let _ = session.disconnect(russh::Disconnect::ByApplication, "", "English").await;
             result?;
             // A successful append is insufficient: the server may ignore this authorized_keys file.
-            let mut verification = handshake(&server, (server.host.as_str(), server.port), options, Arc::new(TcpObserver::default())).await?;
+            let mut verification = handshake(&server, (server.host.as_str(), server.port), options, Arc::new(TcpObserver::default()), None).await?;
             let result = authenticate_ssh(&server, &mut verification, identity).await;
             let _ = verification.disconnect(russh::Disconnect::ByApplication, "", "English").await;
             result.map_err(|_| "Ключ добавлен, но сервер не разрешил вход по нему. Проверьте PublicKeyAuthentication и AuthorizedKeysFile в настройках SSH.".into())

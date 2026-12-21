@@ -25,11 +25,12 @@ impl Phase {
     }
 }
 #[derive(Clone)]
-pub struct Snapshot<P> {
+pub struct Snapshot<P, E = ()> {
     pub generation: u64,
     pub plan: Option<P>,
     pub phase: Phase,
     pub error: String,
+    pub error_code: Option<E>,
     pub retry_in_ms: u64,
 }
 /// Native owners may inject the shared engine's policy without a dependency cycle.
@@ -81,17 +82,17 @@ impl RetryPolicy for LegacyRetry {
         })
     }
 }
-struct State<P, R> {
-    snapshot: Snapshot<P>,
+struct State<P, R, E> {
+    snapshot: Snapshot<P, E>,
     in_flight: bool,
     retry_at: Instant,
     policy: R,
 }
-pub struct PolicyController<P, R: RetryPolicy> {
-    state: Mutex<State<P, R>>,
+pub struct PolicyController<P, R: RetryPolicy, E = ()> {
+    state: Mutex<State<P, R, E>>,
 }
 pub type Controller<P> = PolicyController<P, LegacyRetry>;
-impl<P: Clone, R: RetryPolicy> Default for PolicyController<P, R> {
+impl<P: Clone, R: RetryPolicy, E: Clone> Default for PolicyController<P, R, E> {
     fn default() -> Self {
         Self {
             state: Mutex::new(State {
@@ -100,6 +101,7 @@ impl<P: Clone, R: RetryPolicy> Default for PolicyController<P, R> {
                     plan: None,
                     phase: Phase::Stopped,
                     error: String::new(),
+                    error_code: None,
                     retry_in_ms: 0,
                 },
                 in_flight: false,
@@ -109,8 +111,8 @@ impl<P: Clone, R: RetryPolicy> Default for PolicyController<P, R> {
         }
     }
 }
-impl<P: Clone, R: RetryPolicy> PolicyController<P, R> {
-    pub fn snapshot(&self) -> Snapshot<P> {
+impl<P: Clone, R: RetryPolicy, E: Clone> PolicyController<P, R, E> {
+    pub fn snapshot(&self) -> Snapshot<P, E> {
         let state = self.state.lock().unwrap();
         let mut snapshot = state.snapshot.clone();
         snapshot.retry_in_ms = if snapshot.phase == Phase::Reconnecting {
@@ -132,6 +134,7 @@ impl<P: Clone, R: RetryPolicy> PolicyController<P, R> {
         state.snapshot.plan = Some(plan);
         state.snapshot.phase = Phase::Starting;
         state.snapshot.error.clear();
+        state.snapshot.error_code = None;
         state.in_flight = false;
         state.policy.reset();
         state.retry_at = Instant::now();
@@ -143,6 +146,7 @@ impl<P: Clone, R: RetryPolicy> PolicyController<P, R> {
         state.snapshot.plan = None;
         state.snapshot.phase = Phase::Stopping;
         state.snapshot.error.clear();
+        state.snapshot.error_code = None;
         state.in_flight = false;
         state.policy.reset();
     }
@@ -156,7 +160,7 @@ impl<P: Clone, R: RetryPolicy> PolicyController<P, R> {
         let state = self.state.lock().unwrap();
         state.snapshot.generation == generation && state.snapshot.plan.is_some()
     }
-    pub fn attempt(&self, now: Instant) -> Option<Snapshot<P>> {
+    pub fn attempt(&self, now: Instant) -> Option<Snapshot<P, E>> {
         let mut state = self.state.lock().unwrap();
         if state.in_flight
             || state.snapshot.plan.is_none()
@@ -171,13 +175,17 @@ impl<P: Clone, R: RetryPolicy> PolicyController<P, R> {
     /// Install the ready runtime atomically against Stop. The closure must not block.
     pub fn publish(&self, generation: u64, install: impl FnOnce()) -> bool {
         let mut state = self.state.lock().unwrap();
-        if state.snapshot.generation != generation || state.snapshot.plan.is_none() {
+        if !state.in_flight
+            || state.snapshot.generation != generation
+            || state.snapshot.plan.is_none()
+        {
             return false;
         }
         install();
         state.in_flight = false;
         state.snapshot.phase = Phase::Running;
         state.snapshot.error.clear();
+        state.snapshot.error_code = None;
         state.policy.published(Instant::now());
         true
     }
@@ -190,12 +198,23 @@ impl<P: Clone, R: RetryPolicy> PolicyController<P, R> {
         }
     }
     pub fn failed(&self, generation: u64, error: String, retry: Option<Duration>, now: Instant) {
+        self.failed_with_code(generation, error, None, retry, now)
+    }
+    pub fn failed_with_code(
+        &self,
+        generation: u64,
+        error: String,
+        code: Option<E>,
+        retry: Option<Duration>,
+        now: Instant,
+    ) {
         let mut state = self.state.lock().unwrap();
         if state.snapshot.generation != generation || state.snapshot.plan.is_none() {
             return;
         }
         state.in_flight = false;
         state.snapshot.error = error;
+        state.snapshot.error_code = code;
         if let Some(delay) = state.policy.failed(generation, retry, now) {
             state.retry_at = now + delay;
             state.snapshot.phase = Phase::Reconnecting;
@@ -369,5 +388,76 @@ mod tests {
         assert!(!retryable("AGENT_MISSING: install agent"));
         assert!(!retryable("AGENT_INCOMPATIBLE: STMUX003 required"));
         assert!(retryable("AGENT_CHECK_TIMEOUT: check timed out"));
+    }
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_duplicate_completion() {
+        let control = Controller::default();
+        control.request(());
+        let attempt = control.attempt(Instant::now()).unwrap();
+        assert!(control.publish(attempt.generation, || {}));
+        assert!(!control.publish(attempt.generation, || panic!("duplicate install")));
+    }
+
+    #[test]
+    fn rejects_late_success_during_backoff() {
+        let control = Controller::default();
+        control.request(());
+        let now = Instant::now();
+        let attempt = control.attempt(now).unwrap();
+        control.failed(
+            attempt.generation,
+            "lost".into(),
+            Some(Duration::from_secs(1)),
+            now,
+        );
+        assert!(!control.publish(attempt.generation, || panic!("lost attempt installed")));
+        assert_eq!(control.snapshot().phase, Phase::Reconnecting);
+    }
+
+    #[test]
+    fn concurrent_owners_and_replaced_plan() {
+        let control = PolicyController::<_, LegacyRetry, u8>::default();
+        assert!(control.request("old"));
+        let winners = std::thread::scope(|scope| {
+            let jobs = (0..8)
+                .map(|_| scope.spawn(|| control.attempt(Instant::now())))
+                .collect::<Vec<_>>();
+            jobs.into_iter()
+                .filter_map(|job| job.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(winners.len(), 1);
+        let old = winners[0].generation;
+        control.failed_with_code(
+            old,
+            "lost".into(),
+            Some(7),
+            Some(Duration::from_secs(1)),
+            Instant::now(),
+        );
+        assert_eq!(control.snapshot().error_code, Some(7));
+        control.cancel();
+        assert!(control.request("new"));
+        let next = control.attempt(Instant::now()).unwrap();
+        assert_eq!(next.error_code, None);
+        assert!(!control.publish(old, || panic!("old plan installed")));
+        control.failed_with_code(old, "stale".into(), Some(8), None, Instant::now());
+        assert!(control.publish(next.generation, || {}));
+        assert_eq!(control.snapshot().plan, Some("new"));
+        assert_eq!(control.snapshot().error_code, None);
+    }
+
+    #[test]
+    fn external_ssh_text_is_only_a_backoff_hint() {
+        assert!(!retryable("Host key verification failed."));
+        assert!(!retryable("Permission denied (publickey)."));
+        assert!(retryable("ssh exited with exit status: 255"));
+        assert!(retryable("Проверка ключа хоста не пройдена"));
     }
 }

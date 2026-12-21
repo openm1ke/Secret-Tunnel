@@ -146,3 +146,130 @@ async fn measured_startup() {
         }
     }
 }
+
+// Exercise the real session reducer and Core in a disposable Linux network
+// namespace. The lab owns the polling loop, not an installed GUI or VPN.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "scripts/fault_lab/recovery.py creates isolated peers and keys"]
+fn recovery_worker() {
+    use crate::desktop_recovery::DesktopRetry;
+    use crate::failover::Failover;
+    use secret_tunnel_session_control::PolicyController;
+
+    let get = |key| std::env::var(key).unwrap();
+    let mode = get("ST_LAB_CASE");
+    assert!(RUN
+        .set(Run {
+            epoch: Instant::now(),
+            fault: mode.clone(),
+            delay_ms: 0
+        })
+        .is_ok());
+    let control = Arc::new(PolicyController::<(), DesktopRetry>::default());
+    let mut routes = Failover::new(mode == "backup");
+    assert!(control.request(()));
+    let stop = control.clone();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        stop.cancel();
+        mark("stop_requested");
+    });
+    let server = |host: &str, port| EmbeddedServer {
+        name: "lab".into(),
+        host: host.into(),
+        port,
+        user: get("ST_LAB_USER"),
+        key_path: get("ST_LAB_KEY"),
+        strict_host_key_checking: "yes".into(),
+    };
+    let elapsed = || RUN.get().unwrap().epoch.elapsed().as_millis() as u64;
+    let pause = Duration::from_millis(10);
+    while control.snapshot().plan.is_some() {
+        let Some(attempt) = control.attempt(Instant::now()) else {
+            std::thread::sleep(pause);
+            continue;
+        };
+        let gen = attempt.generation;
+        mark(if routes.backup {
+            "attempt_backup"
+        } else {
+            "attempt_primary"
+        });
+        let mut options = EmbeddedOptions {
+            host_key_sha256: Some(get(if routes.backup {
+                "ST_LAB_BACKUP"
+            } else {
+                "ST_LAB_PRIMARY"
+            })),
+            probe_ipv6: false,
+            ..Default::default()
+        };
+        options.dns.resolver = std::net::Ipv4Addr::LOCALHOST;
+        if !routes.backup {
+            for (port, pin) in [(32101, "ST_LAB_ENTRY"), (32102, "ST_LAB_JUMP")] {
+                options.jumps.push(EmbeddedJump {
+                    server: server("127.0.0.1", port),
+                    host_key_sha256: Some(get(pin)),
+                });
+            }
+        }
+        let target = if routes.backup {
+            "198.51.100.2"
+        } else {
+            "192.0.2.2"
+        };
+        let result = start_typed_cancellable(
+            server(target, 32103),
+            EmbeddedProxy {
+                host: "127.0.0.1".into(),
+                port: 32100,
+            },
+            Arc::new(Mutex::new(Vec::new())),
+            options,
+            &|| !control.current(gen),
+        );
+        let error = match result {
+            Err(error) => error,
+            Ok(handle) => {
+                if !control.publish(gen, || mark("socks_ready")) {
+                    handle.stop();
+                    break;
+                }
+                let failure = loop {
+                    if !control.current(gen) {
+                        break None;
+                    }
+                    if let Some(error) = handle.try_wait_typed() {
+                        break Some(error);
+                    }
+                    control.healthy(gen, Instant::now());
+                    routes.healthy(elapsed());
+                    std::thread::sleep(pause);
+                };
+                mark("retired");
+                handle.stop();
+                let Some(error) = failure else { break };
+                error
+            }
+        };
+        if !control.current(gen) {
+            break;
+        }
+        mark(&format!("detected_{:?}", error.code));
+        let retry = error.code.retryable();
+        if routes.failed(retry, elapsed()) {
+            mark("failover");
+        }
+        control.failed(
+            gen,
+            error.message,
+            retry.then_some(Duration::from_secs(1)),
+            Instant::now(),
+        );
+        mark(if retry { "retry_scheduled" } else { "terminal" });
+    }
+    control.stopped();
+    mark("stopped");
+}

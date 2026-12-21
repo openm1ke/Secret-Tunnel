@@ -146,7 +146,7 @@ fn start_config(mut cfg:Config)->Result<(),session_api::ApiError> {
         logs(),
         EmbeddedOptions {
             security_observer: None,
-            on_exit:Some(Arc::new(move||session_api::source().failed(generation,session_api::ErrorCode::OperationFailed))),
+            on_exit:Some(Arc::new(move|code|session_api::source().failed(generation,code))),
             dns: cfg.dns,
             host_key_sha256: Some(cfg.host_key_sha256),
             observed_host_key: Some(observed()),

@@ -47,3 +47,36 @@ class Lab(unittest.TestCase):
         self.assertEqual(series["outcomes"]["first"], {"unfinished": 1, "open_timeout": 1})
         self.assertEqual(series["not_ready"], 1)
         self.assertFalse(series["completed_phases"])
+
+    def test_control_calibration_and_drops(self):
+        from fault_lab.recovery_report import control
+        sample = dict(event="control", direct=True, observed=2, hits=0, drops=0)
+        calibration = dict(sample, event="calibration", hits=4)
+        rows = [calibration, sample, dict(event="fault"), dict(event="probe"),
+                sample.copy(), dict(event="released"), sample, calibration]
+        self.assertEqual(control(rows), "PASS")
+        self.assertEqual(control(rows[:-1]), "UNKNOWN")
+        rows[4]["drops"] = 1
+        self.assertEqual(control(rows), "UNKNOWN")
+        rows[4]["hits"] = 1
+        self.assertEqual(control(rows), "FAIL")
+
+    def test_backup_requires_all_three_responses_from_second_exit(self):
+        from fault_lab.recovery_report import summarize
+        rows = [dict(case="backup", event="fault", us=0),
+                dict(event="detected_NetworkUnavailable", us=10),
+                dict(event="socks_ready", us=30)]
+        rows += [dict(event="probe", us=i*1000, kind=kind, exit=2)
+                 for i, kind in enumerate(("tcp", "udp", "dns"), 1)]
+        rows.append(dict(event="finished", delivery=True, us=4000))
+        self.assertEqual(summarize(rows)["recovery_ms"], 3)
+        rows[5]["exit"] = 1
+        self.assertEqual(summarize(rows)["delivery"], "FAIL")
+
+    def test_percentiles_exclude_censored_samples_but_keep_them_in_denominator(self):
+        from fault_lab.recovery_report import aggregate
+        rows = [dict(delivery="PASS", recovery_ms=i) for i in range(1,21)]
+        rows.append(dict(delivery="UNKNOWN"))
+        self.assertEqual(aggregate(rows)["n"], 21)
+        self.assertEqual(aggregate(rows)["p95_ms"], 19)
+        self.assertIsNone(aggregate(rows)["p99_ms"])

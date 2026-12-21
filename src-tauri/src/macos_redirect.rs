@@ -688,6 +688,7 @@ impl RedirectState {
             pid: self.child.as_ref().map(Child::id),
             administrator: false,
             last_error: self.error.clone(),
+            error_code: (!self.error.is_empty()).then_some(secret_tunnel_core::session_api::ErrorCode::OsCaptureFailed),
             component_available: false,
             tun_available: false,
             platform: "macos".into(),

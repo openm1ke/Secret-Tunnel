@@ -28,6 +28,8 @@ CASES = (
     "hang",
     "silent",
     "blackhole_backup",
+    "bad_backup",
+    "stop_preflight",
     "downlink",
     "readdress",
     "pause20",
@@ -387,8 +389,10 @@ def experiment(case, user, policy="current", duration="0"):
             print(json.dumps(row), flush=True)
 
     env, ns, uid = setup(user)
-    env["ST_LAB_CASE"] = case
+    env["ST_LAB_CASE"] = "backup" if case == "stop_preflight" else case
     env["ST_LAB_POLICY"] = policy
+    if case == "bad_backup":
+        env["ST_LAB_BACKUP"] = env["ST_LAB_PRIMARY"]
     if case in MODES:
         import performance
 
@@ -414,6 +418,10 @@ def experiment(case, user, policy="current", duration="0"):
     retry = threading.Event()
     reconnect = threading.Event()
 
+    preflight = threading.Event()
+    terminal = threading.Event()
+    rejected = threading.Event()
+
     def read():
         for line in client.stdout:
             if b"STMETRIC " in line:
@@ -421,6 +429,12 @@ def experiment(case, user, policy="current", duration="0"):
             if b"STLAB " in line:
                 stamp, event = line.split(b"STLAB ", 1)[1].split()
                 emit(event.decode(), core_us=int(stamp))
+                if event == b"preflight_start":
+                    preflight.set()
+                if event == b"terminal":
+                    terminal.set()
+                if event in (b"detected_HostKeyRejected", b"preflight_key_rejected"):
+                    rejected.set()
                 if event == b"socks_ready":
                     ready.set()
                 if event == b"retry_scheduled":
@@ -436,6 +450,16 @@ def experiment(case, user, policy="current", duration="0"):
     monitor.calibrate(emit)
     monitor.sample(emit)
     kinds = ("tcp", "udp", "dns")
+    if case in (
+        "backup",
+        "blackhole_backup",
+        "bad_backup",
+        "stop_preflight",
+        "stop_connect",
+        "stop_backoff",
+        "worker_crash",
+    ):
+        kinds += ("tcp6", "udp6")
     for kind in kinds:
         value = probe(kind)
         emit("before_" + kind, exit=value)
@@ -476,30 +500,98 @@ def experiment(case, user, policy="current", duration="0"):
         "rtt": 3,
         "loss": 5,
     }.get(case, 0.6)
+
+    # Continue exercising the direct control path while a backup handshake
+    # or cancellation is outstanding, even if the worker has no listener.
+    def wait_exit(seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            monitor.sample(emit)
+            try:
+                return client.wait(
+                    timeout=min(0.1, max(0, deadline - time.monotonic()))
+                )
+            except sp.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    raise
+
+    def wait_stage(stage):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            monitor.sample(emit)
+            if stage.wait(0.1):
+                return True
+        return stage.is_set()
+
     emit("fault", policy=policy, load1=os.getloadavg()[0])
-    if case == "worker_crash":
+    if case == "bad_backup":
+        inject("backup", ns)
+        if wait_exit(12) != 0:
+            raise RuntimeError("owner failed")
+        reader.join(1)
+        if not (terminal.is_set() and rejected.is_set()):
+            raise RuntimeError("no terminal rejection")
+        for kind in kinds:
+            if kind == "tcp6":
+                monitor.sample(emit)
+            try:
+                value = probe(kind)
+            except (OSError, EOFError):
+                value = None
+            emit("probe", kind=kind, exit=value)
+            monitor.sample(emit)
+            if value is not None:
+                raise RuntimeError("data after rejected key")
+        release(emit, monitor)
+        emit("finished", shutdown=True)
+        return
+    if case == "stop_preflight":
+        # Stall the reserve TCP handshake, then cancel the current generation.
+        call(
+            "iptables",
+            "-A",
+            "OUTPUT",
+            "-o",
+            "path2",
+            "-p",
+            "tcp",
+            "--dport",
+            "32103",
+            "-j",
+            "DROP",
+        )
+        inject("backup", ns)
+        if not wait_stage(preflight):
+            raise RuntimeError("no preflight")
+        emit("stop")
+        client.stdin.close()
+        if wait_exit(8) != 0:
+            raise RuntimeError("stop failed")
+    elif case == "worker_crash":
         client.kill()
-        if client.wait(timeout=5) != -signal.SIGKILL:
+        if wait_exit(5) != -signal.SIGKILL:
             raise RuntimeError("kill failed")
         emit("worker_exited")
     elif case in ("stop_backoff", "stop_connect"):
         inject("kill", ns)
-        if not retry.wait(5):
+        if not wait_stage(retry):
             raise RuntimeError("missing retry")
         if case == "stop_connect":
             inject("silent", ns)
-            if not reconnect.wait(5):
+            if not wait_stage(reconnect):
                 raise RuntimeError("missing attempt")
             time.sleep(0.15)
         emit("stop")
         client.stdin.close()
-        if client.wait(timeout=8) != 0:
+        if wait_exit(8) != 0:
             raise RuntimeError("stop failed")
     else:
         inject(case, ns)
-    if case in ("worker_crash", "stop_backoff", "stop_connect"):
+    if case in ("worker_crash", "stop_backoff", "stop_connect", "stop_preflight"):
         reader.join(1)
         for kind in kinds:
+            if kind == "tcp6":
+                monitor.sample(emit)
             try:
                 value = probe(kind)
             except (OSError, EOFError):
@@ -528,9 +620,15 @@ def experiment(case, user, policy="current", duration="0"):
                 call("ip", "addr", "add", "192.0.2.5/29", "dev", "path1")
                 call("ip", "link", "set", "path1", "up")
             emit("restored")
+            if case == "readdress" and policy == "signal":
+                client.stdin.write(b"address_changed\n" * 10)
+                client.stdin.flush()
+                emit("change_burst", count=10)
             restored = True
         succeeded.clear()
         for kind in kinds:
+            if kind == "tcp6":
+                monitor.sample(emit)
             try:
                 value = probe(kind)
             except (OSError, EOFError):
@@ -539,7 +637,7 @@ def experiment(case, user, policy="current", duration="0"):
             if (restored or case == "blackhole_backup") and value == target:
                 succeeded.add(kind)
         monitor.sample(emit)
-        if len(succeeded) == 3:
+        if len(succeeded) == len(kinds):
             break
         time.sleep(0.15)
     emit("resources_after", **resources(client.pid))
@@ -549,8 +647,8 @@ def experiment(case, user, policy="current", duration="0"):
         raise RuntimeError("worker failed")
     reader.join(1)
     release(emit, monitor)
-    emit("finished", delivery=len(succeeded) == 3)
-    if len(succeeded) != 3:
+    emit("finished", delivery=len(succeeded) == len(kinds))
+    if len(succeeded) != len(kinds):
         raise SystemExit(2)
 
 
@@ -567,7 +665,11 @@ def release(emit, monitor):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--policy", choices=("current", "candidate"), default="current")
+    parser.add_argument(
+        "--policy",
+        choices=("current", "candidate", "signal", "preflight"),
+        default="current",
+    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--soak", choices=PROFILES)
     group.add_argument("--bench", nargs="+", choices=MODES)
@@ -579,7 +681,7 @@ def main():
     )
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    group.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    group.add_argument("--cases", nargs="+", choices=CASES)
     parser.add_argument("--repeat", type=int, default=1)
     args = parser.parse_args()
     if args.soak:
@@ -588,6 +690,14 @@ def main():
         args.cases = args.bench
     if not 0 <= args.trials <= 1000 or (args.trials and not args.bench):
         parser.error("trials require --bench and 0..1000")
+    if args.cases is None:
+        args.cases = [
+            case
+            for case in CASES
+            if case != "stop_preflight" or args.policy == "preflight"
+        ]
+    if args.policy != "preflight" and "stop_preflight" in args.cases:
+        parser.error("stop_preflight requires --policy preflight")
     seconds = PROFILES.get(args.soak, args.trials)
     from vm import context, shell
 
@@ -604,6 +714,7 @@ def main():
     if not folder.startswith(".st-a3.") or not folder[7:].isalnum():
         raise ValueError("unexpected guest folder")
     try:
+        hashes = {}
         for file, name in [
             (args.binary, "worker"),
             (Path(__file__), "recovery.py"),
@@ -611,21 +722,22 @@ def main():
             (Path(__file__).with_name("soak.py"), "soak.py"),
             (Path(__file__).with_name("performance.py"), "performance.py"),
         ]:
-            with file.open("rb") as src:
-                sp.run(
-                    [
-                        "limactl",
-                        "shell",
-                        "lab",
-                        "--",
-                        "sh",
-                        "-ec",
-                        f"cat > {folder}/{name}; chmod 700 {folder}/{name}",
-                    ],
-                    stdin=src,
-                    check=True,
-                    cwd="/",
-                )
+            data = file.read_bytes()
+            hashes[name] = hashlib.sha256(data).hexdigest()
+            sp.run(
+                [
+                    "limactl",
+                    "shell",
+                    "lab",
+                    "--",
+                    "sh",
+                    "-ec",
+                    f"cat > {folder}/{name}; chmod 700 {folder}/{name}",
+                ],
+                input=data,
+                check=True,
+                cwd="/",
+            )
         for i, case in enumerate(list(args.cases) * args.repeat):
             print(i, case, flush=True)
             with (args.out / f"{i:03}-{case}.jsonl").open("x") as stream:
@@ -635,14 +747,9 @@ def main():
                     "policy": args.policy,
                     "trials": args.trials,
                     "soak": args.soak,
-                    "runner_sha256": {
-                        f: hashlib.sha256(
-                            Path(__file__).with_name(f).read_bytes()
-                        ).hexdigest()
-                        for f in ("recovery.py", "performance.py", "run.py", "soak.py")
-                    },
+                    "runner_sha256": {k: v for k, v in hashes.items() if k != "worker"},
                     "agent_sha256": digest,
-                    "sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
+                    "sha256": hashes["worker"],
                 }
                 print(json.dumps(row), file=stream, flush=True)
                 shell("mkdir", folder + "/" + str(i))

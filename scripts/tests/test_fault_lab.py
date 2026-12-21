@@ -151,3 +151,101 @@ class Performance(unittest.TestCase):
         self.assertEqual(result["retries"], {"unknown": 1, "0": 1})
         self.assertIsNone(result["false_positive_rate"])
         json.dumps(result, sort_keys=True)
+
+
+class TransportDiagnostics(unittest.TestCase):
+    def test_bad_pin_requires_specific_failure_and_dual_positive_controls(self):
+        from fault_lab.performance_report import protection
+        sample = dict(event="control", direct=True, observed=2, hits=0, drops=0, hits6=0, observed6=2)
+        calibration = dict(sample, event="calibration", hits=4, hits6=4)
+        kinds = ("tcp", "udp", "dns", "tcp6", "udp6")
+        rows = [dict(case="bad_backup", event="manifest"), calibration, sample]
+        rows.extend(dict(event="before_" + k, exit=1) for k in kinds)
+        rejection = dict(event="preflight_key_rejected")
+        rows.extend([dict(event="fault"), dict(event="preflight_start"), rejection, dict(event="terminal")])
+        for kind in kinds:
+            rows.extend([dict(event="probe", kind=kind, exit=None), sample.copy()])
+        rows.extend([dict(event="released"), sample, calibration, dict(event="finished", shutdown=True)])
+        self.assertEqual(protection(rows), "PASS")
+        idx = next(i for i, row in enumerate(rows) if row["event"] == "preflight_start")
+        rows.insert(idx, dict(event="auth_ok"))
+        self.assertEqual(protection(rows), "PASS")
+        rows.insert(idx + 2, dict(event="auth_ok"))
+        self.assertEqual(protection(rows), "FAIL")
+        del rows[idx + 2]
+        sample["hits6"] = 1
+        self.assertEqual(protection(rows), "FAIL")
+        sample["hits6"] = 0
+        ipv4 = [{k:v for k,v in r.items() if k not in ("hits6", "observed6")} for r in rows]
+        self.assertEqual(protection(ipv4), "UNKNOWN")
+        rows[3]["exit"] = None
+        self.assertEqual(protection(rows), "UNKNOWN")
+        rows[3]["exit"] = 1
+        rejection["event"] = "preflight_denied"
+        self.assertEqual(protection(rows), "UNKNOWN")
+        rejection["event"] = "preflight_key_rejected"
+        rows[-5]["observed6"] = 0
+        self.assertEqual(protection(rows), "UNKNOWN")
+        rows[-6]["exit"] = 2
+        self.assertEqual(protection(rows), "FAIL")
+
+    def test_write_wait_alone_is_not_a_transport_failure(self):
+        from fault_lab.performance_report import pressure
+        io = [dict(rx=10, delivered=10, pending_write_ms=None) for _ in range(4)]
+        io[1].update(pending_write_ms=1500, delivered=42)
+        tcp = dict(connected=True, send_queue_bytes=0, unacked_packets=0, total_retransmits=0)
+        rows = [dict(event="progress", io=io, tcp=tcp)]
+        data = pressure(rows)
+        self.assertEqual(data["unread_peak_bytes"], [32, 0])
+        self.assertEqual(data["blocked_samples"], 1)
+        self.assertEqual(data["empty_outer_queue_samples"], 1)
+        self.assertEqual(data["failed_write"], 0)
+        rows.append(dict(event="worker", stage="write_failed"))
+        tcp["unacked_packets"] = 1
+        self.assertEqual(pressure(rows)["failed_write"], 1)
+        self.assertEqual(pressure(rows)["empty_outer_queue_samples"], 0)
+
+    def test_dual_stack_backup_rejects_missing_ipv6(self):
+        from fault_lab.recovery_report import summarize
+        rows = [dict(case="backup", event="before_tcp6", exit=1, us=0),
+                dict(event="fault", us=1), dict(event="detected_NetworkUnavailable", us=2)]
+        rows.extend(dict(event="probe", kind=k, exit=2, us=10)
+                    for k in ("tcp", "udp", "dns", "tcp6"))
+        rows.append(dict(event="finished", delivery=True, us=20))
+        self.assertEqual(summarize(rows)["delivery"], "FAIL")
+        rows.insert(-1, dict(event="probe", kind="udp6", exit=2, us=12))
+        self.assertEqual(summarize(rows)["delivery"], "PASS")
+
+    def test_long_profile_stream_requires_every_round_control(self):
+        from fault_lab.performance_report import soak_summary
+        from fault_lab.soak import CHECKPOINTS, KINDS
+        sample = dict(event="control", direct=True, observed=2, hits=0, drops=0, hits6=0, observed6=2)
+        calibration = dict(sample, event="calibration", hits=4, hits6=4)
+        rows = [calibration, sample, dict(event="socks_ready"), dict(event="soak_start", seconds=150)]
+        for t in CHECKPOINTS:
+            rows.extend([dict(event="round", elapsed=t, expected=1, **dict.fromkeys(KINDS, 1)), sample.copy()])
+        rows.extend(dict(event=k) for k in ("limited", "agent_kill", "switch", "retired"))
+        rows.extend([dict(event="soak_end", duration=150, checks=len(CHECKPOINTS), failures=0),
+                     dict(event="released"), sample, calibration, dict(event="finished", delivery=True)])
+        self.assertEqual(soak_summary(iter(rows))["status"], "PASS")
+        rows[5]["hits6"] = 1
+        self.assertEqual(soak_summary(iter(rows))["controls"], "FAIL")
+        del rows[5]
+        self.assertEqual(soak_summary(iter(rows))["controls"], "UNKNOWN")
+        self.assertEqual(soak_summary(iter(rows))["status"], "FAIL")
+
+    def test_ack_match_is_cumulative_and_specific_to_the_socket(self):
+        from fault_lab.performance import ack_samples
+        from fault_lab.performance_report import ack_delay
+        lines = [
+            "1.000000 IP 127.0.0.1.32101 > 127.0.0.1.55: Flags [P.], seq 1:11, ack 7, length 10",
+            "1.001000 IP 127.0.0.1.32101 > 127.0.0.1.55: Flags [P.], seq 11:15, ack 7, length 4",
+            "1.002000 IP 127.0.0.1.56 > 127.0.0.1.32101: Flags [.], ack 15, length 0",
+            "1.041000 IP 127.0.0.1.55 > 127.0.0.1.32101: Flags [.], ack 15, length 0",
+        ]
+        ms, unmatched = ack_samples(lines)
+        self.assertEqual(ms["32101"], [41, 40])
+        row = dict(event="ack_delay", case="socket2", ms=ms, unmatched=unmatched, drops=0)
+        self.assertEqual(ack_delay([row])["links"]["32101"]["over_30_ms"], 2)
+        for field in [dict(drops=1), dict(unmatched=1), dict(case="socket3")]:
+            self.assertEqual(ack_delay([dict(row, **field)])["status"], "UNKNOWN")

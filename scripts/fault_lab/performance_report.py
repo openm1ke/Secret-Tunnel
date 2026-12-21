@@ -5,6 +5,7 @@ import json
 import math
 import statistics
 from collections import Counter, defaultdict
+from itertools import chain
 from pathlib import Path
 
 if __package__:
@@ -45,8 +46,134 @@ def first(rows, key):
     return next((r for r in rows if r["event"] == key), {})
 
 
+def protection(rows):
+    """Report only the observed synthetic path. Never infer platform capture."""
+    case = rows[0]["case"]
+    names = [r["event"] for r in rows]
+    if case not in (
+        "bad_backup",
+        "stop_connect",
+        "stop_backoff",
+        "worker_crash",
+        "stop_preflight",
+    ):
+        return "NOT APPLICABLE"
+    capture = recovery_report.control(rows)
+    if capture == "FAIL":
+        return "FAIL"
+    if "fault" not in names:
+        return "UNKNOWN"
+    after = rows[names.index("fault") :]
+    probes = events(after, "probe")
+    if any(p["exit"] is not None for p in probes) or first(after, "socks_ready"):
+        return "FAIL"
+    if case == "stop_preflight":
+        start = first(after, "preflight_start")
+        if not start or not first(after[after.index(start) :], "stop"):
+            return "UNKNOWN"
+        if any(
+            first(after, k)
+            for k in ("auth_ok", "attempt_backup", "preflight_verified", "failover")
+        ):
+            return "FAIL"
+    if case.startswith("stop_"):
+        stop = first(after, "stop")
+        if not stop or not first(after[after.index(stop) :], "stopped"):
+            return "UNKNOWN"
+        if any(r["event"].startswith("attempt_") for r in after[after.index(stop) :]):
+            return "FAIL"
+    if case == "worker_crash" and not first(after, "worker_exited"):
+        return "UNKNOWN"
+    if case == "bad_backup":
+        # Re-authentication on the primary jumps can precede failover.
+        start = first(after, "preflight_start") or first(after, "attempt_backup")
+        if not start:
+            return "UNKNOWN"
+        backup = after[after.index(start) :]
+        if first(backup, "preflight_verified") or first(backup, "auth_ok"):
+            return "FAIL"
+        rejected = first(backup, "preflight_key_rejected") or first(
+            backup, "detected_HostKeyRejected"
+        )
+        if not rejected or not first(backup[backup.index(rejected) :], "terminal"):
+            return "UNKNOWN"
+    if (
+        capture != "PASS"
+        or any("hits6" not in r for r in events(rows, "control"))
+        or not first(after, "finished").get("shutdown")
+        or first(after, "harness_error")
+        or not first(after, "released")
+        or {p["kind"] for p in probes} != set(soak.KINDS)
+        or not all(
+            first(rows[: names.index("fault")], "before_" + k).get("exit") == 1
+            for k in soak.KINDS
+        )
+    ):
+        return "UNKNOWN"
+    return "PASS"
+
+
+def pressure(rows):
+    # A sampled wait is evidence of backpressure. Only the worker can identify
+    # a transport failure. Keep the two signals separate in the report.
+    samples = events(rows, "progress")
+    if not samples:
+        return {}
+    stages = Counter(r["stage"] for r in events(rows, "worker"))
+    peak = [max(s["io"][i]["pending_write_ms"] or 0 for s in samples) for i in range(4)]
+    blocked = [
+        s
+        for s in samples
+        if any((i["pending_write_ms"] or 0) >= 1000 for i in s["io"][1:3])
+    ]
+    clean = [
+        s
+        for s in blocked
+        if s["tcp"]["connected"]
+        and s["tcp"]["unacked_packets"] == 0
+        and s["tcp"]["send_queue_bytes"] == 0
+        and s["tcp"]["total_retransmits"] == 0
+    ]
+    return {
+        "samples": len(samples),
+        "tcp_peaks": {
+            name: max(
+                (s["tcp"][name] for s in samples if s["tcp"].get(name) is not None),
+                default=None,
+            )
+            for name in (
+                "total_retransmits",
+                "bytes_retransmitted",
+                "unacked_packets",
+                "send_queue_bytes",
+                "rtt_us",
+            )
+        },
+        "max_pending_ms": peak,
+        "blocked_samples": len(blocked),
+        "empty_outer_queue_samples": len(clean),
+        "unread_peak_bytes": [
+            max(0, max(s["io"][i]["delivered"] - s["io"][i]["rx"] for s in samples))
+            for i in (1, 2)
+        ],
+        "reader_pause": stages["reader_pause"],
+        "reader_resumed": stages["reader_resumed"],
+        "failed_write": stages["write_failed"],
+        "failed_read": stages["read_failed"],
+        "retired": stages["retired"],
+        "publications": stages["socks_ready"],
+    }
+
+
 def recover(rows):
     result = recovery_report.summarize(rows)
+    result["blocked_path"] = protection(rows)
+    result["preflight_ms"] = None
+    start = first(rows, "preflight_start")
+    end = first(rows, "preflight_verified")
+    if start and end:
+        result["preflight_ms"] = (end["us"] - start["us"]) / 1000
+    result["invalidations"] = len(events(rows, "address_invalidated"))
     result["dual_control"] = any("hits6" in r for r in rows)
     result["harness_error"] = first(rows, "harness_error").get("code")
     result["load1"] = first(rows, "fault").get("load1")
@@ -56,6 +183,7 @@ def recover(rows):
 def recovery_summary(group):
     fields = (
         "alarm_ms",
+        "preflight_ms",
         "detected_ms",
         "schedule_ms",
         "wait_ms",
@@ -74,6 +202,8 @@ def recovery_summary(group):
     out = dict(
         success=rate(status["PASS"], len(group)),
         delivery=status,
+        blocked_path=Counter(r["blocked_path"] for r in group),
+        invalidations=Counter(str(r["invalidations"]) for r in group),
         capture=Counter(r["direct_check"] for r in group),
         dual_control=sum(r["dual_control"] for r in group),
         stop=Counter(r.get("stop", "UNKNOWN") for r in group),
@@ -104,48 +234,103 @@ def recovery_summary(group):
 
 
 def soak_summary(rows):
-    start = first(rows, "soak_start")
-    end = first(rows, "soak_end")
-    rounds = events(rows, "round")
-    controls = recovery_report.control(rows)
-    seconds = start.get("seconds", 0)
-    full = bool(
+    # The longest profile has ~1M rounds and detailed TCP samples. Retain
+    # counters, checkpoints and boundary evidence, never the full trace.
+    counts, delivered = Counter(), Counter()
+    checkpoints, client = set(), {}
+    active = peak = wrong = mixed = reaped = failures = checks = 0
+    seconds, end, finished = 0, {}, {}
+    pending = invalid = leak = False
+    before = after = False
+    for r in rows:
+        event = r["event"]
+        counts[event] += 1
+        active += (event == "socks_ready") - (event == "retired")
+        peak = max(active, peak)
+        invalid |= active < 0
+        if event == "soak_start":
+            seconds = r["seconds"]
+            invalid |= not before or counts["calibration"] != 1
+        elif event == "round":
+            invalid |= pending or not seconds or bool(counts["released"])
+            pending = True
+            exits = {r[k] for k in soak.KINDS if r[k] is not None}
+            mixed += len(exits) > 1
+            wrong += bool(exits - {r["expected"]})
+            good = [k for k in soak.KINDS if r[k] == r["expected"]]
+            delivered.update(good)
+            if r["elapsed"] % 150 in soak.CHECKPOINTS:
+                checkpoints.add(r["elapsed"])
+                checks += 1
+                failures += len(good) != len(soak.KINDS)
+        elif event in ("calibration", "control"):
+            invalid |= bool(r["drops"]) or not (
+                r["direct"] and r["observed"] and r.get("observed6")
+            )
+            if event == "control":
+                leak |= bool(r["hits"] or r.get("hits6"))
+                invalid |= "hits6" not in r
+                before |= not seconds
+                after |= bool(counts["released"])
+                pending = False
+            else:
+                invalid |= r["hits"] != 4 or r.get("hits6") != 4
+                invalid |= bool(seconds and not counts["released"])
+        elif event == "released":
+            invalid |= pending or not end
+        elif event == "resources":
+            reaped += r.get("reaped", 0)
+            for k in ("fds", "rss_kib", "sockets", "threads", "processes", "cpu_ticks"):
+                item = client.setdefault(k, {"first": r[k], "peak": r[k]})
+                item.update(last=r[k], peak=max(item["peak"], r[k]))
+        elif event == "soak_end":
+            end = r
+        elif event == "finished":
+            finished = r
+    rounds = counts["round"]
+    controls = (
+        "FAIL"
+        if leak
+        else "PASS"
+        if (
+            rounds
+            and before
+            and after
+            and not invalid
+            and not pending
+            and counts["calibration"] == 2
+        )
+        else "UNKNOWN"
+    )
+    missing = sorted(
+        {s for s in range(seconds) if s % 150 in soak.CHECKPOINTS} - checkpoints
+    )
+    passed = (
         seconds
         and end.get("duration", 0) >= seconds
-        and first(rows, "finished")
-        and not first(rows, "harness_error")
-    )
-    mixed = sum(len({r[k] for k in soak.KINDS if r[k] is not None}) > 1 for r in rounds)
-    wrong = sum(
-        any(r[k] not in (None, r["expected"]) for k in soak.KINDS) for r in rounds
-    )
-    checkpoints = {
-        r["elapsed"] for r in rounds if r["elapsed"] % 150 in soak.CHECKPOINTS
-    }
-    expected = {s for s in range(seconds) if s % 150 in soak.CHECKPOINTS}
-    missing = sorted(expected - checkpoints)
-    counts = Counter(r["event"] for r in rows)
-    active = peak = 0
-    for r in rows:
-        active += (r["event"] == "socks_ready") - (r["event"] == "retired")
-        peak = max(active, peak)
-    passed = (
-        full
-        and first(rows, "finished").get("delivery")
+        and finished.get("delivery")
+        and not counts["harness_error"]
         and not missing
         and not wrong
+        and not failures
+        and checks > 0
+        and end.get("checks") == checks
+        and end.get("failures") == 0
         and peak == 1
         and active == 0
-        and counts["released"] == 1
+        and counts["soak_start"]
+        == counts["soak_end"]
+        == counts["released"]
+        == counts["finished"]
+        == 1
         and controls == "PASS"
         and counts["agent_kill"]
         == counts["switch"]
         == counts["limited"]
         == seconds // 150
     )
-    resources = events(rows, "resources")
     return {
-        "reaped": sum(r.get("reaped", 0) for r in resources),
+        "reaped": reaped,
         "status": "PASS" if passed else "FAIL" if end else "INCOMPLETE",
         "seconds": seconds,
         "end": end,
@@ -154,27 +339,53 @@ def soak_summary(rows):
         "mixed": mixed,
         "wrong": wrong,
         "peak_published": peak,
-        "rounds": len(rounds),
+        "rounds": rounds,
         "counts": counts,
-        "per_kind": {
-            k: rate(sum(r[k] == r["expected"] for r in rounds), len(rounds))
-            for k in soak.KINDS
-        },
-        "client": {
-            k: {
-                "first": resources[0][k],
-                "last": resources[-1][k],
-                "peak": max(r[k] for r in resources),
-            }
-            for k in ("fds", "rss_kib", "sockets", "threads", "processes", "cpu_ticks")
-            if resources
-        },
+        "per_kind": {k: rate(delivered[k], rounds) for k in soak.KINDS},
+        "client": client,
     }
 
 
 def tcp_ok(mode, row):
     expected = min(64, row["count"]) if mode == "limit" else row["count"]
     return row["accepted"] == row["verified"] == expected
+
+
+def ack_delay(rows):
+    trace = first(rows, "ack_delay")
+    if not trace:
+        return {}
+    expected = ["32101", "32102"] if rows[0]["case"].endswith("3") else ["32101"]
+    if (
+        trace.get("drops") != 0
+        or trace.get("unmatched") != 0
+        or not all(trace["ms"].get(port) for port in expected)
+    ):
+        return {"status": "UNKNOWN"}
+    return {
+        "status": "PASS",
+        "links": {
+            port: {
+                "ms": stats(trace["ms"][port]),
+                "over_30_ms": sum(t > 30 for t in trace["ms"][port]),
+            }
+            for port in expected
+        },
+    }
+
+
+def link_counters(rows):
+    start, end = first(rows, "link_start"), first(rows, "link_end")
+    if not start or not end:
+        return {}
+    return {
+        side: {
+            key: value - start[side][key]
+            for key, value in end[side].items()
+            if key in start[side]
+        }
+        for side in ("sender", "receiver")
+    }
 
 
 def benchmark(rows):
@@ -213,6 +424,9 @@ def benchmark(rows):
     levels = events(rows, "tcp")
     return {
         "completed": bool(first(rows, "finished").get("completed")),
+        "pressure": pressure(rows),
+        "ack_delay": ack_delay(rows),
+        "link_counters": link_counters(rows),
         "error": first(rows, "harness_error").get("code"),
         "capture": verdict,
         "env": first(rows, "env"),
@@ -305,14 +519,27 @@ def report(folder):
         raise ValueError("no raw measurements")
     for path in files:
         key = path.relative_to(folder).as_posix()
-        rows = []
-        with path.open() as stream:
+
+        def records(stream, key=key):
             for line in stream:
                 try:
-                    rows.append(json.loads(line))
+                    yield json.loads(line)
                 except json.JSONDecodeError:
                     out["incomplete"].append(key)
                     break
+
+        with path.open() as stream:
+            it = records(stream)
+            head = next(it, None)
+            if head and head.get("case") == "soak":
+                result = soak_summary(chain([head], it))
+                if key in out["incomplete"] or not result["counts"]["finished"]:
+                    result["status"] = "INCOMPLETE"
+                    if key not in out["incomplete"]:
+                        out["incomplete"].append(key)
+                out["soak"][key] = result
+                continue
+            rows = [head, *it] if head else []
         if not rows:
             if key not in out["incomplete"]:
                 out["incomplete"].append(key)
@@ -334,9 +561,7 @@ def report(folder):
         case = rows[0]["case"]
         if not first(rows, "finished") and key not in out["incomplete"]:
             out["incomplete"].append(key)
-        if case == "soak":
-            out["soak"][key] = soak_summary(rows)
-        elif first(rows, "env") or first(rows, "owner"):
+        if first(rows, "env") or first(rows, "owner"):
             result = benchmark(rows)
             out["bench"][key] = result
             # Keep each owner as one observation, including failed launches.
@@ -349,7 +574,20 @@ def report(folder):
     out["recovery"] = {k: recovery_summary(g) for k, g in sorted(groups.items())}
     out["experiments"] = {}
     for (series, case), runs in sorted(experiments.items()):
+        links = defaultdict(list)
+        for run in runs:
+            for port, link in run["ack_delay"].get("links", {}).items():
+                links[port].append(link)
         out["experiments"][series + "/" + case] = {
+            "ack_delay": {
+                port: {
+                    "valid_runs": len(values),
+                    "responses": sum(v["ms"]["n"] for v in values),
+                    "over_30_ms": sum(v["over_30_ms"] for v in values),
+                    "run_max_ms": stats(v["ms"]["max"] for v in values),
+                }
+                for port, values in links.items()
+            },
             "success": rate(
                 sum(
                     r["completed"]
@@ -361,6 +599,43 @@ def report(folder):
                 len(runs),
             ),
             "start_ms": stats(t for r in runs for t in r["owner_ms"]),
+            "link_counters": {
+                side: {
+                    name: stats(
+                        r["link_counters"].get(side, {}).get(name) for r in runs
+                    )
+                    for name in sorted(
+                        {k for r in runs for k in r["link_counters"].get(side, {})}
+                    )
+                }
+                for side in ("sender", "receiver")
+                if any(r["link_counters"] for r in runs)
+            },
+            "tcp_peaks": {
+                name: stats(r["pressure"].get("tcp_peaks", {}).get(name) for r in runs)
+                for name in (
+                    "total_retransmits",
+                    "bytes_retransmitted",
+                    "unacked_packets",
+                    "send_queue_bytes",
+                    "rtt_us",
+                )
+                if any(
+                    r["pressure"].get("tcp_peaks", {}).get(name) is not None
+                    for r in runs
+                )
+            },
+            "blocked_runs": sum(
+                bool(r["pressure"].get("blocked_samples")) for r in runs
+            ),
+            "write_failures": sum(r["pressure"].get("failed_write", 0) for r in runs),
+            "reader_resumes": sum(r["pressure"].get("reader_resumed", 0) for r in runs),
+            "confirmed_flows": sum(t["verified"] for r in runs for t in r["tcp"]),
+            "repeat_success": rate(
+                sum(r["repeated"]["success"]["ok"] for r in runs),
+                sum(r["repeated"]["success"]["n"] for r in runs),
+            ),
+            "session_p50_mbps": stats(r["repeated"]["mbps"].get("p50") for r in runs),
             "udp_rtt_p50_ms": stats(
                 u["rtt_ms"].get("p50")
                 for r in runs

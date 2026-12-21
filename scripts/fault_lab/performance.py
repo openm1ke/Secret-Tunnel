@@ -6,19 +6,47 @@ import itertools
 import json
 import os
 import platform
+import re
 import resource
 import signal
 import socket
 import subprocess as sp
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
-from run import exact
+if __package__:
+    from .run import exact
+else:
+    from run import exact
 
-LATENCY = ("plain2", "exit_ack2", "jump_ack2", "both_ack2", "local_ack2")
+ACK_TRACE = ("baseline2", "socket2", "baseline3", "socket3", "route3")
+LATENCY = (
+    *ACK_TRACE,
+    "entry2",
+    "plain2",
+    "exit_ack2",
+    "jump_ack2",
+    "both_ack2",
+    "local_ack2",
+)
+DIAGNOSTIC = {
+    "small3": 32,
+    "legacy3": 32,
+    "fan3": 32,
+    "drain3": 32,
+    "pause3": 32,
+    "original3": 32,
+    "tight3": 1,
+    "trace3": 32,
+    "wide3": 128,
+    "tight2": 1,
+    "tight1": 1,
+}
 MODES = (
+    *DIAGNOSTIC,
     *LATENCY,
     "direct",
     "openssh",
@@ -32,6 +60,9 @@ MODES = (
     "small_window",
     "fixed",
     "delay",
+    "ordered",
+    "correlated",
+    "upper",
     "lossy",
     "slow",
     "limit",
@@ -105,6 +136,14 @@ def process(pid, lab):
 class Owner:
     def __init__(self, mode, env, uid, emit, port):
         self.port = port
+        self.trace = mode in DIAGNOSTIC or mode in (
+            "fixed",
+            "delay",
+            "ordered",
+            "correlated",
+            "upper",
+            "lossy",
+        )
         self.ready = threading.Event()
         self.openssh = mode.startswith("openssh")
         self.metrics = {}
@@ -162,9 +201,25 @@ class Owner:
                 ST_LAB_CASE="backup" if mode == "reserve" else "performance",
                 ST_LAB_PORT=str(port),
                 ST_LAB_HOPS=mode[-1]
-                if mode.startswith("core") or mode in LATENCY
+                if mode.startswith("core") or mode in LATENCY or mode in DIAGNOSTIC
                 else "1",
             )
+            if mode in ("legacy3", "small3"):
+                local["ST_LAB_FRAGMENT"] = "1"
+            if mode in ("original3", "pause3", "small3", "legacy3", "fan3", "drain3"):
+                local["ST_LAB_PAUSE_RX"] = "1"
+                local["ST_LAB_ORIGINAL"] = str(
+                    int(mode in ("original3", "legacy3", "fan3"))
+                )
+            if mode in LATENCY and mode not in (
+                "entry2",
+                "socket2",
+                "socket3",
+                "route3",
+            ):
+                local["ST_LAB_ACK"] = "off"
+            if mode in DIAGNOSTIC:
+                local["ST_LAB_DEPTH"] = str(DIAGNOSTIC[mode])
             if mode in ("aes", "chacha"):
                 local["ST_LAB_CIPHER"] = mode
             if mode == "small_window":
@@ -201,6 +256,13 @@ class Owner:
         for line in self.proc.stdout:
             if b"STMETRIC " in line:
                 self.metrics = json.loads(line.split(b"STMETRIC ", 1)[1])
+                if self.trace:
+                    self.emit(
+                        "progress",
+                        port=self.port,
+                        generation=self.starts,
+                        **self.metrics,
+                    )
             if b"STLAB " in line:
                 event = line.split()[-1].decode()
                 self.emit("worker", stage=event, port=self.port)
@@ -320,6 +382,72 @@ async def tcp(ports, count, mode, emit, sample, trial=None):
         )
 
 
+def ack_samples(lines):
+    """Match loopback sshd responses to cumulative ACKs. Never store payloads."""
+    pending = {}
+    samples = {"32101": [], "32102": []}
+    for line in lines:
+        match = re.match(
+            r"^(\d+\.\d+) IP 127\.0\.0\.1\.(\d+) > 127\.0\.0\.1\.(\d+): Flags \[.*?\], (?:seq \d+:(\d+), )?ack (\d+),",
+            line,
+        )
+        if not match:
+            continue
+        stamp, src, dst, end, ack = match.groups()
+        us = round(float(stamp) * 1e6)
+        if src in samples and end:
+            pending.setdefault((src, dst, int(end)), us)
+        if dst in samples:
+            for key, start in list(pending.items()):
+                if key[:2] == (dst, src) and (int(ack) - key[2]) % (1 << 32) < (
+                    1 << 31
+                ):
+                    samples[dst].append((us - start) / 1000)
+                    del pending[key]
+    return samples, len(pending)
+
+
+@contextlib.contextmanager
+def observe_acks(emit):
+    # Only for 32 sequential echoes. A file avoids blocking tcpdump on a full pipe.
+    with tempfile.TemporaryFile(mode="w+") as trace:
+        with sp.Popen(
+            [
+                "tcpdump",
+                "-i",
+                "lo",
+                "-tt",
+                "-nn",
+                "-S",
+                "-s",
+                "96",
+                "--immediate-mode",
+                "tcp and (port 32101 or port 32102)",
+            ],
+            stdout=trace,
+            env=dict(os.environ, LC_ALL="C"),
+            stderr=sp.PIPE,
+            text=True,
+        ) as process:
+            try:
+                if not any("listening on" in line for line in process.stderr):
+                    raise RuntimeError("no loopback TCP observer")
+                yield
+                time.sleep(0.08)
+            finally:
+                process.send_signal(signal.SIGINT)
+                errors = process.communicate(timeout=4)[1]
+        trace.seek(0)
+        samples, pending = ack_samples(trace)
+        drops = re.search(r"(\d+) packets dropped by kernel", errors)
+        emit(
+            "ack_delay",
+            ms=samples,
+            unmatched=pending,
+            drops=int(drops[1]) if drops else None,
+        )
+
+
 def udp(port, emit, burst):
     prefix = bytes(3) + ADDRESS if port else b""
     with contextlib.ExitStack() as stack:
@@ -370,6 +498,26 @@ def udp(port, emit, burst):
         )
 
 
+def tcp_counters(namespace):
+    # Read only namespace-wide kernel counters, never endpoints or payloads.
+    lines = sp.check_output(
+        [*namespace, "cat", "/proc/net/netstat"], text=True
+    ).splitlines()
+    fields = (
+        "TCPOFOQueue",
+        "TCPOFODrop",
+        "TCPSackRecovery",
+        "TCPDSACKRecv",
+        "TCPTimeouts",
+    )
+    for names, values in zip(lines[::2], lines[1::2]):
+        if names.startswith("TcpExt:"):
+            return {
+                k: int(v) for k, v in zip(names.split(), values.split()) if k in fields
+            }
+    return {}
+
+
 def run(mode, env, ns, uid, emit, lab, trials):
     if mode not in MODES or os.getpid() != 1:
         raise RuntimeError("requires private namespaces")
@@ -401,7 +549,7 @@ def run(mode, env, ns, uid, emit, lab, trials):
         )
     if mode in ("jump_ack2", "both_ack2"):
         lab.call("ip", "route", "add", SERVER + "/32", "dev", "path1", "quickack", "1")
-    if mode == "local_ack2":
+    if mode in ("local_ack2", "route3"):
         # Covers both the first sshd and the local SOCKS TCP connection.
         lab.call(
             "ip",
@@ -497,15 +645,44 @@ def run(mode, env, ns, uid, emit, lab, trials):
                 await pair[1].wait_closed()
 
         aio.run(warm())
-        if mode in ("fixed", "delay", "lossy"):
+        if mode in ("fixed", "delay", "ordered", "correlated", "upper", "lossy"):
+            emit("link_start", sender=tcp_counters([]), receiver=tcp_counters(ns[1]))
             args = {
                 "delay": "delay 30ms 8ms",
+                "ordered": "delay 30ms 8ms",
+                "correlated": "delay 30ms 8ms 99.9%",
+                "upper": "delay 38ms",
                 "fixed": "delay 30ms",
                 "lossy": "loss 1%",
             }[mode]
             lab.call(
-                "tc", "qdisc", "replace", "dev", "path1", "root", "netem", *args.split()
+                "tc",
+                "qdisc",
+                "replace",
+                "dev",
+                "path1",
+                "root",
+                "handle",
+                "1:",
+                "netem",
+                *args.split(),
             )
+            if mode == "ordered":
+                # Test a FIFO child. Verify actual reordering separately at the receiver.
+                lab.call(
+                    "tc",
+                    "qdisc",
+                    "replace",
+                    "dev",
+                    "path1",
+                    "parent",
+                    "1:1",
+                    "handle",
+                    "10:",
+                    "pfifo",
+                    "limit",
+                    "1000",
+                )
         time.sleep(0.35)
         sample("warm", 0)
         levels = {
@@ -515,12 +692,23 @@ def run(mode, env, ns, uid, emit, lab, trials):
             "crash": [10],
             "fixed": [1, 10],
             "delay": [1, 10],
+            "ordered": [1, 10],
+            "correlated": [1, 10],
+            "upper": [1, 10],
             "lossy": [1, 10],
             "small_window": [1, 10],
+            "original3": [10],
+            "pause3": [10],
+            "legacy3": [10],
+            "small3": [10],
+            "fan3": [250],
+            "drain3": [250],
         }.get(mode, [1] if mode in LATENCY else LEVELS)
         valid = True
         for count in levels:
             valid &= aio.run(tcp(ports, count, mode, emit, sample))
+            if mode in DIAGNOSTIC and not valid:
+                break
             time.sleep(0.45)
             sample("drained", count)
 
@@ -528,8 +716,10 @@ def run(mode, env, ns, uid, emit, lab, trials):
             nonlocal valid
             for i in range(trials):
                 valid &= await tcp(ports, 1, mode, emit, sample, i)
+                if mode in DIAGNOSTIC and not valid:
+                    break
 
-        if trials:
+        if trials and (valid or mode not in DIAGNOSTIC):
             sample("repeat_start", 1)
             aio.run(repeated())
             time.sleep(0.5)
@@ -575,13 +765,15 @@ def run(mode, env, ns, uid, emit, lab, trials):
                 )
 
             aio.run(crash())
-        if not mode.startswith("openssh"):
-            udp(ports[0], emit, 1)
+        if not mode.startswith("openssh") and (valid or mode not in DIAGNOSTIC):
+            with observe_acks(emit) if mode in ACK_TRACE else contextlib.nullcontext():
+                udp(ports[0], emit, 1)
             udp(ports[0], emit, 32)
         time.sleep(0.5)
         sample("end", 0)
     finally:
-        if mode in ("fixed", "delay", "lossy"):
+        if mode in ("fixed", "delay", "ordered", "correlated", "upper", "lossy"):
+            emit("link_end", sender=tcp_counters([]), receiver=tcp_counters(ns[1]))
             lab.call("tc", "qdisc", "del", "dev", "path1", "root")
         for owner in owners:
             owner.close()

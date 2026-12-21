@@ -92,7 +92,10 @@ def summarize(rows):
     missed = next((r for r in probes if r["exit"] is None), None)
     threshold = max(origin, (ready or {}).get("us", 0), (missed or {}).get("us", 0))
     times = {}
-    for kind in ("tcp", "udp", "dns"):
+    kinds = ("tcp", "udp", "dns")
+    if "before_tcp6" in events:
+        kinds += ("tcp6", "udp6")
+    for kind in kinds:
         times[kind] = ms(
             next(
                 (

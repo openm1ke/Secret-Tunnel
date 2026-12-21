@@ -83,6 +83,8 @@
       "entry": [
         "scripts/fault_lab/run.py#attempt",
         "tunnel-core/src/fault_lab.rs#measured_startup",
+        "tunnel-core/src/lab_io.rs#Meter",
+        "tunnel-core/src/jump_stream.rs#JumpStream",
         "scripts/fault_lab/packets.py#verdict",
         "scripts/fault_lab/cold.py#cycle",
         "scripts/fault_lab/recovery.py#experiment",
@@ -97,7 +99,7 @@
         "docs/development/NETWORK-FAULT-LAB.md"
       ],
       "flow": "Isolated worker → pinned SSH → STMUX → TCP/UDP echo. Separate packet witnesses calibrate positive and negative controls.",
-      "watch": ["scripts/fault_lab/**", "stream-mux/examples/performance.rs", "scripts/tests/test_fault_lab.py", "tunnel-core/src/fault_lab.rs", "tunnel-core/src/embedded_ssh.rs", "tunnel-core/src/agent_preflight_tests.rs", "stream-mux/src/**", "udp-agent/src/multiplex.rs"],
+      "watch": ["scripts/fault_lab/**", "stream-mux/examples/performance.rs", "scripts/tests/test_fault_lab.py", "tunnel-core/src/fault_lab.rs", "tunnel-core/src/lab_io.rs", "tunnel-core/src/jump_stream.rs", "tunnel-core/src/ssh_transport.rs", "tunnel-core/src/embedded_ssh.rs", "tunnel-core/src/agent_preflight_tests.rs", "stream-mux/src/**", "udp-agent/src/multiplex.rs"],
       "checks": ["fault-lab", "core", "mux", "live-network"],
       "related": ["ssh", "mux", "recovery"],
       "guidance": ["tunnel-core/AGENTS.md", "stream-mux/AGENTS.md", "udp-agent/AGENTS.md"]

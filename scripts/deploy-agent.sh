@@ -2,7 +2,7 @@
 # Build the Linux x86_64 server agent on this machine and install it on a
 # server over SSH, without waiting for the release workflow.
 #
-#   scripts/deploy-agent.sh user@host [ssh options...]
+#   scripts/deploy-agent.sh user@host -i key [-p port] [--pin SHA256:...]
 #   scripts/deploy-agent.sh admin@example.org -p 2222 -i ~/.ssh/id_ed25519
 #
 # The agent has no C dependencies, so Rust's own linker produces a static
@@ -11,9 +11,26 @@
 # install-server-agent.sh: SHA256 check, self-test, backup and `--rollback`.
 # Running sessions keep their agent until they reconnect.
 set -eu
-[ "$#" -ge 1 ] || { echo "Usage: $0 user@host [ssh options...]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "Usage: $0 user@host -i key [-p port] [--pin SHA256:...]" >&2; exit 2; }
 target=$1
 shift
+case "$target" in
+    ?*@?*) user=${target%%@*}; host=${target#*@} ;;
+    *) echo "Specify user@host" >&2; exit 2 ;;
+esac
+key=
+port=22
+pin=known_hosts
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -i) key=${2:?missing key path} ;;
+        -p) port=${2:?missing port} ;;
+        --pin) pin=${2:?missing host pin} ;;
+        *) echo "Unsupported option. Use -i, -p or --pin." >&2; exit 2 ;;
+    esac
+    shift 2
+done
+[ -f "$key" ] || { echo "Specify a private key with -i" >&2; exit 2; }
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 triple=x86_64-unknown-linux-musl
 
@@ -34,8 +51,8 @@ else
 fi
 trap 'rm -rf "$stage" "$stage.tar.gz"' EXIT
 
-# The archive goes through stdin, so scp's different port flag is not needed.
-ssh "$@" "$target" 'set -e
+# No interactive trust prompt or fallback to another client.
+cargo run --quiet --locked --manifest-path "$root/tunnel-core/Cargo.toml" --example core_ssh -- pipe "$host" "$port" "$user" "$key" "$pin" 'set -e
 dir=$(mktemp -d /tmp/st-agent.XXXXXX)
 trap "rm -rf \"$dir\"" EXIT
 tar -xzf - -C "$dir"

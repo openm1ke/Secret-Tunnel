@@ -222,7 +222,8 @@ def measure_case(enter, case_path):
 
 def ssh_fixture(directory, agent):
     for name in ("client", "host"):
-        command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(directory / name))
+        pin = subprocess.check_output([os.environ["ST_CORE_SSH"], "fixture", str(directory / name)],
+                                      input="", text=True).strip()
     bin_dir = directory / ".local" / "bin"
     bin_dir.mkdir(parents=True)
     shutil.copy2(agent, bin_dir / "secret-tunnel-agent")
@@ -245,7 +246,6 @@ PermitOpen 127.0.0.1:{SSH_PORT}
 X11Forwarding no
 ForceCommand env HOME={directory} /bin/sh -c "$SSH_ORIGINAL_COMMAND"
 """.strip() + "\n")
-    pin = command("ssh-keygen", "-lf", str(directory / "host.pub")).split()[1]
     return config, {"name": "Linux fixture", "port": SSH_PORT, "user": "root",
                     "key_path": str(directory / "client"), "host_key_sha256": pin}
 

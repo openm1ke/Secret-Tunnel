@@ -3,7 +3,7 @@ import json
 import subprocess as sp
 import time
 
-from vm import context, shell
+from vm import context, shell, remote
 
 
 def prepare_trace(home):
@@ -16,14 +16,11 @@ def prepare_trace(home):
           "set -C; echo 'LogLevel DEBUG3' > /etc/ssh/sshd_config.d/00-stlab.conf; /usr/sbin/sshd -t")
 
 
-def ssh(home, user, port, command):
-    return sp.check_output([
-        "ssh", "-F", "/dev/null", "-T", "-oBatchMode=yes", "-oIdentitiesOnly=yes",
-        "-oIdentityAgent=none", "-oControlMaster=no", "-oStrictHostKeyChecking=yes",
-        "-oHostKeyAlias=stlab", "-oGlobalKnownHostsFile=/dev/null",
-        "-oUserKnownHostsFile="+str(home/"lab_known_hosts"), "-i", home/"_config/user",
-        "-p", str(port), user+"@127.0.0.1", command
-    ], timeout=15, text=True)
+def core_exec(home, user, port, command):
+    info = json.loads((home/"lab.json").read_text())
+    env = dict(ST_LAB_KEY=str(home/"_config/user"), ST_LAB_PIN=info["pin"],
+               ST_LAB_USER=user, ST_LAB_PORT=str(port))
+    return sp.check_output(remote("sh", "-ec", command, env=env), timeout=15, text=True)
 
 
 MARKS = {
@@ -42,7 +39,7 @@ MARKS = {
 
 def collect(home, user, port):
     # The collector itself is the last connection. Stop at its acceptance.
-    logs = ssh(home, user, port, "sudo journalctl -b -t sshd -o json --no-pager")
+    logs = core_exec(home, user, port, "sudo journalctl -b -t sshd -o json --no-pager")
     rows = []
     for line in logs.splitlines():
         item = json.loads(line)
@@ -62,7 +59,7 @@ def collect(home, user, port):
 
 def reference(home, user, port):
     start = time.monotonic_ns()
-    result = ssh(home, user, port, 'exec "$HOME/.local/bin/secret-tunnel-agent" --capabilities')
+    result = core_exec(home, user, port, 'exec "$HOME/.local/bin/secret-tunnel-agent" --capabilities')
     if not json.loads(result).get("qos"):
         raise RuntimeError("invalid agent response")
     return (time.monotonic_ns()-start)//1000

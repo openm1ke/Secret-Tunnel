@@ -246,11 +246,26 @@ def setup(user):
     run = ["runuser", "-u", user, "--"]
     call("ip", "link", "set", "lo", "up")
     env = dict(os.environ, ST_LAB_KEY=str(Path.cwd() / "identity"), ST_LAB_USER=user)
-    for key in ("identity", "ENTRY", "JUMP", "PRIMARY", "BACKUP"):
-        call(*run, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
-        env["ST_LAB_" + key] = sp.check_output(
-            ["ssh-keygen", "-lf", key + ".pub"], text=True
-        ).split()[1]
+    output = sp.check_output(
+        [
+            *run,
+            "./worker",
+            "lab::fixture_keys",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ],
+        text=True,
+    )
+    for line in output.splitlines():
+        if "STKEY " in line:
+            key, pin = line.split("STKEY ", 1)[1].split()
+            env["ST_LAB_" + key] = pin
+    if not all(
+        "ST_LAB_" + key in env
+        for key in ("identity", "ENTRY", "JUMP", "PRIMARY", "BACKUP")
+    ):
+        raise RuntimeError("worker did not generate the isolated fixture")
     namespaces = {}
     for i, prefix in enumerate(("192.0.2", "198.51.100"), 1):
         holder = sp.Popen(
@@ -550,7 +565,7 @@ def experiment(case, user, policy="current", duration="0"):
         emit("finished", shutdown=True)
         return
     if case in ("stop_preflight", "both_unavailable"):
-        # Stall the reserve TCP handshake, then cancel the current generation.
+        # Stall the reserve handshake until cancellation or a preflight denial.
         call(
             "iptables",
             "-A",
@@ -715,7 +730,7 @@ def main():
     ):
         parser.error("reserve outage tests require --policy preflight")
     seconds = PROFILES.get(args.soak, args.trials)
-    from vm import context, shell
+    from vm import context, remote, shell
 
     home = Path(os.environ["LIMA_HOME"]).resolve()
     if home == Path.home() / ".lima" or args.repeat < 1:
@@ -741,15 +756,12 @@ def main():
             data = file.read_bytes()
             hashes[name] = hashlib.sha256(data).hexdigest()
             sp.run(
-                [
-                    "limactl",
-                    "shell",
-                    "lab",
-                    "--",
+                remote(
                     "sh",
                     "-ec",
                     f"cat > {folder}/{name}; chmod 700 {folder}/{name}",
-                ],
+                    pipe=True,
+                ),
                 input=data,
                 check=True,
                 cwd="/",
@@ -771,15 +783,11 @@ def main():
                 shell("mkdir", folder + "/" + str(i))
                 try:
                     result = sp.run(
-                        [
-                            "limactl",
-                            "shell",
-                            "lab",
-                            "--",
+                        remote(
                             "sh",
                             "-ec",
                             f"cd {folder}/{i}; ln -s ../worker; ln -s ../recovery.py; ln -s ../run.py; ln -s ../soak.py; ln -s ../performance.py; exec sudo unshare -npf --mount-proc --kill-child python3 -B recovery.py --guest {case} $(id -un) {args.policy} {seconds}",
-                        ],
+                        ),
                         stdout=stream,
                         check=False,
                         timeout=195 + (seconds * 35 if args.bench else seconds),

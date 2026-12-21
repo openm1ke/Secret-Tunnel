@@ -18,7 +18,11 @@ args=parser.parse_args()
 root=args.directory.resolve();root.mkdir(parents=True,exist_ok=True);root.chmod(0o700)
 for name,phrase in [('host',''),('client','dot-fixture-only')]:
     path=root/name
-    if not path.exists():subprocess.run(['ssh-keygen','-q','-t','ed25519','-a','1','-N',phrase,'-f',str(path)],check=True)
+    if not path.exists():
+        subprocess.run(["cargo", "run", "--locked", "--manifest-path",
+                        str(Path(__file__).resolve().parents[2]/"tunnel-core/Cargo.toml"),
+                        "--example", "core_ssh", "--", "fixture", str(path)],
+                       input=phrase.encode(), check=True, stdout=subprocess.DEVNULL)
 public=asyncssh.read_public_key(root/'client.pub')
 agent=args.agent.resolve()
 class Server(asyncssh.SSHServer):

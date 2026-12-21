@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Import a local SSH fixture into a debug emulator build without embedding keys.
 
-Validates the host using the existing OpenSSH trust store, copies the private key
+Validates the host using the profile pin or existing known_hosts, copies the private key
 directly to app-private storage over adb stdin, then encrypts it using Keystore
 in a test-only instrumentation method. Does not modify authorized_keys.
 """
@@ -28,16 +28,17 @@ def main():
     key = Path(server["key_path"]).expanduser()
     secrets = [server["host"], server["user"], str(key)]
     try:
-        ssh = ["ssh", "-v", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes",
-               "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8",
-               "-p", str(server["port"]), "-i", str(key), "--", server["user"] + "@" + server["host"],
+        manifest = Path(__file__).resolve().parents[1] / "tunnel-core/Cargo.toml"
+        ssh = ["cargo", "run", "--quiet", "--locked", "--manifest-path", str(manifest),
+               "--example", "core_ssh", "--", "verify", server["host"], str(server["port"]),
+               server["user"], str(key), server.get("host_key_sha256") or "known_hosts",
                "curl -fsS --max-time 10 https://api.ipify.org"]
-        verified = subprocess.run(ssh, capture_output=True, text=True, timeout=25)
+        verified = subprocess.run(ssh, capture_output=True, text=True, timeout=300)
         if verified.returncode:
-            raise RuntimeError("Trusted SSH verification failed: " + verified.stderr[-900:])
-        fingerprint = re.search(r"Server host key: \S+ (SHA256:[A-Za-z0-9+/]{43})", verified.stderr)
+            raise RuntimeError("Rust Core SSH verification failed")
+        fingerprint = re.search(r"verified (SHA256:[A-Za-z0-9+/]{43})\n?\Z", verified.stderr)
         if not fingerprint:
-            raise RuntimeError("Could not read the strictly verified OpenSSH host fingerprint")
+            raise RuntimeError("Missing verified host fingerprint")
         fixture = {"host": server["host"], "port": server["port"], "user": server["user"],
                    "fingerprint": fingerprint.group(1)}
         def private_write(name, payload):

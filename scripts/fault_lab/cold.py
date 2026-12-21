@@ -13,7 +13,7 @@ from disk import limit
 
 from run import attempt, build, free_port, command
 from server_trace import collect, prepare_trace, reference
-from vm import context, lima, shell
+from vm import context, lima, shell, remote, tool
 
 
 def prepare(home, trace):
@@ -22,7 +22,7 @@ def prepare(home, trace):
     context()
     for name in ("vmlinuz", "initrd.img"):
         with (home/name).open("wb") as out:
-            sp.run(["limactl", "shell", "lab", "--", "sudo", "cat", "/boot/"+name],
+            sp.run(remote("sudo", "cat", "/boot/"+name),
                    cwd="/", stdout=out, check=True)
     (home/"mac").write_text(shell("cat", "/sys/class/net/eth0/address"))
     user = shell("id", "-un")
@@ -37,8 +37,8 @@ StandardOutput=journal+console
 [Install]
 WantedBy=multi-user.target
 """
-    sp.run(["limactl", "shell", "lab", "--", "sudo", "sh", "-ec",
-            "set -C; cat > /etc/systemd/system/st-lab-ready.service; systemctl enable st-lab-ready"],
+    sp.run(remote("sudo", "sh", "-ec",
+            "set -C; cat > /etc/systemd/system/st-lab-ready.service; systemctl enable st-lab-ready", pipe=True),
            input=unit, text=True, cwd="/", check=True)
     sp.run(["limactl", "stop", "lab"], check=True)
 
@@ -87,7 +87,7 @@ def cycle(home, binary, stream, i, args, folder):
                     emit({"event": "reference_failed", "reason": type(error).__name__})
                     success = False
             for j in range(3):
-                result = attempt(binary, ["openssh", 0, "data"], env,
+                result = attempt(binary, ["pinned_peer", 0, "data"], env,
                                  lambda row: emit({"attempt": j, **row}))
                 expected = "open_timeout" if args.expect_open_timeout and j == 0 else "data"
                 emit({"attempt": j, "observed": result, "expected": expected, "matches": result == expected})
@@ -131,6 +131,7 @@ def main():
         parser.error("requires a disposable lab and a positive cycle count")
     os.environ.setdefault("CARGO_PROFILE_DEV_DEBUG", "0")
     binary = build()
+    tool()
     with args.out.open("x") as stream:
         if args.prepare:
             prepare(home, args.trace)

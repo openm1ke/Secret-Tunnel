@@ -47,7 +47,7 @@ DIAGNOSTIC = {
 }
 MATCHED = {
     f"{transport}-{profile}": profile
-    for transport in ("direct", "openssh", "core")
+    for transport in ("direct", "core")
     for profile in ("fixed", "delay", "ramp")
 }
 MODES = (
@@ -55,8 +55,6 @@ MODES = (
     *DIAGNOSTIC,
     *LATENCY,
     "direct",
-    "openssh",
-    "openssh-aes",
     "core1",
     "core2",
     "core3",
@@ -156,7 +154,6 @@ class Owner:
             )
         )
         self.ready = threading.Event()
-        self.openssh = mode.startswith("openssh")
         self.metrics = {}
         self.starts = 0
         self.emit = emit
@@ -169,98 +166,50 @@ class Owner:
             "stderr": sp.STDOUT,
         }
         start = CLOCK()
-        if self.openssh:
-            # Trust only the just-created namespace key. Ignore host and user config.
-            key = " ".join(Path("PRIMARY.pub").read_text().split()[:2])
-            Path("known").write_text(f"[{SERVER}]:32103 {key}\n")
-            cipher = (
-                "aes128-gcm@openssh.com"
-                if mode.endswith("aes")
-                else "chacha20-poly1305@openssh.com"
+        local = dict(
+            env,
+            ST_LAB_CASE="backup" if mode == "reserve" else "performance",
+            ST_LAB_PORT=str(port),
+            ST_LAB_HOPS=mode[-1]
+            if (mode.startswith("core") and mode not in MATCHED)
+            or mode in LATENCY
+            or mode in DIAGNOSTIC
+            else "1",
+        )
+        if mode in ("legacy3", "small3"):
+            local["ST_LAB_FRAGMENT"] = "1"
+        if mode in ("original3", "pause3", "small3", "legacy3", "fan3", "drain3"):
+            local["ST_LAB_PAUSE_RX"] = "1"
+            local["ST_LAB_ORIGINAL"] = str(
+                int(mode in ("original3", "legacy3", "fan3"))
             )
-            cmd = [
-                "ssh",
-                "-F",
-                "/dev/null",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                "UserKnownHostsFile=known",
-                "-o",
-                "GlobalKnownHostsFile=/dev/null",
-                "-o",
-                "IdentitiesOnly=yes",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ExitOnForwardFailure=yes",
-                "-c",
-                cipher,
-                "-i",
-                "identity",
-                "-p",
-                "32103",
-                "-N",
-                "-D",
-                f"{LOCAL}:{port}",
-                env["ST_LAB_USER"] + "@" + SERVER,
-            ]
-            self.proc = sp.Popen(cmd, **opts)
-        else:
-            local = dict(
-                env,
-                ST_LAB_CASE="backup" if mode == "reserve" else "performance",
-                ST_LAB_PORT=str(port),
-                ST_LAB_HOPS=mode[-1]
-                if (mode.startswith("core") and mode not in MATCHED)
-                or mode in LATENCY
-                or mode in DIAGNOSTIC
-                else "1",
-            )
-            if mode in ("legacy3", "small3"):
-                local["ST_LAB_FRAGMENT"] = "1"
-            if mode in ("original3", "pause3", "small3", "legacy3", "fan3", "drain3"):
-                local["ST_LAB_PAUSE_RX"] = "1"
-                local["ST_LAB_ORIGINAL"] = str(
-                    int(mode in ("original3", "legacy3", "fan3"))
-                )
-            if mode in LATENCY and mode not in (
-                "entry2",
-                "socket2",
-                "socket3",
-                "route3",
-            ):
-                local["ST_LAB_ACK"] = "off"
-            if mode in DIAGNOSTIC:
-                local["ST_LAB_DEPTH"] = str(DIAGNOSTIC[mode])
-            if mode in ("aes", "chacha"):
-                local["ST_LAB_CIPHER"] = mode
-            if mode == "small_window":
-                local["ST_LAB_WINDOW"] = "65536"
-            if mode == "limit":
-                local["ST_LAB_LIMIT"] = "64"
-            self.proc = sp.Popen(
-                [
-                    "./worker",
-                    "lab::recovery_worker",
-                    "--ignored",
-                    "--nocapture",
-                    "--test-threads=1",
-                ],
-                env=local,
-                **opts,
-            )
+        if mode in LATENCY and mode not in (
+            "entry2",
+            "socket2",
+            "socket3",
+            "route3",
+        ):
+            local["ST_LAB_ACK"] = "off"
+        if mode in DIAGNOSTIC:
+            local["ST_LAB_DEPTH"] = str(DIAGNOSTIC[mode])
+        if mode in ("aes", "chacha"):
+            local["ST_LAB_CIPHER"] = mode
+        if mode == "small_window":
+            local["ST_LAB_WINDOW"] = "65536"
+        if mode == "limit":
+            local["ST_LAB_LIMIT"] = "64"
+        self.proc = sp.Popen(
+            [
+                "./worker",
+                "lab::recovery_worker",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ],
+            env=local,
+            **opts,
+        )
         threading.Thread(target=self.read, daemon=True).start()
-        if self.openssh:
-            while CLOCK() - start < 10**10 and self.proc.poll() is None:
-                try:
-                    with socket.create_connection((LOCAL, port), timeout=0.2) as c:
-                        c.sendall(bytes.fromhex("050100"))
-                        if exact(c, 2) == bytes.fromhex("0500"):
-                            self.ready.set()
-                            break
-                except OSError:
-                    time.sleep(0.01)
         if not self.ready.wait(12):
             raise RuntimeError("owner failed to start")
         emit("owner", port=port, start_ms=(CLOCK() - start) / 1e6)
@@ -286,11 +235,9 @@ class Owner:
                     self.ready.clear()
 
     def close(self):
-        if self.openssh:
-            self.proc.terminate()
         self.proc.stdin.close()
         self.proc.wait(timeout=10)
-        if not self.openssh and self.proc.returncode:
+        if self.proc.returncode:
             raise RuntimeError("abnormal shutdown")
         with socket.socket() as test:
             test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -820,7 +767,7 @@ def run(mode, env, ns, uid, emit, lab, trials):
                 )
 
             aio.run(crash())
-        if not mode.startswith("openssh") and (valid or mode not in DIAGNOSTIC):
+        if valid or mode not in DIAGNOSTIC:
             with observe_acks(emit) if mode in ACK_TRACE else contextlib.nullcontext():
                 udp(ports[0], emit, 1)
             udp(ports[0], emit, 32)

@@ -145,8 +145,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    from vm import context
+    from vm import context, remote
     context()
     with args.out.open("x") as out, open(__file__, "rb") as source:
-        sp.run(["limactl", "shell", "lab", "--", "sudo", "unshare", "--net",
-                "python3", "-", "--child"], stdin=source, stdout=out, check=True, cwd="/", timeout=60)
+        sp.run(remote("sudo", "unshare", "--net",
+                "python3", "-", "--child", pipe=True), stdin=source, stdout=out, check=True, cwd="/", timeout=60)

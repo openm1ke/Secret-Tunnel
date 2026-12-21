@@ -96,16 +96,17 @@ chain adds an SSH forwarding hop on server loopback, with the impairment
 applied to the outer client-to-entry TCP link. A disposable sshd and temporary
 keys are created for each invocation. All payload endpoints bind to loopback.
 
-Run in a disposable Linux VM with Python 3.9+, OpenSSH server and client,
+Run in a disposable Linux VM with Python 3.9+, sshd,
 `iproute2`, `ethtool`, `unshare`, and `nsenter`. Use Linux builds of the
-client example and agent. OpenSSH needs its usual runtime directory
+client example and agent. The server needs its usual runtime directory
 (`/run/sshd` on Ubuntu). The benchmark needs root for namespace and qdisc
 setup. The output directory must be new.
 
 ```sh
 cargo build --manifest-path tunnel-core/Cargo.toml --release --example check_route --locked
 cargo build --manifest-path udp-agent/Cargo.toml --release --locked
-sudo unshare --net -- python3 benchmarks/ssh-transport/session-load.py \
+cargo build --manifest-path tunnel-core/Cargo.toml --release --example core_ssh --locked
+sudo env ST_CORE_SSH="$PWD/tunnel-core/target/release/examples/core_ssh" unshare --net -- python3 benchmarks/ssh-transport/session-load.py \
   --probe tunnel-core/target/release/examples/check_route \
   --agent udp-agent/target/release/secret-tunnel-agent \
   --output /tmp/secret-tunnel-ssh-load \

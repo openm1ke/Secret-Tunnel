@@ -1,4 +1,4 @@
-"""Windows-native OpenSSH checks for the temporary, private QA key copy."""
+"""Windows ACL checks for the temporary, private QA key copy."""
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import unittest
 HELPER=Path(__file__).resolve().parents[1]/'guard-qa-key-copy.ps1'
 
 
-@unittest.skipUnless(os.name=='nt','Windows ACL and native OpenSSH required')
+@unittest.skipUnless(os.name=='nt','Windows ACL required')
 class PrivateKeyCopy(unittest.TestCase):
     def acl(self,path):
         environment=dict(os.environ,ST_QA_FIXTURE_KEY=str(path))
@@ -20,24 +20,19 @@ class PrivateKeyCopy(unittest.TestCase):
         if ok:self.assertEqual(result.returncode,0,result.stderr)
         return result
 
-    def test_native_openssh_accepts_copy_and_original_remains_unchanged(self):
-        keygen=Path(os.environ['WINDIR'])/'System32/OpenSSH/ssh-keygen.exe'
-        self.assertTrue(keygen.is_file(),'Native Windows OpenSSH is required')
+    def test_private_copy_excludes_everyone_and_preserves_original(self):
         with tempfile.TemporaryDirectory(prefix='st-qa-key-fixture-') as name:
             source=Path(name)/'key with spaces'
-            subprocess.run([str(keygen),'-q','-t','ed25519','-N','','-f',str(source)],check=True,capture_output=True,timeout=20)
+            source.write_bytes(os.urandom(256))
             subprocess.run(['icacls.exe',str(source),'/grant','*S-1-1-0:(R)'],check=True,capture_output=True,timeout=10)
             original=source.read_bytes()
             before=self.acl(source)
-            unsafe=subprocess.run([str(keygen),'-y','-f',str(source)],capture_output=True,text=True,timeout=10)
-            self.assertNotEqual(unsafe.returncode,0,'Unsafe-key positive control was accepted by OpenSSH')
+            self.assertIn(';WD)',before,'Missing Everyone grant in positive control')
             info=json.loads(self.run_ps('-SourceKey',source).stdout)
             try:
                 self.assertTrue(info['acl_verified'] and info['source_unchanged'])
                 self.assertEqual(Path(info['copy_path']).read_bytes(),original)
-                safe=subprocess.run([str(keygen),'-y','-f',info['copy_path']],capture_output=True,text=True,timeout=10)
-                self.assertEqual(safe.returncode,0,safe.stderr)
-                self.assertTrue(safe.stdout.startswith('ssh-ed25519 '))
+                self.assertNotIn(';WD)',self.acl(info['copy_path']))
                 after=self.acl(source)
                 self.assertEqual(before,after)
                 self.assertEqual(source.read_bytes(),original)

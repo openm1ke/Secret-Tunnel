@@ -139,23 +139,17 @@ fn encrypted_roundtrip_over_ssh() {
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
-    let config = std::env::var("ST_FILE_QA_SSH_CONFIG").unwrap();
-    let host = std::env::var("ST_FILE_QA_SSH_HOST").unwrap();
-    let command = std::env::var("ST_FILE_QA_REMOTE_COMMAND").unwrap();
+    let required = |key| std::env::var(key).unwrap();
+    let tool = required("ST_CORE_SSH");
+    let host = required("ST_FILE_QA_SSH_HOST");
+    let port = required("ST_FILE_QA_SSH_PORT");
+    let user = required("ST_FILE_QA_SSH_USER");
+    let key = required("ST_FILE_QA_SSH_KEY");
+    let pin = required("ST_FILE_QA_SSH_PIN");
+    let command = required("ST_FILE_QA_REMOTE_COMMAND");
     let connect = || {
-        Command::new("ssh")
-            .args([
-                "-F",
-                &config,
-                "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ControlPath=none",
-                "--",
-                &host,
-                &command,
-            ])
+        Command::new(&tool)
+            .args(["pipe", &host, &port, &user, &key, &pin, &command])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

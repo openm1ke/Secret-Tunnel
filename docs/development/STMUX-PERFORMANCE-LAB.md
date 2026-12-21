@@ -4,7 +4,7 @@
 
 ## Запуск
 
-Apple Silicon, Lima, Python 3.11+, Rust из rust-toolchain.toml с target aarch64-unknown-linux-musl, clang и llvm-ar из NDK. В госте нужны OpenSSH, iproute2 с netem, iptables, tcpdump и util-linux. Для конкретного снимка OS проверьте digest в lab.yaml. Для следующей сборки создайте новый временный каталог.
+Apple Silicon, Lima, Python 3.11+, Rust из rust-toolchain.toml с target aarch64-unknown-linux-musl, clang и llvm-ar из NDK. В госте нужны sshd, iproute2 с netem, iptables, tcpdump и util-linux. Для конкретного снимка OS проверьте digest в lab.yaml. Для следующей сборки создайте новый временный каталог.
 
 ```sh
 labdir=$(mktemp -d /tmp/stlab.XXXXXX)
@@ -25,8 +25,8 @@ print(next(r["executable"] for r in map(json.loads,sys.stdin)
 python3 scripts/fault_lab/vm.py udp-agent/target/aarch64-unknown-linux-musl/release/secret-tunnel-agent
 cargo run --manifest-path stream-mux/Cargo.toml --example performance --release --locked > "$run/mux.jsonl"
 python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/measure" --trials 30 \
-  --bench direct openssh core1 core2 core3 reserve chacha aes openssh-aes small_window
-python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/before" --trials 100 --bench core1 core3 openssh
+  --bench direct core1 core2 core3 reserve chacha aes small_window
+python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/before" --trials 100 --bench core1 core3
 python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/stress" --bench limit multi crash slow fixed delay lossy
 python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/ack" --repeat 30 --bench plain2 local_ack2
 python3 scripts/fault_lab/performance_report.py "$run" > "$run/summary.json"
@@ -36,7 +36,7 @@ python3 scripts/fault_lab/performance_report.py "$run" > "$run/summary.json"
 
 ## Как читать результаты
 
-- Вариант direct проверяет генератор и veth. OpenSSH использует закреплённый ключ и динамический SOCKS только для TCP. Core всегда использует поставляемый агент и STMUX003. В reserve до нагрузки требуется успешный переход всех трёх протоколов на второй выход. Отдельный Rust example сравнивает duplex с STMUX в памяти с тем же payload, без SSH. Нельзя вычитать производительность разных тестов для оценки стоимости одного модуля.
+- Вариант direct проверяет генератор и veth. Core всегда использует поставляемый агент и STMUX003. В reserve до нагрузки требуется успешный переход всех трёх протоколов на второй выход. Отдельный Rust example сравнивает duplex с STMUX в памяти с тем же payload, без SSH. Нельзя вычитать производительность разных тестов для оценки стоимости одного модуля.
 - Открытие владельца измеряется до SOCKS, затем выполняется прогрев 64 КиБ. В каждой ступени 1, 10, 50, 100, 250, 500, 1000 потоков удерживаются вместе, допуск ограничен 48 одновременными рукопожатиями. После барьера суммарно отправляется около 4 МиБ с побайтовой проверкой эха. Мбит/с равны проверенным байтам одного направления × 8 / секунды / 10⁶. Работа эха входит в время. open_ms включает SOCKS, чистый open_ns есть только в Rust example. trials повторяет 4 МиБ на новых потоках одного прогретого владельца, repeat создаёт новые namespace.
 - UDP отправляет 32 блока из 1 либо 32 датаграмм по 1200 байт. RTT до совпавшего ответа, jitter как среднее абсолютное изменение последовательных RTT, пропажа за 800 мс учитывается потерей. Потери netem на TCP-сегментах не обязаны давать столько же потерь прикладных датаграмм. UDP-метрики анализируйте отдельно от tcp_ok.
 - Профили /proc дают RSS, CPU ticks, частоту, FD, сокеты, потоки ОС, syscr/syscw, объёмы чтения и записи. Это счётчики процессов, включая служебный обмен. Для сравнения стоимости используйте дельты repeat_start → repeated. mux хранит активность, кредит, очереди, пакеты записи и задержки. tcpdump на исходящем path1 считает пакеты к тестовому порту. Два положительных обмена и нулевые drops обязательны для туннеля. Фильтр не покрывает другие интерфейсы.
@@ -68,4 +68,4 @@ python3 scripts/fault_lab/performance_report.py "$run" > "$run/summary.json"
 
 ### Сопоставимые профили задержки
 
-Для каждого из direct, openssh и core доступны суффиксы -fixed (30 мс), -ramp (22–38 мс с шагом 2 мс каждые 60 мс) и -delay (30 ± 8 мс netem). Используйте одинаковое число повторов и сравнивайте 1 и 10 одновременных передач. Вариант core использует один SSH hop. Нарастание задержки внутри передачи позволяет проверить влияние изменения RTT отдельно от частых перестановок. Проверяйте фактические TCPOFOQueue и TCPSackRecovery по link_start и link_end. Случайные последовательности netem между повторами различаются. Сравнение с direct измеряет также цену общей TCP-сессии SSH. По нему нельзя приписать всю разницу STMUX.
+Для каждого из direct и core доступны суффиксы -fixed (30 мс), -ramp (22–38 мс с шагом 2 мс каждые 60 мс) и -delay (30 ± 8 мс netem). Используйте одинаковое число повторов и сравнивайте 1 и 10 одновременных передач. Вариант core использует один SSH hop. Нарастание задержки внутри передачи позволяет проверить влияние изменения RTT отдельно от частых перестановок. Проверяйте фактические TCPOFOQueue и TCPSackRecovery по link_start и link_end. Случайные последовательности netem между повторами различаются. Сравнение с direct измеряет также цену общей TCP-сессии SSH. По нему нельзя приписать всю разницу STMUX.

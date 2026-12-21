@@ -78,7 +78,7 @@ pub(super) async fn delay(stage: &str) {
 async fn measured_startup() {
     let get = |key| std::env::var(key).unwrap();
     let mode = get("ST_LAB_MODE");
-    let fixture = if mode == "openssh" {
+    let fixture = if mode == "pinned_peer" {
         None
     } else {
         Some(
@@ -423,4 +423,18 @@ fn watchdog_requires_matching_history_and_respects_jitter() {
     assert!(!stalled(&h));
     h.pending_ms = None;
     assert!(!stalled(&h));
+}
+
+#[cfg(target_os = "linux")]
+#[path = "../examples/core_ssh/key.rs"]
+mod fixture_key;
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "only inside a dedicated guest working directory"]
+fn fixture_keys() {
+    for name in ["identity", "ENTRY", "JUMP", "PRIMARY", "BACKUP"] {
+        let pin = fixture_key::fixture(name, &[]).unwrap();
+        println!("STKEY {name} {pin}");
+    }
 }

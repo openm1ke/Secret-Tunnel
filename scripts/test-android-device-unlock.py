@@ -85,8 +85,9 @@ command("shell", "run-as", app, "mkdir", "-p", "files")
 backup = tempfile.TemporaryDirectory(prefix="st-device-vault-fixture-")
 try:
     identity = Path(backup.name) / "identity"
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "  fixture 🔑 phrase  ",
-                    "-f", str(identity)], check=True, capture_output=True)
+    subprocess.run(["cargo", "run", "--locked", "--manifest-path", str(root/"tunnel-core/Cargo.toml"),
+                    "--example", "core_ssh", "--", "fixture", str(identity)],
+                   input="  fixture 🔑 phrase  ".encode(), check=True, stdout=subprocess.DEVNULL)
     command("shell", "run-as", app, "sh", "-c", "'cat > files/encrypted-key-fixture'",
             input=identity.read_bytes())
     test("dev.secrettunnel.android.KeyUnlockTest")

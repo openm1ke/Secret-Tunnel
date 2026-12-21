@@ -167,7 +167,7 @@ def main():
     binary = build()
     cases = json.loads((HERE / "scenarios.json").read_text())
     if args.vm:
-        cases = [["openssh", 0, "data"]]
+        cases = [["pinned_peer", 0, "data"]]
     manifest = dict(schema=1, base=command("git", "rev-parse", "HEAD"),
                     rust=command("rustc", "-V"), os=platform.system(), arch=platform.machine(),
                     cases=cases, repeat=args.repeat, interception="unverified",

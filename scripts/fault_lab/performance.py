@@ -50,6 +50,23 @@ MATCHED = {
     for transport in ("direct", "core")
     for profile in ("fixed", "delay", "ramp")
 }
+MATCHED.update(
+    dict.fromkeys(
+        (
+            "core-steady",
+            "direct-transition",
+            "core-fresh",
+            "core-min",
+            "core-restore",
+            "core-downlink",
+            "core-downlink-min",
+            "core-downlink-fresh",
+            "core-downlink-wan",
+            "core-wan",
+        ),
+        "delay",
+    )
+)
 MODES = (
     *MATCHED,
     *DIAGNOSTIC,
@@ -265,7 +282,7 @@ async def connect(port):
             raise
 
 
-async def transfer(pair, size, slow=False):
+async def transfer(pair, size, slow=False, progress=None):
     reader, writer, _ = pair
     stamp = CLOCK()
     payload = os.urandom(min(size, 65536))
@@ -283,9 +300,35 @@ async def transfer(pair, size, slow=False):
                 want = payload[: size - n]
                 if await reader.readexactly(len(want)) != want:
                     raise ValueError("mismatched payload")
+                if progress is not None:
+                    now = CLOCK()
+                    progress["gap_ms"] = max(
+                        progress["gap_ms"], (now - progress["last"]) / 1e6
+                    )
+                    progress["last"] = now
+                    progress["bytes"] += len(want)
 
         await aio.gather(send(), receive())
     return (CLOCK() - stamp) / 1e6
+
+
+def set_netem(args, namespace=(), device="path1"):
+    sp.run(
+        [
+            *namespace,
+            "tc",
+            "qdisc",
+            "replace",
+            "dev",
+            device,
+            "root",
+            "handle",
+            "1:",
+            "netem",
+            *args.split(),
+        ],
+        check=True,
+    )
 
 
 async def tcp(ports, count, mode, emit, sample, trial=None):
@@ -296,10 +339,17 @@ async def tcp(ports, count, mode, emit, sample, trial=None):
         async with gate:
             return await connect(ports[i % len(ports)])
 
+    transition = mode == "direct-transition"
+    if transition:
+        # Keep the exact TCP sockets across the change, just as SSH does.
+        set_netem("delay 1us")
     start = CLOCK()
     result = await aio.gather(*(one(i) for i in range(count)), return_exceptions=True)
     pairs = [p for p in result if isinstance(p, tuple)]
     admission_ms = (CLOCK() - start) / 1e6
+    if transition:
+        await aio.gather(*(transfer(pair, 65536) for pair in pairs))
+        set_netem("delay 30ms 8ms")
     if trial is None:
         await aio.sleep(0.32)
         sample("held", count)
@@ -308,14 +358,16 @@ async def tcp(ports, count, mode, emit, sample, trial=None):
         size = 2097152
     try:
         stamp = CLOCK()
+        progress = [{"bytes": 0, "last": stamp, "gap_ms": 0} for _ in pairs]
         times = await aio.gather(
             *(
-                transfer(p, size, mode == "slow" and i == 0)
+                transfer(p, size, mode == "slow" and i == 0, progress[i])
                 for i, p in enumerate(pairs)
             ),
             return_exceptions=True,
         )
-        seconds = (CLOCK() - stamp) / 1e9
+        end = CLOCK()
+        seconds = (end - stamp) / 1e9
         good = [v for v in times if isinstance(v, float)]
         emit(
             "tcp" if trial is None else "repeat",
@@ -323,6 +375,11 @@ async def tcp(ports, count, mode, emit, sample, trial=None):
             count=count,
             accepted=len(pairs),
             verified=len(good),
+            received=[v["bytes"] for v in progress],
+            max_gap_ms=[
+                max(v["gap_ms"], (end - v["last"]) / 1e6 if v["bytes"] < size else 0)
+                for v in progress
+            ],
             bytes_each=size,
             open_ms=[p[2] for p in pairs],
             admission_ms=admission_ms,
@@ -526,6 +583,21 @@ def run(mode, env, ns, uid, emit, lab, trials):
             "quickack",
             "1",
         )
+    reverse = mode.startswith("core-downlink")
+    sender, receiver = (ns[1], []) if reverse else ([], ns[1])
+    device = "peer" if reverse else "path1"
+    # Only the sending namespace in the isolated guest. Never tune the host.
+    if mode in ("core-min", "core-downlink-min"):
+        lab.call(*sender, "sysctl", "-qw", "net.ipv4.tcp_min_rtt_wlen=1")
+    initial = {
+        "core-fresh": "delay 30ms 8ms",
+        "core-downlink-fresh": "delay 30ms 8ms",
+        "core-wan": "delay 10ms",
+        "core-downlink-wan": "delay 10ms",
+        "core-steady": "delay 30ms",
+    }.get(mode)
+    if initial:
+        set_netem(initial, sender, device)
     owners = []
     profile = MATCHED.get(mode, mode)
     if mode != "direct" and not mode.startswith("direct-"):
@@ -615,7 +687,11 @@ def run(mode, env, ns, uid, emit, lab, trials):
             "lossy",
             "ramp",
         ):
-            emit("link_start", sender=tcp_counters([]), receiver=tcp_counters(ns[1]))
+            emit(
+                "link_start",
+                sender=tcp_counters(sender),
+                receiver=tcp_counters(receiver),
+            )
             args = {
                 "delay": "delay 30ms 8ms",
                 "ordered": "delay 30ms 8ms",
@@ -625,18 +701,7 @@ def run(mode, env, ns, uid, emit, lab, trials):
                 "fixed": "delay 30ms",
                 "lossy": "loss 1%",
             }[profile]
-            lab.call(
-                "tc",
-                "qdisc",
-                "replace",
-                "dev",
-                "path1",
-                "root",
-                "handle",
-                "1:",
-                "netem",
-                *args.split(),
-            )
+            set_netem(args, sender, device)
             if mode == "ordered":
                 # Test a FIFO child. Verify actual reordering separately at the receiver.
                 lab.call(
@@ -677,6 +742,10 @@ def run(mode, env, ns, uid, emit, lab, trials):
         }.get(profile, [1] if mode in LATENCY else LEVELS)
         valid = True
         for count in levels:
+            if mode == "core-restore" and count == 10:
+                # The same SSH socket must recover without a new handshake.
+                set_netem("delay 1us")
+                emit("restored")
             if profile == "ramp":
                 # Never shorten a live queue's delay. Allow the last step to
                 # drain before resetting the next independent transfer.
@@ -783,8 +852,10 @@ def run(mode, env, ns, uid, emit, lab, trials):
             "lossy",
             "ramp",
         ):
-            emit("link_end", sender=tcp_counters([]), receiver=tcp_counters(ns[1]))
-            lab.call("tc", "qdisc", "del", "dev", "path1", "root")
+            emit(
+                "link_end", sender=tcp_counters(sender), receiver=tcp_counters(receiver)
+            )
+            lab.call(*sender, "tc", "qdisc", "del", "dev", device, "root")
         for owner in owners:
             owner.close()
         after = control()

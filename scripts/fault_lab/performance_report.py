@@ -400,6 +400,27 @@ def link_counters(rows):
     }
 
 
+def pacing_restored(rows):
+    """Require a real cap change and return to the original on the same socket."""
+    marker = first(rows, "restored").get("us")
+    samples = events(rows, "progress")
+    if marker is None or not samples:
+        return False
+    generations = {s.get("generation") for s in samples}
+    if None in generations or len(generations) != 1:
+        return False
+    rates = [(s["us"], s["tcp"].get("max_pacing_rate")) for s in samples]
+    original = rates[0][1]
+    return (
+        original is not None
+        and any(
+            t < marker and rate is not None and rate < original for t, rate in rates
+        )
+        and rates[-1][0] > marker
+        and rates[-1][1] == original
+    )
+
+
 def benchmark(rows):
     mode = rows[0]["case"]
     capture = first(rows, "capture")
@@ -452,12 +473,20 @@ def benchmark(rows):
         if mode == "multi"
         else None,
         "restart": first(rows, "restart"),
-        "tcp_ok": bool(levels) and all(tcp_ok(mode, r) for r in levels + trials),
+        "pacing_restored": pacing_restored(rows) if mode == "core-restore" else None,
+        "tcp_ok": bool(levels)
+        and all(tcp_ok(mode, r) for r in levels + trials)
+        and (
+            mode != "core-restore"
+            or ([r["count"] for r in levels] == [1, 10] and pacing_restored(rows))
+        ),
         "tcp": [
             {
                 "count": r["count"],
                 "verified": r["verified"],
                 "accepted": r["accepted"],
+                "verified_bytes": sum(r["received"]) if "received" in r else None,
+                "max_verified_gap_ms": max(r.get("max_gap_ms", []), default=None),
                 "mbps": r["mbps"],
                 "errors": Counter(r["errors"]),
                 "open_ms": stats(r["open_ms"]),

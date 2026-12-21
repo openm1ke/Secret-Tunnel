@@ -88,6 +88,9 @@ pub struct TcpSnapshot {
     pub bytes_in_flight: Option<u32>,
     pub congestion_window_bytes: Option<u64>,
     pub total_retransmits: Option<u32>,
+    pub max_pacing_rate: Option<u64>,
+    pub pacing_rate: Option<u64>,
+    pub reordered: Option<u32>,
     pub bytes_retransmitted: Option<u64>,
     pub retransmit_timeouts: Option<u32>,
 }
@@ -129,10 +132,16 @@ impl TcpObserver {
     }
 }
 
+#[cfg(any(test, target_os = "linux", target_os = "android"))]
+#[path = "ssh_transport/pacing.rs"]
+mod pacing;
+
 pub(super) struct ObservedStream {
     stream: TcpStream,
     #[cfg(target_os = "linux")]
     immediate_ack: bool,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pace: pacing::Pacing,
     observer: Arc<TcpObserver>,
 }
 
@@ -166,6 +175,8 @@ impl ObservedStream {
             observer,
             #[cfg(target_os = "linux")]
             immediate_ack: false,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            pace: Default::default(),
         }
     }
 }
@@ -203,6 +214,12 @@ impl AsyncWrite for ObservedStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            use std::os::fd::AsRawFd;
+            let fd = self.stream.as_raw_fd();
+            self.pace.observe(fd);
+        }
         Pin::new(&mut self.stream).poll_write(cx, buf)
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
@@ -238,8 +255,11 @@ fn linux_info(bytes: &[u8]) -> TcpSnapshot {
             .zip(u32_at(16))
             .map(|(segments, mss)| u64::from(segments) * u64::from(mss)),
         total_retransmits: u32_at(100),
+        pacing_rate: u64_at(104),
+        max_pacing_rate: u64_at(112),
         not_sent_bytes: u32_at(144),
         min_rtt_us: u32_at(148),
+        reordered: u32_at(220), // tcpi_reord_seen
         bytes_retransmitted: u64_at(208),
         ..Default::default()
     }

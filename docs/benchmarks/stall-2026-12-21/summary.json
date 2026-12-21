@@ -1,0 +1,843 @@
+{
+  "base": "3e7ca8b",
+  "release_ready": false,
+  "calibration": {
+    "packets.jsonl": {
+      "n": 48,
+      "ok": 48,
+      "rate": 1.0
+    }
+  },
+  "incomplete": [],
+  "blocked_path": {
+    "recovery/preflight/bad_backup": {
+      "PASS": 1
+    },
+    "recovery/preflight/both_unavailable": {
+      "PASS": 1
+    },
+    "recovery/preflight/stop_preflight": {
+      "PASS": 1
+    }
+  },
+  "soak": {
+    "smoke/000-soak.jsonl": {
+      "seconds": 150,
+      "rounds": 525,
+      "controls": "PASS",
+      "status": "PASS",
+      "mixed": 0,
+      "wrong": 0,
+      "missing": []
+    }
+  },
+  "runs": {
+    "ackoff/000-core-downlink.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "exit_error": 2,
+      "restored": null,
+      "sack": 704,
+      "ooo": 944,
+      "udp_loss": 1,
+      "tcp": [
+        [
+          1,
+          0,
+          20.002,
+          2883584,
+          675
+        ],
+        [
+          10,
+          0,
+          20.003,
+          2359296,
+          6140
+        ]
+      ]
+    },
+    "ackon/000-core-downlink.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "exit_error": 2,
+      "restored": null,
+      "sack": 771,
+      "ooo": 901,
+      "udp_loss": 2,
+      "tcp": [
+        [
+          1,
+          0,
+          20.001,
+          2752512,
+          628
+        ],
+        [
+          10,
+          0,
+          20.002,
+          2162688,
+          7204
+        ]
+      ]
+    },
+    "attempt/000-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 125,
+      "ooo": 168,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.768,
+          4194304,
+          331
+        ],
+        [
+          10,
+          10,
+          10.373,
+          4194300,
+          2957
+        ]
+      ]
+    },
+    "attempt/001-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 130,
+      "ooo": 173,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.461,
+          4194304,
+          301
+        ],
+        [
+          10,
+          10,
+          11.814,
+          4194300,
+          3220
+        ]
+      ]
+    },
+    "baseline/000-core-steady.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 11,
+      "ooo": 2536,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          2.162,
+          4194304,
+          97
+        ],
+        [
+          10,
+          10,
+          1.321,
+          4194300,
+          321
+        ]
+      ]
+    },
+    "baseline/001-direct-transition.jsonl": {
+      "capture": "NOT APPLICABLE",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 452,
+      "ooo": 667,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          19.442,
+          4194304,
+          498
+        ],
+        [
+          10,
+          10,
+          1.484,
+          4194300,
+          499
+        ]
+      ]
+    },
+    "baseline/002-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "exit_error": 2,
+      "restored": null,
+      "sack": 735,
+      "ooo": 1017,
+      "udp_loss": 1,
+      "tcp": [
+        [
+          1,
+          0,
+          20.002,
+          3407872,
+          649
+        ],
+        [
+          10,
+          0,
+          20.003,
+          2359296,
+          6773
+        ]
+      ]
+    },
+    "baseline/003-direct-delay.jsonl": {
+      "capture": "NOT APPLICABLE",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 132,
+      "ooo": 1582,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          3.483,
+          4194304,
+          224
+        ],
+        [
+          10,
+          10,
+          1.554,
+          4194300,
+          295
+        ]
+      ]
+    },
+    "baseline/004-core-fresh.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 17,
+      "ooo": 2409,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          5.189,
+          4194304,
+          304
+        ],
+        [
+          10,
+          10,
+          1.614,
+          4194300,
+          413
+        ]
+      ]
+    },
+    "baseline/005-core-min.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 8,
+      "ooo": 2615,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          2.434,
+          4194304,
+          100
+        ],
+        [
+          10,
+          10,
+          1.206,
+          4194300,
+          310
+        ]
+      ]
+    },
+    "direction/000-core-downlink-min.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 24,
+      "ooo": 2425,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          4.646,
+          4194304,
+          312
+        ],
+        [
+          10,
+          10,
+          1.487,
+          4194300,
+          378
+        ]
+      ]
+    },
+    "direction/001-core-downlink-fresh.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 7,
+      "ooo": 2428,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          3.173,
+          4194304,
+          143
+        ],
+        [
+          10,
+          10,
+          1.442,
+          4194300,
+          370
+        ]
+      ]
+    },
+    "final/000-core-restore.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": true,
+      "sack": 15,
+      "ooo": 27,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          8.285,
+          4194304,
+          441
+        ],
+        [
+          10,
+          10,
+          0.272,
+          4194300,
+          170
+        ]
+      ]
+    },
+    "final/001-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 87,
+      "ooo": 144,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.187,
+          4194304,
+          222
+        ],
+        [
+          10,
+          10,
+          7.112,
+          4194300,
+          1433
+        ]
+      ]
+    },
+    "final/002-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 176,
+      "ooo": 240,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.71,
+          4194304,
+          330
+        ],
+        [
+          10,
+          10,
+          15.137,
+          4194300,
+          4228
+        ]
+      ]
+    },
+    "final/003-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 104,
+      "ooo": 150,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.329,
+          4194304,
+          170
+        ],
+        [
+          10,
+          10,
+          9.426,
+          4194300,
+          2603
+        ]
+      ]
+    },
+    "final/004-core-steady.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 5,
+      "ooo": 2382,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          3.497,
+          4194304,
+          222
+        ],
+        [
+          10,
+          10,
+          1.435,
+          4194300,
+          355
+        ]
+      ]
+    },
+    "final/005-core-fresh.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 11,
+      "ooo": 2423,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          4.318,
+          4194304,
+          335
+        ],
+        [
+          10,
+          10,
+          1.531,
+          4194300,
+          349
+        ]
+      ]
+    },
+    "prior/000-core-downlink.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "exit_error": 2,
+      "restored": null,
+      "sack": 690,
+      "ooo": 918,
+      "udp_loss": 1,
+      "tcp": [
+        [
+          1,
+          0,
+          20.001,
+          2818048,
+          692
+        ],
+        [
+          10,
+          0,
+          20.003,
+          2228224,
+          8125
+        ]
+      ]
+    },
+    "reverse/000-core-downlink.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "exit_error": 2,
+      "restored": null,
+      "sack": 681,
+      "ooo": 904,
+      "udp_loss": 2,
+      "tcp": [
+        [
+          1,
+          0,
+          20.001,
+          2686976,
+          645
+        ],
+        [
+          10,
+          0,
+          20.002,
+          2424832,
+          7468
+        ]
+      ]
+    },
+    "test/000-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 77,
+      "ooo": 108,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.865,
+          4194304,
+          347
+        ],
+        [
+          10,
+          10,
+          6.386,
+          4194300,
+          1550
+        ]
+      ]
+    },
+    "test/001-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 80,
+      "ooo": 112,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.196,
+          4194304,
+          148
+        ],
+        [
+          10,
+          10,
+          7.235,
+          4194300,
+          1596
+        ]
+      ]
+    },
+    "test/002-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 86,
+      "ooo": 122,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          6.77,
+          4194304,
+          137
+        ],
+        [
+          10,
+          10,
+          7.632,
+          4194300,
+          1786
+        ]
+      ]
+    },
+    "test/003-core-fixed.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 0,
+      "ooo": 0,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          2.104,
+          4194304,
+          94
+        ],
+        [
+          10,
+          10,
+          0.852,
+          4194300,
+          281
+        ]
+      ]
+    },
+    "test/004-core-ramp.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 0,
+      "ooo": 0,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          2.612,
+          4194304,
+          108
+        ],
+        [
+          10,
+          10,
+          1.184,
+          4194300,
+          411
+        ]
+      ]
+    },
+    "variants/000-core-rate300.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 59,
+      "ooo": 88,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          14.133,
+          4194304,
+          327
+        ],
+        [
+          10,
+          10,
+          14.148,
+          4194300,
+          3045
+        ]
+      ]
+    },
+    "variants/001-core-rate600.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 79,
+      "ooo": 127,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.269,
+          4194304,
+          234
+        ],
+        [
+          10,
+          10,
+          7.065,
+          4194300,
+          1466
+        ]
+      ]
+    },
+    "variants/002-core-rate1200.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 202,
+      "ooo": 289,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          6.254,
+          4194304,
+          291
+        ],
+        [
+          10,
+          10,
+          14.344,
+          4194300,
+          3664
+        ]
+      ]
+    },
+    "variants/003-core-nagle.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "exit_error": 2,
+      "restored": null,
+      "sack": 671,
+      "ooo": 907,
+      "udp_loss": 1,
+      "tcp": [
+        [
+          1,
+          0,
+          20.002,
+          2818048,
+          691
+        ],
+        [
+          10,
+          0,
+          20.002,
+          2490368,
+          6291
+        ]
+      ]
+    },
+    "wan/000-core-downlink-wan.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 30,
+      "ooo": 2235,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.157,
+          4194304,
+          314
+        ],
+        [
+          10,
+          10,
+          1.622,
+          4194300,
+          409
+        ]
+      ]
+    },
+    "wan/001-core-wan.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": null,
+      "sack": 33,
+      "ooo": 2303,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          6.517,
+          4194304,
+          437
+        ],
+        [
+          10,
+          10,
+          1.622,
+          4194300,
+          413
+        ]
+      ]
+    },
+    "wan/002-core-restore.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "exit_error": null,
+      "restored": true,
+      "sack": 23,
+      "ooo": 48,
+      "udp_loss": 0,
+      "tcp": [
+        [
+          1,
+          1,
+          7.474,
+          4194304,
+          247
+        ],
+        [
+          10,
+          10,
+          0.238,
+          4194300,
+          137
+        ]
+      ]
+    }
+  },
+  "tcp_columns": [
+    "attempted",
+    "verified",
+    "seconds",
+    "verified_payload_bytes",
+    "max_gap_ms"
+  ]
+}

@@ -83,6 +83,21 @@ class Lab(unittest.TestCase):
 
 
 class Performance(unittest.TestCase):
+    def test_pacing_restore_requires_same_session_and_measured_change(self):
+        from fault_lab.performance_report import pacing_restored
+
+        def sample(t, rate, generation=1):
+            return dict(event="progress", us=t, generation=generation,
+                        tcp=dict(max_pacing_rate=rate))
+
+        rows = [sample(1, 900000), sample(2, 600000), dict(event="restored", us=3)]
+        self.assertFalse(pacing_restored(rows))
+        self.assertFalse(pacing_restored(rows + [sample(4, 600000)]))
+        self.assertFalse(pacing_restored(rows + [sample(4, 900000, 2)]))
+        self.assertTrue(pacing_restored(rows + [sample(4, 900000)]))
+        rows[1] = sample(2, 900000)
+        self.assertFalse(pacing_restored(rows + [sample(4, 900000)]))
+
     def test_statistics_and_tail_threshold(self):
         from fault_lab.performance_report import stats
         self.assertEqual(stats([None]), {"n": 0})

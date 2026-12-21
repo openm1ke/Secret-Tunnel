@@ -229,3 +229,23 @@ python3 scripts/fault_lab/android_transport.py --serial "$SERIAL" --seconds 600 
 ```
 
 Запускайте до начала нагрузки. Запишите время зависания и оставьте соединение включённым до получения следующих отсчётов. Сопоставьте изменение bytes_rx, udp_received, last_payload_age_ms, last_ack_age_ms, send_q, receive_q и total_retransmits. Это общие счётчики туннеля. Рост подтверждений при остановке загрузки не доказывает исправность потока конкретного приложения. В logcat попадают изменившиеся выборки раз в пять секунд, возможны пропуски. Скрипт фильтрует PID и два тега, пишет только разрешённые поля, проверяет PID в конце. Перезапуск клиента и пустая запись требуют отдельного разбора. Содержимое ленты и адреса не собираются.
+
+## Диагностика деградации TCP
+
+Используйте временную VM и worker из раздела A2 выше. Запускайте до удаления VM. Для сравнения версий оставляйте агент, образ и сценарии неизменными, подставляйте разные сборки worker и новые каталоги.
+
+```sh
+python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/stall/client" \
+  --bench core-delay core-delay core-delay core-restore core-fixed core-ramp
+python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/stall/controls" \
+  --bench direct-delay direct-transition core-steady core-fresh core-min core-wan
+python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/stall/server" \
+  --bench core-downlink core-downlink-min core-downlink-fresh core-downlink-wan
+python3 scripts/fault_lab/performance_report.py "$run/stall" > "$run/stall-report.json"
+```
+
+Сохраните JSONL и при коде 2. Проверьте каждую серию по отдельности. Случайная задержка применяется на выходе клиента, для downlink на выходе сервера. Эхо всегда двустороннее. Вариант fresh включает помехи до SSH, steady начинает с 30 мс, wan с 10 мс. В direct-transition те же прямые сокеты передают 64 КиБ до ухудшения связи. Варианты min меняют время хранения минимума RTT только у отправителя в одноразовом сетевом пространстве гостя. Не переносите sysctl на хост или VPS.
+
+received учитывает только полностью сверенные порции до 64 КиБ. max_gap_ms включает начальное ожидание и хвост до ошибки. Для core-restore нужны обе передачи, измеренное снижение max_pacing_rate до снятия помех, возврат к исходному значению и одна генерация SSH. Отсутствие измерения не засчитывается. Для защищённого пути обязателен capture PASS с положительным контролем до и после. Отдельно проверяйте UDP и ошибки стенда.
+
+[Данные и ограничения проверки от 21 декабря](../benchmarks/stall-2026-12-21/README.md)

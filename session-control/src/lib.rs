@@ -212,6 +212,11 @@ impl<P: Clone, R: RetryPolicy, E: Clone> PolicyController<P, R, E> {
         if state.snapshot.generation != generation || state.snapshot.plan.is_none() {
             return;
         }
+        // A transport and its listener may report the same loss concurrently.
+        // Keep the scheduled deadline, but never suppress a terminal failure.
+        if retry.is_some() && !state.in_flight && state.snapshot.phase == Phase::Reconnecting {
+            return;
+        }
         state.in_flight = false;
         state.snapshot.error = error;
         state.snapshot.error_code = code;
@@ -394,6 +399,40 @@ mod tests {
 #[cfg(test)]
 mod publication_tests {
     use super::*;
+
+    #[test]
+    fn concurrent_disconnects_schedule_only_one_retry() {
+        let control = Controller::default();
+        control.request(());
+        let now = Instant::now();
+        let generation = control.attempt(now).unwrap().generation;
+        assert!(control.publish(generation, || {}));
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    control.failed(generation, "lost".into(), Some(Duration::from_secs(1)), now);
+                });
+            }
+        });
+        // The first delay includes up to 250ms jitter. A duplicate would double it.
+        assert!(control.attempt(now + Duration::from_millis(1250)).is_some());
+    }
+
+    #[test]
+    fn terminal_error_wins_even_during_backoff() {
+        let control = Controller::default();
+        control.request(());
+        let now = Instant::now();
+        let generation = control.attempt(now).unwrap().generation;
+        control.failed(generation, "lost".into(), Some(Duration::from_secs(1)), now);
+        control.failed(generation, "trust".into(), None, now);
+        control.failed(generation, "late".into(), Some(Duration::from_secs(1)), now);
+        assert_eq!(control.snapshot().phase, Phase::Failed);
+        assert_eq!(control.snapshot().error, "trust");
+        assert!(control.attempt(now + Duration::from_secs(60)).is_none());
+    }
 
     #[test]
     fn rejects_duplicate_completion() {

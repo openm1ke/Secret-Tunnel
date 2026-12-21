@@ -1,5 +1,37 @@
 //! Executes production redirect lifecycle without starting Tauri or an SSH engine.
-//! The only stubs are logging/observation sinks; packet routing and guard are real.
+//! WinDivert routing and DNS guard are real. The fixture never launches TUN,
+//! records app usage or loads the SSH engine.
+extern crate self as secret_tunnel_core;
+
+// Only the serialized capture error is needed by RedirectStatus.
+pub mod session_api {
+    #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ErrorCode {
+        OsCaptureFailed,
+    }
+}
+
+mod embedded_ssh {
+    pub mod app_usage {
+        pub fn note_route(_: &str) {}
+    }
+}
+
+#[cfg(windows)]
+mod windows_tun {
+    use std::net::{IpAddr, SocketAddr};
+
+    // No constructible session and no simulated success on this path.
+    pub enum Session {}
+    impl Session {
+        pub fn start(_: SocketAddr, _: SocketAddr, _: IpAddr) -> Result<Self, String> {
+            Err("TUN is outside the WinDivert DNS fixture".into())
+        }
+        pub fn is_finished(&self) -> bool { match *self {} }
+        pub fn finish(self) -> Result<(), String> { match self {} }
+    }
+}
 #[path = "../../../../src-tauri/src/app_redirect.rs"]
 mod app_redirect;
 #[path = "../../../../src-tauri/src/windows_dns_guard.rs"]

@@ -79,7 +79,7 @@
       ]
     },
     "fault-lab": {
-      "summary": "B1/A1 SSH deadlines and cold VM, A2/A3 packet controls and recovery",
+      "summary": "SSH deadlines, packet controls, recovery series, STMUX throughput and soak",
       "entry": [
         "scripts/fault_lab/run.py#attempt",
         "tunnel-core/src/fault_lab.rs#measured_startup",
@@ -87,10 +87,17 @@
         "scripts/fault_lab/cold.py#cycle",
         "scripts/fault_lab/recovery.py#experiment",
         "scripts/fault_lab/recovery_report.py#summarize",
+        "scripts/fault_lab/series.py#run",
+        "scripts/fault_lab/performance.py#run",
+        "scripts/fault_lab/soak.py#run",
+        "scripts/fault_lab/performance_report.py#report",
+        "stream-mux/examples/performance.rs#bench",
+        "docs/development/STMUX-PERFORMANCE-LAB.md",
+        "docs/development/SOAK-TEST-LAB.md",
         "docs/development/NETWORK-FAULT-LAB.md"
       ],
       "flow": "Isolated worker → pinned SSH → STMUX → TCP/UDP echo. Separate packet witnesses calibrate positive and negative controls.",
-      "watch": ["scripts/fault_lab/**", "scripts/tests/test_fault_lab.py", "tunnel-core/src/fault_lab.rs", "tunnel-core/src/embedded_ssh.rs", "tunnel-core/src/agent_preflight_tests.rs", "stream-mux/src/**", "udp-agent/src/multiplex.rs"],
+      "watch": ["scripts/fault_lab/**", "stream-mux/examples/performance.rs", "scripts/tests/test_fault_lab.py", "tunnel-core/src/fault_lab.rs", "tunnel-core/src/embedded_ssh.rs", "tunnel-core/src/agent_preflight_tests.rs", "stream-mux/src/**", "udp-agent/src/multiplex.rs"],
       "checks": ["fault-lab", "core", "mux", "live-network"],
       "related": ["ssh", "mux", "recovery"],
       "guidance": ["tunnel-core/AGENTS.md", "stream-mux/AGENTS.md", "udp-agent/AGENTS.md"]

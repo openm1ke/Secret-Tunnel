@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Secret Tunnel · README cover</title>
+<!-- Capture the main element at 1760 × 1000 in both color schemes.
+     cwebp -q 94 -m 6 input.png -o overview-{light,dark}.webp -->
+<style>
+  :root {
+    color-scheme: light dark;
+    --sky: #e6f0ff;
+    --glow: #fff3d4;
+    --haze: #d3e2f5;
+    --far: #b7cde8;
+    --near: #92aece;
+    --edge: #6b8bae;
+    --shadow: #213e6844;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --sky: #132039;
+      --glow: #496080;
+      --haze: #354c70;
+      --far: #273f64;
+      --near: #192f51;
+      --edge: #0e1e36;
+      --shadow: #040a18bd;
+    }
+  }
+  body { margin: 0; }
+  main {
+    position: relative; overflow: hidden; width: 1760px; height: 1000px; border-radius: 40px;
+    background: radial-gradient(ellipse at 68% 48%, var(--glow) 0%, transparent 62%),
+      linear-gradient(160deg, var(--sky), var(--haze));
+  }
+  svg { position: absolute; inset: 0; }
+  img { display: block; }
+  picture {
+    position: absolute; top: 84px; left: 76px;
+    border-radius: 24px; overflow: hidden;
+    box-shadow: 0 2px 6px #0e1b3626, 0 25px 60px -18px var(--shadow), 0 0 0 2px #839cc344;
+  }
+  aside {
+    position: absolute; bottom: 60px; right: 68px; padding: 10px;
+    border: 3px solid #637186; border-radius: 66px; background: #070d18;
+    box-shadow: 0 0 0 2px #131c2c, 0 3px 6px #0e172955, 0 22px 65px -12px var(--shadow);
+  }
+  aside img { border-radius: 54px; }
+</style>
+<main>
+  <svg viewBox="0 0 1760 1000" aria-hidden="true">
+    <path fill="var(--far)" d="M0 300 138 413 356 341 815 478 1158 334 1509 469 1723 225 1760 262V1000H0Z"/>
+    <path fill="var(--near)" d="M0 471 339 692 528 608 1188 785 1487 539 1564 602 1760 423V1000H0Z"/>
+    <path fill="var(--edge)" d="M0 630 320 805 415 784 854 972 1156 922 1347 818 1410 831 1760 637V1000H0Z"/>
+  </svg>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../site/assets/screens/desktop-overview-dark.webp">
+    <img width="1280" height="800" src="../../site/assets/screens/desktop-connect.png" alt="Desktop overview">
+  </picture>
+  <aside><img width="352" height="782" src="../../site/assets/screens/android-home.png" alt="Android overview"></aside>
+</main>
+</html>

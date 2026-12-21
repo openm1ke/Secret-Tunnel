@@ -9,40 +9,66 @@ from pathlib import Path
 
 def control(rows):
     samples = [r for r in rows if r["event"] == "control"]
-    if any(r["hits"] for r in samples):
+    if any(r["hits"] or r.get("hits6") for r in samples):
         return "FAIL"
     if not samples or any(
         r["drops"] or not r["direct"] or not r["observed"] for r in samples
     ):
         return "UNKNOWN"
     calibration = [r for r in rows if r["event"] == "calibration"]
-    if len(calibration) != 2 or any(r["hits"] < 4 or r["drops"] for r in calibration):
+    if len(calibration) != 2 or any(
+        r["hits"] != 4 or r["drops"] or not r["direct"] or not r["observed"]
+        for r in calibration
+    ):
         return "UNKNOWN"
+    if any("hits6" in r for r in samples + calibration):
+        if any(
+            not r.get("observed6") or "hits6" not in r for r in samples + calibration
+        ):
+            return "UNKNOWN"
+        if any(r["hits6"] != 4 for r in calibration):
+            return "UNKNOWN"
     # Require coverage before, during and after the traffic under test.
     events = [r["event"] for r in rows]
-    if "released" not in events or "fault" not in events:
+    soak = "soak_start" in events
+    marker = "soak_start" if soak else "fault"
+    if "released" not in events or marker not in events:
         return "UNKNOWN"
-    start, end = events.index("fault"), events.index("released")
+    start, end = events.index(marker), events.index("released")
     if "calibration" not in events[:start] or "calibration" not in events[end:]:
         return "UNKNOWN"
     if "control" not in events[:start] or "control" not in events[end:]:
         return "UNKNOWN"
-    if events[start:end].count("control") < math.ceil(
-        events[start:end].count("probe") / 3
-    ):
-        return "UNKNOWN"
-    return "PASS" if "probe" in events else "UNKNOWN"
+    if soak:
+        rounds = [i for i in range(start, end) if events[i] == "round"]
+        return (
+            "PASS"
+            if rounds
+            and all(
+                "control" in events[i:j] for i, j in zip(rounds, rounds[1:] + [end])
+            )
+            else "UNKNOWN"
+        )
+    pending = 0
+    for event in events[start:end]:
+        if event == "probe":
+            pending += 1
+            if pending > 3:
+                return "UNKNOWN"
+        elif event == "control":
+            pending = 0
+    return "PASS" if not pending and "probe" in events[start:end] else "UNKNOWN"
 
 
 def summarize(rows):
     case = rows[0]["case"]
-    result = dict(
-        case=case,
-        delivery="UNKNOWN",
-        capture="NOT APPLICABLE",
-        strict="NOT APPLICABLE",
-        direct_check=control(rows),
-    )
+    result = {
+        "case": case,
+        "delivery": "UNKNOWN",
+        "capture": "NOT APPLICABLE",
+        "strict": "NOT APPLICABLE",
+        "direct_check": control(rows),
+    }
     events = [r["event"] for r in rows]
     if "fault" not in events:
         return result
@@ -61,7 +87,7 @@ def summarize(rows):
     # Use the final attempt only for milestones of a successful connection.
     final = future[future.index(attempts[-1]) :] if attempts and ready else []
     auth = first("auth_ok", reversed(final))
-    target = 2 if case == "backup" else 1
+    target = 2 if case in ("backup", "blackhole_backup") else 1
     probes = [r for r in future if r["event"] == "probe"]
     missed = next((r for r in probes if r["exit"] is None), None)
     threshold = max(origin, (ready or {}).get("us", 0), (missed or {}).get("us", 0))
@@ -105,7 +131,27 @@ def summarize(rows):
             peak = max(active, peak)
         if event == "retired":
             active -= 1
+    # The worker emits detected_* AFTER retiring and stopping the handle.
+    # Record the earliest indication separately, excluding the final shutdown.
+    alarm = first("watchdog") or first("retired") or first("detected_")
+    alarm_ms = ms(alarm) if causes else None
+
+    def delta(end, begin):
+        return round(end - begin, 3) if None not in (end, begin) else None
+
     result.update(
+        alarm_ms=alarm_ms,
+        schedule_ms=delta(ms(first("retry_scheduled")), alarm_ms),
+        wait_ms=delta(ms(attempts[0]), ms(first("retry_scheduled")))
+        if attempts
+        else None,
+        transport_ms=delta(ms(first("stmux_ready", final)), ms(attempts[-1]))
+        if final
+        else None,
+        data_ms=delta(recovery, ms(ready)),
+        after_return_ms=delta(recovery, ms(first("restored")))
+        if case in ("silent", "long", "brief", "pause20", "downlink", "readdress")
+        else None,
         peak_published=peak,
         fault_us=origin,
         detected_ms=ms(first("detected_")),
@@ -167,7 +213,7 @@ def report(folder):
     if not groups:
         raise ValueError(f"No measurements in {folder}")
     return {
-        case: dict(aggregate=aggregate(samples), runs=samples)
+        case: {"aggregate": aggregate(samples), "runs": samples}
         for case, samples in groups.items()
     }
 
@@ -178,7 +224,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     summary = {str(f): report(f) for f in args.folders}
     print(json.dumps(summary, indent=2))
-    if any(run["delivery"] == "FAIL" or run["direct_check"] == "FAIL"
-           or run.get("peak_published", 0) > 1
-           for folder in summary.values() for case in folder.values() for run in case["runs"]):
+    if any(
+        run["delivery"] == "FAIL"
+        or run["direct_check"] == "FAIL"
+        or run.get("peak_published", 0) > 1
+        for folder in summary.values()
+        for case in folder.values()
+        for run in case["runs"]
+    ):
         raise SystemExit(1)

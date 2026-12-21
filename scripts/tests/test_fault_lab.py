@@ -80,3 +80,65 @@ class Lab(unittest.TestCase):
         self.assertEqual(aggregate(rows)["n"], 21)
         self.assertEqual(aggregate(rows)["p95_ms"], 19)
         self.assertIsNone(aggregate(rows)["p99_ms"])
+
+
+class Performance(unittest.TestCase):
+    def test_statistics_and_tail_threshold(self):
+        from fault_lab.performance_report import stats
+        self.assertEqual(stats([None]), {"n": 0})
+        self.assertNotIn("p99", stats(range(99)))
+        self.assertEqual(stats(range(1,101))["p99"],99)
+        self.assertEqual(stats([1,4])["p50"],2.5)
+        self.assertEqual(stats([0,2,4])["sd"],2)
+
+    def test_ipv6_control_must_be_continuous(self):
+        from fault_lab.recovery_report import control
+        sample = dict(event="control",direct=True,observed=2,hits=0,drops=0,hits6=0,observed6=2)
+        calibration = dict(sample,event="calibration",hits=4,hits6=4)
+        rows=[calibration,sample,dict(event="soak_start"),dict(event="round"),sample.copy(),
+              dict(event="released"),sample,calibration]
+        self.assertEqual(control(rows),"PASS")
+        rows[4]["observed6"]=0
+        self.assertEqual(control(rows),"UNKNOWN")
+        rows[4]["hits6"]=1
+        self.assertEqual(control(rows),"FAIL")
+
+    def test_timeout_is_not_zero_cost_success(self):
+        from fault_lab.performance_report import benchmark
+        rows=[dict(case="core1",event="manifest"),
+              dict(event="repeat",count=1,accepted=1,verified=0,mbps=0),
+              dict(event="capture",packets=1,before=True,after=True,drops=0),
+              dict(event="finished",completed=True)]
+        out=benchmark(rows)
+        self.assertFalse(out["tcp_ok"])
+        self.assertEqual(out["repeated"]["success"]["rate"],0)
+        self.assertEqual(out["repeated"]["mbps"]["n"],0)
+        self.assertEqual(out["capture"],"UNKNOWN")
+        rows[2]["packets"]=3
+        self.assertEqual(benchmark(rows)["capture"],"FAIL")
+
+    def test_admission_not_delivery(self):
+        from fault_lab.performance_report import tcp_ok
+        row=dict(count=100,accepted=64,verified=64)
+        self.assertTrue(tcp_ok("limit",row))
+        self.assertFalse(tcp_ok("core1",row))
+        row["verified"]=63
+        self.assertFalse(tcp_ok("limit",row))
+
+    def test_partial_soak_is_incomplete(self):
+        from fault_lab.performance_report import soak_summary
+        rows=[dict(event="soak_start",seconds=1800)]
+        self.assertEqual(soak_summary(rows)["status"],"INCOMPLETE")
+
+    def test_phase_intervals_exclude_cleanup_from_detection(self):
+        from fault_lab.recovery_report import summarize
+        rows=[dict(case="long",event="fault",us=0)]
+        for t,event in enumerate(("watchdog","retired","detected_timeout","retry_scheduled","attempt_primary",
+                                  "restored","stmux_ready","socks_ready"),1):
+            rows.append(dict(event=event,us=t*1000))
+        rows += [dict(event="probe",kind=k,us=t*1000,exit=1) for t,k in enumerate(("tcp","udp","dns"),9)]
+        rows.append(dict(event="finished",delivery=True,us=12000))
+        result=summarize(rows)
+        for key,value in dict(alarm_ms=1,schedule_ms=3,wait_ms=1,transport_ms=2,data_ms=3,
+                              after_return_ms=5,recovery_ms=11).items():
+            self.assertEqual(result[key],value)

@@ -1,0 +1,617 @@
+"""Isolated guest only. A single binary and echo service for all comparisons."""
+
+import asyncio as aio
+import contextlib
+import itertools
+import json
+import os
+import platform
+import resource
+import signal
+import socket
+import subprocess as sp
+import sys
+import threading
+import time
+from pathlib import Path
+
+from run import exact
+
+LATENCY = ("plain2", "exit_ack2", "jump_ack2", "both_ack2", "local_ack2")
+MODES = (
+    *LATENCY,
+    "direct",
+    "openssh",
+    "openssh-aes",
+    "core1",
+    "core2",
+    "core3",
+    "reserve",
+    "aes",
+    "chacha",
+    "small_window",
+    "fixed",
+    "delay",
+    "lossy",
+    "slow",
+    "limit",
+    "multi",
+    "crash",
+)
+LEVELS = (1, 10, 50, 100, 250, 500, 1000)
+SERVER = "192.0.2.2"
+PORT = 32012
+LOCAL = "127.0.0.1"
+ADDRESS = b"\x01" + socket.inet_aton(SERVER) + PORT.to_bytes(2, "big")
+CLOCK = time.monotonic_ns
+
+
+async def serve():
+    async def echo(reader, writer):
+        try:
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        except OSError:
+            pass
+        finally:
+            writer.close()
+
+    class Datagram(aio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.sock = transport
+
+        def datagram_received(self, data, addr):
+            self.sock.sendto(data, addr)
+
+    await aio.get_running_loop().create_datagram_endpoint(
+        Datagram, local_addr=(SERVER, PORT)
+    )
+    server = await aio.start_server(echo, SERVER, PORT, backlog=2048)
+    print("ready", flush=True)
+    async with server:
+        await server.serve_forever()
+
+
+def control():
+    token = os.urandom(24)
+    with socket.socket(type=socket.SOCK_DGRAM) as d:
+        d.settimeout(1)
+        d.connect((SERVER, PORT))
+        d.send(token)
+        return d.recv(100) == token
+
+
+def process(pid, lab):
+    path = Path("/proc") / str(pid)
+    try:
+        counters = {
+            k: int(v)
+            for k, v in (
+                line.split(":") for line in (path / "io").read_text().splitlines()
+            )
+        }
+        return dict(
+            lab.resources(pid),
+            syscr=counters["syscr"],
+            syscw=counters["syscw"],
+            read_chars=counters["rchar"],
+            write_chars=counters["wchar"],
+        )
+    except OSError:
+        return None
+
+
+class Owner:
+    def __init__(self, mode, env, uid, emit, port):
+        self.port = port
+        self.ready = threading.Event()
+        self.openssh = mode.startswith("openssh")
+        self.metrics = {}
+        self.starts = 0
+        self.emit = emit
+        opts = {
+            "user": uid,
+            "group": uid,
+            "extra_groups": [],
+            "stdin": sp.PIPE,
+            "stdout": sp.PIPE,
+            "stderr": sp.STDOUT,
+        }
+        start = CLOCK()
+        if self.openssh:
+            # Trust only the just-created namespace key. Ignore host and user config.
+            key = " ".join(Path("PRIMARY.pub").read_text().split()[:2])
+            Path("known").write_text(f"[{SERVER}]:32103 {key}\n")
+            cipher = (
+                "aes128-gcm@openssh.com"
+                if mode.endswith("aes")
+                else "chacha20-poly1305@openssh.com"
+            )
+            cmd = [
+                "ssh",
+                "-F",
+                "/dev/null",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "UserKnownHostsFile=known",
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-c",
+                cipher,
+                "-i",
+                "identity",
+                "-p",
+                "32103",
+                "-N",
+                "-D",
+                f"{LOCAL}:{port}",
+                env["ST_LAB_USER"] + "@" + SERVER,
+            ]
+            self.proc = sp.Popen(cmd, **opts)
+        else:
+            local = dict(
+                env,
+                ST_LAB_CASE="backup" if mode == "reserve" else "performance",
+                ST_LAB_PORT=str(port),
+                ST_LAB_HOPS=mode[-1]
+                if mode.startswith("core") or mode in LATENCY
+                else "1",
+            )
+            if mode in ("aes", "chacha"):
+                local["ST_LAB_CIPHER"] = mode
+            if mode == "small_window":
+                local["ST_LAB_WINDOW"] = "65536"
+            if mode == "limit":
+                local["ST_LAB_LIMIT"] = "64"
+            self.proc = sp.Popen(
+                [
+                    "./worker",
+                    "lab::recovery_worker",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                ],
+                env=local,
+                **opts,
+            )
+        threading.Thread(target=self.read, daemon=True).start()
+        if self.openssh:
+            while CLOCK() - start < 10**10 and self.proc.poll() is None:
+                try:
+                    with socket.create_connection((LOCAL, port), timeout=0.2) as c:
+                        c.sendall(bytes.fromhex("050100"))
+                        if exact(c, 2) == bytes.fromhex("0500"):
+                            self.ready.set()
+                            break
+                except OSError:
+                    time.sleep(0.01)
+        if not self.ready.wait(12):
+            raise RuntimeError("owner failed to start")
+        emit("owner", port=port, start_ms=(CLOCK() - start) / 1e6)
+
+    def read(self):
+        for line in self.proc.stdout:
+            if b"STMETRIC " in line:
+                self.metrics = json.loads(line.split(b"STMETRIC ", 1)[1])
+            if b"STLAB " in line:
+                event = line.split()[-1].decode()
+                self.emit("worker", stage=event, port=self.port)
+                if event == "socks_ready":
+                    self.starts += 1
+                    self.ready.set()
+                if event == "retired":
+                    self.ready.clear()
+
+    def close(self):
+        if self.openssh:
+            self.proc.terminate()
+        self.proc.stdin.close()
+        self.proc.wait(timeout=10)
+        if not self.openssh and self.proc.returncode:
+            raise RuntimeError("abnormal shutdown")
+        with socket.socket() as test:
+            test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            test.bind((LOCAL, self.port))
+        self.emit("released", port=self.port)
+
+
+async def connect(port):
+    start = CLOCK()
+    async with aio.timeout(12):
+        reader, writer = await aio.open_connection(
+            LOCAL if port else SERVER, port or PORT
+        )
+        try:
+            if port:
+                writer.write(bytes.fromhex("050100"))
+                if await reader.readexactly(2) != bytes.fromhex("0500"):
+                    raise ValueError("SOCKS negotiation")
+                writer.write(bytes.fromhex("050100") + ADDRESS)
+                if (await reader.readexactly(10))[:4] != bytes.fromhex("05000001"):
+                    raise ValueError("SOCKS rejected")
+            return reader, writer, (CLOCK() - start) / 1e6
+        except BaseException:
+            writer.close()
+            raise
+
+
+async def transfer(pair, size, slow=False):
+    reader, writer, _ = pair
+    stamp = CLOCK()
+    payload = os.urandom(min(size, 65536))
+    async with aio.timeout(20):
+
+        async def send():
+            for n in range(0, size, len(payload)):
+                writer.write(payload[: size - n])
+                await writer.drain()
+
+        async def receive():
+            if slow:
+                await aio.sleep(0.25)
+            for n in range(0, size, len(payload)):
+                want = payload[: size - n]
+                if await reader.readexactly(len(want)) != want:
+                    raise ValueError("mismatched payload")
+
+        await aio.gather(send(), receive())
+    return (CLOCK() - stamp) / 1e6
+
+
+async def tcp(ports, count, mode, emit, sample, trial=None):
+    # Keep successful connections open until all peers have attempted admission.
+    gate = aio.Semaphore(48)
+
+    async def one(i):
+        async with gate:
+            return await connect(ports[i % len(ports)])
+
+    start = CLOCK()
+    result = await aio.gather(*(one(i) for i in range(count)), return_exceptions=True)
+    pairs = [p for p in result if isinstance(p, tuple)]
+    admission_ms = (CLOCK() - start) / 1e6
+    if trial is None:
+        await aio.sleep(0.32)
+        sample("held", count)
+    size = max(4096, 4194304 // count)
+    if mode == "slow":
+        size = 2097152
+    try:
+        stamp = CLOCK()
+        times = await aio.gather(
+            *(
+                transfer(p, size, mode == "slow" and i == 0)
+                for i, p in enumerate(pairs)
+            ),
+            return_exceptions=True,
+        )
+        seconds = (CLOCK() - stamp) / 1e9
+        good = [v for v in times if isinstance(v, float)]
+        emit(
+            "tcp" if trial is None else "repeat",
+            trial=trial,
+            count=count,
+            accepted=len(pairs),
+            verified=len(good),
+            bytes_each=size,
+            open_ms=[p[2] for p in pairs],
+            admission_ms=admission_ms,
+            transfer_ms=good,
+            seconds=seconds,
+            mbps=len(good) * size * 8 / seconds / 1e6,
+            errors=[
+                type(e).__name__ for e in result + times if isinstance(e, BaseException)
+            ],
+        )
+        return len(good) == len(pairs) == (min(64, count) if mode == "limit" else count)
+    finally:
+        for _, w, _ in pairs:
+            w.close()
+        await aio.gather(
+            *(w.wait_closed() for _, w, _ in pairs), return_exceptions=True
+        )
+
+
+def udp(port, emit, burst):
+    prefix = bytes(3) + ADDRESS if port else b""
+    with contextlib.ExitStack() as stack:
+        target = (SERVER, PORT)
+        if port:
+            c = stack.enter_context(socket.create_connection((LOCAL, port), timeout=3))
+            c.sendall(bytes.fromhex("050100"))
+            if exact(c, 2) != bytes.fromhex("0500"):
+                raise RuntimeError("SOCKS greeting")
+            c.sendall(bytes.fromhex("05030001000000000000"))
+            address = exact(c, 10)
+            if address[:4] != bytes.fromhex("05000001"):
+                raise RuntimeError("UDP unavailable")
+            target = (LOCAL, int.from_bytes(address[-2:], "big"))
+        sock = stack.enter_context(socket.socket(type=socket.SOCK_DGRAM))
+        sock.connect(target)
+        times = []
+        sent = 0
+        token = os.urandom(1196)
+        start = CLOCK()
+        for block in range(32):
+            pending = {}
+            for _ in range(burst):
+                data = prefix + sent.to_bytes(4, "big") + token
+                pending[data] = CLOCK()
+                sock.send(data)
+                sent += 1
+            deadline = time.monotonic() + 0.8
+            while pending and time.monotonic() < deadline:
+                sock.settimeout(max(0.001, deadline - time.monotonic()))
+                try:
+                    data = sock.recv(2048)
+                except TimeoutError:
+                    break
+                if data in pending:
+                    times.append((CLOCK() - pending.pop(data)) / 1e6)
+        seconds = (CLOCK() - start) / 1e9
+        emit(
+            "udp",
+            burst=burst,
+            sent=sent,
+            received=len(times),
+            rtt_ms=times,
+            seconds=seconds,
+            mbps=len(times) * 1200 * 8 / seconds / 1e6,
+            jitter_ms=sum(abs(x - y) for x, y in itertools.pairwise(times))
+            / max(1, len(times) - 1),
+        )
+
+
+def run(mode, env, ns, uid, emit, lab, trials):
+    if mode not in MODES or os.getpid() != 1:
+        raise RuntimeError("requires private namespaces")
+    resource.setrlimit(
+        resource.RLIMIT_NOFILE, (8192, resource.getrlimit(resource.RLIMIT_NOFILE)[1])
+    )
+    sink = sp.Popen(
+        [*ns[1], sys.executable, "-B", "performance.py", "--echo"], stdout=sp.PIPE
+    )
+    if sink.stdout.readline() != b"ready\n":
+        raise RuntimeError("missing bulk echo")
+    emit(
+        "env",
+        kernel=platform.release(),
+        arch=platform.machine(),
+        cpus=os.cpu_count(),
+        ram_kib=int(Path("/proc/meminfo").read_text().split()[1]),
+        load=os.getloadavg(),
+        cc=Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text().strip(),
+        algorithms=Path("/proc/sys/net/ipv4/tcp_available_congestion_control")
+        .read_text()
+        .split(),
+    )
+    # Apply route hints only to the synthetic inter-server link. The
+    # loopback SOCKS socket and Core's connection to ENTRY are unchanged.
+    if mode in ("exit_ack2", "both_ack2"):
+        lab.call(
+            *ns[1], "ip", "route", "add", "192.0.2.1/32", "dev", "peer", "quickack", "1"
+        )
+    if mode in ("jump_ack2", "both_ack2"):
+        lab.call("ip", "route", "add", SERVER + "/32", "dev", "path1", "quickack", "1")
+    if mode == "local_ack2":
+        # Covers both the first sshd and the local SOCKS TCP connection.
+        lab.call(
+            "ip",
+            "route",
+            "replace",
+            "local",
+            "127.0.0.1/32",
+            "dev",
+            "lo",
+            "table",
+            "local",
+            "src",
+            "127.0.0.1",
+            "quickack",
+            "1",
+        )
+    owners = []
+    if mode != "direct":
+        owners.append(Owner(mode, env, uid, emit, 32100))
+        if mode == "multi":
+            owners.append(Owner(mode, env, uid, emit, 32110))
+    ports = [o.port for o in owners] or [None]
+    if mode == "reserve":
+        # The same synthetic address on the second exit is local to that exit.
+        lab.call(*ns[2], "ip", "addr", "add", SERVER + "/32", "dev", "lo")
+        other = sp.Popen(
+            [*ns[2], sys.executable, "-B", "performance.py", "--echo"], stdout=sp.PIPE
+        )
+        if other.stdout.readline() != b"ready\n":
+            raise RuntimeError("missing reserve sink")
+        lab.inject("backup", ns)
+        end = time.monotonic() + 15
+        while owners[0].starts < 2 and time.monotonic() < end:
+            time.sleep(0.025)
+        if owners[0].starts < 2 or any(
+            lab.probe(k) != 2 for k in ("tcp", "udp", "dns")
+        ):
+            raise RuntimeError("wrong exit")
+        emit("reserve_verified", exit=2)
+
+    def sample(stage, count):
+        agents = []
+        for path in Path("/proc").glob("[0-9]*/cmdline"):
+            with contextlib.suppress(OSError):
+                argv = path.read_bytes().split(b"\0")
+                if argv[0].endswith(b"/secret-tunnel-agent") and any(
+                    a.startswith(b"--stdio-v3") for a in argv
+                ):
+                    agents.append(process(int(path.parent.name), lab))
+        emit(
+            "profile",
+            stage=stage,
+            count=count,
+            clients=[process(o.proc.pid, lab) for o in owners],
+            agents=agents,
+            mux=[o.metrics for o in owners],
+            driver=process(os.getpid(), lab),
+        )
+
+    # Capture only the test destination on the client veth. Count packets via
+    # tcpdump's kernel filter, discard payload and keep no addresses.
+    capture = sp.Popen(
+        [
+            "tcpdump",
+            "--immediate-mode",
+            "-i",
+            "path1",
+            "-n",
+            "-Q",
+            "out",
+            "-s",
+            "80",
+            "-w",
+            "/dev/null",
+            "dst",
+            "port",
+            str(PORT),
+        ],
+        stderr=sp.PIPE,
+        text=True,
+        env=dict(os.environ, LC_ALL="C"),
+    )
+    if "listening on" not in capture.stderr.readline():
+        raise RuntimeError("capture unavailable")
+    before = control()
+    try:
+        # Warm the forwarding path before timed transfers.
+        async def warm():
+            for port in ports:
+                pair = await connect(port)
+                await transfer(pair, 65536)
+                pair[1].close()
+                await pair[1].wait_closed()
+
+        aio.run(warm())
+        if mode in ("fixed", "delay", "lossy"):
+            args = {
+                "delay": "delay 30ms 8ms",
+                "fixed": "delay 30ms",
+                "lossy": "loss 1%",
+            }[mode]
+            lab.call(
+                "tc", "qdisc", "replace", "dev", "path1", "root", "netem", *args.split()
+            )
+        time.sleep(0.35)
+        sample("warm", 0)
+        levels = {
+            "limit": [100, 10],
+            "multi": [100, 500, 10],
+            "slow": [10],
+            "crash": [10],
+            "fixed": [1, 10],
+            "delay": [1, 10],
+            "lossy": [1, 10],
+            "small_window": [1, 10],
+        }.get(mode, [1] if mode in LATENCY else LEVELS)
+        valid = True
+        for count in levels:
+            valid &= aio.run(tcp(ports, count, mode, emit, sample))
+            time.sleep(0.45)
+            sample("drained", count)
+
+        async def repeated():
+            nonlocal valid
+            for i in range(trials):
+                valid &= await tcp(ports, 1, mode, emit, sample, i)
+
+        if trials:
+            sample("repeat_start", 1)
+            aio.run(repeated())
+            time.sleep(0.5)
+            sample("repeated", 1)
+        if mode == "multi":
+
+            async def isolate():
+                # Keep the second client's flow open while the first dies.
+                peer = await connect(ports[1])
+                await transfer(peer, 65536)
+                owners[0].proc.kill()
+                owners[0].proc.wait(timeout=5)
+                await transfer(peer, 65536)
+                peer[1].close()
+                await peer[1].wait_closed()
+                if owners[1].starts != 1:
+                    raise RuntimeError("unrelated owner restarted")
+                emit("peer_survived")
+
+            aio.run(isolate())
+            owners.pop(0)
+            ports.pop(0)
+        if mode == "crash":
+
+            async def crash():
+                pairs = await aio.gather(*(connect(ports[0]) for _ in range(10)))
+                pending = [aio.create_task(transfer(p, 2**21)) for p in pairs]
+                await aio.sleep(0.02)
+                os.kill(lab.agent_pid(), signal.SIGKILL)
+                start = CLOCK()
+                results = await aio.gather(*pending, return_exceptions=True)
+                for p in pairs:
+                    p[1].close()
+                while owners[0].starts < 2 and CLOCK() - start < 15e9:
+                    await aio.sleep(0.025)
+                if owners[0].starts < 2:
+                    raise RuntimeError("no replacement")
+                await warm()
+                emit(
+                    "restart",
+                    ms=(CLOCK() - start) / 1e6,
+                    interrupted=sum(isinstance(v, BaseException) for v in results),
+                )
+
+            aio.run(crash())
+        if not mode.startswith("openssh"):
+            udp(ports[0], emit, 1)
+            udp(ports[0], emit, 32)
+        time.sleep(0.5)
+        sample("end", 0)
+    finally:
+        if mode in ("fixed", "delay", "lossy"):
+            lab.call("tc", "qdisc", "del", "dev", "path1", "root")
+        for owner in owners:
+            owner.close()
+        after = control()
+        time.sleep(0.25)
+        capture.send_signal(signal.SIGINT)
+        stats = capture.communicate(timeout=4)[1].splitlines()
+        counts = [
+            int(line.split()[0])
+            for line in stats
+            if line.split() and line.split()[0].isdigit()
+        ]
+        packets, _, drops = counts if len(counts) == 3 else (None, None, None)
+        emit("capture", packets=packets, drops=drops, before=before, after=after)
+        sample("stopped", 0)
+        if mode == "reserve":
+            # A local REJECT hides the reset from the old sshd. Restore the
+            # path and sample whether the remote process really went away.
+            lab.call("iptables", "-F", "OUTPUT")
+            for elapsed in range(1, 31):
+                time.sleep(1)
+                if elapsed in (1, 5, 15, 30):
+                    sample("restored", elapsed)
+    calibrated = mode == "direct" or (before and after and packets == 2 and drops == 0)
+    emit("finished", completed=True, tcp_ok=valid, calibrated=calibrated)
+    if not valid or not calibrated:
+        raise SystemExit(2)
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--echo"]:
+    if os.stat("/proc/self/ns/net").st_ino == os.stat("/proc/1/ns/net").st_ino:
+        raise RuntimeError("must be in the exit namespace")
+    aio.run(serve())

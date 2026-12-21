@@ -167,7 +167,13 @@ fn recovery_worker() {
         })
         .is_ok());
     let control = Arc::new(PolicyController::<(), DesktopRetry>::default());
-    let mut routes = Failover::new(mode == "backup");
+    let candidate = std::env::var("ST_LAB_POLICY").as_deref() == Ok("candidate");
+    let hops = std::env::var("ST_LAB_HOPS").map_or(3, |v| v.parse::<usize>().unwrap());
+    assert!((1..=3).contains(&hops));
+    let mut routes = Failover::new(matches!(
+        mode.as_str(),
+        "backup" | "blackhole_backup" | "soak"
+    ));
     assert!(control.request(()));
     let stop = control.clone();
     std::thread::spawn(move || {
@@ -207,8 +213,22 @@ fn recovery_worker() {
             ..Default::default()
         };
         options.dns.resolver = std::net::Ipv4Addr::LOCALHOST;
+        options.ssh_tuning.cipher = match std::env::var("ST_LAB_CIPHER").as_deref() {
+            Ok("chacha") => CipherPolicy::Chacha20Poly1305,
+            Ok("aes") => CipherPolicy::Aes128Gcm,
+            _ => CipherPolicy::Auto,
+        };
+        if let Ok(window) = std::env::var("ST_LAB_WINDOW") {
+            options.ssh_tuning.tcp_receive_window_bytes = window.parse().unwrap();
+        }
+        if let Ok(limit) = std::env::var("ST_LAB_LIMIT") {
+            options.max_connections = limit.parse().unwrap();
+        }
         if !routes.backup {
-            for (port, pin) in [(32101, "ST_LAB_ENTRY"), (32102, "ST_LAB_JUMP")] {
+            for (port, pin) in [(32101, "ST_LAB_ENTRY"), (32102, "ST_LAB_JUMP")]
+                .into_iter()
+                .take(hops - 1)
+            {
                 options.jumps.push(EmbeddedJump {
                     server: server("127.0.0.1", port),
                     host_key_sha256: Some(get(pin)),
@@ -224,7 +244,7 @@ fn recovery_worker() {
             server(target, 32103),
             EmbeddedProxy {
                 host: "127.0.0.1".into(),
-                port: 32100,
+                port: std::env::var("ST_LAB_PORT").map_or(32100, |v| v.parse().unwrap()),
             },
             Arc::new(Mutex::new(Vec::new())),
             options,
@@ -237,12 +257,37 @@ fn recovery_worker() {
                     handle.stop();
                     break;
                 }
+                let mut sample = Instant::now();
                 let failure = loop {
                     if !control.current(gen) {
                         break None;
                     }
                     if let Some(error) = handle.try_wait_typed() {
                         break Some(error);
+                    }
+                    if Instant::now() >= sample {
+                        sample = Instant::now() + Duration::from_millis(250);
+                        let stats = handle.transport_stats();
+                        let d = stats.diagnostics;
+                        let h = d.heartbeat;
+                        println!(
+                            "STMETRIC {}",
+                            serde_json::json!({
+                                "active":stats.active, "peak":stats.peak, "limit":stats.limit,
+                                "rejected":stats.rejected, "frames_tx":stats.frames_tx,
+                                "frames_rx":stats.frames_rx,"write_batches":stats.write_batches,
+                                "tx_peak":stats.send_queue_peak, "rx_peak":stats.receive_queue_peak,
+                                "tx_queue_ms":d.tx_queue.max_ms,"udp_stalls":d.udp_credit_stall_events,
+                                "tcp_window":stats.tcp_receive_window, "ack":h.acknowledged,
+                                "pending_ms":h.pending_ms,"probe":h.probes,"rtt":h.last_rtt_ms
+                            })
+                        );
+                        // Counterfactual only. Never change the negotiated heartbeat
+                        // or apply an experimental deadline in an installed client.
+                        if candidate && stalled(&h) {
+                            mark("watchdog");
+                            break Some(StartupCode::TransportHeartbeatTimeout.into());
+                        }
                     }
                     control.healthy(gen, Instant::now());
                     routes.healthy(elapsed());
@@ -272,4 +317,36 @@ fn recovery_worker() {
     }
     control.stopped();
     mark("stopped");
+}
+
+#[cfg(target_os = "linux")]
+fn stalled(h: &secret_tunnel_mux::HeartbeatSnapshot) -> bool {
+    let Some((rtt, jitter)) = h.smoothed_rtt_ms.zip(h.jitter_ms) else {
+        return false;
+    };
+    let budget = rtt
+        .saturating_add(jitter.saturating_mul(4))
+        .saturating_mul(8)
+        .clamp(12_000, h.timeout_ms.max(12_000));
+    h.active && h.acknowledged > 0 && h.pending_ms.is_some_and(|age| age >= budget)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn watchdog_requires_matching_history_and_respects_jitter() {
+    let mut h = secret_tunnel_mux::HeartbeatSnapshot {
+        active: true,
+        timeout_ms: 60_000,
+        pending_ms: Some(12_000),
+        smoothed_rtt_ms: Some(20),
+        jitter_ms: Some(10),
+        ..Default::default()
+    };
+    assert!(!stalled(&h));
+    h.acknowledged = 1;
+    assert!(stalled(&h));
+    h.jitter_ms = Some(900);
+    assert!(!stalled(&h));
+    h.pending_ms = None;
+    assert!(!stalled(&h));
 }

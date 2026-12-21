@@ -5,18 +5,21 @@ import contextlib
 import hashlib
 import json
 import os
-from pathlib import Path
 import signal
 import socket
 import subprocess as sp
 import sys
 import threading
 import time
+from pathlib import Path
 
+from performance import MODES
 from run import exact
+from soak import PROFILES
 
 CASES = (
     "baseline",
+    "healthy",
     "ssh_reset",
     "entry",
     "jump",
@@ -24,6 +27,10 @@ CASES = (
     "kill",
     "hang",
     "silent",
+    "blackhole_backup",
+    "downlink",
+    "readdress",
+    "pause20",
     "dns",
     "socks",
     "rtt",
@@ -48,18 +55,23 @@ def destination(label):
     import select
 
     with (
+        socket.socket(socket.AF_INET6) as tcp6,
+        socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as udp6,
         socket.socket() as tcp,
         socket.socket(type=2) as udp,
         socket.socket(type=2) as dns,
     ):
         for s in (tcp, udp, dns):
             s.bind((LOCAL, 53 if s == dns else 32010))
+        tcp6.bind(("::1", 32010))
+        udp6.bind(("::1", 32010))
+        tcp6.listen()
         tcp.listen()
         print("ready", flush=True)
         while True:
-            for s in select.select([tcp, udp, dns], [], [])[0]:
-                if s == tcp:
-                    with tcp.accept()[0] as c:
+            for s in select.select([tcp, udp, dns, tcp6, udp6], [], [])[0]:
+                if s in (tcp, tcp6):
+                    with s.accept()[0] as c:
                         c.settimeout(1)
                         with contextlib.suppress(OSError, EOFError):
                             c.sendall(label + exact(c, 12))
@@ -77,12 +89,14 @@ def destination(label):
 
 
 def probe(kind):
-    tcp = kind == "tcp"
+    tcp = kind in ("tcp", "tcp6")
     addr = (
         b"\x01"
         + socket.inet_aton(LOCAL)
         + (53 if kind == "dns" else 32010).to_bytes(2, "big")
     )
+    if kind.endswith("6"):
+        addr = bytes([4]) + socket.inet_pton(socket.AF_INET6, "::1") + addr[-2:]
     token = os.urandom(12)
     with socket.create_connection((LOCAL, PORT), timeout=0.4) as c:
         c.sendall(bytes.fromhex("050100"))
@@ -128,6 +142,7 @@ class Monitor:
     """Only packet counts on client loopback. Exit loopbacks live in separate namespaces."""
 
     def __init__(self):
+        self.valid = True
         self.sniffer = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
         # SO_RCVBUFFORCE is confined to this guest socket. Nested SSH bursts
         # can overflow the default Linux queue between sequential probes.
@@ -138,26 +153,36 @@ class Monitor:
         self.receiver.bind((LOCAL, 32011))
         self.receiver.settimeout(0.2)
         self.sender = socket.socket(type=socket.SOCK_DGRAM)
+        self.tx6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        self.rx6 = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        self.rx6.bind(("::1", 32011))
+        self.rx6.settimeout(0.2)
 
     def calibrate(self, emit):
         # Exercise the same destination filter outside the observed interval.
         for port in (32010, 53):
             self.sender.sendto(os.urandom(16), (LOCAL, port))
+            self.tx6.sendto(os.urandom(16), ("::1", port))
         self.sample(emit, "calibration")
 
     def sample(self, emit, event="control"):
         token = os.urandom(16)
         self.sender.sendto(token, (LOCAL, 32011))
+        self.tx6.sendto(token, ("::1", 32011))
         try:
-            direct = self.receiver.recv(100) == token
+            direct = self.receiver.recv(100) == token and self.rx6.recv(100) == token
         except OSError:
             direct = False
-        hits = control = 0
+        hits = control = hits6 = control6 = 0
         while True:
             try:
                 packet = self.sniffer.recv(96)
             except BlockingIOError:
                 break
+            if packet[12:14] == bytes.fromhex("86dd") and packet[20] in (6, 17):
+                port = int.from_bytes(packet[56:58], "big")
+                hits6 += port in (32010, 53)
+                control6 += port == 32011 and packet.endswith(token)
             if packet[12:14] != b"\x08\x00" or packet[23] not in (6, 17):
                 continue
             offset = 16 + 4 * (packet[14] & 15)
@@ -165,7 +190,19 @@ class Monitor:
             hits += port in (32010, 53)
             control += port == 32011 and packet.endswith(token)
         drops = int.from_bytes(self.sniffer.getsockopt(263, 6, 8)[4:], sys.byteorder)
-        emit(event, direct=direct, observed=control, hits=hits, drops=drops)
+        expected = 4 if event == "calibration" else 0
+        self.valid &= bool(
+            direct and control and control6 and drops == 0 and hits == hits6 == expected
+        )
+        emit(
+            event,
+            direct=direct,
+            observed=control,
+            hits=hits,
+            drops=drops,
+            hits6=hits6,
+            observed6=control6,
+        )
 
 
 def sockets(proc):
@@ -177,13 +214,15 @@ def sockets(proc):
 def resources(pid):
     proc = Path("/proc") / str(pid)
     stat = (proc / "stat").read_text().split()
-    return dict(
-        cpu_ticks=int(stat[13]) + int(stat[14]),
-        hz=os.sysconf("SC_CLK_TCK"),
-        rss_kib=int(stat[23]) * os.sysconf("SC_PAGE_SIZE") // 1024,
-        sockets=sum(sockets(proc)),
-        processes=len(list(Path("/proc").glob("[0-9]*"))),
-    )
+    return {
+        "cpu_ticks": int(stat[13]) + int(stat[14]),
+        "hz": os.sysconf("SC_CLK_TCK"),
+        "rss_kib": int(stat[23]) * os.sysconf("SC_PAGE_SIZE") // 1024,
+        "sockets": sum(sockets(proc)),
+        "threads": int(stat[19]),
+        "fds": len(list((proc / "fd").iterdir())),
+        "processes": len(list(Path("/proc").glob("[0-9]*"))),
+    }
 
 
 def agent_pid():
@@ -212,7 +251,8 @@ def setup(user):
     namespaces = {}
     for i, prefix in enumerate(("192.0.2", "198.51.100"), 1):
         holder = sp.Popen(
-            ["unshare", "-n", "sh", "-c", "echo ready; exec sleep 300"], stdout=sp.PIPE
+            ["unshare", "-n", "sh", "-c", "echo ready; exec sleep 265000"],
+            stdout=sp.PIPE,
         )
         if holder.stdout.readline() != b"ready\n":
             raise RuntimeError("namespace failed")
@@ -297,7 +337,26 @@ def inject(case, ns):
             *args[case].split(),
         )
         return
-    if case == "baseline":
+    if case == "readdress":
+        call("ip", "link", "set", "path1", "down")
+        call("ip", "addr", "del", "192.0.2.1/30", "dev", "path1")
+        call(*ns[1], "ip", "route", "add", "192.0.2.5/32", "dev", "peer")
+        return
+    if case == "downlink":
+        call(
+            *ns[1],
+            "iptables",
+            "-A",
+            "OUTPUT",
+            "-p",
+            "tcp",
+            "--sport",
+            "32103",
+            "-j",
+            "DROP",
+        )
+        return
+    if case in ("baseline", "healthy"):
         return
     port = {"entry": 32101, "jump": 32102, "socks": PORT, "dns": 53}.get(case, 32103)
     command = ns[1] if case == "dns" else []
@@ -312,7 +371,7 @@ def inject(case, ns):
     call(*command, "iptables", "-A", "OUTPUT", *spec, "-j", *action)
 
 
-def experiment(case, user):
+def experiment(case, user, policy="current", duration="0"):
     if os.getpid() != 1 or socket.if_nameindex() != [(1, "lo")]:
         raise RuntimeError("requires private PID and network namespaces")
     epoch = time.monotonic_ns()
@@ -329,6 +388,12 @@ def experiment(case, user):
 
     env, ns, uid = setup(user)
     env["ST_LAB_CASE"] = case
+    env["ST_LAB_POLICY"] = policy
+    if case in MODES:
+        import performance
+
+        performance.run(case, env, ns, uid, emit, sys.modules[__name__], int(duration))
+        return
     client = sp.Popen(
         [
             "./worker",
@@ -351,6 +416,8 @@ def experiment(case, user):
 
     def read():
         for line in client.stdout:
+            if b"STMETRIC " in line:
+                emit("sample", **json.loads(line.split(b"STMETRIC ", 1)[1]))
             if b"STLAB " in line:
                 stamp, event = line.split(b"STLAB ", 1)[1].split()
                 emit(event.decode(), core_us=int(stamp))
@@ -376,21 +443,40 @@ def experiment(case, user):
             raise RuntimeError("unexpected exit")
     monitor.sample(emit)
     emit("resources_before", **resources(client.pid))
+    if case == "soak":
+        import soak
+
+        ok = soak.run(int(duration), client, monitor, emit, sys.modules[__name__])
+        emit("stop")
+        client.stdin.close()
+        if client.wait(timeout=8) != 0:
+            raise RuntimeError("worker failed")
+        reader.join(1)
+        release(emit, monitor)
+        emit("finished", delivery=ok)
+        if not ok:
+            raise SystemExit(2)
+        return
     delay = {
-        "hang": 76,
+        "hang": 0,  # SIGSTOP persists until namespace teardown
+        "blackhole_backup": 100,
+        "downlink": 24,
+        "pause20": 20,
         "silent": 76,
         "long": 90,
         "brief": 2,
+        "readdress": 2,
         "dns": 2,
         "socks": 2,
         "backup": 5,
         "baseline": 0,
+        "healthy": 35,
         "kill": 0,
         "jitter": 3,
         "rtt": 3,
         "loss": 5,
     }.get(case, 0.6)
-    emit("fault")
+    emit("fault", policy=policy, load1=os.getloadavg()[0])
     if case == "worker_crash":
         client.kill()
         if client.wait(timeout=5) != -signal.SIGKILL:
@@ -428,13 +514,19 @@ def experiment(case, user):
     start = now()
     restored = False
     succeeded = set()
-    target = 2 if case == "backup" else 1
-    while now() - start < (delay + 48) * 1e6:
+    target = 2 if case in ("backup", "blackhole_backup") else 1
+    while (
+        now() - start
+        < (max(delay, 80 if case in ("hang", "readdress") else 0) + 48) * 1e6
+    ):
         if not restored and now() - start >= delay * 1e6:
             call("iptables", "-F", "OUTPUT")
             call(*ns[1], "iptables", "-F", "OUTPUT")
             if case in ("jitter", "rtt", "loss"):
                 call("tc", "qdisc", "del", "dev", "path1", "root")
+            if case == "readdress":
+                call("ip", "addr", "add", "192.0.2.5/29", "dev", "path1")
+                call("ip", "link", "set", "path1", "up")
             emit("restored")
             restored = True
         succeeded.clear()
@@ -444,7 +536,7 @@ def experiment(case, user):
             except (OSError, EOFError):
                 value = None
             emit("probe", kind=kind, exit=value)
-            if restored and value == target:
+            if (restored or case == "blackhole_backup") and value == target:
                 succeeded.add(kind)
         monitor.sample(emit)
         if len(succeeded) == 3:
@@ -469,15 +561,34 @@ def release(emit, monitor):
     emit("released")
     monitor.sample(emit)
     monitor.calibrate(emit)
+    if not monitor.valid:
+        raise RuntimeError("packet control failed or unexpected direct traffic")
 
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--policy", choices=("current", "candidate"), default="current")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--soak", choices=PROFILES)
+    group.add_argument("--bench", nargs="+", choices=MODES)
+    parser.add_argument(
+        "--trials",
+        type=int,
+        default=0,
+        help="warm single-stream repetitions per benchmark",
+    )
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    group.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
     parser.add_argument("--repeat", type=int, default=1)
     args = parser.parse_args()
+    if args.soak:
+        args.cases = ["soak"]
+    if args.bench:
+        args.cases = args.bench
+    if not 0 <= args.trials <= 1000 or (args.trials and not args.bench):
+        parser.error("trials require --bench and 0..1000")
+    seconds = PROFILES.get(args.soak, args.trials)
     from vm import context, shell
 
     home = Path(os.environ["LIMA_HOME"]).resolve()
@@ -485,6 +596,8 @@ def main():
         parser.error("isolated guest and positive repeat required")
     context()
     digest = json.loads((home / "lab.json").read_text())["digest"]
+    if shell("sha256sum", ".local/bin/secret-tunnel-agent").split()[0] != digest:
+        raise RuntimeError("guest agent changed")
     failed = False
     args.out.mkdir(parents=True, exist_ok=False)
     folder = shell("mktemp", "-d", ".st-a3.XXXXXXXXXX")
@@ -495,6 +608,8 @@ def main():
             (args.binary, "worker"),
             (Path(__file__), "recovery.py"),
             (Path(__file__).with_name("run.py"), "run.py"),
+            (Path(__file__).with_name("soak.py"), "soak.py"),
+            (Path(__file__).with_name("performance.py"), "performance.py"),
         ]:
             with file.open("rb") as src:
                 sp.run(
@@ -514,12 +629,21 @@ def main():
         for i, case in enumerate(list(args.cases) * args.repeat):
             print(i, case, flush=True)
             with (args.out / f"{i:03}-{case}.jsonl").open("x") as stream:
-                row = dict(
-                    case=case,
-                    event="manifest",
-                    agent_sha256=digest,
-                    sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(),
-                )
+                row = {
+                    "case": case,
+                    "event": "manifest",
+                    "policy": args.policy,
+                    "trials": args.trials,
+                    "soak": args.soak,
+                    "runner_sha256": {
+                        f: hashlib.sha256(
+                            Path(__file__).with_name(f).read_bytes()
+                        ).hexdigest()
+                        for f in ("recovery.py", "performance.py", "run.py", "soak.py")
+                    },
+                    "agent_sha256": digest,
+                    "sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
+                }
                 print(json.dumps(row), file=stream, flush=True)
                 shell("mkdir", folder + "/" + str(i))
                 try:
@@ -531,10 +655,11 @@ def main():
                             "--",
                             "sh",
                             "-ec",
-                            f"cd {folder}/{i}; ln -s ../worker; ln -s ../recovery.py; ln -s ../run.py; exec sudo unshare -npf --mount-proc --kill-child python3 -B recovery.py --guest {case} $(id -un)",
+                            f"cd {folder}/{i}; ln -s ../worker; ln -s ../recovery.py; ln -s ../run.py; ln -s ../soak.py; ln -s ../performance.py; exec sudo unshare -npf --mount-proc --kill-child python3 -B recovery.py --guest {case} $(id -un) {args.policy} {seconds}",
                         ],
                         stdout=stream,
-                        timeout=195,
+                        check=False,
+                        timeout=195 + (seconds * 35 if args.bench else seconds),
                         cwd="/",
                     )
                     code = result.returncode
@@ -543,7 +668,9 @@ def main():
                 if code:
                     failed = True
                     print(
-                        json.dumps(dict(case=case, event="harness_error", code=code)),
+                        json.dumps(
+                            {"case": case, "event": "harness_error", "code": code}
+                        ),
                         file=stream,
                     )
                     print("harness error", flush=True)

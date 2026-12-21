@@ -6,6 +6,8 @@ mod dot;
 #[cfg(unix)]
 mod files;
 mod multiplex;
+#[cfg(target_os = "linux")]
+mod ssh_pacing;
 mod policy;
 #[cfg(all(unix, feature = "share-control"))]
 mod share;
@@ -26,6 +28,10 @@ const BACKGROUND_KIB_S: u32 = 2048;
 
 fn main() -> std::io::Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if args == ["--pace-ssh-socket"] {
+        return ssh_pacing::observe();
+    }
     let mut syslog=false;
     let mut elastic_tcp=false;
     let mut dns_config=false;

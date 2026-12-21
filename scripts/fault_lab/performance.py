@@ -61,6 +61,11 @@ MATCHED.update(
             "core-downlink",
             "core-downlink-video",
             "core-downlink-inet",
+            "core-downlink-inet-agent",
+            "core-downlink-inet-agent-fixed",
+            "core-downlink-inet-agent-video",
+            "core-downlink-inet-agent-restore",
+            "core-downlink-inet-agent-crash-restore",
             "core-downlink-inet-paced",
             "core-downlink-inet-paced-video",
             "core-downlink-min",
@@ -71,6 +76,7 @@ MATCHED.update(
         "delay",
     )
 )
+MATCHED["core-downlink-inet-agent-fixed"] = "fixed"
 MODES = (
     *MATCHED,
     *DIAGNOSTIC,
@@ -273,6 +279,10 @@ class Owner:
                         self.metrics["sender_tcp"] = sender_stats(self.sender)
                     except (OSError, sp.SubprocessError):
                         self.metrics["sender_tcp"] = {}
+                    with contextlib.suppress(OSError, ValueError):
+                        self.metrics["sender_policy"] = json.loads(
+                            Path("sender.json").read_text()
+                        )
                 if self.trace:
                     self.emit(
                         "progress",
@@ -800,6 +810,9 @@ def run(mode, env, ns, uid, emit, lab, trials):
         for count in levels:
             if mode.endswith("-restore") and count == 10:
                 # The same SSH socket must recover without a new handshake.
+                if "-crash-" in mode:
+                    Path("restored").touch()
+                    time.sleep(0.25)
                 set_netem("delay 1us", sender, device)
                 emit("restored")
             if profile == "ramp":

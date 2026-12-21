@@ -1,0 +1,584 @@
+{
+  "calibration": {
+    "packets.jsonl": {
+      "n": 48,
+      "ok": 48,
+      "rate": 1.0
+    }
+  },
+  "recovery": {
+    "blocked/preflight/bad_backup": {
+      "PASS": 1
+    },
+    "blocked/preflight/both_unavailable": {
+      "PASS": 1
+    },
+    "blocked/preflight/stop_preflight": {
+      "PASS": 1
+    }
+  },
+  "bench": {
+    "both/000-core-downlink-inet-agent.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": true,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 8.714
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 15.841
+        }
+      ]
+    },
+    "both/001-core-downlink-inet-agent-crash-restore.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": false,
+      "sender_limited": true,
+      "pacing_restored": true,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 9.757
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 0.186
+        }
+      ]
+    },
+    "controls/000-core-downlink-inet.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "sender_active": null,
+      "sender_limited": null,
+      "pacing_restored": null,
+      "completed": true,
+      "error": 2,
+      "group": "control",
+      "udp_loss": 1,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 0,
+          "received": 2818048,
+          "seconds": 20.001
+        },
+        {
+          "count": 10,
+          "verified": 0,
+          "received": 2031616,
+          "seconds": 20.003
+        }
+      ]
+    },
+    "echo/000-core-downlink-inet-agent.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "sender_active": false,
+      "sender_limited": false,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "exploratory_no_sender_samples",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 8.305
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 17.136
+        }
+      ]
+    },
+    "echo/001-core-downlink-inet-agent-restore.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "sender_active": false,
+      "sender_limited": false,
+      "pacing_restored": false,
+      "completed": true,
+      "error": null,
+      "group": "exploratory_no_sender_samples",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.497
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 0.26
+        }
+      ]
+    },
+    "exit/000-core-downlink-inet-agent-crash-restore.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": false,
+      "sender_limited": true,
+      "pacing_restored": true,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.785
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 0.146
+        }
+      ]
+    },
+    "exit/001-core-downlink-inet-agent-restore.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": true,
+      "pacing_restored": true,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.751
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 0.234
+        }
+      ]
+    },
+    "extra/000-core-downlink-inet-agent-video.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": true,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 8.205
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 7.749
+        }
+      ]
+    },
+    "extra/001-core-downlink-inet-agent-fixed.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": false,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 2.162
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 0.944
+        }
+      ]
+    },
+    "finalecho/000-core-downlink-inet-agent.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": true,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.07
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 3.889
+        }
+      ]
+    },
+    "finalecho/001-core-restore.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": null,
+      "sender_limited": null,
+      "pacing_restored": true,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.312
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 0.316
+        }
+      ]
+    },
+    "finalecho/002-core-delay.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": null,
+      "sender_limited": null,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 10.564
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 9.035
+        }
+      ]
+    },
+    "finalvideo/000-core-downlink-inet-agent-video.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": true,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.119
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 10.311
+        }
+      ]
+    },
+    "finalvideo/001-core-downlink-inet-agent-restore.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": true,
+      "pacing_restored": true,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 6.927
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 0.277
+        }
+      ]
+    },
+    "finalvideo/002-core-downlink-inet-agent-fixed.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": false,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 2.437
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 1.104
+        }
+      ]
+    },
+    "plain/000-core-downlink-video.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "sender_active": null,
+      "sender_limited": null,
+      "pacing_restored": null,
+      "completed": true,
+      "error": 2,
+      "group": "control",
+      "udp_loss": 3,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 0,
+          "received": 2883584,
+          "seconds": 20.001
+        },
+        {
+          "count": 10,
+          "verified": 0,
+          "received": 2555904,
+          "seconds": 20.001
+        }
+      ]
+    },
+    "verify/000-core-downlink-inet-agent-video.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": true,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.878
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 8.831
+        }
+      ]
+    },
+    "verify/001-core-downlink-inet-agent.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": true,
+      "sender_active": true,
+      "sender_limited": true,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "measured",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.096
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 7.097
+        }
+      ]
+    },
+    "video/000-core-downlink-inet-agent-video.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "sender_active": false,
+      "sender_limited": false,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "exploratory_no_sender_samples",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.873
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 9.472
+        }
+      ]
+    },
+    "video/001-core-downlink-inet-agent-video.jsonl": {
+      "capture": "PASS",
+      "tcp_ok": false,
+      "sender_active": false,
+      "sender_limited": false,
+      "pacing_restored": null,
+      "completed": true,
+      "error": null,
+      "group": "exploratory_no_sender_samples",
+      "udp_loss": 0,
+      "tcp": [
+        {
+          "count": 1,
+          "verified": 1,
+          "received": 4194304,
+          "seconds": 7.873
+        },
+        {
+          "count": 10,
+          "verified": 10,
+          "received": 4194300,
+          "seconds": 5.932
+        }
+      ]
+    }
+  },
+  "mobile": {
+    "version": "0.4.11",
+    "experimental": false,
+    "down_mbps": 91.3,
+    "up_mbps": 3.4,
+    "ping_ms": 95,
+    "retest": {
+      "swipes": 0,
+      "seconds": 5.4,
+      "samples": 1,
+      "min_motion": 41.37,
+      "rechecks": 0
+    },
+    "finalreels": {
+      "swipes": 11,
+      "seconds": 88.3,
+      "samples": 12,
+      "min_motion": 6.67,
+      "rechecks": 0
+    },
+    "fast": {
+      "swipes": 35,
+      "seconds": 133.6,
+      "samples": 35,
+      "min_motion": 0.03,
+      "rechecks": 1
+    },
+    "counters": {
+      "s": 103.7,
+      "app": 86233960,
+      "tunnel": 2477650
+    },
+    "burst": {
+      "swipes": 12,
+      "seconds": 30.8,
+      "samples": 4,
+      "min_motion": 1.14,
+      "rechecks": 1
+    },
+    "burstbytes": {
+      "s": 21.5,
+      "app": 11264664,
+      "tunnel": 320920
+    },
+    "rapid": {
+      "swipes": 18,
+      "seconds": 65.7,
+      "samples": 6,
+      "min_motion": 0.0,
+      "rechecks": 5
+    },
+    "rapidbytes": {
+      "s": 56.2,
+      "app": 43621012,
+      "tunnel": 1162975
+    },
+    "post_reels": {
+      "down_mbps": 103,
+      "up_mbps": 7.5,
+      "ping_ms": 92
+    }
+  }
+}

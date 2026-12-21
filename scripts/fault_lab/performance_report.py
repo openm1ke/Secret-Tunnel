@@ -409,7 +409,30 @@ def pacing_restored(rows):
     generations = {s.get("generation") for s in samples}
     if None in generations or len(generations) != 1:
         return False
-    rates = [(s["us"], s["tcp"].get("max_pacing_rate")) for s in samples]
+    mode = rows[0].get("case", "")
+    if mode.startswith("core-downlink-inet-agent"):
+        crash = mode.endswith("-crash-restore")
+        rates = [
+            (s["us"], s["sender_policy"].get("rate"))
+            for s in samples
+            if "sender_policy" in s
+        ]
+        if not rates or len(rates) != len(samples):
+            return False
+        states = [s["sender_policy"].get("observer") for s in samples]
+        if (
+            any(type(state) is not bool for state in states)
+            or not states[0]
+            or states[-1] == crash
+            or states != sorted(states, reverse=True)
+            or not any(
+                active and t < marker and rate == 600_000
+                for active, (t, rate) in zip(states, rates, strict=True)
+            )
+        ):
+            return False
+    else:
+        rates = [(s["us"], s["tcp"].get("max_pacing_rate")) for s in samples]
     original = rates[0][1]
     return (
         original is not None
@@ -455,6 +478,24 @@ def benchmark(rows):
             delta["cpu_ms"] = 1000 * delta["cpu_ticks"] / a[0]["hz"]
             cost[role] = delta
     levels = events(rows, "tcp")
+    restore = mode.endswith("-restore")
+    sender_samples = [
+        r["sender_policy"] for r in events(rows, "progress") if "sender_policy" in r
+    ]
+    monitored = mode.startswith("core-downlink-inet-agent")
+    observed = bool(sender_samples) and len(sender_samples) == len(
+        events(rows, "progress")
+    )
+    observed = observed and all(
+        type(s.get("rate")) is int and s["rate"] > 0 for s in sender_samples
+    )
+    active = observed and all(s.get("observer") is True for s in sender_samples)
+    expected_exit = mode.endswith("-crash-restore")
+    healthy = active if not expected_exit else (observed and not active)
+    limited = any(s.get("rate") == 600000 for s in sender_samples)
+    if monitored and mode.endswith("-fixed"):
+        healthy = healthy and len({s["rate"] for s in sender_samples}) == 1
+
     return {
         "completed": bool(first(rows, "finished").get("completed")),
         "pressure": pressure(rows),
@@ -473,13 +514,14 @@ def benchmark(rows):
         if mode == "multi"
         else None,
         "restart": first(rows, "restart"),
-        "pacing_restored": pacing_restored(rows) if mode == "core-restore" else None,
+        "sender_active": active if monitored else None,
+        "sender_limited": limited if monitored else None,
+        "pacing_restored": pacing_restored(rows) if restore else None,
         "tcp_ok": bool(levels)
         and all(tcp_ok(mode, r) for r in levels + trials)
-        and (
-            mode != "core-restore"
-            or ([r["count"] for r in levels] == [1, 10] and pacing_restored(rows))
-        ),
+        and (not monitored or (healthy and limited != mode.endswith("-fixed")))
+        and (not (restore or monitored) or [r["count"] for r in levels] == [1, 10])
+        and (not restore or pacing_restored(rows)),
         "tcp": [
             {
                 "count": r["count"],

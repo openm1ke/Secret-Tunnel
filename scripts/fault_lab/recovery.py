@@ -273,6 +273,40 @@ def serve_one(addr, port, policy, args):
         listener.bind((addr, int(port)))
         listener.listen()
         conn, _ = listener.accept()
+    if policy in ("agent", "crash"):
+        import pwd
+
+        from ssh_socket import CAP, ceiling, serve
+
+        account = pwd.getpwnam(
+            next(arg.split("=", 1)[1] for arg in args if arg.startswith("AllowUsers="))
+        )
+        agent = Path(account.pw_dir) / ".local/bin/secret-tunnel-agent"
+
+        def sample(sock, observer):
+            rate = ceiling(sock)
+            if (
+                policy == "crash"
+                and rate == CAP
+                and observer is not None
+                and Path("restored").exists()
+            ):
+                observer.kill()
+            # One file in the per-case directory, no addresses or payloads.
+            temp = Path("sender.tmp")
+            temp.write_text(
+                json.dumps(
+                    {
+                        "rate": rate,
+                        "observer": observer is not None and observer.poll() is None,
+                    }
+                )
+            )
+            temp.replace("sender.json")
+
+        with conn:
+            serve(conn, account, agent, args, sample)
+        return
     with (
         conn,
         sp.Popen(["/usr/sbin/sshd", "-i", *args], stdin=conn, stdout=conn) as child,
@@ -373,7 +407,13 @@ def setup(user, case):
                 "--inet",
                 addr,
                 str(port),
-                "paced" if "paced" in case else "none",
+                "crash"
+                if "-crash-" in case
+                else "agent"
+                if "-agent" in case
+                else "paced"
+                if "paced" in case
+                else "none",
             ]
         servers[name] = sp.Popen(
             [
@@ -816,6 +856,7 @@ def main():
         hashes = {}
         for file, name in [
             (args.binary, "worker"),
+            (Path(__file__).parents[1] / "ssh_socket.py", "ssh_socket.py"),
             (Path(__file__), "recovery.py"),
             (Path(__file__).with_name("run.py"), "run.py"),
             (Path(__file__).with_name("soak.py"), "soak.py"),
@@ -854,7 +895,7 @@ def main():
                         remote(
                             "sh",
                             "-ec",
-                            f"cd {folder}/{i}; ln -s ../worker; ln -s ../recovery.py; ln -s ../run.py; ln -s ../soak.py; ln -s ../performance.py; exec sudo unshare -npf --mount-proc --kill-child python3 -B recovery.py --guest {case} $(id -un) {args.policy} {seconds}",
+                            f"cd {folder}/{i}; ln -s ../worker; ln -s ../ssh_socket.py; ln -s ../recovery.py; ln -s ../run.py; ln -s ../soak.py; ln -s ../performance.py; exec sudo unshare -npf --mount-proc --kill-child python3 -B recovery.py --guest {case} $(id -un) {args.policy} {seconds}",
                         ),
                         stdout=stream,
                         check=False,

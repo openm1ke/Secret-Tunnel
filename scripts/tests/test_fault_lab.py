@@ -111,6 +111,59 @@ class Performance(unittest.TestCase):
         rows[1] = sample(2, 900000)
         self.assertFalse(pacing_restored(rows + [sample(4, 900000)]))
 
+    def test_observer_exit_requires_measured_recovery_without_restart(self):
+        from fault_lab.performance_report import pacing_restored
+
+        def sample(t, rate, alive, generation=1):
+            return dict(event="progress", us=t, generation=generation,
+                        sender_policy=dict(rate=rate, observer=alive))
+
+        rows = [dict(event="manifest", case="core-downlink-inet-agent-crash-restore"),
+                sample(1, 900000, True), sample(2, 600000, True),
+                dict(event="restored", us=3)]
+        end = sample(4, 900000, False)
+        self.assertTrue(pacing_restored(rows + [end]))
+        for bad in (sample(4, 900000, True), sample(4, 600000, False),
+                    sample(4, 900000, False, 2), dict(event="progress", us=4, generation=1)):
+            self.assertFalse(pacing_restored(rows + [bad]))
+        self.assertFalse(pacing_restored(rows + [end, sample(5, 900000, True), end]))
+        rows[0]["case"] = "core-downlink-inet-agent-restore"
+        self.assertFalse(pacing_restored(rows + [end]))
+
+    @unittest.skipIf(sys.platform == "win32", "Unix supervisor")
+    def test_restore_preserves_external_rate(self):
+        import struct
+        from unittest.mock import Mock
+        from ssh_socket import CAP, restore_after_exit
+
+        for original, current in [(900000, 400000), (400000, CAP), (900000, 800000)]:
+            conn = Mock()
+            conn.getsockopt.return_value = struct.pack("=Q", current)
+            restore_after_exit(conn, original)
+            conn.setsockopt.assert_not_called()
+        conn.getsockopt.return_value = struct.pack("=Q", CAP)
+        restore_after_exit(conn, 900000)
+        self.assertEqual(conn.setsockopt.call_args.args[-1], struct.pack("=Q", 900000))
+
+    def test_fixed_sender_requires_complete_observation_and_both_transfers(self):
+        from fault_lab.performance_report import benchmark
+
+        def transfer(n):
+            return dict(event="tcp", count=n, accepted=n, verified=n, mbps=1,
+                        errors=[], open_ms=[], transfer_ms=[])
+
+        def progress(policy):
+            io = [dict(rx=0, delivered=0, pending_write_ms=None) for _ in range(4)]
+            return dict(event="progress", sender_policy=policy, io=io, tcp={})
+
+        rows = [dict(event="manifest", case="core-downlink-inet-agent-fixed"),
+                progress(dict(observer=True, rate=900000)),
+                transfer(1), transfer(10), dict(event="finished", completed=True)]
+        self.assertTrue(benchmark(rows)["tcp_ok"])
+        self.assertFalse(benchmark(rows[:3])["tcp_ok"])
+        for policy in ({}, dict(observer=True, rate=800000), dict(observer=False, rate=900000)):
+            self.assertFalse(benchmark(rows + [progress(policy)])["tcp_ok"])
+
     def test_statistics_and_tail_threshold(self):
         from fault_lab.performance_report import stats
         self.assertEqual(stats([None]), {"n": 0})

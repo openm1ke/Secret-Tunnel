@@ -11,6 +11,8 @@ mod elastic;
 mod heartbeat;
 mod scheduler;
 mod tcp_flight;
+#[cfg(any(test, target_os = "linux", target_os = "android"))]
+pub mod tcp_pacing;
 pub use capacity::socket_capacity;
 pub use diagnostics::{is_flow_cancellation, unix_millis, Diagnostics, TcpStage};
 pub use heartbeat::HeartbeatSnapshot;

@@ -132,16 +132,12 @@ impl TcpObserver {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "android"))]
-#[path = "ssh_transport/pacing.rs"]
-mod pacing;
-
 pub(super) struct ObservedStream {
     stream: TcpStream,
     #[cfg(target_os = "linux")]
     immediate_ack: bool,
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pace: pacing::Pacing,
+    pace: secret_tunnel_mux::tcp_pacing::Pacing,
     observer: Arc<TcpObserver>,
 }
 
@@ -216,9 +212,9 @@ impl AsyncWrite for ObservedStream {
     ) -> Poll<std::io::Result<usize>> {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
-            use std::os::fd::AsRawFd;
-            let fd = self.stream.as_raw_fd();
-            self.pace.observe(fd);
+            use std::os::fd::AsFd;
+            let this = &mut *self;
+            let _ = this.pace.observe(this.stream.as_fd());
         }
         Pin::new(&mut self.stream).poll_write(cx, buf)
     }

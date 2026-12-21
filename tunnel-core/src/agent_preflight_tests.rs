@@ -5,6 +5,9 @@ use russh::{Channel, ChannelId};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+#[path = "fault_lab.rs"]
+pub(super) mod lab;
+
 const UPLOAD_TEST_WINDOW: u32 = 64 * 1024;
 const UPLOAD_TEST_STDOUT: usize = 2 * UPLOAD_TEST_WINDOW as usize;
 
@@ -45,6 +48,7 @@ impl server::Handler for Handler {
     ) -> Result<server::Auth, Self::Error> {
         Ok(
             if user == "fixture" && key.public_key == &self.key && !matches!(self.mode, Mode::RejectAuth) {
+                lab::mark("auth_verified");
                 server::Auth::Accept
             } else {
                 server::Auth::reject()
@@ -57,6 +61,11 @@ impl server::Handler for Handler {
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.commands.lock().unwrap().is_empty() {
+            lab::mark("server_open");
+            lab::delay("open").await;
+            lab::mark("server_confirm");
+        }
         // Model a server allowing only one session channel at a time.
         if !self.channels.is_empty() {
             return Ok(());
@@ -110,6 +119,10 @@ impl server::Handler for Handler {
     ) -> Result<(), Self::Error> {
         let command = std::str::from_utf8(command).unwrap();
         self.commands.lock().unwrap().push(command.into());
+        if command == agent::QUERY_COMMAND {
+            lab::mark("server_exec");
+            lab::delay("exec").await;
+        }
         session.channel_success(id)?;
         if matches!(self.mode, Mode::Upload) {
             assert_eq!(command, "fixture upload");
@@ -153,6 +166,7 @@ impl server::Handler for Handler {
                     (0, serde_json::to_vec(&caps).unwrap(), vec![])
                 }
             };
+            lab::mark("server_reply");
             if !stdout.is_empty() {
                 session.data(id, stdout)?;
             }
@@ -235,6 +249,7 @@ impl server::Handler for Handler {
                     )
                     .await
                     .unwrap();
+                    lab::observe_endpoint(&endpoint);
                     while let Some(incoming) = endpoint.accept().await {
                         tokio::spawn(async move {
                             let mut flow = incoming.flow;
@@ -339,6 +354,7 @@ async fn fixture_with_limits(
     let captured = commands.clone();
     let task = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
+        let socket = lab::observe_socket(socket);
         // Exercise SSH/mux progress without the loopback fixture's Nagle /
         // delayed-ACK scheduling becoming part of the test deadline.
         socket.set_nodelay(true).unwrap();

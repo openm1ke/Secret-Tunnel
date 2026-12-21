@@ -1345,6 +1345,8 @@ async fn run_embedded_tunnel(
         },
     )
     .await?;
+    #[cfg(test)]
+    agent_preflight_tests::lab::mark("stmux_ready");
     super::log_line(&logs, agent.summary());
     super::log_line(
         &logs,
@@ -1515,6 +1517,8 @@ async fn discover_command_typed(
     session: &client::Handle<SshClient>,
     query: &str,
 ) -> Result<AgentCapabilities, StartupError> {
+    #[cfg(test)]
+    agent_preflight_tests::lab::mark("open_start");
     let channel = tokio::time::timeout(Duration::from_secs(4), session.channel_open_session())
         .await
         .map_err(|_| {
@@ -1529,7 +1533,11 @@ async fn discover_command_typed(
                 format!("SSH agent channel: {e}"),
             )
         })?;
+    #[cfg(test)]
+    agent_preflight_tests::lab::mark("open_confirmed");
     let (exit, stdout, stderr) = probe_command_typed(channel, query).await?;
+    #[cfg(test)]
+    agent_preflight_tests::lab::mark("probe_complete");
     agent::parse_typed(exit, &stdout, &stderr).map_err(|error| {
         StartupError::new(
             match error.kind {
@@ -1559,11 +1567,15 @@ async fn probe_command_typed(
             .exec(true, command)
             .await
             .map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        agent_preflight_tests::lab::mark("exec_queued");
         // Noninteractive even with pre-metadata agents; no stdin is required.
         channel.eof().await.map_err(|e| e.to_string())?;
         let (mut stdout, mut stderr, mut exit) = (Vec::new(), Vec::new(), None);
         while let Some(message) = channel.wait().await {
             match message {
+                #[cfg(test)]
+                russh::ChannelMsg::Success => agent_preflight_tests::lab::mark("exec_ack"),
                 russh::ChannelMsg::Data { data } => {
                     if stdout.len() + stderr.len() + data.len() > agent::OUTPUT_LIMIT {
                         return Err(StartupError::new(
@@ -1571,6 +1583,8 @@ async fn probe_command_typed(
                             agent::invalid_response(),
                         ));
                     }
+                    #[cfg(test)]
+                    agent_preflight_tests::lab::mark("agent_data");
                     stdout.extend_from_slice(&data);
                 }
                 russh::ChannelMsg::ExtendedData { data, .. } => {
@@ -1745,9 +1759,13 @@ async fn start_agent_transport_qos_typed(
         )));
     }
     let transport = tokio::time::timeout(Duration::from_secs(10), async {
+        #[cfg(test)]
+        agent_preflight_tests::lab::mark("mux_open_start");
         let channel = open_agent_session(session)
             .await
             .map_err(|e| StartupError::new(StartupCode::SshUnavailable, e.to_string()))?;
+        #[cfg(test)]
+        agent_preflight_tests::lab::mark("mux_open_confirmed");
         let command = if tcp_interactive_bytes.is_some() {
             agent::QOS_COMMAND
         } else if agent_udp_receive_window.is_some() {
@@ -1773,6 +1791,8 @@ async fn start_agent_transport_qos_typed(
             })
             .await
             .map_err(|e| StartupError::new(StartupCode::NetworkUnavailable, e.to_string()))?;
+        #[cfg(test)]
+        agent_preflight_tests::lab::mark("mux_exec_queued");
         let mut stream = channel.into_stream();
         if discovery.domain_dns {
             agent::write_dns_settings(&mut stream, dns)
@@ -2021,6 +2041,8 @@ async fn handshake<A: ToSocketAddrs>(
         }
     }
     let stream = connected.ok_or(last_error)?;
+    #[cfg(test)]
+    agent_preflight_tests::lab::mark("tcp_connected");
     let _ = stream.set_nodelay(true);
     #[cfg(target_os = "macos")]
     if let Some(note) = &options.route_note {
@@ -2395,6 +2417,8 @@ async fn authenticate_ssh_observed(
     key_pair: ssh_key::PrivateKey,
     progress: Option<&RouteProgress>,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    agent_preflight_tests::lab::mark("auth_start");
     let hash = session
         .best_supported_rsa_hash()
         .await
@@ -2418,6 +2442,8 @@ async fn authenticate_ssh_observed(
         ));
     }
 
+    #[cfg(test)]
+    agent_preflight_tests::lab::mark("auth_ok");
     Ok(())
 }
 

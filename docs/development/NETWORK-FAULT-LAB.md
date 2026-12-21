@@ -1,0 +1,77 @@
+# Network Fault Lab · B1 и A1
+
+Постоянный стенд для регрессий сети. [Согласованный план](../architecture/SECRET-TUNNEL-TECHNICAL-ROADMAP.md) · [Протокол измерений и исходные данные](../benchmarks/fault-lab-2026-12-21/README.md).
+
+## Быстрый запуск из корня
+
+Нужны Python 3.11+, Git, Cargo и закреплённый Rust. Python использует стандартную библиотеку. Создавайте новый выходной каталог для каждой серии. Готовые каталоги сохраняются, повторное имя отклоняется.
+
+```sh
+python3 scripts/dev.py context fault-lab
+python3 -m unittest discover -s scripts/tests -p test_fault_lab.py -v
+run=output/fault-lab/$(date +%Y%m%d-%H%M%S)
+python3 scripts/fault_lab/run.py --out "$run/local" --repeat 2
+python3 scripts/fault_lab/analyze.py "$run/local/raw.jsonl"
+```
+
+Каждая попытка запускает новый процесс libtest с одним ignored-тестом. В обычной сборке отсутствуют и наблюдатели, и точки инъекций. Тест использует существующие start_typed_cancellable, проверку pin, реальный russh и STMUX003. В локальном режиме одноразовый сервер agent_preflight_tests имитирует команды агента и возвращает данные flow. Python независимо устанавливает SOCKS5 CONNECT и UDP ASSOCIATE, проверяет свежие 24-байтные сообщения, затем освобождение порта. При ssh_drop закрывается TCP на стороне фикстуры, при agent_drop останавливается серверный Endpoint. Проверяется обнаружение отказа рабочим потоком, точность опроса 5 мс. Это отдельная проверка от восстановления через контроллер приложения.
+
+scenarios.json задаёт тройки режима, паузы в мс и ожидаемого исхода. В open пауза перед server_confirm, в exec — после получения команды до подтверждения и данных. Для 3500 мс ожидается доставка, для 4500 мс раздельные open_timeout и exec_timeout. Таймеры продукта те же. Не запускать одновременно другие ignored-тесты. Не направлять фикстуру на пользовательские серверы.
+
+## Одноразовая Ubuntu и настоящий агент
+
+Проверенная среда — Apple Silicon, Lima 2.3.1, QEMU 11.2 с HVF, OpenSSH, Ubuntu 24.04 ARM64. Указанные команды предполагают установленный Rust target aarch64-unknown-linux-musl и NDK 27.0.12077973 для clang/llvm-ar. Подойдёт и готовый статический ARM64 Linux агент из той же ревизии. Это тестовая сборка. Системный sshd компьютера не используется.
+
+```sh
+ndk="$HOME/Library/Android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+CC_aarch64_unknown_linux_musl="$ndk/clang" \
+AR_aarch64_unknown_linux_musl="$ndk/llvm-ar" \
+CFLAGS_aarch64_unknown_linux_musl="-ffreestanding -nostdlibinc" \
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/rust-lld" \
+CARGO_PROFILE_DEV_DEBUG=0 cargo build --manifest-path udp-agent/Cargo.toml --locked --target aarch64-unknown-linux-musl
+labdir=$(mktemp -d /tmp/stlab.XXXXXX)
+export LIMA_HOME="$labdir/lima"
+python3 scripts/fault_lab/vm.py udp-agent/target/aarch64-unknown-linux-musl/debug/secret-tunnel-agent
+python3 scripts/fault_lab/run.py --vm --repeat 3 --out "$run/vm"
+python3 scripts/fault_lab/packets.py --out "$run/packets.jsonl"
+python3 scripts/fault_lab/boots.py --cycles 2 --out "$run/lima-boots"
+```
+
+vm.py требует отсутствующий каталог LIMA_HOME. Используется только временная VM lab, без пользовательских mounts и импорта ключей из ~/.ssh. Первое скачивание образа сверяется с digest lab.yaml. Если образ снят с зеркала, явно выбрать и проверить новый digest и считать это новой базой сравнения. Ключи Lima и pin гостя остаются в закрытом временном каталоге. Безопасно сохранять только обезличенные записи стенда. Удалять стенд после серии. Для нового бинарника создавать новую VM.
+
+В госте агент работает от имени обычного пользователя, echo.py слушает только loopback TCP/UDP 32010. Цепочка проверки идёт от Python через SOCKS → Core → локальный порт SSH → sshd → exec агента → STMUX → echo. В обычном режиме Lima сама входит по SSH при загрузке. Даже первая успешная попытка после boots.py не измеряет первый вход в ОС.
+
+## Настоящий первый вход после старта гостя
+
+Продолжайте в той же оболочке. cold.py --prepare переводит выделенный стенд в режим снимков, добавляет в госте службу готовности, при --trace включает диагностический уровень sshd только на этом образе и останавливает Lima. Подготовка выполняется один раз. Для исходной серии без трассировки создайте отдельную VM без --trace на всех шагах cold.py. Не смешивайте результаты разных образов.
+
+```sh
+python3 scripts/fault_lab/cold.py --prepare --trace --cycles 3 --out "$run/control.jsonl"
+python3 scripts/fault_lab/cold.py --trace --reference --cycles 3 --out "$run/reference.jsonl"
+python3 scripts/fault_lab/cold.py --trace --read-iops 20 --expect-open-timeout --cycles 3 --out "$run/pressure.jsonl"
+python3 scripts/fault_lab/analyze.py "$run/pressure.jsonl"
+```
+
+Каждый QEMU запускается с временной записью поверх остановленного диска и закрытым выходом user network, с локальным пробросом только SSH. Готовность определяет метка консоли после привязки echo, без предварительной SSH-пробы. За один boot идут три независимых процесса Core. Гостевой кэш исходно холодный, кэш хоста не очищается. --reference добавляет перед Core проверенный системный OpenSSH с отключённым повторным использованием сессии, тем же ключом и запросом capabilities. Тогда и первая попытка Core уже прогрета.
+
+--read-iops ограничивает чтение только виртуального диска по приватному QMP с момента готовности до конца первой попытки Core, включая возможный reference. Затем лимит снимается. Это причинный эксперимент, а не модель конкретного VPS. --expect-open-timeout требует первого open_timeout и двух успешных доставок. Любое несовпадение даёт ненулевой статус, даже если сеть быстрее ожидаемой. Интенсивность I/O зависит от образа. Детерминированную границу таймера проверяет локальная серия. Успех повторной попытки не равен автоматическому восстановлению.
+
+Завершение после остановки QEMU, только в той же временной среде:
+
+```sh
+test "$LIMA_HOME" = "$labdir/lima" && test -f "$LIMA_HOME/lab.json" && limactl delete lab
+```
+
+Удалите созданный mktemp каталог вместе с тестовыми ключами после проверки удаления VM. Не архивируйте LIMA_HOME, сырой журнал sshd, pcap постороннего трафика или вывод инфраструктуры.
+
+## Как читать доказательства
+
+- run.py записывает manifest.json, raw.jsonl с каждой фазой и summary.json. В cold.py метаданные, строки boot/attempt и выбранные интервалы sshd находятся в одном JSONL. Новый файл открывается эксклюзивно. Анализатор показывает только завершённые интервалы и отдельно исходы попыток. Для проверки полноты сверяйте число запусков, ожидаемые исходы и пропуски с манифестом. Пустой файл или аварийное завершение не считаются успехом.
+- core_us — монотонные микросекунды от запуска измерения Core. observer_us — время Python с запуска процесса. Фазы tcp_connected, auth_start, auth_ok, open_start, open_confirmed, exec_queued, exec_ack, agent_data, probe_complete, mux_open_start, mux_open_confirmed, mux_exec_queued, stmux_ready, socks_ready отражают точки в коде. OPEN начинается вызовом API, exec_queued означает возврат exec, exec_ack — сообщение Success. Учитывать первое agent_data. Раздельно фиксируются tcp_echo, udp_echo и port_released.
+- sessions_us — относительные метки журнала каждого последовательного соединения от Accepted publickey. Первым идёт reference, если выбран. Служебное соединение чтения журнала исключено. Не вычитать часы гостя из часов клиента. Время journald приближённое. Отсутствие команды при тайм-ауте до OPEN не доказывает медленную работу агента.
+- packets.py создаёт сетевой namespace на госте, поднимает только lo. Для IPv4/IPv6 × TCP/UDP × случайный payload/DNS-вопрос A или AAAA на 53 выполняет before, capture с REDIRECT, disconnect с DROP, loss_of_control, намеренный leak и after. Это синтетическая проверка перехвата ядром Linux. DNS проверяет путь вопроса до приёмника. Резолвинг и шифрованный DNS требуют отдельной проверки.
+- packets и received — тройки прямой приёмник, перенаправленный приёмник, контроль. AF_PACKET видит и исходящий, и входящий экземпляр на lo. Это счётчики наблюдений, которые нельзя суммировать как уникальные пакеты. Сверяются nonce, обе контрольные доставки вокруг пробы, drops самого capture и rule_hits. Любой прямой след во время защиты приоритетен. Если контроль недоступен, неизвестность сохраняется. Сам факт работы SOCKS не используется как основание для вывода о перехвате.
+
+## Когда повторять
+
+При изменении SSH/Core запускать локальные сценарии, cold и штатные тесты Core обеих конфигураций. После изменения STMUX дополнительно тестировать stream-mux, а после изменения агента заново собирать гостевой бинарник и проверять его digest. При изменении адаптера повторять пакетную калибровку и отдельно F3–F6 из §13 roadmap на соответствующей ОС. Понадобятся настоящий процесс с его helper, независимый uplink-контроль, наблюдение ниже фильтра и приёмник, отметки поколения, активного правила, сна, смены интерфейса и снятия защиты. Сравнение по соответствующей платформе остаётся открытым, пока нет этих данных. Обязательной внешней телеметрии нет.

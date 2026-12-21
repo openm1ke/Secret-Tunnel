@@ -1,0 +1,10 @@
+[
+  ["baseline", 0, "data"],
+  ["ssh_drop", 0, "disconnected"],
+  ["agent_drop", 0, "disconnected"],
+  ["reject", 0, "failed_SshAuthentication"],
+  ["open", 3500, "data"],
+  ["open", 4500, "open_timeout"],
+  ["exec", 3500, "data"],
+  ["exec", 4500, "exec_timeout"]
+]

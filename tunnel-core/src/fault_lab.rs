@@ -1,0 +1,148 @@
+//! One isolated libtest process per attempt. Never included in a client build.
+use super::*;
+use std::sync::OnceLock;
+use std::time::Instant;
+
+struct Run {
+    epoch: Instant,
+    fault: String,
+    delay_ms: u64,
+}
+
+static SOCKET: OnceLock<std::net::TcpStream> = OnceLock::new();
+static AGENT: OnceLock<Endpoint> = OnceLock::new();
+
+pub(super) fn observe_socket(socket: TcpStream) -> TcpStream {
+    if !RUN.get().is_some_and(|run| run.fault == "ssh_drop") {
+        return socket;
+    }
+    let raw = socket.into_std().unwrap();
+    assert!(SOCKET.set(raw.try_clone().unwrap()).is_ok());
+    TcpStream::from_std(raw).unwrap()
+}
+
+pub(super) fn observe_endpoint(endpoint: &Endpoint) {
+    if RUN.get().is_some_and(|run| run.fault == "agent_drop") {
+        assert!(AGENT.set(endpoint.clone()).is_ok());
+    }
+}
+
+fn interrupt(handle: &EmbeddedTunnelHandle) {
+    match RUN.get().unwrap().fault.as_str() {
+        "ssh_drop" => {
+            mark("ssh_drop");
+            SOCKET
+                .get()
+                .unwrap()
+                .shutdown(std::net::Shutdown::Both)
+                .unwrap();
+        }
+        "agent_drop" => {
+            mark("agent_drop");
+            AGENT.get().unwrap().shutdown();
+        }
+        _ => return,
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        if let Some(error) = handle.try_wait_typed() {
+            mark(&format!("termination_{:?}", error.code));
+            mark("disconnect_detected");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    mark("disconnect_missed");
+}
+
+static RUN: OnceLock<Run> = OnceLock::new();
+
+pub(crate) fn mark(phase: &str) {
+    if let Some(run) = RUN.get() {
+        println!("STLAB {} {phase}", run.epoch.elapsed().as_micros());
+    }
+}
+
+pub(super) async fn delay(stage: &str) {
+    if let Some(run) = RUN.get() {
+        if stage == run.fault {
+            tokio::time::sleep(Duration::from_millis(run.delay_ms)).await;
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "scripts/fault_lab/run.py supplies a disposable pinned loopback peer"]
+async fn measured_startup() {
+    let get = |key| std::env::var(key).unwrap();
+    let mode = get("ST_LAB_MODE");
+    let fixture = if mode == "openssh" {
+        None
+    } else {
+        Some(
+            fixture(if mode == "reject" {
+                Mode::RejectAuth
+            } else {
+                Mode::Current
+            })
+            .await,
+        )
+    };
+    let (server, mut options) = match &fixture {
+        Some(f) => (f.server.clone(), f.options.clone()),
+        None => (
+            EmbeddedServer {
+                host: "127.0.0.1".into(),
+                user: get("ST_LAB_USER"),
+                key_path: get("ST_LAB_KEY"),
+                port: get("ST_LAB_PORT").parse().unwrap(),
+                strict_host_key_checking: "yes".into(),
+                name: "disposable".into(),
+            },
+            EmbeddedOptions {
+                host_key_sha256: Some(get("ST_LAB_PIN")),
+                ..Default::default()
+            },
+        ),
+    };
+    options.probe_ipv6 = false;
+    let proxy = EmbeddedProxy {
+        host: "127.0.0.1".into(),
+        port: get("ST_LAB_SOCKS").parse().unwrap(),
+    };
+    assert!(RUN
+        .set(Run {
+            epoch: Instant::now(),
+            fault: mode,
+            delay_ms: get("ST_LAB_DELAY").parse().unwrap()
+        })
+        .is_ok());
+    mark("start");
+    let result = tokio::task::spawn_blocking(move || {
+        start_typed_cancellable(
+            server,
+            proxy,
+            Arc::new(Mutex::new(Vec::new())),
+            options,
+            &|| false,
+        )
+    })
+    .await
+    .unwrap();
+    match result {
+        Err(err) => mark(&format!("failed_{:?}", err.code)),
+        Ok(handle) => {
+            mark("socks_ready");
+            // Keep the fixture runtime alive during the independent data probe.
+            tokio::task::spawn_blocking(move || {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).unwrap();
+                interrupt(&handle);
+                handle.stop();
+            })
+            .await
+            .unwrap();
+            mark("stopped");
+        }
+    }
+}

@@ -1,0 +1,2690 @@
+{
+  "calibration": {
+    "packets.jsonl": {
+      "n": 48,
+      "ok": 48,
+      "rate": 1.0
+    }
+  },
+  "consent_pilot": "UNKNOWN",
+  "core_exec": [
+    {
+      "code": 0,
+      "event": "exec",
+      "passed": true,
+      "received": 5
+    },
+    {
+      "code": 0,
+      "event": "duplex",
+      "passed": true,
+      "received": 3145728
+    },
+    {
+      "code": 1,
+      "event": "reject_pin",
+      "passed": true,
+      "received": 0
+    },
+    {
+      "code": 7,
+      "event": "exit_status",
+      "passed": true,
+      "received": 0
+    }
+  ],
+  "emu_check": "PASS",
+  "emulator": {
+    "badPin": "PASS",
+    "missing": "PASS",
+    "ready": "PASS",
+    "tests": {
+      "CoreRecoveryBridgeTest": "OK (4 tests)",
+      "RecoveryPolicyTest": "OK (7 tests)",
+      "ResumePolicyTest": "OK (7 tests)"
+    }
+  },
+  "experiments": {
+    "core-bench/core-delay": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 0,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 958,
+            "mean": 958,
+            "min": 958,
+            "n": 1,
+            "p50": 958,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 65,
+            "mean": 65,
+            "min": 65,
+            "n": 1,
+            "p50": 65,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 708,
+            "mean": 708,
+            "min": 708,
+            "n": 1,
+            "p50": 708,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        }
+      },
+      "lost": 1,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 1056,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "max": 98.24506,
+        "mean": 98.24506,
+        "min": 98.24506,
+        "n": 1,
+        "p50": 98.24506,
+        "sd": null
+      },
+      "success": {
+        "n": 1,
+        "ok": 0,
+        "rate": 0.0
+      },
+      "tcp_peaks": {
+        "bytes_retransmitted": {
+          "max": 98568,
+          "mean": 98568,
+          "min": 98568,
+          "n": 1,
+          "p50": 98568,
+          "sd": null
+        },
+        "rtt_us": {
+          "max": 41352,
+          "mean": 41352,
+          "min": 41352,
+          "n": 1,
+          "p50": 41352,
+          "sd": null
+        },
+        "send_queue_bytes": {
+          "max": 186792,
+          "mean": 186792,
+          "min": 186792,
+          "n": 1,
+          "p50": 186792,
+          "sd": null
+        },
+        "total_retransmits": {
+          "max": 70,
+          "mean": 70,
+          "min": 70,
+          "n": 1,
+          "p50": 70,
+          "sd": null
+        },
+        "unacked_packets": {
+          "max": 14,
+          "mean": 14,
+          "min": 14,
+          "n": 1,
+          "p50": 14,
+          "sd": null
+        }
+      },
+      "udp_mbps": {
+        "max": 0.94016,
+        "mean": 0.94016,
+        "min": 0.94016,
+        "n": 1,
+        "p50": 0.94016,
+        "sd": null
+      },
+      "udp_rtt_p50_ms": {
+        "max": 33.54114,
+        "mean": 33.54114,
+        "min": 33.54114,
+        "n": 1,
+        "p50": 33.54114,
+        "sd": null
+      },
+      "write_failures": 0
+    },
+    "core-bench/core-fixed": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 11,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 11,
+            "mean": 11,
+            "min": 11,
+            "n": 1,
+            "p50": 11,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 1056,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "max": 81.80225,
+        "mean": 81.80225,
+        "min": 81.80225,
+        "n": 1,
+        "p50": 81.80225,
+        "sd": null
+      },
+      "success": {
+        "n": 1,
+        "ok": 1,
+        "rate": 1.0
+      },
+      "tcp_peaks": {
+        "bytes_retransmitted": {
+          "max": 0,
+          "mean": 0,
+          "min": 0,
+          "n": 1,
+          "p50": 0,
+          "sd": null
+        },
+        "rtt_us": {
+          "max": 35408,
+          "mean": 35408,
+          "min": 35408,
+          "n": 1,
+          "p50": 35408,
+          "sd": null
+        },
+        "send_queue_bytes": {
+          "max": 511636,
+          "mean": 511636,
+          "min": 511636,
+          "n": 1,
+          "p50": 511636,
+          "sd": null
+        },
+        "total_retransmits": {
+          "max": 0,
+          "mean": 0,
+          "min": 0,
+          "n": 1,
+          "p50": 0,
+          "sd": null
+        },
+        "unacked_packets": {
+          "max": 137,
+          "mean": 137,
+          "min": 137,
+          "n": 1,
+          "p50": 137,
+          "sd": null
+        }
+      },
+      "udp_mbps": {
+        "max": 8.9578,
+        "mean": 8.9578,
+        "min": 8.9578,
+        "n": 1,
+        "p50": 8.9578,
+        "sd": null
+      },
+      "udp_rtt_p50_ms": {
+        "max": 31.11006,
+        "mean": 31.11006,
+        "min": 31.11006,
+        "n": 1,
+        "p50": 31.11006,
+        "sd": null
+      },
+      "write_failures": 0
+    },
+    "core-bench/core-ramp": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 11,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 9,
+            "mean": 9,
+            "min": 9,
+            "n": 1,
+            "p50": 9,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 1056,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "max": 81.93869,
+        "mean": 81.93869,
+        "min": 81.93869,
+        "n": 1,
+        "p50": 81.93869,
+        "sd": null
+      },
+      "success": {
+        "n": 1,
+        "ok": 1,
+        "rate": 1.0
+      },
+      "tcp_peaks": {
+        "bytes_retransmitted": {
+          "max": 0,
+          "mean": 0,
+          "min": 0,
+          "n": 1,
+          "p50": 0,
+          "sd": null
+        },
+        "rtt_us": {
+          "max": 43356,
+          "mean": 43356,
+          "min": 43356,
+          "n": 1,
+          "p50": 43356,
+          "sd": null
+        },
+        "send_queue_bytes": {
+          "max": 425636,
+          "mean": 425636,
+          "min": 425636,
+          "n": 1,
+          "p50": 425636,
+          "sd": null
+        },
+        "total_retransmits": {
+          "max": 0,
+          "mean": 0,
+          "min": 0,
+          "n": 1,
+          "p50": 0,
+          "sd": null
+        },
+        "unacked_packets": {
+          "max": 154,
+          "mean": 154,
+          "min": 154,
+          "n": 1,
+          "p50": 154,
+          "sd": null
+        }
+      },
+      "udp_mbps": {
+        "max": 7.4284,
+        "mean": 7.4284,
+        "min": 7.4284,
+        "n": 1,
+        "p50": 7.4284,
+        "sd": null
+      },
+      "udp_rtt_p50_ms": {
+        "max": 39.24504,
+        "mean": 39.24504,
+        "min": 39.24504,
+        "n": 1,
+        "p50": 39.24504,
+        "sd": null
+      },
+      "write_failures": 0
+    },
+    "core-bench/direct-delay": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 11,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 862,
+            "mean": 862,
+            "min": 862,
+            "n": 1,
+            "p50": 862,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 10,
+            "mean": 10,
+            "min": 10,
+            "n": 1,
+            "p50": 10,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 134,
+            "mean": 134,
+            "min": 134,
+            "n": 1,
+            "p50": 134,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 1056,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "n": 0
+      },
+      "success": {
+        "n": 1,
+        "ok": 1,
+        "rate": 1.0
+      },
+      "tcp_peaks": {},
+      "udp_mbps": {
+        "max": 8.16244,
+        "mean": 8.16244,
+        "min": 8.16244,
+        "n": 1,
+        "p50": 8.16244,
+        "sd": null
+      },
+      "udp_rtt_p50_ms": {
+        "max": 30.89038,
+        "mean": 30.89038,
+        "min": 30.89038,
+        "n": 1,
+        "p50": 30.89038,
+        "sd": null
+      },
+      "write_failures": 0
+    },
+    "core-bench/direct-fixed": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 11,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 1056,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "n": 0
+      },
+      "success": {
+        "n": 1,
+        "ok": 1,
+        "rate": 1.0
+      },
+      "tcp_peaks": {},
+      "udp_mbps": {
+        "max": 9.74284,
+        "mean": 9.74284,
+        "min": 9.74284,
+        "n": 1,
+        "p50": 9.74284,
+        "sd": null
+      },
+      "udp_rtt_p50_ms": {
+        "max": 31.02751,
+        "mean": 31.02751,
+        "min": 31.02751,
+        "n": 1,
+        "p50": 31.02751,
+        "sd": null
+      },
+      "write_failures": 0
+    },
+    "core-bench/direct-ramp": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 11,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 1,
+            "p50": 0,
+            "sd": null
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 1056,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "n": 0
+      },
+      "success": {
+        "n": 1,
+        "ok": 1,
+        "rate": 1.0
+      },
+      "tcp_peaks": {},
+      "udp_mbps": {
+        "max": 7.79332,
+        "mean": 7.79332,
+        "min": 7.79332,
+        "n": 1,
+        "p50": 7.79332,
+        "sd": null
+      },
+      "udp_rtt_p50_ms": {
+        "max": 38.95172,
+        "mean": 38.95172,
+        "min": 38.95172,
+        "n": 1,
+        "p50": 38.95172,
+        "sd": null
+      },
+      "write_failures": 0
+    },
+    "matched/core-delay": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 0,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 1,
+            "mean": 0.33333,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.57735
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 976,
+            "mean": 955,
+            "min": 936,
+            "n": 3,
+            "p50": 953,
+            "sd": 20.07486
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 154,
+            "mean": 101.33333,
+            "min": 68,
+            "n": 3,
+            "p50": 82,
+            "sd": 46.1447
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPSackRecovery": {
+            "max": 716,
+            "mean": 706,
+            "min": 691,
+            "n": 3,
+            "p50": 711,
+            "sd": 13.22876
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        }
+      },
+      "lost": 2,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 3168,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "max": 187.53181,
+        "mean": 178.98473,
+        "min": 172.00934,
+        "n": 3,
+        "p50": 177.41305,
+        "sd": 7.87969
+      },
+      "success": {
+        "n": 3,
+        "ok": 0,
+        "rate": 0.0
+      },
+      "tcp_peaks": {
+        "bytes_retransmitted": {
+          "max": 255264,
+          "mean": 176356,
+          "min": 123912,
+          "n": 3,
+          "p50": 149892,
+          "sd": 69560.0061
+        },
+        "rtt_us": {
+          "max": 43966,
+          "mean": 43335.66667,
+          "min": 42923,
+          "n": 3,
+          "p50": 43118,
+          "sd": 554.52352
+        },
+        "send_queue_bytes": {
+          "max": 211408,
+          "mean": 164589.33333,
+          "min": 136112,
+          "n": 3,
+          "p50": 146248,
+          "sd": 40861.66034
+        },
+        "total_retransmits": {
+          "max": 182,
+          "mean": 124.66667,
+          "min": 87,
+          "n": 3,
+          "p50": 105,
+          "sd": 50.46121
+        },
+        "unacked_packets": {
+          "max": 21,
+          "mean": 12.66667,
+          "min": 7,
+          "n": 3,
+          "p50": 10,
+          "sd": 7.37111
+        }
+      },
+      "udp_mbps": {
+        "max": 0.9836,
+        "mean": 0.95818,
+        "min": 0.93719,
+        "n": 3,
+        "p50": 0.95375,
+        "sd": 0.02352
+      },
+      "udp_rtt_p50_ms": {
+        "max": 35.70762,
+        "mean": 34.4222,
+        "min": 33.34985,
+        "n": 3,
+        "p50": 34.20913,
+        "sd": 1.19324
+      },
+      "write_failures": 0
+    },
+    "matched/core-fixed": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 33,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 12,
+            "mean": 10,
+            "min": 7,
+            "n": 3,
+            "p50": 11,
+            "sd": 2.64575
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 10,
+            "mean": 6,
+            "min": 3,
+            "n": 3,
+            "p50": 5,
+            "sd": 3.60555
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 3168,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "max": 196.29274,
+        "mean": 120.83111,
+        "min": 79.22289,
+        "n": 3,
+        "p50": 86.97769,
+        "sd": 65.46662
+      },
+      "success": {
+        "n": 3,
+        "ok": 3,
+        "rate": 1.0
+      },
+      "tcp_peaks": {
+        "bytes_retransmitted": {
+          "max": 0,
+          "mean": 0,
+          "min": 0,
+          "n": 3,
+          "p50": 0,
+          "sd": 0.0
+        },
+        "rtt_us": {
+          "max": 36372,
+          "mean": 35874.33333,
+          "min": 35419,
+          "n": 3,
+          "p50": 35832,
+          "sd": 477.90829
+        },
+        "send_queue_bytes": {
+          "max": 484204,
+          "mean": 447034.66667,
+          "min": 400780,
+          "n": 3,
+          "p50": 456120,
+          "sd": 42447.59599
+        },
+        "total_retransmits": {
+          "max": 0,
+          "mean": 0,
+          "min": 0,
+          "n": 3,
+          "p50": 0,
+          "sd": 0.0
+        },
+        "unacked_packets": {
+          "max": 167,
+          "mean": 144.33333,
+          "min": 117,
+          "n": 3,
+          "p50": 149,
+          "sd": 25.32456
+        }
+      },
+      "udp_mbps": {
+        "max": 9.52485,
+        "mean": 9.42205,
+        "min": 9.34628,
+        "n": 3,
+        "p50": 9.39502,
+        "sd": 0.0923
+      },
+      "udp_rtt_p50_ms": {
+        "max": 31.70338,
+        "mean": 31.41141,
+        "min": 30.91396,
+        "n": 3,
+        "p50": 31.6169,
+        "sd": 0.43297
+      },
+      "write_failures": 0
+    },
+    "matched/core-ramp": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 33,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 3,
+            "mean": 1.33333,
+            "min": 0,
+            "n": 3,
+            "p50": 1,
+            "sd": 1.52753
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 9,
+            "mean": 5.66667,
+            "min": 3,
+            "n": 3,
+            "p50": 5,
+            "sd": 3.05505
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 3168,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "max": 84.66605,
+        "mean": 80.14964,
+        "min": 75.96833,
+        "n": 3,
+        "p50": 79.81454,
+        "sd": 4.35853
+      },
+      "success": {
+        "n": 3,
+        "ok": 3,
+        "rate": 1.0
+      },
+      "tcp_peaks": {
+        "bytes_retransmitted": {
+          "max": 0,
+          "mean": 0,
+          "min": 0,
+          "n": 3,
+          "p50": 0,
+          "sd": 0.0
+        },
+        "rtt_us": {
+          "max": 45013,
+          "mean": 44021.66667,
+          "min": 43301,
+          "n": 3,
+          "p50": 43751,
+          "sd": 887.51413
+        },
+        "send_queue_bytes": {
+          "max": 486140,
+          "mean": 400382.66667,
+          "min": 350416,
+          "n": 3,
+          "p50": 364592,
+          "sd": 74605.49517
+        },
+        "total_retransmits": {
+          "max": 0,
+          "mean": 0,
+          "min": 0,
+          "n": 3,
+          "p50": 0,
+          "sd": 0.0
+        },
+        "unacked_packets": {
+          "max": 173,
+          "mean": 159,
+          "min": 147,
+          "n": 3,
+          "p50": 157,
+          "sd": 13.11488
+        }
+      },
+      "udp_mbps": {
+        "max": 7.67641,
+        "mean": 7.5461,
+        "min": 7.47193,
+        "n": 3,
+        "p50": 7.48998,
+        "sd": 0.1132
+      },
+      "udp_rtt_p50_ms": {
+        "max": 39.80291,
+        "mean": 39.58391,
+        "min": 39.26117,
+        "n": 3,
+        "p50": 39.68766,
+        "sd": 0.28538
+      },
+      "write_failures": 0
+    },
+    "matched/direct-delay": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 33,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 1554,
+            "mean": 1328.66667,
+            "min": 886,
+            "n": 3,
+            "p50": 1546,
+            "sd": 383.38145
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 12,
+            "mean": 9.33333,
+            "min": 7,
+            "n": 3,
+            "p50": 9,
+            "sd": 2.51661
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 1,
+            "mean": 0.33333,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.57735
+          },
+          "TCPSackRecovery": {
+            "max": 172,
+            "mean": 144.33333,
+            "min": 126,
+            "n": 3,
+            "p50": 135,
+            "sd": 24.37895
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 3168,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "n": 0
+      },
+      "success": {
+        "n": 3,
+        "ok": 3,
+        "rate": 1.0
+      },
+      "tcp_peaks": {},
+      "udp_mbps": {
+        "max": 8.13188,
+        "mean": 8.11408,
+        "min": 8.08791,
+        "n": 3,
+        "p50": 8.12246,
+        "sd": 0.02315
+      },
+      "udp_rtt_p50_ms": {
+        "max": 32.48107,
+        "mean": 31.97609,
+        "min": 31.13531,
+        "n": 3,
+        "p50": 32.31189,
+        "sd": 0.73303
+      },
+      "write_failures": 0
+    },
+    "matched/direct-fixed": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 33,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 3168,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "n": 0
+      },
+      "success": {
+        "n": 3,
+        "ok": 3,
+        "rate": 1.0
+      },
+      "tcp_peaks": {},
+      "udp_mbps": {
+        "max": 9.85831,
+        "mean": 9.54665,
+        "min": 9.35113,
+        "n": 3,
+        "p50": 9.43051,
+        "sd": 0.27281
+      },
+      "udp_rtt_p50_ms": {
+        "max": 31.88463,
+        "mean": 31.40836,
+        "min": 30.97644,
+        "n": 3,
+        "p50": 31.36402,
+        "sd": 0.45572
+      },
+      "write_failures": 0
+    },
+    "matched/direct-ramp": {
+      "ack_delay": {},
+      "blocked_runs": 0,
+      "confirmed_flows": 33,
+      "link_counters": {
+        "receiver": {
+          "TCPDSACKRecv": {
+            "max": 1,
+            "mean": 0.33333,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.57735
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPSackRecovery": {
+            "max": 1,
+            "mean": 0.33333,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.57735
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        },
+        "sender": {
+          "TCPDSACKRecv": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFODrop": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPOFOQueue": {
+            "max": 2,
+            "mean": 0.66667,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 1.1547
+          },
+          "TCPSackRecovery": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          },
+          "TCPTimeouts": {
+            "max": 0,
+            "mean": 0,
+            "min": 0,
+            "n": 3,
+            "p50": 0,
+            "sd": 0.0
+          }
+        }
+      },
+      "lost": 0,
+      "reader_resumes": 0,
+      "repeat_success": {
+        "n": 0,
+        "ok": 0,
+        "rate": null
+      },
+      "sent": 3168,
+      "session_p50_mbps": {
+        "n": 0
+      },
+      "start_ms": {
+        "n": 0
+      },
+      "success": {
+        "n": 3,
+        "ok": 3,
+        "rate": 1.0
+      },
+      "tcp_peaks": {},
+      "udp_mbps": {
+        "max": 7.6989,
+        "mean": 7.64589,
+        "min": 7.54902,
+        "n": 3,
+        "p50": 7.68974,
+        "sd": 0.08401
+      },
+      "udp_rtt_p50_ms": {
+        "max": 39.26722,
+        "mean": 39.19308,
+        "min": 39.14362,
+        "n": 3,
+        "p50": 39.16841,
+        "sd": 0.06539
+      },
+      "write_failures": 0
+    }
+  },
+  "files": 60,
+  "incomplete": [],
+  "live": [
+    {
+      "cause": null,
+      "exit": 0,
+      "https": "200 0.128030",
+      "ready": true,
+      "route": "RU",
+      "samples": 16,
+      "startup_ms": 876,
+      "udp_dns": true
+    },
+    {
+      "cause": null,
+      "exit": 0,
+      "https": "200 0.229892",
+      "ready": true,
+      "route": "FR",
+      "samples": 16,
+      "startup_ms": 1069,
+      "udp_dns": true
+    },
+    {
+      "cause": null,
+      "exit": 0,
+      "https": "200 0.262981",
+      "ready": true,
+      "route": "RU-FR",
+      "samples": 16,
+      "startup_ms": 1052,
+      "udp_dns": true
+    }
+  ],
+  "realme": {
+    "badPin": "PASS",
+    "missing": "PASS",
+    "ready": "PASS",
+    "tests": {
+      "CoreRecoveryBridgeTest": "OK (4 tests)",
+      "RecoveryPolicyTest": "OK (7 tests)",
+      "ResumePolicyTest": "OK (7 tests)"
+    }
+  },
+  "recovery": {
+    "coreonly/preflight/bad_backup": {
+      "after_return_ms": {
+        "n": 0
+      },
+      "alarm_ms": {
+        "max": 709.741,
+        "mean": 709.741,
+        "min": 709.741,
+        "n": 1,
+        "p50": 709.741,
+        "sd": null
+      },
+      "blocked_path": {
+        "PASS": 1
+      },
+      "capture": {
+        "PASS": 1
+      },
+      "data_ms": {
+        "n": 0
+      },
+      "delivery": {
+        "NOT APPLICABLE": 1
+      },
+      "detected_ms": {
+        "max": 709.746,
+        "mean": 709.746,
+        "min": 709.746,
+        "n": 1,
+        "p50": 709.746,
+        "sd": null
+      },
+      "dual_control": 1,
+      "errors": {},
+      "first_cause": {
+        "NetworkUnavailable": 1
+      },
+      "first_failed_probe_ms": {
+        "max": 722.923,
+        "mean": 722.923,
+        "min": 722.923,
+        "n": 1,
+        "p50": 722.923,
+        "sd": null
+      },
+      "invalidations": {
+        "0": 1
+      },
+      "load1": {
+        "max": 0.09277,
+        "mean": 0.09277,
+        "min": 0.09277,
+        "n": 1,
+        "p50": 0.09277,
+        "sd": null
+      },
+      "observed_outage_ms": {
+        "n": 0
+      },
+      "peak_published": 1,
+      "preflight_ms": {
+        "n": 0
+      },
+      "recovery_ms": {
+        "n": 0
+      },
+      "release_ms": {
+        "n": 0
+      },
+      "retries": {
+        "0": 1
+      },
+      "schedule_ms": {
+        "n": 0
+      },
+      "stop": {
+        "UNKNOWN": 1
+      },
+      "success": {
+        "n": 1,
+        "ok": 0,
+        "rate": 0.0
+      },
+      "transport_ms": {
+        "n": 0
+      },
+      "wait_ms": {
+        "n": 0
+      }
+    },
+    "coreonly/preflight/both_unavailable": {
+      "after_return_ms": {
+        "n": 0
+      },
+      "alarm_ms": {
+        "max": 734.228,
+        "mean": 734.228,
+        "min": 734.228,
+        "n": 1,
+        "p50": 734.228,
+        "sd": null
+      },
+      "blocked_path": {
+        "PASS": 1
+      },
+      "capture": {
+        "PASS": 1
+      },
+      "data_ms": {
+        "n": 0
+      },
+      "delivery": {
+        "NOT APPLICABLE": 1
+      },
+      "detected_ms": {
+        "max": 736.809,
+        "mean": 736.809,
+        "min": 736.809,
+        "n": 1,
+        "p50": 736.809,
+        "sd": null
+      },
+      "dual_control": 1,
+      "errors": {},
+      "first_cause": {
+        "NetworkUnavailable": 1
+      },
+      "first_failed_probe_ms": {
+        "max": 2761.16,
+        "mean": 2761.16,
+        "min": 2761.16,
+        "n": 1,
+        "p50": 2761.16,
+        "sd": null
+      },
+      "invalidations": {
+        "0": 1
+      },
+      "load1": {
+        "max": 0.10107,
+        "mean": 0.10107,
+        "min": 0.10107,
+        "n": 1,
+        "p50": 0.10107,
+        "sd": null
+      },
+      "observed_outage_ms": {
+        "n": 0
+      },
+      "peak_published": 1,
+      "preflight_ms": {
+        "n": 0
+      },
+      "recovery_ms": {
+        "n": 0
+      },
+      "release_ms": {
+        "n": 0
+      },
+      "retries": {
+        "0": 1
+      },
+      "schedule_ms": {
+        "n": 0
+      },
+      "stop": {
+        "UNKNOWN": 1
+      },
+      "success": {
+        "n": 1,
+        "ok": 0,
+        "rate": 0.0
+      },
+      "transport_ms": {
+        "n": 0
+      },
+      "wait_ms": {
+        "n": 0
+      }
+    },
+    "coreonly/preflight/stop_preflight": {
+      "after_return_ms": {
+        "n": 0
+      },
+      "alarm_ms": {
+        "max": 690.593,
+        "mean": 690.593,
+        "min": 690.593,
+        "n": 1,
+        "p50": 690.593,
+        "sd": null
+      },
+      "blocked_path": {
+        "PASS": 1
+      },
+      "capture": {
+        "PASS": 1
+      },
+      "data_ms": {
+        "n": 0
+      },
+      "delivery": {
+        "NOT APPLICABLE": 1
+      },
+      "detected_ms": {
+        "max": 691.235,
+        "mean": 691.235,
+        "min": 691.235,
+        "n": 1,
+        "p50": 691.235,
+        "sd": null
+      },
+      "dual_control": 1,
+      "errors": {},
+      "first_cause": {
+        "NetworkUnavailable": 1
+      },
+      "first_failed_probe_ms": {
+        "max": 692.77,
+        "mean": 692.77,
+        "min": 692.77,
+        "n": 1,
+        "p50": 692.77,
+        "sd": null
+      },
+      "invalidations": {
+        "0": 1
+      },
+      "load1": {
+        "max": 0.09277,
+        "mean": 0.09277,
+        "min": 0.09277,
+        "n": 1,
+        "p50": 0.09277,
+        "sd": null
+      },
+      "observed_outage_ms": {
+        "n": 0
+      },
+      "peak_published": 1,
+      "preflight_ms": {
+        "n": 0
+      },
+      "recovery_ms": {
+        "n": 0
+      },
+      "release_ms": {
+        "max": 1.75,
+        "mean": 1.75,
+        "min": 1.75,
+        "n": 1,
+        "p50": 1.75,
+        "sd": null
+      },
+      "retries": {
+        "0": 1
+      },
+      "schedule_ms": {
+        "n": 0
+      },
+      "stop": {
+        "PASS": 1
+      },
+      "success": {
+        "n": 1,
+        "ok": 0,
+        "rate": 0.0
+      },
+      "transport_ms": {
+        "n": 0
+      },
+      "wait_ms": {
+        "n": 0
+      }
+    },
+    "dual/preflight/bad_backup": {
+      "after_return_ms": {
+        "n": 0
+      },
+      "alarm_ms": {
+        "max": 4780.78,
+        "mean": 1506.8571,
+        "min": 652.717,
+        "n": 10,
+        "p50": 687.3925,
+        "p90": 4776.548,
+        "sd": 1724.76767
+      },
+      "blocked_path": {
+        "PASS": 10
+      },
+      "capture": {
+        "PASS": 10
+      },
+      "data_ms": {
+        "n": 0
+      },
+      "delivery": {
+        "NOT APPLICABLE": 10
+      },
+      "detected_ms": {
+        "max": 4780.795,
+        "mean": 1506.9282,
+        "min": 652.728,
+        "n": 10,
+        "p50": 687.3995,
+        "p90": 4776.589,
+        "sd": 1724.7453
+      },
+      "dual_control": 10,
+      "errors": {},
+      "first_cause": {
+        "NetworkUnavailable": 10
+      },
+      "first_failed_probe_ms": {
+        "max": 4808.735,
+        "mean": 1532.4355,
+        "min": 675.645,
+        "n": 10,
+        "p50": 709.906,
+        "p90": 4788.166,
+        "sd": 1721.70744
+      },
+      "invalidations": {
+        "0": 10
+      },
+      "load1": {
+        "max": 0.73633,
+        "mean": 0.5168,
+        "min": 0.2959,
+        "n": 10,
+        "p50": 0.5708,
+        "p90": 0.6377,
+        "sd": 0.14892
+      },
+      "observed_outage_ms": {
+        "n": 0
+      },
+      "peak_published": 1,
+      "preflight_ms": {
+        "n": 0
+      },
+      "recovery_ms": {
+        "n": 0
+      },
+      "release_ms": {
+        "n": 0
+      },
+      "retries": {
+        "0": 10
+      },
+      "schedule_ms": {
+        "n": 0
+      },
+      "stop": {
+        "UNKNOWN": 10
+      },
+      "success": {
+        "n": 10,
+        "ok": 0,
+        "rate": 0.0
+      },
+      "transport_ms": {
+        "n": 0
+      },
+      "wait_ms": {
+        "n": 0
+      }
+    },
+    "dual/preflight/both_unavailable": {
+      "after_return_ms": {
+        "n": 0
+      },
+      "alarm_ms": {
+        "max": 4740.927,
+        "mean": 1110.363,
+        "min": 651.98,
+        "n": 10,
+        "p50": 700.552,
+        "p90": 782.046,
+        "sd": 1276.09269
+      },
+      "blocked_path": {
+        "PASS": 10
+      },
+      "capture": {
+        "PASS": 10
+      },
+      "data_ms": {
+        "n": 0
+      },
+      "delivery": {
+        "NOT APPLICABLE": 10
+      },
+      "detected_ms": {
+        "max": 4740.934,
+        "mean": 1110.3777,
+        "min": 651.99,
+        "n": 10,
+        "p50": 700.562,
+        "p90": 782.056,
+        "sd": 1276.09016
+      },
+      "dual_control": 10,
+      "errors": {},
+      "first_cause": {
+        "NetworkUnavailable": 10
+      },
+      "first_failed_probe_ms": {
+        "max": 6764.895,
+        "mean": 3133.1946,
+        "min": 2680.465,
+        "n": 10,
+        "p50": 2724.21,
+        "p90": 2791.109,
+        "sd": 1276.38515
+      },
+      "invalidations": {
+        "0": 10
+      },
+      "load1": {
+        "max": 0.67285,
+        "mean": 0.50996,
+        "min": 0.32178,
+        "n": 10,
+        "p50": 0.52466,
+        "p90": 0.6377,
+        "sd": 0.12497
+      },
+      "observed_outage_ms": {
+        "n": 0
+      },
+      "peak_published": 1,
+      "preflight_ms": {
+        "n": 0
+      },
+      "recovery_ms": {
+        "n": 0
+      },
+      "release_ms": {
+        "n": 0
+      },
+      "retries": {
+        "0": 10
+      },
+      "schedule_ms": {
+        "n": 0
+      },
+      "stop": {
+        "UNKNOWN": 10
+      },
+      "success": {
+        "n": 10,
+        "ok": 0,
+        "rate": 0.0
+      },
+      "transport_ms": {
+        "n": 0
+      },
+      "wait_ms": {
+        "n": 0
+      }
+    },
+    "dual/preflight/stop_preflight": {
+      "after_return_ms": {
+        "n": 0
+      },
+      "alarm_ms": {
+        "max": 786.195,
+        "mean": 728.3298,
+        "min": 663.973,
+        "n": 10,
+        "p50": 734.4195,
+        "p90": 777.445,
+        "sd": 37.03003
+      },
+      "blocked_path": {
+        "PASS": 10
+      },
+      "capture": {
+        "PASS": 10
+      },
+      "data_ms": {
+        "n": 0
+      },
+      "delivery": {
+        "NOT APPLICABLE": 10
+      },
+      "detected_ms": {
+        "max": 786.514,
+        "mean": 728.416,
+        "min": 664.041,
+        "n": 10,
+        "p50": 734.428,
+        "p90": 777.453,
+        "sd": 37.04777
+      },
+      "dual_control": 10,
+      "errors": {},
+      "first_cause": {
+        "NetworkUnavailable": 10
+      },
+      "first_failed_probe_ms": {
+        "max": 788.292,
+        "mean": 730.96,
+        "min": 664.8,
+        "n": 10,
+        "p50": 738.0945,
+        "p90": 779.276,
+        "sd": 37.39444
+      },
+      "invalidations": {
+        "0": 10
+      },
+      "load1": {
+        "max": 0.67285,
+        "mean": 0.50957,
+        "min": 0.2959,
+        "n": 10,
+        "p50": 0.54712,
+        "p90": 0.6377,
+        "sd": 0.13014
+      },
+      "observed_outage_ms": {
+        "n": 0
+      },
+      "peak_published": 1,
+      "preflight_ms": {
+        "n": 0
+      },
+      "recovery_ms": {
+        "n": 0
+      },
+      "release_ms": {
+        "max": 5.95,
+        "mean": 2.7474,
+        "min": 0.893,
+        "n": 10,
+        "p50": 2.252,
+        "p90": 3.776,
+        "sd": 1.44492
+      },
+      "retries": {
+        "0": 10
+      },
+      "schedule_ms": {
+        "n": 0
+      },
+      "stop": {
+        "PASS": 10
+      },
+      "success": {
+        "n": 10,
+        "ok": 0,
+        "rate": 0.0
+      },
+      "transport_ms": {
+        "n": 0
+      },
+      "wait_ms": {
+        "n": 0
+      }
+    }
+  },
+  "reels": {
+    "client": {
+      "duration": 590.661,
+      "heartbeat": {
+        "acknowledged": 206,
+        "p95_rtt_ms": 68,
+        "probes": 206,
+        "timeouts": 0
+      },
+      "max_ack_age_ms": 5865,
+      "restarts": 0,
+      "samples": 118,
+      "tcp_cancelled": 0,
+      "tcp_errors": 0,
+      "tcp_slow": 0,
+      "udp_byte_budget": 0,
+      "udp_credit_stall_events": 0,
+      "udp_receive": 0,
+      "udp_received": 289835,
+      "udp_send": 0,
+      "udp_slots": 0
+    },
+    "elapsed": 1036.73,
+    "events": {
+      "end": 1,
+      "probe": 147
+    },
+    "indicators": 0,
+    "interface_changes": 0,
+    "moving": 145,
+    "rssi": [
+      -48,
+      -47.0,
+      -46
+    ],
+    "rx": 355477570,
+    "same_process": true,
+    "samples": 147,
+    "server": {
+      "duration": 589.999,
+      "heartbeat": {
+        "acknowledged": 204,
+        "p95_rtt_ms": 72,
+        "probes": 204,
+        "timeouts": 0
+      },
+      "max_ack_age_ms": 5945,
+      "restarts": 0,
+      "samples": 118,
+      "tcp_cancelled": 0,
+      "tcp_errors": 0,
+      "tcp_slow": 0,
+      "udp_byte_budget": 0,
+      "udp_credit_stall_events": 0,
+      "udp_receive": 0,
+      "udp_received": 34312,
+      "udp_send": 0,
+      "udp_slots": 0
+    },
+    "tcp": {
+      "duration": 590.662,
+      "rtt_us": [
+        56189,
+        64016.0,
+        74897
+      ],
+      "samples": 118,
+      "send_queue_peak": 6424,
+      "total_retransmits": [
+        50,
+        106
+      ]
+    },
+    "tx": 9262646
+  },
+  "restored": {
+    "elapsed": 12.007219749968499,
+    "event": "end",
+    "same_process": true,
+    "samples": 7
+  },
+  "soak": {
+    "soak2h/000-soak.jsonl": {
+      "client": {
+        "cpu_ticks": {
+          "first": 0,
+          "last": 11700,
+          "peak": 11700
+        },
+        "fds": {
+          "first": 8,
+          "last": 8,
+          "peak": 28
+        },
+        "processes": {
+          "first": 17,
+          "last": 17,
+          "peak": 20
+        },
+        "rss_kib": {
+          "first": 8064,
+          "last": 8496,
+          "peak": 8560
+        },
+        "sockets": {
+          "first": 2,
+          "last": 2,
+          "peak": 22
+        },
+        "threads": {
+          "first": 6,
+          "last": 6,
+          "peak": 6
+        }
+      },
+      "controls": "PASS",
+      "counts": {
+        "agent_data": 97,
+        "agent_kill": 48,
+        "attempt_backup": 72,
+        "attempt_primary": 73,
+        "auth_ok": 243,
+        "auth_start": 243,
+        "before_dns": 1,
+        "before_tcp": 1,
+        "before_udp": 1,
+        "calibration": 2,
+        "control": 24716,
+        "detected_NetworkUnavailable": 96,
+        "detected_SshUnavailable": 24,
+        "detected_TcpConnectFailed": 24,
+        "drop": 144,
+        "exec_ack": 97,
+        "exec_queued": 97,
+        "failover": 48,
+        "finished": 1,
+        "limited": 48,
+        "manifest": 1,
+        "mux_exec_queued": 97,
+        "mux_open_confirmed": 97,
+        "mux_open_start": 97,
+        "open_confirmed": 97,
+        "open_start": 97,
+        "probe_complete": 97,
+        "read_failed": 94,
+        "released": 1,
+        "resources": 720,
+        "resources_before": 1,
+        "retired": 97,
+        "retry_scheduled": 144,
+        "returned": 144,
+        "round": 24713,
+        "sample": 27300,
+        "soak_end": 1,
+        "soak_start": 1,
+        "socks_ready": 97,
+        "stmux_ready": 97,
+        "stop": 1,
+        "stop_requested": 1,
+        "stopped": 1,
+        "switch": 48,
+        "tcp_connected": 121,
+        "unblocked": 48,
+        "unlimited": 48,
+        "write_failed": 2
+      },
+      "end": {
+        "case": "soak",
+        "checks": 1043,
+        "duration": 7200.297229315,
+        "event": "soak_end",
+        "failures": 0,
+        "missing": [],
+        "us": 7200988760,
+        "wrong": 0
+      },
+      "missing": [],
+      "mixed": 0,
+      "peak_published": 1,
+      "per_kind": {
+        "dns": {
+          "n": 24713,
+          "ok": 23302,
+          "rate": 0.9429045441670376
+        },
+        "tcp": {
+          "n": 24713,
+          "ok": 23301,
+          "rate": 0.9428640796342006
+        },
+        "tcp6": {
+          "n": 24713,
+          "ok": 23302,
+          "rate": 0.9429045441670376
+        },
+        "udp": {
+          "n": 24713,
+          "ok": 23301,
+          "rate": 0.9428640796342006
+        },
+        "udp6": {
+          "n": 24713,
+          "ok": 23301,
+          "rate": 0.9428640796342006
+        }
+      },
+      "reaped": 103,
+      "rounds": 24713,
+      "seconds": 7200,
+      "status": "PASS",
+      "wrong": 0
+    }
+  },
+  "startup": {
+    "startup/raw.jsonl": {
+      "n": 2,
+      "ok": 2,
+      "rate": 1.0
+    }
+  }
+}

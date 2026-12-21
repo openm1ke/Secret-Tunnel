@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.LinkProperties
 import android.net.VpnService
 import android.os.*
 import org.json.JSONObject
@@ -102,7 +103,16 @@ class TunnelVpnService : VpnService() {
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { main.post(networkWatch) }
-        override fun onLost(network: Network) { main.post(networkWatch) }
+        override fun onLost(network: Network) {
+            // A loss and a return can both arrive before the next reconciliation.
+            if (prepared && !stopping.get() && underlying.lost(network)) wakeRecovery()
+            main.post(networkWatch)
+        }
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            if (prepared && !stopping.get() && network == underlying.currentLink()?.network) {
+                main.post(networkWatch)
+            }
+        }
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             main.post(networkWatch)
         }
@@ -116,7 +126,12 @@ class TunnelVpnService : VpnService() {
             if (network != null && capabilities != null &&
                 !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
                 capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                if (underlying.available(network, SystemClock.elapsedRealtime())) {
+                val addresses = connectivity.getLinkProperties(network)?.linkAddresses.orEmpty()
+                    .map { it.address }
+                    .filterIsInstance<java.net.Inet4Address>()
+                    .filterNot { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }
+                    .mapNotNull { it.hostAddress }.toSet()
+                if (underlying.available(network, SystemClock.elapsedRealtime(), addresses)) {
                     android.util.Log.i("SecretTunnelNetwork", "default_available handle=${network.networkHandle}")
                     wakeRecovery()
                 }
@@ -297,13 +312,13 @@ class TunnelVpnService : VpnService() {
                 connectSsh(link)
                 routeAttempt=false
                 if (!isCurrent(link)) return
-                startPacketEngine()
+                startPacketEngine(link)
                 markReady(link)
             }
             RecoveryPolicy.Action.RESTART_ENGINE -> {
                 setState("Восстановление", "Перезапускаем обработчик TCP/UDP.", blocked = true)
                 countRecoveryAttempt()
-                startPacketEngine()
+                startPacketEngine(link)
                 markReady(link)
             }
             RecoveryPolicy.Action.HEALTHY -> {
@@ -407,7 +422,6 @@ class TunnelVpnService : VpnService() {
             return START_NOT_STICKY
         }
         if (started.compareAndSet(false, true)) {
-            recovery.reset()
             traffic.clear()
             appTraffic = null
             exitIp = ""; exitCountry = ""; sessionId = null; sessionBeganAt = null
@@ -423,25 +437,31 @@ class TunnelVpnService : VpnService() {
         worker.execute {
             try {
                 if (stopping.get() || prepared) return@execute
-                val waitForUnlock = DeviceKeyVault(this).enabled && !TunnelStartAuthorization.consume(permit)
-                check(!waitForUnlock || systemAlwaysOn) {
-                    tr("Подтвердите запуск туннеля отпечатком или кодом устройства.")
-                }
+                // Establish the block before reading keys or validating either route.
+                // A failed startup must not tear down a successfully established guard.
                 val settings = SettingsStore(this)
-                val snapshot = settings.snapshot()
-                require(snapshot.route.all { isTrustedSshPin(it.fingerprint) }) { "Ключ сервера не подтверждён" }
-                require(packageName !in snapshot.packages) { "Нельзя перехватывать собственный SSH-транспорт" }
-                val installed = snapshot.packages.filterTo(mutableSetOf()) {
+                val selected = settings.packages
+                require(packageName !in selected) { "Нельзя перехватывать собственный SSH-транспорт" }
+                val installed = selected.filterTo(mutableSetOf()) {
                     try { packageManager.getApplicationInfo(it, 0); true }
                     catch (_: PackageManager.NameNotFoundException) { false }
                 }
                 require(installed.isNotEmpty()) { "Выберите хотя бы одно установленное приложение" }
-                val guarded = snapshot.protectedPackages.intersect(installed)
+                val guarded = settings.protectedPackages.intersect(installed)
                 if (stopping.get()) return@execute
                 if (guarded.isNotEmpty()) {
                     establishRoutes(Routes(guarded, false))
                     protectedCount = guarded.size
                 }
+                val waitForUnlock = DeviceKeyVault(this).enabled && !TunnelStartAuthorization.consume(permit)
+                check(!waitForUnlock || systemAlwaysOn) {
+                    tr("Подтвердите запуск туннеля отпечатком или кодом устройства.")
+                }
+                val snapshot = settings.snapshot()
+                check(snapshot.packages == selected && snapshot.protectedPackages.intersect(installed) == guarded) {
+                    "Изменился список приложений. Повторите подключение."
+                }
+                require(snapshot.route.all { isTrustedSshPin(it.fingerprint) }) { "Ключ сервера не подтверждён" }
                 if (waitForUnlock) {
                     awaitingUnlock = true
                     ConnectionAttempt.clear(this)
@@ -452,6 +472,7 @@ class TunnelVpnService : VpnService() {
                 setState("Подключение", "Запускаем VPN.", blocked = true)
                 ConnectionAttempt.mark(this, "Загрузка библиотеки SSH")
                 NativeBridge.requireAvailable()
+                recovery.reset()
                 nativeStatusAvailable = true
                 ConnectionAttempt.mark(this, "Загрузка обработчика TCP/UDP")
                 packetEngineError?.let {
@@ -475,7 +496,12 @@ class TunnelVpnService : VpnService() {
                 main.post(networkWatch)
                 main.post(monitor)
             } catch (error: Exception) {
-                if (!stopping.get()) failStart(error.message.orEmpty())
+                if (stopping.get()) return@execute
+                if (tun != null && protectedCount > 0) {
+                    awaitingUnlock = false
+                    ConnectionAttempt.clear(this)
+                    setState("Ошибка соединения", ConnectionMessages.describe(error.message.orEmpty()), blocked = true)
+                } else failStart(error.message.orEmpty())
             }
         }
         return restart
@@ -496,8 +522,14 @@ class TunnelVpnService : VpnService() {
         finishService("Ошибка", reason)
     }
     private fun markReady(link: UnderlyingNetworkTracker.Link<Network>) {
+        if (!isCurrent(link)) {
+            if (!stopping.get()) {
+                pauseForwarding("Сеть изменилась. Запустите тест после восстановления туннеля.")
+                stopSsh()
+            }
+            return
+        }
         nextRouteAttemptAt=0
-        if (!isCurrent(link)) return
         resume.connected(SystemClock.elapsedRealtime(), power.isDeviceIdleMode)
         recoveryEvent?.let {
             saveRecovery(it.copy(result = "restored", durationMs = (SystemClock.elapsedRealtime() - recoveryStartedAt).coerceAtLeast(0)))
@@ -564,7 +596,8 @@ class TunnelVpnService : VpnService() {
         routes = next
         previous?.close()
     }
-    private fun startPacketEngine() {
+    private fun startPacketEngine(link: UnderlyingNetworkTracker.Link<Network>) {
+        if (!isCurrent(link)) return
         val status = TunnelApi.status().details
         val ipv6 = status.optBoolean("ipv6_supported")
         val capacity = status.optJSONObject("transport")?.optInt("limit", 256) ?: 256
@@ -596,6 +629,7 @@ class TunnelVpnService : VpnService() {
         establishRoutes(Routes(current.packages, ipv6))
         val priorityPort = status.optJSONObject("priority_udp_ssh")?.optInt("port") ?: 0
         ConnectionAttempt.mark(this, "Запуск обработчика TCP/UDP")
+        if (!isCurrent(link)) return
         check(TProxyStartService(config.absolutePath, checkNotNull(tun).fd, priorityPort)) { "Не удалось запустить обработчик TCP/UDP" }
         check(TProxyIsRunning()) { "Ошибка запуска обработчика TCP/UDP; смотрите журнал" }
         interceptionActive = true

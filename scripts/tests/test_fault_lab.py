@@ -83,6 +83,19 @@ class Lab(unittest.TestCase):
 
 
 class Performance(unittest.TestCase):
+    def test_guest_sender_requires_recent_reordering_and_delay_jump(self):
+        import struct
+        from fault_lab.recovery import paced_until
+
+        info = bytearray(224)
+        for offset, value in [(16,1448), (68,30000), (80,3), (148,5), (220,7)]:
+            struct.pack_into("=I", info, offset, value)
+        self.assertEqual(paced_until(info, 0, 0, 5), (7, 15))
+        self.assertEqual(paced_until(info, 7, 15, 16), (7, 15))
+        struct.pack_into("=I", info, 148, 22000)
+        self.assertEqual(paced_until(info, 0, 15, 6), (7, 0))
+        self.assertEqual(paced_until(info[:128], 0, 15, 6), (0, 0))
+
     def test_pacing_restore_requires_same_session_and_measured_change(self):
         from fault_lab.performance_report import pacing_restored
 

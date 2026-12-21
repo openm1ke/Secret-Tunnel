@@ -7,15 +7,21 @@ import json
 import os
 import signal
 import socket
+import struct
 import subprocess as sp
 import sys
 import threading
 import time
 from pathlib import Path
 
-from performance import MODES
-from run import exact
-from soak import PROFILES
+if __package__:
+    from .performance import MODES
+    from .run import exact
+    from .soak import PROFILES
+else:
+    from performance import MODES
+    from run import exact
+    from soak import PROFILES
 
 CASES = (
     "baseline",
@@ -239,7 +245,59 @@ def agent_pid():
     raise RuntimeError("no scoped agent")
 
 
-def setup(user):
+def paced_until(info, prev, until, now):
+    """Match the client thresholds on a guest-owned sender socket."""
+    if len(info) < 224:
+        return prev, 0
+
+    def field(i):
+        return struct.unpack_from("=I", info, i)[0]
+
+    reorder = field(220)
+    if not field(148) or field(68) < max(12000, 8 * field(148)):
+        until = 0
+    elif reorder > prev and field(80) * field(16) <= 32768:
+        until = now + 10
+    return reorder, until
+
+
+def serve_one(addr, port, policy, args):
+    # Only the one lab SSH session. No system-wide tuning or live sshd changes.
+    if (
+        addr != "192.0.2.2"
+        or port != "32103"
+        or os.stat("/proc/self/ns/net").st_ino == os.stat("/proc/1/ns/net").st_ino
+    ):
+        raise RuntimeError("private exit namespace required")
+    with socket.socket() as listener:
+        listener.bind((addr, int(port)))
+        listener.listen()
+        conn, _ = listener.accept()
+    with (
+        conn,
+        sp.Popen(["/usr/sbin/sshd", "-i", *args], stdin=conn, stdout=conn) as child,
+    ):
+        prev = 0
+        limited = 0
+        pacing = getattr(socket, "SO_MAX_PACING_RATE", 47)
+        original = struct.unpack("=Q", conn.getsockopt(socket.SOL_SOCKET, pacing, 8))[0]
+        current = original
+        while child.poll() is None:
+            info = conn.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 256)
+            if info[0] != 1:
+                break
+            if policy == "paced":
+                now = time.monotonic()
+                prev, limited = paced_until(info, prev, limited, now)
+                rate = min(original, 600000) if now < limited else original
+                if current != rate:
+                    conn.setsockopt(socket.SOL_SOCKET, pacing, struct.pack("=Q", rate))
+                    current = rate
+            time.sleep(0.03)
+        conn.close()
+
+
+def setup(user, case):
     import pwd
 
     uid = pwd.getpwnam(user).pw_uid
@@ -306,11 +364,21 @@ def setup(user):
         ("PRIMARY", "192.0.2.2", 32103, namespaces[1]),
         ("BACKUP", "198.51.100.2", 32103, namespaces[2]),
     ]:
+        command = ["/usr/sbin/sshd", "-D"]
+        if name == "PRIMARY" and case.startswith("core-downlink-inet"):
+            command = [
+                sys.executable,
+                "-B",
+                "recovery.py",
+                "--inet",
+                addr,
+                str(port),
+                "paced" if "paced" in case else "none",
+            ]
         servers[name] = sp.Popen(
             [
                 *ns,
-                "/usr/sbin/sshd",
-                "-D",
+                *command,
                 "-e",
                 "-h",
                 str(Path.cwd() / name),
@@ -404,7 +472,7 @@ def experiment(case, user, policy="current", duration="0"):
             row = dict(case=case, us=now(), event=event, **fields)
             print(json.dumps(row), flush=True)
 
-    env, ns, uid = setup(user)
+    env, ns, uid = setup(user, case)
     env["ST_LAB_CASE"] = (
         "backup" if case in ("stop_preflight", "both_unavailable") else case
     )
@@ -814,6 +882,8 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--echo"]:
         destination(bytes([int(sys.argv[2])]))
+    elif sys.argv[1:2] == ["--inet"]:
+        serve_one(*sys.argv[2:5], sys.argv[5:])
     elif sys.argv[1:2] == ["--guest"]:
         experiment(*sys.argv[2:])
     else:

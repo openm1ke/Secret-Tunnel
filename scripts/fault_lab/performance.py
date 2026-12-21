@@ -59,6 +59,10 @@ MATCHED.update(
             "core-min",
             "core-restore",
             "core-downlink",
+            "core-downlink-video",
+            "core-downlink-inet",
+            "core-downlink-inet-paced",
+            "core-downlink-inet-paced-video",
             "core-downlink-min",
             "core-downlink-fresh",
             "core-downlink-wan",
@@ -98,13 +102,23 @@ ADDRESS = b"\x01" + socket.inet_aton(SERVER) + PORT.to_bytes(2, "big")
 CLOCK = time.monotonic_ns
 
 
-async def serve():
+async def serve(download=False):
     async def echo(reader, writer):
         try:
+            if download:
+                request = await reader.readexactly(36)
+                size = int.from_bytes(request[:4], "big")
+                if not 0 < size <= 4194304:
+                    return
+                payload = request[4:] * 2048
+                for n in range(0, size, len(payload)):
+                    writer.write(payload[: size - n])
+                    await writer.drain()
+                return
             while data := await reader.read(65536):
                 writer.write(data)
                 await writer.drain()
-        except OSError:
+        except (OSError, aio.IncompleteReadError):
             pass
         finally:
             writer.close()
@@ -154,8 +168,27 @@ def process(pid, lab):
         return None
 
 
+def sender_stats(namespace):
+    """Only numeric fields from the dedicated guest exit, never endpoint data."""
+    result = sp.run(
+        [*namespace, "ss", "-tinH", "state", "established", "sport", "=", ":32103"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=1,
+    )
+    return {
+        k: float(v)
+        for k, v in re.findall(
+            r"\b(cwnd|rtt|minrtt|bytes_acked|bytes_retrans|notsent|reord_seen|delivered):([0-9.]+)",
+            result.stdout,
+        )
+    }
+
+
 class Owner:
-    def __init__(self, mode, env, uid, emit, port):
+    def __init__(self, mode, env, uid, emit, port, sender=None):
+        self.sender = sender
         self.port = port
         self.trace = (
             mode in MATCHED
@@ -235,6 +268,11 @@ class Owner:
         for line in self.proc.stdout:
             if b"STMETRIC " in line:
                 self.metrics = json.loads(line.split(b"STMETRIC ", 1)[1])
+                if self.sender:
+                    try:
+                        self.metrics["sender_tcp"] = sender_stats(self.sender)
+                    except (OSError, sp.SubprocessError):
+                        self.metrics["sender_tcp"] = {}
                 if self.trace:
                     self.emit(
                         "progress",
@@ -282,13 +320,17 @@ async def connect(port):
             raise
 
 
-async def transfer(pair, size, slow=False, progress=None):
+async def transfer(pair, size, slow=False, progress=None, download=False):
     reader, writer, _ = pair
     stamp = CLOCK()
-    payload = os.urandom(min(size, 65536))
+    payload = os.urandom(32) * 2048 if download else os.urandom(min(size, 65536))
     async with aio.timeout(20):
 
         async def send():
+            if download:
+                writer.write(size.to_bytes(4, "big") + payload[:32])
+                await writer.drain()
+                return
             for n in range(0, size, len(payload)):
                 writer.write(payload[: size - n])
                 await writer.drain()
@@ -361,7 +403,13 @@ async def tcp(ports, count, mode, emit, sample, trial=None):
         progress = [{"bytes": 0, "last": stamp, "gap_ms": 0} for _ in pairs]
         times = await aio.gather(
             *(
-                transfer(p, size, mode == "slow" and i == 0, progress[i])
+                transfer(
+                    p,
+                    size,
+                    mode == "slow" and i == 0,
+                    progress[i],
+                    mode.endswith("-video"),
+                )
                 for i, p in enumerate(pairs)
             ),
             return_exceptions=True,
@@ -541,8 +589,16 @@ def run(mode, env, ns, uid, emit, lab, trials):
     resource.setrlimit(
         resource.RLIMIT_NOFILE, (8192, resource.getrlimit(resource.RLIMIT_NOFILE)[1])
     )
+    download = mode.endswith("-video")
     sink = sp.Popen(
-        [*ns[1], sys.executable, "-B", "performance.py", "--echo"], stdout=sp.PIPE
+        [
+            *ns[1],
+            sys.executable,
+            "-B",
+            "performance.py",
+            "--download" if download else "--echo",
+        ],
+        stdout=sp.PIPE,
     )
     if sink.stdout.readline() != b"ready\n":
         raise RuntimeError("missing bulk echo")
@@ -601,7 +657,7 @@ def run(mode, env, ns, uid, emit, lab, trials):
     owners = []
     profile = MATCHED.get(mode, mode)
     if mode != "direct" and not mode.startswith("direct-"):
-        owners.append(Owner(mode, env, uid, emit, 32100))
+        owners.append(Owner(mode, env, uid, emit, 32100, ns[1] if reverse else None))
         if mode == "multi":
             owners.append(Owner(mode, env, uid, emit, 32110))
     ports = [o.port for o in owners] or [None]
@@ -673,7 +729,7 @@ def run(mode, env, ns, uid, emit, lab, trials):
         async def warm():
             for port in ports:
                 pair = await connect(port)
-                await transfer(pair, 65536)
+                await transfer(pair, 65536, download=download)
                 pair[1].close()
                 await pair[1].wait_closed()
 
@@ -742,9 +798,9 @@ def run(mode, env, ns, uid, emit, lab, trials):
         }.get(profile, [1] if mode in LATENCY else LEVELS)
         valid = True
         for count in levels:
-            if mode == "core-restore" and count == 10:
+            if mode.endswith("-restore") and count == 10:
                 # The same SSH socket must recover without a new handshake.
-                set_netem("delay 1us")
+                set_netem("delay 1us", sender, device)
                 emit("restored")
             if profile == "ramp":
                 # Never shorten a live queue's delay. Allow the last step to
@@ -884,7 +940,7 @@ def run(mode, env, ns, uid, emit, lab, trials):
         raise SystemExit(2)
 
 
-if __name__ == "__main__" and sys.argv[1:] == ["--echo"]:
+if __name__ == "__main__" and sys.argv[1:] in (["--echo"], ["--download"]):
     if os.stat("/proc/self/ns/net").st_ino == os.stat("/proc/1/ns/net").st_ino:
         raise RuntimeError("must be in the exit namespace")
-    aio.run(serve())
+    aio.run(serve(sys.argv[1] == "--download"))

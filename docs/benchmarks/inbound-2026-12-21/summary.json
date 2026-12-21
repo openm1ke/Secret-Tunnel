@@ -1,0 +1,192 @@
+{
+  "base-core-downlink-inet-paced/000-core-downlink-inet-paced.jsonl": {
+    "capture": "PASS",
+    "verified": 11,
+    "seconds": [
+      7.207,
+      16.116
+    ],
+    "udp_lost": 0,
+    "exit_error": null
+  },
+  "base-core-downlink-inet/000-core-downlink-inet.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.003
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  },
+  "base-core-downlink-video/000-core-downlink-video.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.003
+    ],
+    "udp_lost": 3,
+    "exit_error": 2
+  },
+  "baseline/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.002,
+      20.003
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  },
+  "big-core-downlink-video/000-core-downlink-video.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.002
+    ],
+    "udp_lost": 3,
+    "exit_error": 2
+  },
+  "big-core-downlink/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.002
+    ],
+    "udp_lost": 3,
+    "exit_error": 2
+  },
+  "confirmation/000-core-downlink-inet-paced-video.jsonl": {
+    "capture": "PASS",
+    "verified": 11,
+    "seconds": [
+      7.556,
+      13.778
+    ],
+    "udp_lost": 0,
+    "exit_error": null
+  },
+  "full-core-downlink-video/000-core-downlink-video.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.0,
+      20.001
+    ],
+    "udp_lost": 1,
+    "exit_error": 2
+  },
+  "full-core-downlink/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.002
+    ],
+    "udp_lost": 3,
+    "exit_error": 2
+  },
+  "pair-core-downlink-video/000-core-downlink-video.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.001
+    ],
+    "udp_lost": 3,
+    "exit_error": 2
+  },
+  "pair-core-downlink/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.002
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  },
+  "regular-core-downlink-video/000-core-downlink-video.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.001
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  },
+  "regular-core-downlink/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.002,
+      20.003
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  },
+  "rise-core-downlink-video/000-core-downlink-video.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.002,
+      20.001
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  },
+  "rise-core-downlink/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.003
+    ],
+    "udp_lost": 3,
+    "exit_error": 2
+  },
+  "runall/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.002
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  },
+  "runburst/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.003
+    ],
+    "udp_lost": 3,
+    "exit_error": 2
+  },
+  "runfine/000-core-downlink.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.002,
+      20.003
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  },
+  "videoall/000-core-downlink-video.jsonl": {
+    "capture": "PASS",
+    "verified": 0,
+    "seconds": [
+      20.001,
+      20.001
+    ],
+    "udp_lost": 2,
+    "exit_error": 2
+  }
+}

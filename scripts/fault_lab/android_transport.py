@@ -17,6 +17,8 @@ METRICS = [
     "tcp_slow",
     "tcp_probe_errors",
     "udp_received",
+    "udp_flow_credit",
+    "udp_tx_attempts",
     "udp_receive",
     "udp_send",
     "udp_slots",

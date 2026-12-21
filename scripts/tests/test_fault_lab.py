@@ -342,6 +342,25 @@ class TransportDiagnostics(unittest.TestCase):
         for line in ("incomplete", "{}", "[]", 'client send_q=0 receive_q=0 {'):
             self.assertIsNone(parse(line))
 
+    def test_android_progress_preserves_uncertainty_and_clock_offset(self):
+        from fault_lab.android_progress import report, window
+
+        rows = [dict(side="client", at_ms=t, bytes_rx=v, udp_received=7,
+                     heartbeat=dict(timeouts=0)) for t,v in [(100,10),(5100,10),(10100,50)]]
+        self.assertEqual(window(rows, 100, 5100)["delta"]["bytes_rx"], 0)
+        self.assertIsNone(window(rows[::2], 100, 10100))
+        self.assertIsNone(window(rows, 100, 10200))
+        self.assertIsNone(window(rows[:1]+[dict(rows[1], bytes_rx=0)]+rows[2:], 100, 10100))
+        ui = [dict(swipes=3, vpn=True, host_ms=1300),dict(motion=0.1, retry=0.7, host_ms=10900)]
+        end = dict(event="end", same_process=True, samples=3)
+        group = report(rows+[end], ui, -1000)["groups"][0]
+        self.assertTrue(group["low_motion"])
+        self.assertEqual(group["client"]["delta"]["bytes_rx"], 40)
+        self.assertEqual(group["client"]["before_ms"], 200)
+        self.assertIsNone(group["tcp"])
+        for bad in (rows, rows+[dict(end, same_process=False)], rows+[dict(end, samples=2)]):
+            self.assertIsNone(report(bad, ui, -1000)["groups"][0]["client"])
+
     def test_android_guard_requires_calibrated_direct_and_excluded_uids(self):
         from fault_lab.android_protection import verdict as mobile_verdict
         direct = dict(uid="selected", vpn=False, hits=["tcp","udp"], tcp=True, udp=True)

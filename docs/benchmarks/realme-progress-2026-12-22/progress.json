@@ -1,0 +1,369 @@
+{
+  "complete_trace": true,
+  "device_minus_host_ms": -1137,
+  "groups": [
+    {
+      "swipe": 3,
+      "elapsed_ms": 7933,
+      "low_motion": true,
+      "client": {
+        "before_ms": 3330,
+        "after_ms": 3888,
+        "delta": {
+          "bytes_rx": 5054915,
+          "bytes_tx": 122971,
+          "udp_received": 4202,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 3
+        }
+      },
+      "tcp": {
+        "before_ms": 3330,
+        "after_ms": 3889,
+        "delta": {
+          "total_retransmits": 1,
+          "bytes_retransmitted": 124
+        }
+      }
+    },
+    {
+      "swipe": 6,
+      "elapsed_ms": 2614,
+      "low_motion": false,
+      "client": {
+        "before_ms": 4778,
+        "after_ms": 2698,
+        "delta": {
+          "bytes_rx": 2850748,
+          "bytes_tx": 74806,
+          "udp_received": 2357,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 2
+        }
+      },
+      "tcp": {
+        "before_ms": 4777,
+        "after_ms": 2698,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    },
+    {
+      "swipe": 9,
+      "elapsed_ms": 7999,
+      "low_motion": true,
+      "client": {
+        "before_ms": 878,
+        "after_ms": 1216,
+        "delta": {
+          "bytes_rx": 1993456,
+          "bytes_tx": 31898,
+          "udp_received": 1660,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 2
+        }
+      },
+      "tcp": {
+        "before_ms": 878,
+        "after_ms": 1216,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    },
+    {
+      "swipe": 12,
+      "elapsed_ms": 8120,
+      "low_motion": true,
+      "client": {
+        "before_ms": 2436,
+        "after_ms": 4572,
+        "delta": {
+          "bytes_rx": 1931678,
+          "bytes_tx": 57177,
+          "udp_received": 1625,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 2
+        }
+      },
+      "tcp": {
+        "before_ms": 2436,
+        "after_ms": 4573,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    },
+    {
+      "swipe": 15,
+      "elapsed_ms": 2497,
+      "low_motion": false,
+      "client": {
+        "before_ms": 4034,
+        "after_ms": 3541,
+        "delta": {
+          "bytes_rx": 2319298,
+          "bytes_tx": 72778,
+          "udp_received": 1953,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 1
+        }
+      },
+      "tcp": {
+        "before_ms": 4034,
+        "after_ms": 3541,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    },
+    {
+      "swipe": 18,
+      "elapsed_ms": 7671,
+      "low_motion": true,
+      "client": {
+        "before_ms": 5007,
+        "after_ms": 2459,
+        "delta": {
+          "bytes_rx": 3637581,
+          "bytes_tx": 75057,
+          "udp_received": 3015,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 3
+        }
+      },
+      "tcp": {
+        "before_ms": 5006,
+        "after_ms": 2459,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    },
+    {
+      "swipe": 21,
+      "elapsed_ms": 2516,
+      "low_motion": false,
+      "client": {
+        "before_ms": 1084,
+        "after_ms": 1441,
+        "delta": {
+          "bytes_rx": 272484,
+          "bytes_tx": 29340,
+          "udp_received": 246,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 1
+        }
+      },
+      "tcp": {
+        "before_ms": 1084,
+        "after_ms": 1441,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    },
+    {
+      "swipe": 24,
+      "elapsed_ms": 2483,
+      "low_motion": false,
+      "client": {
+        "before_ms": 2139,
+        "after_ms": 422,
+        "delta": {
+          "bytes_rx": 6063096,
+          "bytes_tx": 74683,
+          "udp_received": 4923,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 1
+        }
+      },
+      "tcp": {
+        "before_ms": 2139,
+        "after_ms": 422,
+        "delta": {
+          "total_retransmits": 1,
+          "bytes_retransmitted": 52
+        }
+      }
+    },
+    {
+      "swipe": 27,
+      "elapsed_ms": 2492,
+      "low_motion": false,
+      "client": {
+        "before_ms": 3215,
+        "after_ms": 4385,
+        "delta": {
+          "bytes_rx": 5553896,
+          "bytes_tx": 118372,
+          "udp_received": 4612,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 2
+        }
+      },
+      "tcp": {
+        "before_ms": 3215,
+        "after_ms": 4385,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    },
+    {
+      "swipe": 30,
+      "elapsed_ms": 2655,
+      "low_motion": false,
+      "client": {
+        "before_ms": 4390,
+        "after_ms": 3046,
+        "delta": {
+          "bytes_rx": 7542354,
+          "bytes_tx": 142483,
+          "udp_received": 6169,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 2
+        }
+      },
+      "tcp": {
+        "before_ms": 4390,
+        "after_ms": 3046,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    },
+    {
+      "swipe": 33,
+      "elapsed_ms": 2614,
+      "low_motion": false,
+      "client": {
+        "before_ms": 483,
+        "after_ms": 1943,
+        "delta": {
+          "bytes_rx": 213466,
+          "bytes_tx": 46822,
+          "udp_received": 209,
+          "tcp_errors": 0,
+          "tcp_cancelled": 0,
+          "tcp_slow": 0,
+          "udp_credit_stall_events": 0,
+          "udp_receive": 0,
+          "udp_send": 0,
+          "udp_slots": 0,
+          "udp_byte_budget": 0,
+          "receive_slot_rejections": 0,
+          "timeouts": 0,
+          "acknowledged": 1
+        }
+      },
+      "tcp": {
+        "before_ms": 483,
+        "after_ms": 1943,
+        "delta": {
+          "total_retransmits": 0,
+          "bytes_retransmitted": 0
+        }
+      }
+    }
+  ]
+}

@@ -142,3 +142,12 @@ class Performance(unittest.TestCase):
         for key,value in dict(alarm_ms=1,schedule_ms=3,wait_ms=1,transport_ms=2,data_ms=3,
                               after_return_ms=5,recovery_ms=11).items():
             self.assertEqual(result[key],value)
+
+    def test_interrupted_series_keeps_unknown_retry_count(self):
+        import json
+        from fault_lab.performance_report import recover, recovery_summary
+        sample = recover([dict(case="healthy", event="manifest")])
+        result = recovery_summary([sample, dict(sample, retries=0)])
+        self.assertEqual(result["retries"], {"unknown": 1, "0": 1})
+        self.assertIsNone(result["false_positive_rate"])
+        json.dumps(result, sort_keys=True)

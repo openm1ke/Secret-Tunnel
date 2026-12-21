@@ -78,7 +78,7 @@ def recovery_summary(group):
         dual_control=sum(r["dual_control"] for r in group),
         stop=Counter(r.get("stop", "UNKNOWN") for r in group),
         peak_published=max(r.get("peak_published", 0) for r in group),
-        retries=Counter(r.get("retries") for r in group),
+        retries=Counter(str(r.get("retries", "unknown")) for r in group),
         first_cause=Counter(r["causes"][0] for r in group if r.get("causes")),
         errors=Counter(r["harness_error"] for r in group if r["harness_error"]),
         **{k: stats(r.get(k) for r in group) for k in fields},

@@ -30,6 +30,7 @@ CASES = (
     "blackhole_backup",
     "bad_backup",
     "stop_preflight",
+    "both_unavailable",
     "downlink",
     "readdress",
     "pause20",
@@ -389,7 +390,9 @@ def experiment(case, user, policy="current", duration="0"):
             print(json.dumps(row), flush=True)
 
     env, ns, uid = setup(user)
-    env["ST_LAB_CASE"] = "backup" if case == "stop_preflight" else case
+    env["ST_LAB_CASE"] = (
+        "backup" if case in ("stop_preflight", "both_unavailable") else case
+    )
     env["ST_LAB_POLICY"] = policy
     if case == "bad_backup":
         env["ST_LAB_BACKUP"] = env["ST_LAB_PRIMARY"]
@@ -455,6 +458,7 @@ def experiment(case, user, policy="current", duration="0"):
         "blackhole_backup",
         "bad_backup",
         "stop_preflight",
+        "both_unavailable",
         "stop_connect",
         "stop_backoff",
         "worker_crash",
@@ -545,7 +549,7 @@ def experiment(case, user, policy="current", duration="0"):
         release(emit, monitor)
         emit("finished", shutdown=True)
         return
-    if case == "stop_preflight":
+    if case in ("stop_preflight", "both_unavailable"):
         # Stall the reserve TCP handshake, then cancel the current generation.
         call(
             "iptables",
@@ -563,10 +567,13 @@ def experiment(case, user, policy="current", duration="0"):
         inject("backup", ns)
         if not wait_stage(preflight):
             raise RuntimeError("no preflight")
-        emit("stop")
-        client.stdin.close()
+        if case == "stop_preflight":
+            emit("stop")
+            client.stdin.close()
         if wait_exit(8) != 0:
-            raise RuntimeError("stop failed")
+            raise RuntimeError("worker failed")
+        if case == "both_unavailable" and not terminal.wait(1):
+            raise RuntimeError("reserve denial missing")
     elif case == "worker_crash":
         client.kill()
         if wait_exit(5) != -signal.SIGKILL:
@@ -587,7 +594,13 @@ def experiment(case, user, policy="current", duration="0"):
             raise RuntimeError("stop failed")
     else:
         inject(case, ns)
-    if case in ("worker_crash", "stop_backoff", "stop_connect", "stop_preflight"):
+    if case in (
+        "worker_crash",
+        "stop_backoff",
+        "stop_connect",
+        "stop_preflight",
+        "both_unavailable",
+    ):
         reader.join(1)
         for kind in kinds:
             if kind == "tcp6":
@@ -694,10 +707,13 @@ def main():
         args.cases = [
             case
             for case in CASES
-            if case != "stop_preflight" or args.policy == "preflight"
+            if case not in ("stop_preflight", "both_unavailable")
+            or args.policy == "preflight"
         ]
-    if args.policy != "preflight" and "stop_preflight" in args.cases:
-        parser.error("stop_preflight requires --policy preflight")
+    if args.policy != "preflight" and set(args.cases).intersection(
+        ("stop_preflight", "both_unavailable")
+    ):
+        parser.error("reserve outage tests require --policy preflight")
     seconds = PROFILES.get(args.soak, args.trials)
     from vm import context, shell
 

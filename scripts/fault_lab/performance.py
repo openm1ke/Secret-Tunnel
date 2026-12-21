@@ -45,7 +45,13 @@ DIAGNOSTIC = {
     "tight2": 1,
     "tight1": 1,
 }
+MATCHED = {
+    f"{transport}-{profile}": profile
+    for transport in ("direct", "openssh", "core")
+    for profile in ("fixed", "delay", "ramp")
+}
 MODES = (
+    *MATCHED,
     *DIAGNOSTIC,
     *LATENCY,
     "direct",
@@ -136,13 +142,18 @@ def process(pid, lab):
 class Owner:
     def __init__(self, mode, env, uid, emit, port):
         self.port = port
-        self.trace = mode in DIAGNOSTIC or mode in (
-            "fixed",
-            "delay",
-            "ordered",
-            "correlated",
-            "upper",
-            "lossy",
+        self.trace = (
+            mode in MATCHED
+            or mode in DIAGNOSTIC
+            or mode
+            in (
+                "fixed",
+                "delay",
+                "ordered",
+                "correlated",
+                "upper",
+                "lossy",
+            )
         )
         self.ready = threading.Event()
         self.openssh = mode.startswith("openssh")
@@ -201,7 +212,9 @@ class Owner:
                 ST_LAB_CASE="backup" if mode == "reserve" else "performance",
                 ST_LAB_PORT=str(port),
                 ST_LAB_HOPS=mode[-1]
-                if mode.startswith("core") or mode in LATENCY or mode in DIAGNOSTIC
+                if (mode.startswith("core") and mode not in MATCHED)
+                or mode in LATENCY
+                or mode in DIAGNOSTIC
                 else "1",
             )
             if mode in ("legacy3", "small3"):
@@ -567,7 +580,8 @@ def run(mode, env, ns, uid, emit, lab, trials):
             "1",
         )
     owners = []
-    if mode != "direct":
+    profile = MATCHED.get(mode, mode)
+    if mode != "direct" and not mode.startswith("direct-"):
         owners.append(Owner(mode, env, uid, emit, 32100))
         if mode == "multi":
             owners.append(Owner(mode, env, uid, emit, 32110))
@@ -645,16 +659,25 @@ def run(mode, env, ns, uid, emit, lab, trials):
                 await pair[1].wait_closed()
 
         aio.run(warm())
-        if mode in ("fixed", "delay", "ordered", "correlated", "upper", "lossy"):
+        if profile in (
+            "fixed",
+            "delay",
+            "ordered",
+            "correlated",
+            "upper",
+            "lossy",
+            "ramp",
+        ):
             emit("link_start", sender=tcp_counters([]), receiver=tcp_counters(ns[1]))
             args = {
                 "delay": "delay 30ms 8ms",
                 "ordered": "delay 30ms 8ms",
+                "ramp": "delay 22ms",
                 "correlated": "delay 30ms 8ms 99.9%",
                 "upper": "delay 38ms",
                 "fixed": "delay 30ms",
                 "lossy": "loss 1%",
-            }[mode]
+            }[profile]
             lab.call(
                 "tc",
                 "qdisc",
@@ -703,10 +726,42 @@ def run(mode, env, ns, uid, emit, lab, trials):
             "small3": [10],
             "fan3": [250],
             "drain3": [250],
-        }.get(mode, [1] if mode in LATENCY else LEVELS)
+            "ramp": [1, 10],
+        }.get(profile, [1] if mode in LATENCY else LEVELS)
         valid = True
         for count in levels:
-            valid &= aio.run(tcp(ports, count, mode, emit, sample))
+            if profile == "ramp":
+                # Never shorten a live queue's delay. Allow the last step to
+                # drain before resetting the next independent transfer.
+                def set_delay(ms):
+                    lab.call(
+                        "tc",
+                        "qdisc",
+                        "change",
+                        "dev",
+                        "path1",
+                        "root",
+                        "netem",
+                        "delay",
+                        f"{ms}ms",
+                    )
+                    emit("delay_step", ms=ms)
+
+                async def ramp():
+                    for ms in range(24, 39, 2):
+                        await aio.sleep(0.06)
+                        await aio.to_thread(set_delay, ms)
+
+                async def transfer_with_ramp(n):
+                    result, _ = await aio.gather(
+                        tcp(ports, n, mode, emit, sample), ramp()
+                    )
+                    return result
+
+                set_delay(22)
+                valid &= aio.run(transfer_with_ramp(count))
+            else:
+                valid &= aio.run(tcp(ports, count, mode, emit, sample))
             if mode in DIAGNOSTIC and not valid:
                 break
             time.sleep(0.45)
@@ -772,7 +827,15 @@ def run(mode, env, ns, uid, emit, lab, trials):
         time.sleep(0.5)
         sample("end", 0)
     finally:
-        if mode in ("fixed", "delay", "ordered", "correlated", "upper", "lossy"):
+        if profile in (
+            "fixed",
+            "delay",
+            "ordered",
+            "correlated",
+            "upper",
+            "lossy",
+            "ramp",
+        ):
             emit("link_end", sender=tcp_counters([]), receiver=tcp_counters(ns[1]))
             lab.call("tc", "qdisc", "del", "dev", "path1", "root")
         for owner in owners:
@@ -797,7 +860,7 @@ def run(mode, env, ns, uid, emit, lab, trials):
                 time.sleep(1)
                 if elapsed in (1, 5, 15, 30):
                     sample("restored", elapsed)
-    calibrated = mode == "direct" or (before and after and packets == 2 and drops == 0)
+    calibrated = not owners or (before and after and packets == 2 and drops == 0)
     emit("finished", completed=True, tcp_ok=valid, calibrated=calibrated)
     if not valid or not calibrated:
         raise SystemExit(2)

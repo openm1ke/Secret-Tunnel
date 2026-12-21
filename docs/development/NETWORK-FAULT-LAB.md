@@ -147,15 +147,81 @@ done
 for policy in current preflight; do
   python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/reserve-$policy" --policy "$policy" --cases backup blackhole_backup bad_backup --repeat 30
 done
-python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/cancel" --policy preflight --cases stop_preflight --repeat 10
+python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/cancel" --policy preflight --cases stop_preflight both_unavailable bad_backup --repeat 10
 python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/stop" --cases stop_connect stop_backoff worker_crash --repeat 10
 python3 scripts/fault_lab/performance_report.py "$run" > "$run/summary.json"
 ```
 
 - signal моделирует одну подтверждённую замену адреса. Десять уведомлений об одном событии должны вызвать ровно одно address_invalidated. Проверяйте after_return_ms до прохождения данных, число инвалидирований, повторы подключения и пиковое число опубликованных SOCKS.
 - preflight после остановки старого владельца при повторяемом отказе один раз проверяет SSH резерва с закреплённым ключом. У проверки есть бюджет две секунды. Она не запускает агент и не публикует SOCKS. Новый владелец повторяет проверку ключа и полную аутентификацию. Отказ проверки завершает эксперимент. Обе политики доступны только тестовому worker.
+- both_unavailable сбрасывает основной маршрут и отбрасывает пакеты резерва. Проверяются отказ preflight, отсутствие аутентификации и сохранение блокировки до остановки.
 - stop_preflight отбрасывает пакеты резерва и запрашивает Stop в момент начала проверки. После отмены не должно быть аутентификации резерва, переключения и новой попытки. Положительные пробы продолжаются при ожидании завершения worker.
 - В bad_backup стенд подставляет ключ основного выхода вместо ожидаемого ключа резерва. Для PASS в blocked_path нужны работающие TCP, UDP, DNS и TCP6, UDP6 до сбоя, точное событие отказа по ключу, отсутствие успешной аутентификации резерва, отсутствие доставки после сбоя, освобождение порта и непрерывный положительный контроль обеих семей. В stop и worker_crash отсутствие доставки проверяется после остановки. Любой прямой пакет в наблюдаемом фильтре даёт FAIL даже при потерянном контроле. Без достаточных свидетельств результат UNKNOWN.
 - Явный SOCKS в namespace не подтверждает системный перехват. Прогон с реальным адаптером требует выбранного и исключённого приложения, внешнего захвата на всех активных интерфейсах, контрольного обхода до и после опыта, проверок доступности во время отказа и отдельного учёта DNS, IPv4 и IPv6.
 
 [Измерения Connection Stability & Transport Diagnostics](../benchmarks/stability-2026-12-21/README.md)
+
+## Android · защита при запуске
+
+Используйте выделенное устройство с Android 14 и свободным слотом VPN, без рабочих профилей и ранее установленных пакетов стенда. Для ARM64 нужны собранные JNI и hev. В каталоге android выполните
+
+```sh
+ST_ANDROID_PROTECTION_LAB=1 ./gradlew :app:assembleMobileDebug :app:assembleMobileDebugAndroidTest \
+  :traffic-probe:assembleSelectedDebug :traffic-probe:assembleDirectDebug
+for apk in app/build/outputs/apk/{mobile/debug,androidTest/mobile/debug}/*.apk \
+           traffic-probe/build/outputs/apk/{selected,direct}/debug/*.apk
+do
+  adb -s "$SERIAL" install --user 0 "$apk" || exit 1
+done
+```
+
+Далее из корня проекта. LAN — частный IPv4 машины с adb, доступный телефону по Wi-Fi. Порт 32010 TCP и UDP должен быть свободен. При первом запуске подтвердите системное приглашение VPN для отдельной сборки .protectionlab.
+
+```sh
+run_case() {
+  python3 scripts/fault_lab/android_protection.py --serial "$SERIAL" --address "$LAN" \
+    --case "$1" --out "$OUT/$1.jsonl"
+}
+run_case missing
+```
+
+Для следующих двух запусков поднимите в изолированной Linux VM sshd с агентом этой версии. Только внутри VM добавьте на lo адрес LAN/32 и запустите одноразовую копию echo.py на этом адресе и порту 32010.
+
+```sh
+# Только внутри изолированной VM, с копией scripts/fault_lab/echo.py
+sudo ip address add "$LAN/32" dev lo
+sed "s/127[.]0[.]0[.]1/$LAN/" echo.py | python3 -
+```
+
+Проверьте, что при остановленном echo гостя этот адрес не ведёт на физический хост. Пробросьте sshd гостя на локальный 127.0.0.1:32401. KEY — одноразовый ключ пользователя VM, FIXTURE — JSON с host=127.0.0.1, port=32401, user и fingerprint, сверенным по консоли VM. Не используйте рабочие ключи.
+
+```sh
+qa=dev.secrettunnel.android.protectionlab
+adb -s "$SERIAL" reverse --no-rebind tcp:32401 tcp:32401
+adb -s "$SERIAL" shell run-as "$qa" mkdir -p files
+adb -s "$SERIAL" shell "run-as $qa sh -c 'umask 077; cat >files/bootstrap-test.key'" <"$KEY"
+adb -s "$SERIAL" shell "run-as $qa sh -c 'umask 077; cat >files/integration-fixture.json'" <"$FIXTURE"
+adb -s "$SERIAL" shell am instrument -w -e class \
+  dev.secrettunnel.android.VpnFixtureTest#importVerifiedEmulatorFixture \
+  "$qa.test/androidx.test.runner.AndroidJUnitRunner"
+# После OK (1 test)
+run_case ready
+run_case badPin
+adb -s "$SERIAL" reverse --remove tcp:32401
+for id in "$qa.test" "$qa" dev.secrettunnel.probe dev.secrettunnel.directprobe
+do
+  adb -s "$SERIAL" uninstall --user 0 "$id"
+done
+```
+
+Повторять с чистого стенда. badPin намеренно заменяет pin тестового профиля. До и после VPN выбранный UID должен пройти напрямую. Внутри интервала исключённый UID подтверждает доступность обоих протоколов с двух сторон каждой пары попыток. Для ready нужен ответ обоих протоколов без совпадения маркера на хосте. Для missing и badPin нужен активный VPN без ответа. UNKNOWN требует повтора с исправным контролем. Тест обнаруживает доставку полезной нагрузки IPv4 на хост, пропуск одиночного SYN, DNS и IPv6 требует отдельного захвата.
+
+## Пассивное наблюдение Android
+
+При согласованной проверке на основном VPN можно записать счётчики клиента, агента и внешнего TCP. Команда не открывает приложения и не управляет экраном.
+
+```sh
+python3 scripts/fault_lab/android_transport.py --serial "$SERIAL" --seconds 600 --out "$OUT/transport.jsonl"
+```
+
+Запускайте до начала нагрузки. Запишите время зависания и оставьте соединение включённым до получения следующих отсчётов. Сопоставьте изменение bytes_rx, udp_received, last_payload_age_ms, last_ack_age_ms, send_q, receive_q и total_retransmits. Это общие счётчики туннеля. Рост подтверждений при остановке загрузки не доказывает исправность потока конкретного приложения. В logcat попадают изменившиеся выборки раз в пять секунд, возможны пропуски. Скрипт фильтрует PID и два тега, пишет только разрешённые поля, проверяет PID в конце. Перезапуск клиента и пустая запись требуют отдельного разбора. Содержимое ленты и адреса не собираются.

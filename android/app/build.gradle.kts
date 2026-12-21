@@ -37,7 +37,10 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            if (System.getenv("ST_ANDROID_LOCAL_TEST") == "1") {
+            if (System.getenv("ST_ANDROID_PROTECTION_LAB") == "1") {
+                applicationIdSuffix = ".protectionlab"
+                manifestPlaceholders["appLabel"] = "Secret Tunnel QA"
+            } else if (System.getenv("ST_ANDROID_LOCAL_TEST") == "1") {
                 applicationIdSuffix = ".testbuild"
                 manifestPlaceholders["appLabel"] = "Secret Tunnel Test"
             }

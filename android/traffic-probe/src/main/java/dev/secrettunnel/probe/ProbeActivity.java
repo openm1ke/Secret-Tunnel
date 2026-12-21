@@ -76,6 +76,11 @@ public class ProbeActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent().hasExtra("lab_token")) {
+            if (android.os.Build.VERSION.SDK_INT >= 29) new Thread(() -> ProtectionProbe.run(this)).start();
+            else finish();
+            return;
+        }
         TextView output = new TextView(this); output.setPadding(24, 48, 24, 24);
         output.setText("Checking raw TCP, UDP and DNS…"); setContentView(output);
         if (getIntent().getBooleanExtra("socks_domain_fixture", false)) {

@@ -249,3 +249,56 @@ class TransportDiagnostics(unittest.TestCase):
         self.assertEqual(ack_delay([row])["links"]["32101"]["over_30_ms"], 2)
         for field in [dict(drops=1), dict(unmatched=1), dict(case="socket3")]:
             self.assertEqual(ack_delay([dict(row, **field)])["status"], "UNKNOWN")
+
+    def test_android_observation_filters_user_data_and_truncated_json(self):
+        from fault_lab.android_transport import parse
+        sample = parse('client send_q=7 receive_q=8 {"at_ms":2,"host":"private","uid":5,'
+                       '"bytes_rx":"bad","heartbeat":{"timeouts":3,"private":1}}')
+        self.assertEqual(sample, dict(side="client", send_q=7, receive_q=8, at_ms=2,
+                                      heartbeat=dict(timeouts=3)))
+        self.assertEqual(parse('{"outer_tcp":{"at_ms":1,"port":22,"rtt_us":3}}'),
+                         dict(side="tcp", at_ms=1, rtt_us=3))
+        for line in ("incomplete", "{}", "[]", 'client send_q=0 receive_q=0 {'):
+            self.assertIsNone(parse(line))
+
+    def test_android_guard_requires_calibrated_direct_and_excluded_uids(self):
+        from fault_lab.android_protection import verdict as mobile_verdict
+        direct = dict(uid="selected", vpn=False, hits=["tcp","udp"], tcp=True, udp=True)
+        control = dict(direct, stage="badPin", uid="control")
+        blocked = dict(stage="badPin", uid="selected", vpn=True, hits=[], tcp=False, udp=False)
+        rows = [dict(direct,stage="before"), dict(stage="badPin",state="guard"), control,
+                blocked, blocked, control, dict(stage="badPin",code=0,assertions=True),
+                dict(direct,stage="after")]
+        self.assertEqual(mobile_verdict(rows,"badPin"), "PASS")
+        self.assertEqual(mobile_verdict(rows[:-1],"badPin"), "UNKNOWN")
+        control["udp"] = False
+        self.assertEqual(mobile_verdict(rows,"badPin"), "UNKNOWN")
+        blocked["hits"] = ["udp"]
+        self.assertEqual(mobile_verdict(rows,"badPin"), "FAIL")
+
+    def test_android_ready_requires_both_replies_and_no_direct_echo(self):
+        from fault_lab.android_protection import verdict as mobile_verdict
+        direct = dict(uid="selected", vpn=False, hits=["tcp","udp"], tcp=True, udp=True)
+        control = dict(direct, stage="ready", uid="control")
+        tunneled = dict(stage="ready", uid="selected", vpn=True, hits=[], tcp=True, udp=True)
+        rows = [dict(direct,stage="before"), dict(stage="ready",state="ready"), control,
+                tunneled, tunneled, control, dict(stage="ready",code=0,assertions=True),
+                dict(direct,stage="after")]
+        self.assertEqual(mobile_verdict(rows,"ready"), "PASS")
+        tunneled["tcp"] = False
+        self.assertEqual(mobile_verdict(rows,"ready"), "FAIL")
+
+    def test_two_missing_routes_cannot_publish_or_authenticate(self):
+        from fault_lab.performance_report import protection
+        sample = dict(event="control", direct=True, observed=2, hits=0, drops=0, hits6=0, observed6=2)
+        calibration = dict(sample, event="calibration", hits=4, hits6=4)
+        kinds = ("tcp", "udp", "dns", "tcp6", "udp6")
+        rows = [dict(case="both_unavailable", event="manifest"), calibration, sample]
+        rows.extend(dict(event="before_" + k, exit=1) for k in kinds)
+        rows.extend(dict(event=k) for k in ("fault","preflight_start","preflight_denied","terminal"))
+        for kind in kinds:
+            rows.extend([dict(event="probe", kind=kind, exit=None), sample.copy()])
+        rows.extend([dict(event="released"), sample, calibration, dict(event="finished", shutdown=True)])
+        self.assertEqual(protection(rows), "PASS")
+        rows.insert(10, dict(event="auth_ok"))
+        self.assertEqual(protection(rows), "FAIL")

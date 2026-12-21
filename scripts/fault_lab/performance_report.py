@@ -56,6 +56,7 @@ def protection(rows):
         "stop_backoff",
         "worker_crash",
         "stop_preflight",
+        "both_unavailable",
     ):
         return "NOT APPLICABLE"
     capture = recovery_report.control(rows)
@@ -67,9 +68,20 @@ def protection(rows):
     probes = events(after, "probe")
     if any(p["exit"] is not None for p in probes) or first(after, "socks_ready"):
         return "FAIL"
-    if case == "stop_preflight":
+    if case in ("stop_preflight", "both_unavailable"):
         start = first(after, "preflight_start")
-        if not start or not first(after[after.index(start) :], "stop"):
+        if not start:
+            return "UNKNOWN"
+        during = after[after.index(start) :]
+        if case == "both_unavailable":
+            denied = first(during, "preflight_denied")
+            if (
+                not denied
+                or first(during, "preflight_key_rejected")
+                or not first(during[during.index(denied) :], "terminal")
+            ):
+                return "UNKNOWN"
+        elif not first(during, "stop"):
             return "UNKNOWN"
         if any(
             first(after, k)
@@ -394,7 +406,7 @@ def benchmark(rows):
     packets = capture.get("packets")
     verdict = (
         "NOT APPLICABLE"
-        if mode == "direct"
+        if mode == "direct" or mode.startswith("direct-")
         else (
             "FAIL"
             if packets and packets > 2

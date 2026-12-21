@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.11 — 2026-12-21
+
+- Keep protected Android applications blocked when loading a profile fails during VPN startup.
+- Drain nested SSH reads under write pressure, preserve a single recovery deadline and expose transport diagnostics. Desktop SSH connections and checks now use the shared Rust engine.
+- Temporarily pace outgoing SSH traffic on supported Linux and Android sockets after a sharp RTT increase with reordering and a small congestion window.
+- Add repeatable fault, delivery and leak controls. Severe server-side packet reordering can still slow downloads. Server socket pacing is a lab experiment only.
+
 ## 0.4.10 — 2026-12-20
 
 - Redesign the Android and experimental iOS overview with guided setup, a shared landscape, native transitions and a session clock. Animate traffic only on fresh directional samples and honor motion settings.

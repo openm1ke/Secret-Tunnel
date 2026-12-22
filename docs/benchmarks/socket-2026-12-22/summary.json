@@ -1,0 +1,126 @@
+{
+  "first/core-downlink-inet-agent-fixed.jsonl": {
+    "error": "fixture path depth",
+    "completed": false
+  },
+  "second/core-downlink-inet-agent-fixed.jsonl": {
+    "completed": true,
+    "error": null,
+    "capture": "PASS",
+    "sender_active": true,
+    "sender_limited": false,
+    "pacing_restored": null,
+    "tcp_ok": true,
+    "udp_loss": 0,
+    "tcp": [
+      {
+        "count": 1,
+        "verified": 1,
+        "received": 4194304,
+        "seconds": 2.209
+      },
+      {
+        "count": 10,
+        "verified": 10,
+        "received": 4194300,
+        "seconds": 1.313
+      }
+    ]
+  },
+  "comparison/core-downlink-inet-agent-crash-restore.jsonl": {
+    "completed": true,
+    "error": null,
+    "capture": "PASS",
+    "sender_active": false,
+    "sender_limited": true,
+    "pacing_restored": true,
+    "tcp_ok": true,
+    "udp_loss": 0,
+    "tcp": [
+      {
+        "count": 1,
+        "verified": 1,
+        "received": 4194304,
+        "seconds": 6.574
+      },
+      {
+        "count": 10,
+        "verified": 10,
+        "received": 4194300,
+        "seconds": 1.571
+      }
+    ]
+  },
+  "comparison/core-downlink-inet-agent-restore.jsonl": {
+    "completed": true,
+    "error": null,
+    "capture": "PASS",
+    "sender_active": true,
+    "sender_limited": true,
+    "pacing_restored": true,
+    "tcp_ok": true,
+    "udp_loss": 0,
+    "tcp": [
+      {
+        "count": 1,
+        "verified": 1,
+        "received": 4194304,
+        "seconds": 7.047
+      },
+      {
+        "count": 10,
+        "verified": 10,
+        "received": 4194300,
+        "seconds": 1.613
+      }
+    ]
+  },
+  "comparison/core-downlink-inet-agent-video.jsonl": {
+    "completed": true,
+    "error": null,
+    "capture": "PASS",
+    "sender_active": true,
+    "sender_limited": true,
+    "pacing_restored": null,
+    "tcp_ok": true,
+    "udp_loss": 0,
+    "tcp": [
+      {
+        "count": 1,
+        "verified": 1,
+        "received": 4194304,
+        "seconds": 4.569
+      },
+      {
+        "count": 10,
+        "verified": 10,
+        "received": 4194300,
+        "seconds": 7.139
+      }
+    ]
+  },
+  "comparison/core-downlink-inet.jsonl": {
+    "completed": true,
+    "error": null,
+    "capture": "PASS",
+    "sender_active": null,
+    "sender_limited": null,
+    "pacing_restored": null,
+    "tcp_ok": true,
+    "udp_loss": 0,
+    "tcp": [
+      {
+        "count": 1,
+        "verified": 1,
+        "received": 4194304,
+        "seconds": 3.374
+      },
+      {
+        "count": 10,
+        "verified": 10,
+        "received": 4194300,
+        "seconds": 3.875
+      }
+    ]
+  }
+}

@@ -151,8 +151,12 @@ mod tests {
     fn short_kernel_info_never_triggers_a_cap() {
         assert!(TcpSnapshot::decode(&[0; 223]).is_none());
         let mut bytes = [0u8; 224];
+        let external_limit = 5_000_000_000u64;
+        bytes[112..120].copy_from_slice(&external_limit.to_ne_bytes());
         bytes[220..].copy_from_slice(&17u32.to_ne_bytes());
-        assert_eq!(TcpSnapshot::decode(&bytes).unwrap().reordered, Some(17));
+        let snapshot = TcpSnapshot::decode(&bytes).unwrap();
+        assert_eq!(snapshot.reordered, Some(17));
+        assert_eq!(snapshot.max_rate, external_limit);
     }
 
     #[test]

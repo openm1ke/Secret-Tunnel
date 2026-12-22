@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.12 — 2026-12-22
+
+- Share TCP pacing between Rust Core on Linux and Android and an optional Linux agent observer. Preserve stricter socket limits and avoid replacing an external change during recovery.
+- Add an experimental observer for a dedicated, socket-activated SSH service. It stays off on ordinary agent installs. Existing SSH listeners, trust settings and STMUX003 profiles require no changes.
+- Add repeatable download, observer failure and recovery checks, plus Android transport reports for playback pauses. The mobile test did not establish the cause of intermittent Reels stalls.
+
 ## 0.4.11 — 2026-12-21
 
 - Keep protected Android applications blocked when loading a profile fails during VPN startup.

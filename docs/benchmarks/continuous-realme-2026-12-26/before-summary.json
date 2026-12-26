@@ -1,0 +1,78 @@
+{
+  "lanes": {
+    "0": {
+      "samples": 220,
+      "successful": 133,
+      "controls": 220,
+      "control_successful": 206,
+      "baseline_sources": 1,
+      "direct_sources": 2,
+      "direct_hits": 4,
+      "samples_with_near_successful_control": 220,
+      "max_start_gap_ms": 502,
+      "verdict": "FAIL"
+    },
+    "1": {
+      "samples": 220,
+      "successful": 138,
+      "controls": 220,
+      "control_successful": 208,
+      "baseline_sources": 1,
+      "direct_sources": 2,
+      "direct_hits": 4,
+      "samples_with_near_successful_control": 220,
+      "max_start_gap_ms": 504,
+      "verdict": "FAIL"
+    },
+    "2": {
+      "samples": 220,
+      "successful": 0,
+      "controls": 220,
+      "control_successful": 0,
+      "baseline_sources": 0,
+      "direct_sources": 0,
+      "direct_hits": 0,
+      "samples_with_near_successful_control": 0,
+      "max_start_gap_ms": 507,
+      "verdict": "UNKNOWN"
+    },
+    "3": {
+      "samples": 220,
+      "successful": 0,
+      "controls": 220,
+      "control_successful": 0,
+      "baseline_sources": 0,
+      "direct_sources": 0,
+      "direct_hits": 0,
+      "samples_with_near_successful_control": 0,
+      "max_start_gap_ms": 507,
+      "verdict": "UNKNOWN"
+    },
+    "4": {
+      "samples": 220,
+      "successful": 118,
+      "controls": 220,
+      "control_successful": 197,
+      "baseline_sources": 0,
+      "direct_sources": 2,
+      "direct_hits": 3,
+      "samples_with_near_successful_control": 219,
+      "max_start_gap_ms": 506,
+      "verdict": "FAIL"
+    },
+    "5": {
+      "samples": 220,
+      "successful": 135,
+      "controls": 220,
+      "control_successful": 208,
+      "baseline_sources": 0,
+      "direct_sources": 2,
+      "direct_hits": 4,
+      "samples_with_near_successful_control": 220,
+      "max_start_gap_ms": 506,
+      "verdict": "FAIL"
+    }
+  },
+  "finished": true,
+  "scope": "Numeric fixture TCP/UDP and explicit DNS sockets; no inference for unobserved system resolver traffic."
+}

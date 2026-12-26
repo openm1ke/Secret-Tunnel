@@ -376,7 +376,9 @@ class TunnelVpnService : VpnService() {
         SpeedTest.tunnelUnavailable(reason)
         TProxyStopService()
         val guarded = session?.protectedPackages.orEmpty()
-        if (guarded.isNotEmpty()) establishRoutes(Routes(guarded, false))
+        // Keep the same UID routes and TUN through recovery. Replacing the
+        // VPN network can expose sockets created during Android's route handover.
+        if (tun == null && guarded.isNotEmpty()) establishRoutes(Routes(checkNotNull(session).packages, true))
     }
 
     private fun stopSsh() {
@@ -450,7 +452,9 @@ class TunnelVpnService : VpnService() {
                 val guarded = settings.protectedPackages.intersect(installed)
                 if (stopping.get()) return@execute
                 if (guarded.isNotEmpty()) {
-                    establishRoutes(Routes(guarded, false))
+                    // Capture the complete session once. Stopped packet forwarding blocks
+                    // these UIDs until SSH is ready, including during address-family changes.
+                    establishRoutes(Routes(installed, true))
                     protectedCount = guarded.size
                 }
                 val waitForUnlock = DeviceKeyVault(this).enabled && !TunnelStartAuthorization.consume(permit)
@@ -626,7 +630,9 @@ class TunnelVpnService : VpnService() {
         File(filesDir, "tun.log").writeText("")
         if (stopping.get()) return
         TProxyStopService() // join the native reader before replacing its borrowed descriptor
-        establishRoutes(Routes(current.packages, ipv6))
+        // Core rejects unsupported IPv6 destinations. Keep both families captured
+        // so IPv6 capability changes never require replacing Android's VPN network.
+        establishRoutes(Routes(current.packages, true))
         val priorityPort = status.optJSONObject("priority_udp_ssh")?.optInt("port") ?: 0
         ConnectionAttempt.mark(this, "Запуск обработчика TCP/UDP")
         if (!isCurrent(link)) return

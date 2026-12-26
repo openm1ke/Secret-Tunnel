@@ -20,7 +20,7 @@ class WorkspaceTest {
     @Test fun destinationsThemesAndTvFocus() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val context=instrumentation.targetContext
-        val tv=BuildConfig.FLAVOR=="tv"
+        val tv=(context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION
         val store=SettingsStore(context)
         val originalAccent=store.accent
         val activity=instrumentation.startActivitySync(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity

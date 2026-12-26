@@ -82,24 +82,27 @@ class TunnelVpnService : VpnService() {
     external fun TProxySetAccounting(enabled: Boolean)
     external fun TProxyDrainTraffic(): ByteArray?
     private val worker = Executors.newSingleThreadExecutor()
-    private val sampling = Executors.newSingleThreadScheduledExecutor()
+    private var sampling = Executors.newSingleThreadScheduledExecutor()
     private val stopping = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     @Volatile private var enginesReady = false
     private var tun: ParcelFileDescriptor? = null
     private val main = Handler(Looper.getMainLooper())
     private val recovery=RecoveryPolicy()
-    private val resume = ResumePolicy()
+    private var resume = ResumePolicy()
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val battery by lazy { getSystemService(BatteryManager::class.java) }
     private var recoveryEvent: RecoveryEvent? = null
     private var recoveryStartedAt = 0L
-    private val underlying = UnderlyingNetworkTracker<Network>()
+    private var underlying = UnderlyingNetworkTracker<Network>()
     @Volatile private var transportLink: UnderlyingNetworkTracker.Link<Network>? = null
     private var recoveryLink: UnderlyingNetworkTracker.Link<Network>? = null
     @Volatile private var prepared = false
     private var polling = false // Main-handler owned.
     private var systemLaunch = false
+    // Main-thread command ordering. A later Stop or revocation cancels a queued start.
+    private var pendingStart: Intent? = null
+    @Volatile private var revoked = false
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { main.post(networkWatch) }
@@ -128,8 +131,7 @@ class TunnelVpnService : VpnService() {
                 capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
                 val addresses = connectivity.getLinkProperties(network)?.linkAddresses.orEmpty()
                     .map { it.address }
-                    .filterIsInstance<java.net.Inet4Address>()
-                    .filterNot { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }
+                    .filterNot { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress || it.isMulticastAddress }
                     .mapNotNull { it.hostAddress }.toSet()
                 if (underlying.available(network, SystemClock.elapsedRealtime(), addresses)) {
                     android.util.Log.i("SecretTunnelNetwork", "default_available handle=${network.networkHandle}")
@@ -148,8 +150,7 @@ class TunnelVpnService : VpnService() {
         }
     }
     private val diagnostics = TransportDiagnostics.Sampler()
-    private data class Routes(val packages: Set<String>, val ipv6: Boolean)
-    private var routes: Routes? = null
+    private var capturedPackages: Set<String> = emptySet()
     private var session:TunnelSession?=null
     @Volatile private var routeRevision=0
     private var routeAttempt=false
@@ -194,9 +195,12 @@ class TunnelVpnService : VpnService() {
         sessionSavedAt=SystemClock.elapsedRealtime()
         if (!active) { sessionId = null; sessionBeganAt = null }
     }
-    private fun readyDetail()="TCP и UDP · ${if(routes?.ipv6==true)"IPv4/IPv6" else "IPv4"} · приложений: ${routes?.packages?.size?:0}"+
+    private var ipv6Forwarding = false
+    private fun readyDetail()="TCP и UDP · ${if(ipv6Forwarding)"IPv4/IPv6" else "IPv4"} · приложений: ${capturedPackages.size}"+
         if(reportedRejections>0)" · отказов по лимиту: $reportedRejections" else ""
     private fun wakeRecovery() {
+        connectedSocksPort = null
+        interceptionActive = false
         NativeBridge.cancel()
         main.removeCallbacks(monitor)
         main.post(monitor)
@@ -347,7 +351,7 @@ class TunnelVpnService : VpnService() {
         }
     }
     private fun isCurrent(link: UnderlyingNetworkTracker.Link<Network>) =
-        !stopping.get() && link === underlying.currentLink()
+        !revoked && !stopping.get() && link === underlying.currentLink()
 
     private fun saveRecovery(event: RecoveryEvent) {
         if (event != recoveryEvent) {
@@ -378,7 +382,7 @@ class TunnelVpnService : VpnService() {
         val guarded = session?.protectedPackages.orEmpty()
         // Keep the same UID routes and TUN through recovery. Replacing the
         // VPN network can expose sockets created during Android's route handover.
-        if (tun == null && guarded.isNotEmpty()) establishRoutes(Routes(checkNotNull(session).packages, true))
+        if (tun == null && guarded.isNotEmpty()) establishRoutes(checkNotNull(session).packages)
     }
 
     private fun stopSsh() {
@@ -405,6 +409,7 @@ class TunnelVpnService : VpnService() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, tr("SSH-туннель"), NotificationManager.IMPORTANCE_LOW))
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (revoked) return START_NOT_STICKY
         val action = intent?.action
         // Android's VPN start can arrive before isAlwaysOn() recognizes this UID
         // as the running provider. Only the system can start this private service
@@ -415,7 +420,10 @@ class TunnelVpnService : VpnService() {
         updateSystemMode()
         val restart = if (systemAlwaysOn) START_STICKY else START_NOT_STICKY
         if (action == ACTION_STOP) {
-            if (!systemAlwaysOn) stopAsync()
+            if (!systemAlwaysOn) {
+                pendingStart = null
+                stopAsync()
+            }
             return restart
         }
         val manual = action == ACTION_CONNECT
@@ -423,6 +431,15 @@ class TunnelVpnService : VpnService() {
             if (!started.get()) stopSelf(startId)
             return START_NOT_STICKY
         }
+        if (stopping.get()) {
+            if (!revoked) pendingStart = intent ?: Intent(SERVICE_INTERFACE)
+            return restart
+        }
+        beginStart(manual, intent?.getStringExtra("start_permit"))
+        return restart
+    }
+
+    private fun beginStart(manual: Boolean, permit: String?) {
         if (started.compareAndSet(false, true)) {
             traffic.clear()
             appTraffic = null
@@ -433,9 +450,8 @@ class TunnelVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTICE, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(NOTICE, notice)
         } else if (!manual || !awaitingUnlock) {
-            return restart
+            return
         }
-        val permit = intent?.getStringExtra("start_permit")
         worker.execute {
             try {
                 if (stopping.get() || prepared) return@execute
@@ -451,11 +467,14 @@ class TunnelVpnService : VpnService() {
                 require(installed.isNotEmpty()) { "Выберите хотя бы одно установленное приложение" }
                 val guarded = settings.protectedPackages.intersect(installed)
                 if (stopping.get()) return@execute
-                if (guarded.isNotEmpty()) {
+                // A managed start may have to wait for unlock or fail validation
+                // before SSH can run. Capture selected UIDs even without per-app flags.
+                val earlyGuard = if (systemAlwaysOn) installed else guarded
+                if (earlyGuard.isNotEmpty()) {
                     // Capture the complete session once. Stopped packet forwarding blocks
                     // these UIDs until SSH is ready, including during address-family changes.
-                    establishRoutes(Routes(installed, true))
-                    protectedCount = guarded.size
+                    establishRoutes(installed)
+                    protectedCount = earlyGuard.size
                 }
                 val waitForUnlock = DeviceKeyVault(this).enabled && !TunnelStartAuthorization.consume(permit)
                 check(!waitForUnlock || systemAlwaysOn) {
@@ -508,13 +527,13 @@ class TunnelVpnService : VpnService() {
                 } else failStart(error.message.orEmpty())
             }
         }
-        return restart
     }
     private fun updateSystemMode() {
         if (Build.VERSION.SDK_INT < 29) return
         val managed = isAlwaysOn
-        val alwaysOn = managed || systemLaunch && !interceptionActive
-        if (managed || interceptionActive) systemLaunch = false
+        val captured = interceptionActive || protectedCount > 0
+        val alwaysOn = managed || systemLaunch && !captured
+        if (managed || captured) systemLaunch = false
         val lockdown = isLockdownEnabled
         if (systemAlwaysOn == alwaysOn && systemLockdown == lockdown) return
         systemAlwaysOn = alwaysOn
@@ -522,11 +541,19 @@ class TunnelVpnService : VpnService() {
         notifyState()
     }
     private fun failStart(reason: String) {
-        stopping.set(true)
-        finishService("Ошибка", reason)
+        if (stopping.compareAndSet(false, true)) finishService("Ошибка", reason)
     }
     private fun markReady(link: UnderlyingNetworkTracker.Link<Network>) {
-        if (!isCurrent(link)) {
+        val current = checkNotNull(session)
+        val names = activeRoute().map { it.profile.name }
+        val published = underlying.connectedOn(link) {
+            if (!revoked && !stopping.get()) {
+                connectedSocksPort = current.socksPort
+                connectedRoute = names
+                interceptionActive = true
+            }
+        }
+        if (!published || revoked || stopping.get()) {
             if (!stopping.get()) {
                 pauseForwarding("Сеть изменилась. Запустите тест после восстановления туннеля.")
                 stopSsh()
@@ -539,10 +566,6 @@ class TunnelVpnService : VpnService() {
             saveRecovery(it.copy(result = "restored", durationMs = (SystemClock.elapsedRealtime() - recoveryStartedAt).coerceAtLeast(0)))
             recoveryEvent = null
         }
-        underlying.connectedOn(link)
-        val current = checkNotNull(session)
-        connectedSocksPort = current.socksPort
-        connectedRoute = activeRoute().map { it.profile.name }
         pathProbes.reset(SystemClock.elapsedRealtime())
         observationSession=TunnelApi.status().details.optLong("observation_session")
         if (sessionId == null) {
@@ -579,25 +602,25 @@ class TunnelVpnService : VpnService() {
             }
         }
         reportedRejections = 0
+        if (!isCurrent(link)) return
         setState("Работает", readyDetail())
         if (verifyExit) NativeBridge.checkConnection()
         ConnectionAttempt.clear(this)
     }
-    private fun establishRoutes(next: Routes) {
-        if (next == routes) return
+    private fun establishRoutes(next: Set<String>) {
+        if (tun != null && next == capturedPackages) return
         ConnectionAttempt.mark(this, "Создание VPN-интерфейса Android")
         val builder = Builder().setSession("Secret Tunnel SSH").setMtu(1500)
             .addAddress("198.18.0.1", 30).addRoute("0.0.0.0", 0).addDnsServer(VPN_DNS_ADDRESS)
             .setUnderlyingNetworks(underlyingNetworks())
-        // Android blocks IPv6 when the VPN does not configure the family.
-        if (next.ipv6) builder.addAddress("fd00:198:18::1", 126).addRoute("::", 0)
+            .addAddress("fd00:198:18::1", 126).addRoute("::", 0)
         if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
-        for (pkg in next.packages) builder.addAllowedApplication(pkg)
+        for (pkg in next) builder.addAllowedApplication(pkg)
         // Establish first so Android replaces the UID routes without a direct-traffic window.
         val replacement = builder.establish() ?: error("Android не разрешил VPN-интерфейс")
         val previous = tun
         tun = replacement
-        routes = next
+        capturedPackages = next
         previous?.close()
     }
     private fun startPacketEngine(link: UnderlyingNetworkTracker.Link<Network>) {
@@ -632,13 +655,13 @@ class TunnelVpnService : VpnService() {
         TProxyStopService() // join the native reader before replacing its borrowed descriptor
         // Core rejects unsupported IPv6 destinations. Keep both families captured
         // so IPv6 capability changes never require replacing Android's VPN network.
-        establishRoutes(Routes(current.packages, true))
+        establishRoutes(current.packages)
         val priorityPort = status.optJSONObject("priority_udp_ssh")?.optInt("port") ?: 0
         ConnectionAttempt.mark(this, "Запуск обработчика TCP/UDP")
         if (!isCurrent(link)) return
         check(TProxyStartService(config.absolutePath, checkNotNull(tun).fd, priorityPort)) { "Не удалось запустить обработчик TCP/UDP" }
         check(TProxyIsRunning()) { "Ошибка запуска обработчика TCP/UDP; смотрите журнал" }
-        interceptionActive = true
+        ipv6Forwarding = ipv6
     }
     private fun connectSsh(link: UnderlyingNetworkTracker.Link<Network>) {
         val current = checkNotNull(session)
@@ -715,7 +738,7 @@ class TunnelVpnService : VpnService() {
             TProxyStopService() // join native reader before closing its borrowed fd
             TProxySetAccounting(false)
         }
-        tun?.close(); tun = null; routes = null; protectedCount = 0
+        tun?.close(); tun = null; capturedPackages = emptySet(); protectedCount = 0
         if (enginesReady) NativeBridge.stop()
         SshKeyAccess.endSession(this)
         transportLink = null
@@ -734,10 +757,44 @@ class TunnelVpnService : VpnService() {
         awaitingUnlock = false
         phase = state
         detail = reason
-        active = false
-        main.post { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+        main.post {
+            val next = pendingStart
+            pendingStart = null
+            if (next != null && !revoked && !worker.isShutdown) {
+                // Cleanup has joined the old reader. Keep foreground ownership,
+                // but never carry over route identity, timers or the old permit.
+                routeRevision++
+                routeTarget = emptyList()
+                nextRouteAttemptAt = 0
+                session = null
+                newSession = true
+                priorityUids = emptySet()
+                enginesReady = false
+                nativeStatusAvailable = false
+                recoveryLink = null
+                underlying = UnderlyingNetworkTracker()
+                resume = ResumePolicy()
+                sampling = Executors.newSingleThreadScheduledExecutor()
+                samplingStarted = false
+                started.set(false)
+                stopping.set(false)
+                beginStart(next.action == ACTION_CONNECT, next.getStringExtra("start_permit"))
+            } else {
+                active = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
     }
-    override fun onRevoke() { stopAsync() }
+    override fun onRevoke() {
+        revoked = true
+        // Binder may deliver revocation off the main thread. Serialize the
+        // stop with pendingStart so a concurrent restart cannot outlive it.
+        main.post {
+            pendingStart = null
+            if (!worker.isShutdown) stopAsync()
+        }
+    }
     override fun onDestroy() {
         getSharedPreferences("tunnel", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(languageChanged)
         runCatching{connectivity.unregisterNetworkCallback(networkCallback)}

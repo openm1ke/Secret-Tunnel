@@ -51,7 +51,7 @@ final class Ipv6Probe {
                 } catch (Exception error) { result.put(family + "_udp_error", error.toString()); }
                 result.put(family + "_tcp", tcp); result.put(family + "_udp", udp);
             }
-            result.put("passed", result.getBoolean("vpn") && route == expected &&
+            result.put("passed", result.getBoolean("vpn") && route &&
                 result.getBoolean("ipv4_tcp") && result.getBoolean("ipv4_udp") &&
                 result.getBoolean("ipv6_tcp") == expected && result.getBoolean("ipv6_udp") == expected);
         } catch (Exception error) {

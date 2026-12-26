@@ -7,33 +7,46 @@ internal class UnderlyingNetworkTracker<N : Any>(private val settleMs: Long = 75
     private var current: Link<N>? = null
     private var connected: Link<N>? = null
 
-    private var sources = emptySet<String>()
-    private var candidate = emptySet<String>()
-    private var candidateAt = 0L
+    private class Sources {
+        private var original = emptySet<String>()
+        private var candidate: Set<String>? = null
+        private var since = 0L
 
-    @Synchronized fun available(network: N, now: Long, ipv4: Set<String> = emptySet()): Boolean {
-        if (current?.network != network) {
-            current = Link(network, now)
-            sources = ipv4.toSet()
-            candidate = emptySet()
-            return true
+        fun reset(addresses: Set<String>) {
+            original = addresses
+            candidate = null
         }
-        // DNS changes, address additions and incomplete DHCP snapshots alone
-        // do not invalidate an established socket. Confirm a disjoint set twice.
-        if (sources.isEmpty()) sources = ipv4.toSet()
-        if (ipv4.isEmpty() || sources.any { it in ipv4 }) {
-            candidate = emptySet()
-            return false
+
+        fun replacement(addresses: Set<String>, online: Boolean, now: Long, settleMs: Long): Long? {
+            // Ignore empty snapshots and IPv6 privacy address additions. Loss
+            // of a family is meaningful if the other family remains available.
+            if (original.isEmpty()) original = addresses
+            if (!online || original.isEmpty() || original.any { it in addresses }) {
+                candidate = null
+            } else if (candidate != addresses) {
+                candidate = addresses
+                since = now
+            } else if (now - since >= settleMs) return since
+            return null
         }
-        if (candidate != ipv4) {
-            candidate = ipv4.toSet()
-            candidateAt = now
-            return false
+    }
+
+    private val v4 = Sources()
+    private val v6 = Sources()
+
+    @Synchronized fun available(network: N, now: Long, addresses: Set<String> = emptySet()): Boolean {
+        // Only numeric LinkAddresses enter here. A stable IPv4 address must
+        // not hide a changed IPv6 path on the same Android network handle.
+        val ipv4 = addresses.filterTo(mutableSetOf()) { ':' !in it }
+        val ipv6 = addresses - ipv4
+        val since = if (current?.network != network) now else {
+            val changed4 = v4.replacement(ipv4, addresses.isNotEmpty(), now, settleMs)
+            val changed6 = v6.replacement(ipv6, addresses.isNotEmpty(), now, settleMs)
+            changed4 ?: changed6 ?: return false
         }
-        if (now - candidateAt < settleMs) return false
-        current = Link(network, candidateAt)
-        sources = candidate
-        candidate = emptySet()
+        current = Link(network, since)
+        v4.reset(ipv4)
+        v6.reset(ipv6)
         return true
     }
     @Synchronized fun lost(network: N): Boolean {
@@ -42,7 +55,12 @@ internal class UnderlyingNetworkTracker<N : Any>(private val settleMs: Long = 75
         return true
     }
     @Synchronized fun currentLink(): Link<N>? = current
-    @Synchronized fun connectedOn(link: Link<N>) { connected = link }
+    @Synchronized fun connectedOn(link: Link<N>, publish: () -> Unit = {}): Boolean {
+        if (link !== current) return false
+        connected = link
+        publish()
+        return true
+    }
     @Synchronized fun action(now: Long): Action {
         val link = current ?: return Action.OFFLINE
         return when {

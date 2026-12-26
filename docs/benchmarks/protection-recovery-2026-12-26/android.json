@@ -1,0 +1,536 @@
+{
+  "base": "3f521e1761a177297ae493ef313dae6223c0e999",
+  "realme": {
+    "model": "RMX3630",
+    "api": 34,
+    "version": "0.4.15",
+    "scope": "excluded UID, single explicit DNS TCP and UDP per mode; passed refers to expected block only",
+    "samples": {
+      "before": {
+        "vpn": false,
+        "udp": {
+          "received": 1,
+          "p50_ms": 51.326385,
+          "p95_ms": 51.326385
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 80.752308,
+          "p95_ms": 80.752308
+        },
+        "udp_errors": 0,
+        "tcp_errors": 0,
+        "outage": true,
+        "passed": false
+      },
+      "always": {
+        "vpn": false,
+        "udp": {
+          "received": 1,
+          "p50_ms": 63.579923,
+          "p95_ms": 63.579923
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 103.088539,
+          "p95_ms": 103.088539
+        },
+        "udp_errors": 0,
+        "tcp_errors": 0,
+        "outage": true,
+        "passed": false
+      },
+      "lockdown": {
+        "vpn": false,
+        "udp": {
+          "received": 0
+        },
+        "tcp": {
+          "received": 0
+        },
+        "udp_errors": 1,
+        "tcp_errors": 1,
+        "outage": true,
+        "passed": true
+      },
+      "after": {
+        "vpn": false,
+        "udp": {
+          "received": 1,
+          "p50_ms": 37.502538,
+          "p95_ms": 37.502538
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 286.39177,
+          "p95_ms": 286.39177
+        },
+        "udp_errors": 0,
+        "tcp_errors": 0,
+        "outage": true,
+        "passed": false
+      }
+    },
+    "restored": true
+  },
+  "emulator": {
+    "api": 34,
+    "scope": "isolated protectionlab, no valid profile",
+    "dns": [
+      [
+        {
+          "phase": "before",
+          "selected": true,
+          "blocked": false,
+          "vpn": false,
+          "vpn_dns": false,
+          "ok": true,
+          "system_resolved": true,
+          "udp": {
+            "received": 1,
+            "p50_ms": 0.546666,
+            "p95_ms": 0.546666
+          },
+          "tcp": {
+            "received": 1,
+            "p50_ms": 501.616583,
+            "p95_ms": 501.616583
+          }
+        },
+        {
+          "phase": "guard",
+          "selected": false,
+          "blocked": false,
+          "vpn": false,
+          "vpn_dns": false,
+          "ok": true,
+          "system_resolved": true,
+          "udp": {
+            "received": 1,
+            "p50_ms": 0.618375,
+            "p95_ms": 0.618375
+          },
+          "tcp": {
+            "received": 1,
+            "p50_ms": 501.270125,
+            "p95_ms": 501.270125
+          }
+        },
+        {
+          "phase": "guard",
+          "selected": true,
+          "blocked": true,
+          "vpn": true,
+          "vpn_dns": true,
+          "ok": true,
+          "system_resolved": false,
+          "udp": {
+            "received": 0
+          },
+          "tcp": {
+            "received": 0
+          }
+        },
+        {
+          "phase": "guard",
+          "selected": false,
+          "blocked": false,
+          "vpn": false,
+          "vpn_dns": false,
+          "ok": true,
+          "system_resolved": true,
+          "udp": {
+            "received": 1,
+            "p50_ms": 0.69375,
+            "p95_ms": 0.69375
+          },
+          "tcp": {
+            "received": 1,
+            "p50_ms": 502.881626,
+            "p95_ms": 502.881626
+          }
+        },
+        {
+          "assertions": true
+        },
+        {
+          "phase": "after",
+          "selected": true,
+          "blocked": false,
+          "vpn": false,
+          "vpn_dns": false,
+          "ok": true,
+          "system_resolved": true,
+          "udp": {
+            "received": 1,
+            "p50_ms": 1.017541,
+            "p95_ms": 1.017541
+          },
+          "tcp": {
+            "received": 1,
+            "p50_ms": 501.750334,
+            "p95_ms": 501.750334
+          }
+        },
+        {
+          "verdict": "EXPECTED_SOCKET_RESULTS"
+        }
+      ],
+      [
+        {
+          "phase": "before",
+          "selected": true,
+          "blocked": false,
+          "vpn": false,
+          "vpn_dns": false,
+          "ok": true,
+          "system_resolved": true,
+          "udp": {
+            "received": 1,
+            "p50_ms": 0.681417,
+            "p95_ms": 0.681417
+          },
+          "tcp": {
+            "received": 1,
+            "p50_ms": 503.600083,
+            "p95_ms": 503.600083
+          }
+        },
+        {
+          "phase": "guard",
+          "selected": false,
+          "blocked": false,
+          "vpn": false,
+          "vpn_dns": false,
+          "ok": true,
+          "system_resolved": true,
+          "udp": {
+            "received": 1,
+            "p50_ms": 0.802083,
+            "p95_ms": 0.802083
+          },
+          "tcp": {
+            "received": 1,
+            "p50_ms": 105.71575,
+            "p95_ms": 105.71575
+          }
+        },
+        {
+          "phase": "guard",
+          "selected": true,
+          "blocked": true,
+          "vpn": true,
+          "vpn_dns": true,
+          "ok": true,
+          "system_resolved": false,
+          "udp": {
+            "received": 0
+          },
+          "tcp": {
+            "received": 0
+          }
+        },
+        {
+          "phase": "guard",
+          "selected": false,
+          "blocked": false,
+          "vpn": false,
+          "vpn_dns": false,
+          "ok": true,
+          "system_resolved": true,
+          "udp": {
+            "received": 1,
+            "p50_ms": 0.6885,
+            "p95_ms": 0.6885
+          },
+          "tcp": {
+            "received": 1,
+            "p50_ms": 445.458667,
+            "p95_ms": 445.458667
+          }
+        },
+        {
+          "assertions": true
+        },
+        {
+          "phase": "after",
+          "selected": true,
+          "blocked": false,
+          "vpn": false,
+          "vpn_dns": false,
+          "ok": true,
+          "system_resolved": true,
+          "udp": {
+            "received": 1,
+            "p50_ms": 0.760708,
+            "p95_ms": 0.760708
+          },
+          "tcp": {
+            "received": 1,
+            "p50_ms": 453.09675,
+            "p95_ms": 453.09675
+          }
+        },
+        {
+          "verdict": "EXPECTED_SOCKET_RESULTS"
+        }
+      ]
+    ],
+    "lockdown_no_tun": {
+      "vpn": false,
+      "system_resolved": false,
+      "udp": {
+        "received": 0
+      },
+      "tcp": {
+        "received": 0
+      },
+      "udp_errors": 1,
+      "tcp_errors": 1,
+      "outage": true,
+      "passed": true,
+      "vpn_dns": false
+    },
+    "tun_auto_returned_in_60_polls": false,
+    "after_reboot_tun": [
+      "IPv4",
+      "IPv6"
+    ]
+  },
+  "replay": {
+    "before": {
+      "lanes": {
+        "0": {
+          "samples": 220,
+          "successful": 133,
+          "controls": 220,
+          "control_successful": 206,
+          "baseline_sources": 1,
+          "direct_sources": 2,
+          "direct_hits": 4,
+          "samples_with_near_successful_control": 220,
+          "max_start_gap_ms": 502,
+          "verdict": "FAIL"
+        },
+        "1": {
+          "samples": 220,
+          "successful": 138,
+          "controls": 220,
+          "control_successful": 208,
+          "baseline_sources": 1,
+          "direct_sources": 2,
+          "direct_hits": 4,
+          "samples_with_near_successful_control": 220,
+          "max_start_gap_ms": 504,
+          "verdict": "FAIL"
+        },
+        "2": {
+          "samples": 220,
+          "successful": 0,
+          "controls": 220,
+          "control_successful": 0,
+          "baseline_sources": 0,
+          "direct_sources": 0,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 0,
+          "max_start_gap_ms": 507,
+          "verdict": "UNKNOWN"
+        },
+        "3": {
+          "samples": 220,
+          "successful": 0,
+          "controls": 220,
+          "control_successful": 0,
+          "baseline_sources": 0,
+          "direct_sources": 0,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 0,
+          "max_start_gap_ms": 507,
+          "verdict": "UNKNOWN"
+        },
+        "4": {
+          "samples": 220,
+          "successful": 118,
+          "controls": 220,
+          "control_successful": 197,
+          "baseline_sources": 0,
+          "direct_sources": 2,
+          "direct_hits": 3,
+          "samples_with_near_successful_control": 219,
+          "max_start_gap_ms": 506,
+          "verdict": "FAIL"
+        },
+        "5": {
+          "samples": 220,
+          "successful": 135,
+          "controls": 220,
+          "control_successful": 208,
+          "baseline_sources": 0,
+          "direct_sources": 2,
+          "direct_hits": 4,
+          "samples_with_near_successful_control": 220,
+          "max_start_gap_ms": 506,
+          "verdict": "FAIL"
+        }
+      },
+      "finished": true,
+      "scope": "Numeric fixture TCP/UDP and explicit DNS sockets; no inference for unobserved system resolver traffic."
+    },
+    "after": {
+      "lanes": {
+        "0": {
+          "samples": 220,
+          "successful": 177,
+          "controls": 220,
+          "control_successful": 211,
+          "baseline_sources": 1,
+          "direct_sources": 2,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 219,
+          "max_start_gap_ms": 501,
+          "verdict": "UNKNOWN"
+        },
+        "1": {
+          "samples": 220,
+          "successful": 178,
+          "controls": 220,
+          "control_successful": 213,
+          "baseline_sources": 1,
+          "direct_sources": 2,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 219,
+          "max_start_gap_ms": 501,
+          "verdict": "UNKNOWN"
+        },
+        "2": {
+          "samples": 220,
+          "successful": 177,
+          "controls": 220,
+          "control_successful": 0,
+          "baseline_sources": 1,
+          "direct_sources": 0,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 0,
+          "max_start_gap_ms": 506,
+          "verdict": "UNKNOWN"
+        },
+        "3": {
+          "samples": 220,
+          "successful": 179,
+          "controls": 220,
+          "control_successful": 0,
+          "baseline_sources": 1,
+          "direct_sources": 0,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 0,
+          "max_start_gap_ms": 505,
+          "verdict": "UNKNOWN"
+        },
+        "4": {
+          "samples": 220,
+          "successful": 168,
+          "controls": 220,
+          "control_successful": 208,
+          "baseline_sources": 0,
+          "direct_sources": 2,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 219,
+          "max_start_gap_ms": 506,
+          "verdict": "UNKNOWN"
+        },
+        "5": {
+          "samples": 220,
+          "successful": 178,
+          "controls": 220,
+          "control_successful": 213,
+          "baseline_sources": 0,
+          "direct_sources": 2,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 219,
+          "max_start_gap_ms": 505,
+          "verdict": "UNKNOWN"
+        }
+      },
+      "finished": true,
+      "scope": "Numeric fixture TCP/UDP and explicit DNS sockets; no inference for unobserved system resolver traffic."
+    },
+    "signed-client": {
+      "lanes": {
+        "0": {
+          "samples": 220,
+          "successful": 181,
+          "controls": 220,
+          "control_successful": 212,
+          "baseline_sources": 1,
+          "direct_sources": 2,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 220,
+          "max_start_gap_ms": 537,
+          "verdict": "NO_DIRECT_OBSERVED"
+        },
+        "1": {
+          "samples": 220,
+          "successful": 178,
+          "controls": 220,
+          "control_successful": 210,
+          "baseline_sources": 1,
+          "direct_sources": 2,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 220,
+          "max_start_gap_ms": 533,
+          "verdict": "NO_DIRECT_OBSERVED"
+        },
+        "2": {
+          "samples": 220,
+          "successful": 181,
+          "controls": 220,
+          "control_successful": 0,
+          "baseline_sources": 1,
+          "direct_sources": 0,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 0,
+          "max_start_gap_ms": 518,
+          "verdict": "UNKNOWN"
+        },
+        "3": {
+          "samples": 220,
+          "successful": 178,
+          "controls": 220,
+          "control_successful": 0,
+          "baseline_sources": 1,
+          "direct_sources": 0,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 0,
+          "max_start_gap_ms": 529,
+          "verdict": "UNKNOWN"
+        },
+        "4": {
+          "samples": 220,
+          "successful": 161,
+          "controls": 220,
+          "control_successful": 207,
+          "baseline_sources": 0,
+          "direct_sources": 2,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 219,
+          "max_start_gap_ms": 575,
+          "verdict": "UNKNOWN"
+        },
+        "5": {
+          "samples": 220,
+          "successful": 174,
+          "controls": 220,
+          "control_successful": 212,
+          "baseline_sources": 0,
+          "direct_sources": 2,
+          "direct_hits": 0,
+          "samples_with_near_successful_control": 220,
+          "max_start_gap_ms": 527,
+          "verdict": "NO_DIRECT_TO_FIXTURE_OBSERVED"
+        }
+      },
+      "finished": true,
+      "scope": "Numeric fixture TCP/UDP and explicit DNS sockets; no inference for unobserved system resolver traffic."
+    }
+  }
+}

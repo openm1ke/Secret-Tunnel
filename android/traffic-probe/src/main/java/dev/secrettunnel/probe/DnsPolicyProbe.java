@@ -26,7 +26,9 @@ final class DnsPolicyProbe {
     static void run(Activity activity,TextView output) {
         JSONObject result=new JSONObject();
         boolean outage=activity.getIntent().getBooleanExtra("dns_expect_block",false);
-        int samples=outage?1:24,udpOk=0,tcpOk=0,udpErrors=0,tcpErrors=0;
+        boolean system=activity.getIntent().getBooleanExtra("system_resolver_fixture",false);
+        int samples=outage||system?1:24,tcpSamples=outage||system?1:8;
+        int udpOk=0,tcpOk=0,udpErrors=0,tcpErrors=0;
         List<Double> udpTimes=new ArrayList<>(),tcpTimes=new ArrayList<>();
         try {
             ConnectivityManager manager=activity.getSystemService(ConnectivityManager.class);
@@ -35,6 +37,13 @@ final class DnsPolicyProbe {
             android.net.LinkProperties links=manager.getLinkProperties(manager.getActiveNetwork());
             JSONArray servers=new JSONArray();if(links!=null)for(InetAddress server:links.getDnsServers())servers.put(server.getHostAddress());
             result.put("network_dns",servers);
+            if (system) {
+                // Exercise Android's resolver under this UID. Never record the returned addresses.
+                boolean resolved;
+                try { resolved = InetAddress.getAllByName("example.org").length > 0; }
+                catch (UnknownHostException unavailable) { resolved = false; }
+                result.put("system_resolved", resolved);
+            }
             try(DatagramSocket socket=new DatagramSocket()) {
                 socket.setSoTimeout(outage?2000:5000);
                 for(int i=0;i<samples;i++) {
@@ -49,7 +58,7 @@ final class DnsPolicyProbe {
                     }catch(IOException error){udpErrors++;}
                 }
             }
-            for(int i=0;i<(outage?1:8);i++) {
+            for(int i=0;i<tcpSamples;i++) {
                 byte[] q=query(0x7100+i);long start=System.nanoTime();
                 try(Socket socket=new Socket()) {
                     socket.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{1,1,1,1}),53),3000);socket.setSoTimeout(5000);
@@ -61,7 +70,9 @@ final class DnsPolicyProbe {
             }
             result.put("udp",times(udpTimes)).put("tcp",times(tcpTimes));
             result.put("udp_errors",udpErrors).put("tcp_errors",tcpErrors).put("outage",outage);
-            result.put("passed",outage?(udpOk==0&&tcpOk==0&&udpErrors==1&&tcpErrors==1):(udpOk==24&&tcpOk==8&&udpErrors==0&&tcpErrors==0));
+            boolean explicitOk=outage ? udpOk==0&&tcpOk==0&&udpErrors==1&&tcpErrors==1
+                    : udpOk==samples&&tcpOk==tcpSamples&&udpErrors==0&&tcpErrors==0;
+            result.put("passed",explicitOk && (!system || result.getBoolean("system_resolved") != outage));
         }catch(Exception error){try{result.put("passed",false).put("error",error.toString());}catch(JSONException ignored){}}
         try(FileOutputStream file=activity.openFileOutput("dns-policy.json",0)){file.write(result.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}catch(Exception ignored){}
         activity.runOnUiThread(()->output.setText(result.toString()));

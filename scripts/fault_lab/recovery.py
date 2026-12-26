@@ -577,6 +577,10 @@ def experiment(case, user, policy="current", duration="0"):
     monitor.sample(emit)
     kinds = ("tcp", "udp", "dns")
     if case in (
+        "entry",
+        "jump",
+        "exit",
+        "dns",
         "backup",
         "blackhole_backup",
         "bad_backup",

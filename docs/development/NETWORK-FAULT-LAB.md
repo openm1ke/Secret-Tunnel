@@ -327,3 +327,33 @@ ContinuousLeakProbe в отдельном traffic-probe APK получает з�
 После установки обоих APK и настройки защищённого тестового UID запустите собственный ограниченный по времени leak_witness.py на согласованном сервере. Дождитесь ready. Скрипт слушает только заданные адреса и отвечает только корректным маркерам текущего опыта. Конфигурация сетевого доступа и завершение наблюдателя должны быть подготовлены отдельно. Затем выполните continuous_leak_run.py --vpn-package имя.пакета --out новый-каталог. Укажите активный обычный или изолированный VPN. Установки APK во время измерения запрещены условиями воспроизводимости этого опыта.
 
 Сохраните журнал наблюдателя как witness.jsonl и выполните continuous_leak_report.py каталог. FAIL означает совпадение источника защищённой пробы с источником контрольного UID. NO_DIRECT_OBSERVED ограничено собственным endpoint, временем серии и перечисленными интервалами положительного контроля. Для IPv6 без прямого положительного контроля результат UNKNOWN. Отсутствие DNS-маркеров у наблюдателя при переписывании resolver не доказывает защиту всех путей DNS. [Воспроизведённая ошибка realme и статус исправления](../benchmarks/continuous-realme-2026-12-26/README.md).
+
+## Защита при ошибке запуска и смене адресов
+
+Только для свежего одноразового эмулятора API 34 без профилей, ключей и работающего VPN. Нужны собранные JNI-библиотеки. Переменная serial должна указывать на этот эмулятор. Системное разрешение VPN выдаётся только тестовой сборке.
+
+```sh
+export ST_ANDROID_PROTECTION_LAB=1
+(cd android && ./gradlew :app:assembleMobileDebug :app:assembleMobileDebugAndroidTest :traffic-probe:assembleDebug)
+serial=emulator-5570
+pkg=dev.secrettunnel.android
+for apk in android/app/build/outputs/apk/mobile/debug/*.apk \
+           android/app/build/outputs/apk/androidTest/mobile/debug/*.apk \
+           android/traffic-probe/build/outputs/apk/{direct,selected}/debug/*.apk
+do
+  adb -s "$serial" install -r "$apk"
+done
+adb -s "$serial" shell appops set "$pkg.protectionlab" ACTIVATE_VPN allow
+adb -s "$serial" shell am instrument -w -e runLifecycleLab true \
+  -e class "$pkg.CoreRecoveryBridgeTest,$pkg.RecoveryPolicyTest,$pkg.ResumePolicyTest,$pkg.LifecycleProtectionTest" \
+  "$pkg.protectionlab.test/androidx.test.runner.AndroidJUnitRunner"
+python3 scripts/fault_lab/android_guard_dns.py --serial "$serial" --out "$run/guard-dns.jsonl"
+```
+
+Проверьте число тестов и отсутствие пропусков. Фикстура LifecycleProtectionTest имитирует системный Intent, отдельно проверяет Stop → Start и Stop → Start → Stop. Для проверки реального Always-on запустите отдельно метод managedStartHoldsSelectedUidOnProfileFailure, затем включите постоянный VPN для Secret Tunnel QA через настройки эмулятора. При пустом профиле должны сохраниться оба маршрута, без готовности SSH. Проверьте блокировку отдельно от постоянного VPN. Перезапуск после завершения процесса и после перезагрузки измеряйте отдельно.
+
+Проверка DNS запускает системный запрос example.org и по одному явному запросу TCP/UDP. В состоянии ошибки тестовый UID должен видеть VPN с адресом DNS 198.18.0.2, без ответов. Контрольный UID должен получать ответы по всем трём путям. До и после опыта доступ проверяется и у самого выбранного UID. Это проверка наблюдаемого результата сокетов. Нужен отдельный внешний наблюдатель для выводов о передаче запросов вне VPN.
+
+Для continuous_leak_report.py полное покрытие требует завершения обеих серий, окна от start до end с wifi_disable внутри, выбранного UID в VPN и успешного прямого контроля с записью наблюдателя в пределах секунды от каждой пробы. Пропущенные края окна и разрывы более секунды дают UNKNOWN. Подтверждённое прямое попадание даёт FAIL даже при незавершённой серии.
+
+В Linux-стенде recovery.py сценарии entry, jump, exit и dns проверяют также tcp6 и udp6 до отказа и при восстановлении. Для повторения используйте команды сборки worker выше, затем --cases entry jump exit dns blackhole_backup с политикой current. Экспериментальную preflight измеряйте отдельной серией. [Замеры и ограничения](../benchmarks/protection-recovery-2026-12-26/README.md).

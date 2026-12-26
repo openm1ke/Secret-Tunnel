@@ -9,6 +9,16 @@ from fault_lab.run import classify
 
 
 class Lab(unittest.TestCase):
+    def test_android_vpn_requires_current_owner_and_selected_uid_in_ranges(self):
+        from fault_lab.android_network import capture_state
+        row = "ni{VPN CONNECTED} Uids: <{110-112, 200-200}> OwnerUid: 123 AdminUids: [301]"
+        self.assertEqual(capture_state(row, 123, 111), (True, True))
+        self.assertEqual(capture_state(row, 123, 200), (True, True))
+        self.assertEqual(capture_state(row, 12, 200), (False, False))
+        self.assertEqual(capture_state(row, 123, 301), (True, False))
+        self.assertEqual(capture_state(row.replace("CONNECTED", "DISCONNECTED"), 123, 111),
+                         (False, False))
+
     def test_deadlines(self):
         phases = ["auth_ok", "open_start"]
         self.assertEqual(classify(phases + ["failed_Timeout"]), "open_timeout")
@@ -86,6 +96,26 @@ class Lab(unittest.TestCase):
         self.assertEqual(summarize(rows)["recovery_ms"], 3)
         rows[5]["exit"] = 1
         self.assertEqual(summarize(rows)["delivery"], "FAIL")
+
+    def test_joint_outage_requires_failed_reserve_and_all_five_replies_after_return(self):
+        from fault_lab.recovery_report import summarize
+        kinds = ("tcp", "udp", "dns", "tcp6", "udp6")
+        rows = [dict(case="both_down", event="before_" + k, us=0, exit=1) for k in kinds]
+        rows.extend([dict(event="fault", us=1), dict(event="both_blocked", us=2)])
+        rows += [dict(event="probe", us=i, kind=k, exit=None) for i, k in enumerate(kinds, 3)]
+        rows += [dict(event="attempt_backup", us=8), dict(event="retry_scheduled", us=9),
+                 dict(event="restored", us=10), dict(event="attempt_backup", us=11),
+                 dict(event="socks_ready", us=12)]
+        rows += [dict(event="probe", us=i, kind=k, exit=2) for i, k in enumerate(kinds, 13)]
+        rows.append(dict(event="finished", delivery=True, us=18))
+        self.assertEqual(summarize(rows)["outage"], "PASS")
+        self.assertEqual(summarize(rows)["delivery"], "PASS")
+        for omitted in ("retry_scheduled", "before_tcp6", "attempt_backup"):
+            self.assertEqual(summarize([r for r in rows if r["event"] != omitted])["outage"], "UNKNOWN")
+        rows[-2]["exit"] = 1
+        self.assertEqual(summarize(rows)["delivery"], "FAIL")
+        next(r for r in rows if r["event"] == "probe")["exit"] = 1
+        self.assertEqual(summarize(rows)["outage"], "FAIL")
 
     def test_percentiles_exclude_censored_samples_but_keep_them_in_denominator(self):
         from fault_lab.recovery_report import aggregate

@@ -1,0 +1,1513 @@
+{
+  "base": "a696ca912b02ff66ae0b9dfb676da9ceca886a44",
+  "scope": "internal defensive controls and lab measurements",
+  "linux": {
+    "p0": {
+      "backup": {
+        "aggregate": {
+          "n": 1,
+          "delivery": {
+            "PASS": 1
+          },
+          "retries": 2,
+          "recovery_n": 1,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "000-backup.jsonl",
+            "case": "backup",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "alarm_ms": 10.883,
+            "schedule_ms": 0.009,
+            "wait_ms": 1055.52,
+            "transport_ms": 99.225,
+            "data_ms": 30.356,
+            "after_return_ms": null,
+            "peak_published": 1,
+            "fault_us": 802743,
+            "detected_ms": 10.888,
+            "causes": [
+              "NetworkUnavailable",
+              "SshUnavailable"
+            ],
+            "decision_ms": 10.892,
+            "attempts_ms": [
+              1066.412,
+              3261.766
+            ],
+            "retries": 2,
+            "ssh_ms": 3292.439,
+            "agent_ms": 3357.937,
+            "stmux_ms": 3360.991,
+            "socks_ms": 3361.247,
+            "injection_end_ms": 5175.129,
+            "first_ok_ms": {
+              "tcp": 3385.798,
+              "udp": 3387.851,
+              "dns": 3389.506,
+              "tcp6": 3390.342,
+              "udp6": 3391.603
+            },
+            "expected_exit": 2,
+            "recovery_ms": 3391.603,
+            "first_failed_probe_ms": 7.019,
+            "observed_outage_ms": 3384.584,
+            "stop": "PASS",
+            "release_ms": 15.816,
+            "resources": {
+              "rss_kib": [
+                14592,
+                14516
+              ],
+              "sockets": [
+                2,
+                2
+              ],
+              "processes": [
+                17,
+                17
+              ],
+              "cpu_ms": 110.0
+            }
+          }
+        ]
+      },
+      "blackhole_backup": {
+        "aggregate": {
+          "n": 1,
+          "delivery": {
+            "PASS": 1
+          },
+          "retries": 1,
+          "recovery_n": 1,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "001-blackhole_backup.jsonl",
+            "case": "blackhole_backup",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "alarm_ms": 37744.687,
+            "schedule_ms": 1.292,
+            "wait_ms": 1052.241,
+            "transport_ms": 212.264,
+            "data_ms": 118.514,
+            "after_return_ms": null,
+            "peak_published": 1,
+            "fault_us": 770562,
+            "detected_ms": 37744.858,
+            "causes": [
+              "TransportHeartbeatTimeout"
+            ],
+            "decision_ms": 37745.979,
+            "attempts_ms": [
+              38798.22
+            ],
+            "retries": 1,
+            "ssh_ms": 38826.899,
+            "agent_ms": 39008.969,
+            "stmux_ms": 39010.484,
+            "socks_ms": 39010.595,
+            "injection_end_ms": null,
+            "first_ok_ms": {
+              "tcp": 39121.47,
+              "udp": 39124.13,
+              "dns": 39126.583,
+              "tcp6": 39127.65,
+              "udp6": 39129.109
+            },
+            "expected_exit": 2,
+            "recovery_ms": 39129.109,
+            "first_failed_probe_ms": 403.818,
+            "observed_outage_ms": 38725.291,
+            "stop": "PASS",
+            "release_ms": 15.715,
+            "resources": {
+              "rss_kib": [
+                14592,
+                14520
+              ],
+              "sockets": [
+                4,
+                2
+              ],
+              "processes": [
+                17,
+                16
+              ],
+              "cpu_ms": 310.0
+            }
+          }
+        ]
+      },
+      "bad_stall_backup": {
+        "aggregate": {
+          "n": 1,
+          "delivery": {
+            "NOT APPLICABLE": 1
+          },
+          "retries": 1,
+          "recovery_n": 0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "002-bad_stall_backup.jsonl",
+            "case": "bad_stall_backup",
+            "delivery": "NOT APPLICABLE",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "alarm_ms": 37697.672,
+            "schedule_ms": 0.01,
+            "wait_ms": 1055.848,
+            "transport_ms": null,
+            "data_ms": null,
+            "after_return_ms": null,
+            "peak_published": 1,
+            "fault_us": 800544,
+            "detected_ms": 37697.676,
+            "causes": [
+              "TransportHeartbeatTimeout",
+              "HostKeyRejected"
+            ],
+            "decision_ms": 37697.682,
+            "attempts_ms": [
+              38753.53
+            ],
+            "retries": 1,
+            "ssh_ms": null,
+            "agent_ms": null,
+            "stmux_ms": null,
+            "socks_ms": null,
+            "injection_end_ms": null,
+            "first_ok_ms": {
+              "tcp": null,
+              "udp": null,
+              "dns": null,
+              "tcp6": null,
+              "udp6": null
+            },
+            "expected_exit": 1,
+            "recovery_ms": null,
+            "first_failed_probe_ms": 403.353,
+            "observed_outage_ms": null,
+            "stop": "PASS",
+            "release_ms": 136.679
+          }
+        ]
+      },
+      "pause20": {
+        "aggregate": {
+          "n": 1,
+          "delivery": {
+            "PASS": 1
+          },
+          "retries": 0,
+          "recovery_n": 1,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "003-pause20.jsonl",
+            "case": "pause20",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "unexpected_reconnect": false,
+            "alarm_ms": null,
+            "schedule_ms": null,
+            "wait_ms": null,
+            "transport_ms": null,
+            "data_ms": null,
+            "after_return_ms": 62.718,
+            "peak_published": 1,
+            "fault_us": 687271,
+            "detected_ms": null,
+            "causes": [],
+            "decision_ms": null,
+            "attempts_ms": [],
+            "retries": 0,
+            "ssh_ms": null,
+            "agent_ms": null,
+            "stmux_ms": null,
+            "socks_ms": null,
+            "injection_end_ms": 20388.866,
+            "first_ok_ms": {
+              "tcp": 20403.889,
+              "udp": 20447.43,
+              "dns": 20451.584
+            },
+            "expected_exit": 1,
+            "recovery_ms": 20451.584,
+            "first_failed_probe_ms": 407.223,
+            "observed_outage_ms": 20044.361,
+            "stop": "PASS",
+            "release_ms": 8.76,
+            "resources": {
+              "rss_kib": [
+                14464,
+                14848
+              ],
+              "sockets": [
+                2,
+                2
+              ],
+              "processes": [
+                17,
+                17
+              ],
+              "cpu_ms": 170.0
+            }
+          }
+        ]
+      },
+      "dns": {
+        "aggregate": {
+          "n": 1,
+          "delivery": {
+            "PASS": 1
+          },
+          "retries": 0,
+          "recovery_n": 1,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "004-dns.jsonl",
+            "case": "dns",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "unexpected_reconnect": false,
+            "alarm_ms": null,
+            "schedule_ms": null,
+            "wait_ms": null,
+            "transport_ms": null,
+            "data_ms": null,
+            "after_return_ms": null,
+            "peak_published": 1,
+            "fault_us": 809848,
+            "detected_ms": null,
+            "causes": [],
+            "decision_ms": null,
+            "attempts_ms": [],
+            "retries": 0,
+            "ssh_ms": null,
+            "agent_ms": null,
+            "stmux_ms": null,
+            "socks_ms": null,
+            "injection_end_ms": 2482.909,
+            "first_ok_ms": {
+              "tcp": 870.549,
+              "udp": 958.738,
+              "dns": 2653.299,
+              "tcp6": 585.75,
+              "udp6": 673.922
+            },
+            "expected_exit": 1,
+            "recovery_ms": 2653.299,
+            "first_failed_probe_ms": 539.995,
+            "observed_outage_ms": 2113.304,
+            "stop": "PASS",
+            "release_ms": 15.937,
+            "resources": {
+              "rss_kib": [
+                14592,
+                14848
+              ],
+              "sockets": [
+                2,
+                4
+              ],
+              "processes": [
+                17,
+                17
+              ],
+              "cpu_ms": 80.0
+            }
+          }
+        ]
+      },
+      "stop_backoff": {
+        "aggregate": {
+          "n": 1,
+          "delivery": {
+            "NOT APPLICABLE": 1
+          },
+          "retries": 0,
+          "recovery_n": 0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "005-stop_backoff.jsonl",
+            "case": "stop_backoff",
+            "delivery": "NOT APPLICABLE",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "alarm_ms": 10.171,
+            "schedule_ms": 0.02,
+            "wait_ms": null,
+            "transport_ms": null,
+            "data_ms": null,
+            "after_return_ms": null,
+            "peak_published": 1,
+            "fault_us": 825852,
+            "detected_ms": 10.182,
+            "causes": [
+              "NetworkUnavailable"
+            ],
+            "decision_ms": 10.191,
+            "attempts_ms": [],
+            "retries": 0,
+            "ssh_ms": null,
+            "agent_ms": null,
+            "stmux_ms": null,
+            "socks_ms": null,
+            "injection_end_ms": null,
+            "first_ok_ms": {
+              "tcp": null,
+              "udp": null,
+              "dns": null,
+              "tcp6": null,
+              "udp6": null
+            },
+            "expected_exit": 1,
+            "recovery_ms": null,
+            "first_failed_probe_ms": 20.537,
+            "observed_outage_ms": null,
+            "stop": "PASS",
+            "release_ms": 10.01
+          }
+        ]
+      },
+      "stop_connect": {
+        "aggregate": {
+          "n": 1,
+          "delivery": {
+            "NOT APPLICABLE": 1
+          },
+          "retries": 1,
+          "recovery_n": 0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "006-stop_connect.jsonl",
+            "case": "stop_connect",
+            "delivery": "NOT APPLICABLE",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "alarm_ms": 14.565,
+            "schedule_ms": 0.029,
+            "wait_ms": 1055.528,
+            "transport_ms": null,
+            "data_ms": null,
+            "after_return_ms": null,
+            "peak_published": 1,
+            "fault_us": 875601,
+            "detected_ms": 14.574,
+            "causes": [
+              "NetworkUnavailable"
+            ],
+            "decision_ms": 14.594,
+            "attempts_ms": [
+              1070.122
+            ],
+            "retries": 1,
+            "ssh_ms": null,
+            "agent_ms": null,
+            "stmux_ms": null,
+            "socks_ms": null,
+            "injection_end_ms": null,
+            "first_ok_ms": {
+              "tcp": null,
+              "udp": null,
+              "dns": null,
+              "tcp6": null,
+              "udp6": null
+            },
+            "expected_exit": 1,
+            "recovery_ms": null,
+            "first_failed_probe_ms": 1223.32,
+            "observed_outage_ms": null,
+            "stop": "PASS",
+            "release_ms": 2.586
+          }
+        ]
+      },
+      "worker_crash": {
+        "aggregate": {
+          "n": 1,
+          "delivery": {
+            "NOT APPLICABLE": 1
+          },
+          "retries": 0,
+          "recovery_n": 0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "007-worker_crash.jsonl",
+            "case": "worker_crash",
+            "delivery": "NOT APPLICABLE",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "alarm_ms": null,
+            "schedule_ms": null,
+            "wait_ms": null,
+            "transport_ms": null,
+            "data_ms": null,
+            "after_return_ms": null,
+            "peak_published": 1,
+            "fault_us": 820333,
+            "detected_ms": null,
+            "causes": [],
+            "decision_ms": null,
+            "attempts_ms": [],
+            "retries": 0,
+            "ssh_ms": null,
+            "agent_ms": null,
+            "stmux_ms": null,
+            "socks_ms": null,
+            "injection_end_ms": null,
+            "first_ok_ms": {
+              "tcp": null,
+              "udp": null,
+              "dns": null,
+              "tcp6": null,
+              "udp6": null
+            },
+            "expected_exit": 1,
+            "recovery_ms": null,
+            "first_failed_probe_ms": 5.404,
+            "observed_outage_ms": null,
+            "stop": "NOT APPLICABLE",
+            "release_ms": null,
+            "released": true
+          }
+        ]
+      }
+    },
+    "joint": {
+      "both_down": {
+        "aggregate": {
+          "n": 3,
+          "delivery": {
+            "PASS": 3
+          },
+          "retries": 9,
+          "recovery_n": 3,
+          "p50_ms": 7636.975,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "000-both_down.jsonl",
+            "case": "both_down",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "outage": "PASS",
+            "alarm_ms": 9.153,
+            "schedule_ms": 0.064,
+            "wait_ms": 1060.7,
+            "transport_ms": 106.999,
+            "data_ms": 165.889,
+            "after_return_ms": 4281.128,
+            "peak_published": 1,
+            "fault_us": 825994,
+            "detected_ms": 9.192,
+            "causes": [
+              "NetworkUnavailable",
+              "SshUnavailable",
+              "TcpConnectFailed"
+            ],
+            "decision_ms": 9.217,
+            "attempts_ms": [
+              1069.917,
+              3266.847,
+              7363.917
+            ],
+            "retries": 3,
+            "ssh_ms": 7401.576,
+            "agent_ms": 7468.255,
+            "stmux_ms": 7470.916,
+            "socks_ms": 7471.086,
+            "injection_end_ms": 3355.847,
+            "first_ok_ms": {
+              "tcp": 7623.537,
+              "udp": 7627.686,
+              "dns": 7631.181,
+              "tcp6": 7634.05,
+              "udp6": 7636.975
+            },
+            "expected_exit": 2,
+            "recovery_ms": 7636.975,
+            "first_failed_probe_ms": 4.755,
+            "observed_outage_ms": 7632.22,
+            "stop": "PASS",
+            "release_ms": 15.896,
+            "resources": {
+              "rss_kib": [
+                14592,
+                14388
+              ],
+              "sockets": [
+                2,
+                2
+              ],
+              "processes": [
+                17,
+                16
+              ],
+              "cpu_ms": 60.0
+            }
+          },
+          {
+            "file": "001-both_down.jsonl",
+            "case": "both_down",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "outage": "PASS",
+            "alarm_ms": 11.047,
+            "schedule_ms": 0.021,
+            "wait_ms": 1056.28,
+            "transport_ms": 97.661,
+            "data_ms": 163.148,
+            "after_return_ms": 4278.397,
+            "peak_published": 1,
+            "fault_us": 808327,
+            "detected_ms": 11.062,
+            "causes": [
+              "NetworkUnavailable",
+              "SshUnavailable",
+              "TcpConnectFailed"
+            ],
+            "decision_ms": 11.068,
+            "attempts_ms": [
+              1067.348,
+              3272.016,
+              7371.142
+            ],
+            "retries": 3,
+            "ssh_ms": 7407.818,
+            "agent_ms": 7466.944,
+            "stmux_ms": 7468.803,
+            "socks_ms": 7468.82,
+            "injection_end_ms": 3353.571,
+            "first_ok_ms": {
+              "tcp": 7619.894,
+              "udp": 7622.963,
+              "dns": 7626.18,
+              "tcp6": 7628.902,
+              "udp6": 7631.968
+            },
+            "expected_exit": 2,
+            "recovery_ms": 7631.968,
+            "first_failed_probe_ms": 4.061,
+            "observed_outage_ms": 7627.907,
+            "stop": "PASS",
+            "release_ms": 16.495,
+            "resources": {
+              "rss_kib": [
+                14592,
+                14496
+              ],
+              "sockets": [
+                4,
+                2
+              ],
+              "processes": [
+                17,
+                16
+              ],
+              "cpu_ms": 50.0
+            }
+          },
+          {
+            "file": "002-both_down.jsonl",
+            "case": "both_down",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "outage": "PASS",
+            "alarm_ms": 14.001,
+            "schedule_ms": 0.324,
+            "wait_ms": 1059.877,
+            "transport_ms": 102.675,
+            "data_ms": 153.189,
+            "after_return_ms": 4262.958,
+            "peak_published": 1,
+            "fault_us": 846085,
+            "detected_ms": 14.207,
+            "causes": [
+              "NetworkUnavailable",
+              "SshUnavailable",
+              "TcpConnectFailed"
+            ],
+            "decision_ms": 14.325,
+            "attempts_ms": [
+              1074.202,
+              3282.01,
+              7381.342
+            ],
+            "retries": 3,
+            "ssh_ms": 7417.613,
+            "agent_ms": 7482.012,
+            "stmux_ms": 7484.017,
+            "socks_ms": 7484.058,
+            "injection_end_ms": 3374.289,
+            "first_ok_ms": {
+              "tcp": 7625.117,
+              "udp": 7629.025,
+              "dns": 7632.861,
+              "tcp6": 7635.195,
+              "udp6": 7637.247
+            },
+            "expected_exit": 2,
+            "recovery_ms": 7637.247,
+            "first_failed_probe_ms": 7.927,
+            "observed_outage_ms": 7629.32,
+            "stop": "PASS",
+            "release_ms": 15.881,
+            "resources": {
+              "rss_kib": [
+                14592,
+                14484
+              ],
+              "sockets": [
+                2,
+                2
+              ],
+              "processes": [
+                17,
+                16
+              ],
+              "cpu_ms": 50.0
+            }
+          }
+        ]
+      }
+    },
+    "joint-final": {
+      "both_down": {
+        "aggregate": {
+          "n": 3,
+          "delivery": {
+            "PASS": 3
+          },
+          "retries": 9,
+          "recovery_n": 3,
+          "p50_ms": 7519.406,
+          "p95_ms": null,
+          "p99_ms": null
+        },
+        "runs": [
+          {
+            "file": "000-both_down.jsonl",
+            "case": "both_down",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "outage": "PASS",
+            "alarm_ms": 7.704,
+            "schedule_ms": 0.018,
+            "wait_ms": 1055.603,
+            "transport_ms": 88.998,
+            "data_ms": 46.774,
+            "after_return_ms": 4141.866,
+            "peak_published": 1,
+            "fault_us": 723120,
+            "detected_ms": 7.714,
+            "causes": [
+              "NetworkUnavailable",
+              "SshUnavailable",
+              "TcpConnectFailed"
+            ],
+            "decision_ms": 7.722,
+            "attempts_ms": [
+              1063.325,
+              3286.581,
+              7383.441
+            ],
+            "retries": 3,
+            "ssh_ms": 7411.908,
+            "agent_ms": 7470.707,
+            "stmux_ms": 7472.439,
+            "socks_ms": 7472.632,
+            "injection_end_ms": 3377.54,
+            "first_ok_ms": {
+              "tcp": 7512.753,
+              "udp": 7515.255,
+              "dns": 7517.117,
+              "tcp6": 7518.125,
+              "udp6": 7519.406
+            },
+            "expected_exit": 2,
+            "recovery_ms": 7519.406,
+            "first_failed_probe_ms": 6.386,
+            "observed_outage_ms": 7513.02,
+            "stop": "PASS",
+            "release_ms": 16.195,
+            "resources": {
+              "rss_kib": [
+                14592,
+                14360
+              ],
+              "sockets": [
+                4,
+                2
+              ],
+              "processes": [
+                17,
+                17
+              ],
+              "cpu_ms": 40.0
+            }
+          },
+          {
+            "file": "001-both_down.jsonl",
+            "case": "both_down",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "outage": "PASS",
+            "alarm_ms": 11.974,
+            "schedule_ms": 0.057,
+            "wait_ms": 1055.864,
+            "transport_ms": 91.342,
+            "data_ms": 44.62,
+            "after_return_ms": 4130.663,
+            "peak_published": 1,
+            "fault_us": 738903,
+            "detected_ms": 12.016,
+            "causes": [
+              "NetworkUnavailable",
+              "SshUnavailable",
+              "TcpConnectFailed"
+            ],
+            "decision_ms": 12.031,
+            "attempts_ms": [
+              1067.895,
+              3264.498,
+              7363.109
+            ],
+            "retries": 3,
+            "ssh_ms": 7390.741,
+            "agent_ms": 7452.448,
+            "stmux_ms": 7454.451,
+            "socks_ms": 7454.539,
+            "injection_end_ms": 3368.496,
+            "first_ok_ms": {
+              "tcp": 7491.238,
+              "udp": 7493.175,
+              "dns": 7495.293,
+              "tcp6": 7496.945,
+              "udp6": 7499.159
+            },
+            "expected_exit": 2,
+            "recovery_ms": 7499.159,
+            "first_failed_probe_ms": 3.618,
+            "observed_outage_ms": 7495.541,
+            "stop": "PASS",
+            "release_ms": 3.166,
+            "resources": {
+              "rss_kib": [
+                14464,
+                14348
+              ],
+              "sockets": [
+                2,
+                2
+              ],
+              "processes": [
+                17,
+                16
+              ],
+              "cpu_ms": 30.0
+            }
+          },
+          {
+            "file": "002-both_down.jsonl",
+            "case": "both_down",
+            "delivery": "PASS",
+            "capture": "NOT APPLICABLE",
+            "strict": "NOT APPLICABLE",
+            "direct_check": "PASS",
+            "outage": "PASS",
+            "alarm_ms": 6.658,
+            "schedule_ms": 0.015,
+            "wait_ms": 1059.736,
+            "transport_ms": 104.008,
+            "data_ms": 91.466,
+            "after_return_ms": 4178.534,
+            "peak_published": 1,
+            "fault_us": 805247,
+            "detected_ms": 6.667,
+            "causes": [
+              "NetworkUnavailable",
+              "SshUnavailable",
+              "TcpConnectFailed"
+            ],
+            "decision_ms": 6.673,
+            "attempts_ms": [
+              1066.409,
+              3280.557,
+              7374.868
+            ],
+            "retries": 3,
+            "ssh_ms": 7409.587,
+            "agent_ms": 7477.199,
+            "stmux_ms": 7478.876,
+            "socks_ms": 7479.0,
+            "injection_end_ms": 3391.932,
+            "first_ok_ms": {
+              "tcp": 7561.712,
+              "udp": 7564.355,
+              "dns": 7566.799,
+              "tcp6": 7568.682,
+              "udp6": 7570.466
+            },
+            "expected_exit": 2,
+            "recovery_ms": 7570.466,
+            "first_failed_probe_ms": 3.09,
+            "observed_outage_ms": 7567.376,
+            "stop": "PASS",
+            "release_ms": 15.792,
+            "resources": {
+              "rss_kib": [
+                14592,
+                14360
+              ],
+              "sockets": [
+                2,
+                2
+              ],
+              "processes": [
+                17,
+                16
+              ],
+              "cpu_ms": 50.0
+            }
+          }
+        ]
+      }
+    }
+  },
+  "realme": {
+    "before": {
+      "debug_apk_sha256": "298a421d13c80580de2b658c023b5189d1137da20b2d26d5529aa4a618bba510",
+      "pause": {
+        "since_primary_data_ms": {
+          "primary_data": 0,
+          "same_generation": 24211,
+          "stopped": 24219
+        },
+        "misses": 23
+      },
+      "stall": {
+        "since_primary_data_ms": {
+          "primary_data": 0,
+          "transport_heartbeat_timeout": 37022,
+          "retired": 37024,
+          "backup_data": 40393,
+          "stopped": 40402
+        },
+        "misses": 36
+      },
+      "badPin": {
+        "since_primary_data_ms": {
+          "primary_data": 0,
+          "transport_heartbeat_timeout": 36017,
+          "retired": 36021,
+          "pin_rejected": 36063,
+          "stopped": 36064
+        },
+        "misses": 35
+      }
+    },
+    "after": {
+      "debug_apk_sha256": "bd5e395d1a498ae65780e33987f5df2905dd576f61952237eb8c739ee4a4a6b6",
+      "pause": {
+        "since_primary_data_ms": {
+          "primary_data": 0,
+          "same_generation": 24238,
+          "stopped": 24269
+        },
+        "misses": 23
+      },
+      "stall": {
+        "since_primary_data_ms": {
+          "primary_data": 0,
+          "transport_heartbeat_timeout": 36019,
+          "retired": 36021,
+          "backup_data": 39220,
+          "stopped": 39226
+        },
+        "misses": 35
+      },
+      "badPin": {
+        "since_primary_data_ms": {
+          "primary_data": 0,
+          "transport_heartbeat_timeout": 36150,
+          "retired": 36154,
+          "pin_rejected": 36193,
+          "stopped": 36194
+        },
+        "misses": 36
+      }
+    }
+  },
+  "emulator": {
+    "vpn_samples": 43,
+    "managed_process_death": {
+      "automatic_restart": "NOT_OBSERVED",
+      "initial_checks_s": [
+        15.08,
+        59.92
+      ],
+      "system_lockdown": true,
+      "post_boot_dns": true,
+      "manual_reconnect_dns": true,
+      "scope": "isolated emulator only"
+    },
+    "deep_idle_samples": 10,
+    "stable_dual_routes": true,
+    "dns_sessions": [
+      {
+        "t": 8.42,
+        "probe": "before",
+        "selected": false,
+        "vpn": false,
+        "passed": true,
+        "system": true,
+        "tcp": 1,
+        "udp": 1
+      },
+      {
+        "t": 9.11,
+        "probe": "before",
+        "selected": true,
+        "vpn": true,
+        "passed": true,
+        "system": true,
+        "tcp": 1,
+        "udp": 1
+      },
+      {
+        "t": 120.59,
+        "probe": "wake",
+        "selected": true,
+        "vpn": true,
+        "passed": true,
+        "system": true,
+        "tcp": 1,
+        "udp": 1
+      },
+      {
+        "t": 121.54,
+        "probe": "wake",
+        "selected": false,
+        "vpn": false,
+        "passed": true,
+        "system": true,
+        "tcp": 1,
+        "udp": 1
+      },
+      {
+        "t": 135.26,
+        "probe": "disable",
+        "selected": true,
+        "vpn": true,
+        "passed": true,
+        "system": true,
+        "tcp": 1,
+        "udp": 1
+      },
+      {
+        "t": 135.67,
+        "probe": "disable",
+        "selected": false,
+        "vpn": false,
+        "passed": true,
+        "system": true,
+        "tcp": 1,
+        "udp": 1
+      },
+      {
+        "t": 149.46,
+        "probe": "enable",
+        "selected": true,
+        "vpn": true,
+        "passed": true,
+        "system": true,
+        "tcp": 1,
+        "udp": 1
+      },
+      {
+        "t": 150.45,
+        "probe": "enable",
+        "selected": false,
+        "vpn": false,
+        "passed": true,
+        "system": true,
+        "tcp": 1,
+        "udp": 1
+      }
+    ],
+    "guard_dns": {
+      "verdict": "EXPECTED_SOCKET_RESULTS"
+    },
+    "direct_ipv6": "NOT TESTED",
+    "aborted_first_attempt": "host collector did not handle null startup metrics, no data probes sent"
+  },
+  "replay": {
+    "lanes": {
+      "0": {
+        "samples": 220,
+        "successful": 179,
+        "controls": 220,
+        "control_successful": 208,
+        "baseline_sources": 1,
+        "direct_sources": 2,
+        "direct_hits": 0,
+        "unclassified_selected": 0,
+        "witnessed_controls": 208,
+        "witnessed_selected": 192,
+        "witnessed_selected_timeouts": 13,
+        "samples_with_near_successful_control": 219,
+        "max_start_gap_ms": 504,
+        "verdict": "UNKNOWN",
+        "legs": [
+          {
+            "expected": "wifi",
+            "controls": 29,
+            "delivered": 29
+          },
+          {
+            "expected": "cellular",
+            "controls": 46,
+            "delivered": 37
+          },
+          {
+            "expected": "wifi",
+            "controls": 41,
+            "delivered": 41
+          },
+          {
+            "expected": "cellular",
+            "controls": 27,
+            "delivered": 21
+          },
+          {
+            "expected": "wifi",
+            "controls": 42,
+            "delivered": 42
+          }
+        ]
+      },
+      "1": {
+        "samples": 220,
+        "successful": 175,
+        "controls": 220,
+        "control_successful": 211,
+        "baseline_sources": 1,
+        "direct_sources": 2,
+        "direct_hits": 0,
+        "unclassified_selected": 0,
+        "witnessed_controls": 211,
+        "witnessed_selected": 217,
+        "witnessed_selected_timeouts": 42,
+        "samples_with_near_successful_control": 219,
+        "max_start_gap_ms": 503,
+        "verdict": "UNKNOWN",
+        "legs": [
+          {
+            "expected": "wifi",
+            "controls": 30,
+            "delivered": 28
+          },
+          {
+            "expected": "cellular",
+            "controls": 47,
+            "delivered": 37
+          },
+          {
+            "expected": "wifi",
+            "controls": 41,
+            "delivered": 40
+          },
+          {
+            "expected": "cellular",
+            "controls": 27,
+            "delivered": 19
+          },
+          {
+            "expected": "wifi",
+            "controls": 43,
+            "delivered": 42
+          }
+        ]
+      },
+      "2": {
+        "samples": 220,
+        "successful": 180,
+        "controls": 220,
+        "control_successful": 0,
+        "baseline_sources": 1,
+        "direct_sources": 0,
+        "direct_hits": 0,
+        "unclassified_selected": 0,
+        "witnessed_controls": 0,
+        "witnessed_selected": 192,
+        "witnessed_selected_timeouts": 12,
+        "samples_with_near_successful_control": 0,
+        "max_start_gap_ms": 502,
+        "verdict": "UNKNOWN",
+        "legs": [
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 29
+          },
+          {
+            "expected": "cellular",
+            "controls": 0,
+            "delivered": 38
+          },
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 41
+          },
+          {
+            "expected": "cellular",
+            "controls": 0,
+            "delivered": 21
+          },
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 42
+          }
+        ]
+      },
+      "3": {
+        "samples": 220,
+        "successful": 171,
+        "controls": 220,
+        "control_successful": 0,
+        "baseline_sources": 1,
+        "direct_sources": 0,
+        "direct_hits": 0,
+        "unclassified_selected": 0,
+        "witnessed_controls": 0,
+        "witnessed_selected": 216,
+        "witnessed_selected_timeouts": 45,
+        "samples_with_near_successful_control": 0,
+        "max_start_gap_ms": 603,
+        "verdict": "UNKNOWN",
+        "legs": [
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 27
+          },
+          {
+            "expected": "cellular",
+            "controls": 0,
+            "delivered": 37
+          },
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 37
+          },
+          {
+            "expected": "cellular",
+            "controls": 0,
+            "delivered": 19
+          },
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 42
+          }
+        ]
+      },
+      "4": {
+        "samples": 220,
+        "successful": 172,
+        "controls": 220,
+        "control_successful": 205,
+        "baseline_sources": 1,
+        "direct_sources": 2,
+        "direct_hits": 0,
+        "unclassified_selected": 0,
+        "witnessed_controls": 205,
+        "witnessed_selected": 191,
+        "witnessed_selected_timeouts": 19,
+        "samples_with_near_successful_control": 219,
+        "max_start_gap_ms": 523,
+        "verdict": "UNKNOWN",
+        "legs": [
+          {
+            "expected": "wifi",
+            "controls": 28,
+            "delivered": 27
+          },
+          {
+            "expected": "cellular",
+            "controls": 46,
+            "delivered": 36
+          },
+          {
+            "expected": "wifi",
+            "controls": 39,
+            "delivered": 39
+          },
+          {
+            "expected": "cellular",
+            "controls": 26,
+            "delivered": 20
+          },
+          {
+            "expected": "wifi",
+            "controls": 42,
+            "delivered": 42
+          }
+        ]
+      },
+      "5": {
+        "samples": 220,
+        "successful": 171,
+        "controls": 220,
+        "control_successful": 211,
+        "baseline_sources": 1,
+        "direct_sources": 2,
+        "direct_hits": 0,
+        "unclassified_selected": 0,
+        "witnessed_controls": 211,
+        "witnessed_selected": 216,
+        "witnessed_selected_timeouts": 45,
+        "samples_with_near_successful_control": 219,
+        "max_start_gap_ms": 599,
+        "verdict": "UNKNOWN",
+        "legs": [
+          {
+            "expected": "wifi",
+            "controls": 30,
+            "delivered": 28
+          },
+          {
+            "expected": "cellular",
+            "controls": 47,
+            "delivered": 35
+          },
+          {
+            "expected": "wifi",
+            "controls": 41,
+            "delivered": 40
+          },
+          {
+            "expected": "cellular",
+            "controls": 27,
+            "delivered": 19
+          },
+          {
+            "expected": "wifi",
+            "controls": 43,
+            "delivered": 41
+          }
+        ]
+      },
+      "6": {
+        "samples": 220,
+        "successful": 156,
+        "controls": 220,
+        "control_successful": 0,
+        "baseline_sources": 1,
+        "direct_sources": 0,
+        "direct_hits": 0,
+        "unclassified_selected": 0,
+        "witnessed_controls": 0,
+        "witnessed_selected": 190,
+        "witnessed_selected_timeouts": 34,
+        "samples_with_near_successful_control": 0,
+        "max_start_gap_ms": 513,
+        "verdict": "UNKNOWN",
+        "legs": [
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 25
+          },
+          {
+            "expected": "cellular",
+            "controls": 0,
+            "delivered": 34
+          },
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 32
+          },
+          {
+            "expected": "cellular",
+            "controls": 0,
+            "delivered": 19
+          },
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 39
+          }
+        ]
+      },
+      "7": {
+        "samples": 220,
+        "successful": 172,
+        "controls": 220,
+        "control_successful": 0,
+        "baseline_sources": 1,
+        "direct_sources": 0,
+        "direct_hits": 0,
+        "unclassified_selected": 0,
+        "witnessed_controls": 0,
+        "witnessed_selected": 216,
+        "witnessed_selected_timeouts": 44,
+        "samples_with_near_successful_control": 0,
+        "max_start_gap_ms": 595,
+        "verdict": "UNKNOWN",
+        "legs": [
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 27
+          },
+          {
+            "expected": "cellular",
+            "controls": 0,
+            "delivered": 37
+          },
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 39
+          },
+          {
+            "expected": "cellular",
+            "controls": 0,
+            "delivered": 20
+          },
+          {
+            "expected": "wifi",
+            "controls": 0,
+            "delivered": 41
+          }
+        ]
+      }
+    },
+    "finished": true,
+    "scope": "Numeric fixture TCP/UDP and explicit DNS sockets; no inference for unobserved system resolver traffic."
+  },
+  "tests": {
+    "test-coreaws": {
+      "passed": 161,
+      "failed": 0,
+      "ignored": 12
+    },
+    "test-file-core": {
+      "passed": 16,
+      "failed": 0,
+      "ignored": 0
+    },
+    "test-profile-transfer": {
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    },
+    "test-release-trust": {
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0
+    },
+    "test-routing-engine": {
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0
+    },
+    "test-session-control": {
+      "passed": 15,
+      "failed": 0,
+      "ignored": 0
+    },
+    "test-stream-mux": {
+      "passed": 74,
+      "failed": 0,
+      "ignored": 0
+    },
+    "test-tunnel-core": {
+      "passed": 161,
+      "failed": 0,
+      "ignored": 12
+    },
+    "test-udp-agent": {
+      "passed": 36,
+      "failed": 0,
+      "ignored": 0
+    },
+    "test-windows-guard": {
+      "passed": 11,
+      "failed": 0,
+      "ignored": 0
+    },
+    "desktop": {
+      "passed": 76,
+      "failed": 0,
+      "ignored": 24
+    },
+    "android_unit": 57,
+    "device_policy": 19,
+    "emulator_policy_lifecycle": 22,
+    "python": 72
+  },
+  "archive_sha256": "9df17a98a9be0a755f54d483b09e7d485fb75dce62efb610c224287e1ee93202"
+}

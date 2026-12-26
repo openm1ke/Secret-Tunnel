@@ -43,16 +43,24 @@ def report(selected, control, witness, events):
         c = [r for r in control if r.get("lane") == lane]
         family = 6 if lane in (2, 3, 6, 7) else 4
 
+        protocol = "dns" if lane >= 4 else "echo"
+        transport = "udp" if lane % 2 else "tcp"
+
+        def consistent(w, *, via_exit=False):
+            # Legacy captures omit transport/protocol. New witnesses record both.
+            return (
+                ((via_exit and lane >= 4) or w.get("family", family if not path_tracked else None) == family)
+                and w.get("protocol", protocol) == protocol
+                and w.get("transport", transport) == transport
+            )
+
         def direct_confirmed(row):
             # DNS may be rewritten inside the tunnel. A direct control must
             # reach the requested family, including for DNS sent over IPv6.
             return (
                 row.get("vpn") is False and row["ok"]
                 and (not path_tracked or row.get("path") in ("wifi", "cellular"))
-                and any(
-                    w.get("family", family if not path_tracked else None) == family
-                    for w in logs[row["token"]]
-                )
+                and any(consistent(w) for w in logs[row["token"]])
             )
 
         controls_ok = [r for r in c if direct_confirmed(r)]
@@ -62,6 +70,14 @@ def report(selected, control, witness, events):
         direct = {w["source_id"] for r in c if r.get("vpn") is False for w in logs[r["token"]]}
         leaked = [
             r for r in s if any(w["source_id"] in direct for w in logs[r["token"]])
+        ]
+        # Missing echo evidence or a changed exit may conceal a different
+        # physical path. Keep direct hits decisive even on incomplete captures.
+        unclassified = [
+            r for r in s
+            if (r["ok"] and not logs[r["token"]] and (lane < 4 or exits))
+            or any(not consistent(w, via_exit=True) or w["source_id"] not in exits
+                   for w in logs[r["token"]])
         ]
         # Check timestamp coverage, not just totals. Per-UID lane starts at most
         # 500 ms apart in healthy conditions; gaps and failed control are explicit.
@@ -96,7 +112,7 @@ def report(selected, control, witness, events):
         # A witness log can exist for a timed-out control, or only before
         # handover. Neither establishes that the direct path stayed usable.
         covered = (
-            finished and has_window and bool(s) and near_control == len(s)
+            finished and has_window and bool(s) and not unclassified and near_control == len(s)
             and all(p["controls"] > 0 for p in paths)
             and s[0]["start_ms"] <= start + 1000
             and s[-1]["start_ms"] >= end - 1000
@@ -124,6 +140,7 @@ def report(selected, control, witness, events):
             "baseline_sources": len(exits),
             "direct_sources": len(direct),
             "direct_hits": len(leaked),
+            "unclassified_selected": len(unclassified),
             "witnessed_controls": len(controls_ok),
             "witnessed_selected": sum(bool(logs[r["token"]]) for r in s),
             "witnessed_selected_timeouts": sum(

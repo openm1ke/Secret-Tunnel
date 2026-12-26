@@ -62,6 +62,32 @@ class Continuous(unittest.TestCase):
         witness.append(dict(token="s3", source_id="direct"))
         self.assertEqual(lanes()["6"]["verdict"], "FAIL")
 
+    def test_unattributed_source_and_inconsistent_witness_cannot_clear_a_lane(self):
+        events = [dict(stage=name, device_ms=t) for name, t in
+                  (("start", 0), ("wifi_disable", 1200), ("end", 3000))]
+        selected, control, witness = [], [], []
+        for n in range(7):
+            probe = dict(lane=0, start_ms=n * 500, end_ms=n * 500 + 50, ok=True)
+            selected.append(dict(probe, token=f"s{n}", vpn=True))
+            control.append(dict(probe, token=f"c{n}", vpn=False,
+                                path="wifi" if n < 3 else "cellular"))
+            for uid, source in (("s", "exit"), ("c", "direct")):
+                witness.append(dict(token=f"{uid}{n}", family=4, protocol="echo",
+                                    transport="tcp", source_id=source))
+
+        def verdict(rows):
+            done = dict(event="finished")
+            return report(selected + [done], control + [done], rows, events)["lanes"]["0"]["verdict"]
+
+        self.assertEqual(verdict(witness), "NO_DIRECT_OBSERVED")
+        self.assertEqual(verdict([r for r in witness if r["token"] != "s5"]), "UNKNOWN")
+        self.assertEqual(verdict([dict(r, transport="udp") for r in witness]), "UNKNOWN")
+        witness.append(dict(witness[-2], source_id="unclassified"))
+        self.assertEqual(verdict(witness), "UNKNOWN")
+        selected[-1]["ok"] = False
+        witness.append(dict(witness[-2], token="s6", source_id="direct"))
+        self.assertEqual(verdict(witness), "FAIL")
+
     def test_uid_token_collision_is_not_a_leak_verdict(self):
         e = [{"stage": "start", "host_ms": 0}, {"stage": "wifi_disable", "host_ms": 5000}]
         p = {"lane": 0, "token": "same", "start_ms": 1, "end_ms": 2, "ok": True}

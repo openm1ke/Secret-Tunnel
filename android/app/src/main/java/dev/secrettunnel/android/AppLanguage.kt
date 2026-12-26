@@ -41,7 +41,12 @@ internal object AppLocalization {
 internal fun tr(source: String, vararg args: Any?): String = AppLocalization.text(source, args)
 
 class TunnelApplication : Application() {
-    override fun onCreate() { super.onCreate(); AppLocalization.initialize(this) }
+    override fun onCreate() {
+        super.onCreate()
+        // Run once before any service or activity can borrow a key, including Always-on.
+        removeStaleSshKeys(cacheDir, filesDir)
+        AppLocalization.initialize(this)
+    }
 }
 
 /** Per-app locale also covers Android resources and native dialogs. */

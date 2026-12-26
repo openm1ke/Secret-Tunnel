@@ -1,0 +1,66 @@
+{
+  "release": "0.4.13",
+  "release_success": true,
+  "agent_installed": true,
+  "ssh_policy_unchanged": true,
+  "rollback_verified": true,
+  "wrong_pin_rejected": true,
+  "probe": {
+    "https_0": {
+      "code": 200,
+      "bytes": 577
+    },
+    "https_1": {
+      "code": 200,
+      "bytes": 577
+    },
+    "https_2": {
+      "code": 200,
+      "bytes": 577
+    },
+    "adaptation": {
+      "samples": 29,
+      "limited_bytes": 0,
+      "active": false
+    },
+    "normal_port": true
+  },
+  "phone": {
+    "swipes": 39,
+    "seconds": 86.3,
+    "low_motion": 1,
+    "end": {
+      "event": "end",
+      "samples": 64,
+      "elapsed": 110.00854025001172,
+      "same_process": true
+    },
+    "client": {
+      "bytes_rx": 45572037,
+      "bytes_tx": 1950285,
+      "udp_received": 38104,
+      "tcp_errors": 0,
+      "udp_credit_stall_events": 0,
+      "timeouts": 0,
+      "channel_pacing": null
+    },
+    "server": {
+      "bytes_rx": 2034966,
+      "bytes_tx": 45784351,
+      "udp_received": 5747,
+      "tcp_errors": 0,
+      "udp_credit_stall_events": 0,
+      "timeouts": 0,
+      "channel_pacing": {
+        "samples": 1169,
+        "limited_bytes": 0,
+        "active": false
+      }
+    },
+    "tcp": {
+      "total_retransmits": 27,
+      "timeouts": null,
+      "channel_pacing": null
+    }
+  }
+}

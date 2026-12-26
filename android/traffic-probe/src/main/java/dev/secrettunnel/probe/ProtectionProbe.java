@@ -12,6 +12,9 @@ import org.json.JSONObject;
 /** One authorized lab endpoint. No DNS resolution or public fallback. */
 final class ProtectionProbe {
     static void run(Activity activity) {
+        run(activity, activity.getIntent(), () -> activity.runOnUiThread(activity::finish));
+    }
+    static void run(Context activity, android.content.Intent intent, Runnable finish) {
         JSONObject out = new JSONObject();
         try {
             String host;
@@ -20,8 +23,10 @@ final class ProtectionProbe {
                 host = file.readLine();
             }
             InetAddress address = InetAddresses.parseNumericAddress(host);
-            String token = activity.getIntent().getStringExtra("lab_token");
-            if (!address.isSiteLocalAddress() || !token.matches("[a-f0-9]{24}")) return;
+            String token = intent.getStringExtra("lab_token");
+            if ((!address.isSiteLocalAddress() && !intent.getBooleanExtra("lab_public_fixture", false))
+                    || address.isAnyLocalAddress() || address.isMulticastAddress()
+                    || !token.matches("[a-f0-9]{24}")) return;
             byte[] data = token.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
             ConnectivityManager cm = activity.getSystemService(ConnectivityManager.class);
             NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
@@ -49,6 +54,6 @@ final class ProtectionProbe {
             }
         } catch (Exception ignored) {
             // The host rejects missing results and stale tokens.
-        } finally { activity.runOnUiThread(activity::finish); }
+        } finally { finish.run(); }
     }
 }

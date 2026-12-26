@@ -4,6 +4,17 @@ import org.json.JSONObject
 
 /** A result is one probe, regardless of how often the UI/service polls it. */
 internal class RouteProbePolicy {
+    companion object {
+        // A handover, a pending start or a stopped engine alone cannot
+        // change the selected route. Rust still enforces the switch cooldown.
+        fun preferReserve(
+            status: CoreSnapshot, currentLink: Boolean, established: Boolean,
+            primaryHops: Int, reserveAvailable: Boolean
+        ) = status.phase == CorePhase.FAILED &&
+            status.error == CoreErrorCode.TRANSPORT_HEARTBEAT_TIMEOUT &&
+            currentLink && established && primaryHops > 1 && reserveAvailable
+    }
+
     private var cursor=0L
     private var failures=0
     private var nextAt=0L

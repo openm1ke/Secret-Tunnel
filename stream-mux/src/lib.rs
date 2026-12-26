@@ -1754,6 +1754,15 @@ async fn write_loop<W: AsyncWrite + Unpin>(
             .frames_tx
             .fetch_add(batch.len() as u64, Ordering::Relaxed);
         for frame in &batch {
+            if frame.frame.kind == Kind::Ping {
+                if let Ok(bytes) = frame.frame.data.as_slice().try_into() {
+                    inner
+                        .heartbeat
+                        .lock()
+                        .unwrap()
+                        .flushed(u64::from_be_bytes(bytes), Instant::now());
+                }
+            }
             if frame.frame.kind == Kind::Data {
                 inner
                     .counters

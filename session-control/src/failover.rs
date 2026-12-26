@@ -22,12 +22,24 @@ impl Failover {
         }
     }
     pub fn failed(&mut self, retryable: bool, now: u64) -> bool {
+        self.route_failure(retryable, now, false)
+    }
+
+    /// The established primary chain already spent a full liveness window
+    /// without a response. Avoid another nested handshake on the same path.
+    /// The next connection still has to verify every pin and authenticate.
+    pub fn chain_heartbeat_timeout(&mut self, now: u64) -> bool {
+        self.route_failure(true, now, true)
+    }
+
+    fn route_failure(&mut self, retryable: bool, now: u64, chain_timeout: bool) -> bool {
         self.healthy_since = None;
         if !self.enabled || !retryable {
             return false;
         }
         self.failures = self.failures.saturating_add(1);
-        if self.failures < 2
+        let prefer_reserve = chain_timeout && !self.backup;
+        if (!prefer_reserve && self.failures < 2)
             || self
                 .switched_at
                 .is_some_and(|at| now.saturating_sub(at) < 30_000)
@@ -44,6 +56,22 @@ impl Failover {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn established_chain_timeout_is_not_a_generic_retry_or_a_failback() {
+        let mut off = Failover::new(false);
+        assert!(!off.chain_heartbeat_timeout(1000));
+        let mut f = Failover::new(true);
+        assert!(f.chain_heartbeat_timeout(40000));
+        assert!(f.backup);
+        assert!(!f.chain_heartbeat_timeout(41000));
+        assert!(!f.failed(true, 69000));
+        assert!(f.failed(true, 70000));
+        assert!(!f.backup);
+        assert!(!f.chain_heartbeat_timeout(71000));
+        assert!(!f.failed(false, 102000));
+        assert!(!f.backup);
+        assert_eq!(f.switches, 2);
+    }
     #[test]
     fn two_failures_switch_but_terminal_errors_never_bypass_trust() {
         let mut f = Failover::new(true);

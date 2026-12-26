@@ -357,3 +357,39 @@ python3 scripts/fault_lab/android_guard_dns.py --serial "$serial" --out "$run/gu
 Для continuous_leak_report.py полное покрытие требует завершения обеих серий, окна от start до end с wifi_disable внутри, выбранного UID в VPN и успешного прямого контроля с записью наблюдателя в пределах секунды от каждой пробы. Пропущенные края окна и разрывы более секунды дают UNKNOWN. Подтверждённое прямое попадание даёт FAIL даже при незавершённой серии.
 
 В Linux-стенде recovery.py сценарии entry, jump, exit и dns проверяют также tcp6 и udp6 до отказа и при восстановлении. Для повторения используйте команды сборки worker выше, затем --cases entry jump exit dns blackhole_backup с политикой current. Экспериментальную preflight измеряйте отдельной серией. [Замеры и ограничения](../benchmarks/protection-recovery-2026-12-26/README.md).
+
+## Молчание транспорта и резерв multi-hop
+
+Используйте одноразовую VM и Linux worker из раздела A2 и A3. Сравнивайте старый и новый worker на одном агенте. Для каждого запуска нужен новый каталог.
+
+```sh
+python3 scripts/fault_lab/recovery.py --binary "$worker" --out "$run/stall" \
+  --cases blackhole_backup pause20 downlink hang healthy brief dns jump rtt jitter loss \
+  bad_backup bad_stall_backup stop_connect stop_backoff
+python3 scripts/fault_lab/recovery_report.py "$run/stall" > "$run/stall.json"
+```
+
+В blackhole_backup требуются доставка всех пяти видов проб через второй выход и один активный владелец. В bad_stall_backup основной путь так же теряет пакеты, у резерва неверный ключ. Проверьте terminal после detected_HostKeyRejected, отсутствие второго socks_ready и данных после отказа. Для временных пауз проверяйте unexpected_reconnect независимо от доставки. При сравнении экспериментальных политик этот флаг также приводит к ненулевому коду выхода. Для каждого запуска проверьте direct_check. UNKNOWN недостаточно для заключения о защите.
+
+### Физический Android по USB
+
+Нужны единственный разблокированный телефон с разрешённой отладкой, работающий echo.py в новой VM от vm.py и отдельная установка приложения без настроенных профилей. Для этого опыта не выдавайте разрешение VPN. Соберите актуальную JNI-библиотеку для ABI телефона до сборки APK. Убедитесь, что пакетов protectionlab на устройстве ещё нет. Команды установки без замены существующих пакетов предназначены для одной сессии.
+
+```sh
+export ST_ANDROID_PROTECTION_LAB=1
+(cd android && ./gradlew :app:assembleMobileDebug :app:assembleMobileDebugAndroidTest)
+adb -d install --user 0 android/app/build/outputs/apk/mobile/debug/*.apk
+adb -d install --user 0 android/app/build/outputs/apk/androidTest/mobile/debug/*.apk
+for scenario in pause badPin stall
+do
+  python3 scripts/fault_lab/android_chain_stall.py --case "$scenario" --out "$run/$scenario.jsonl" || break
+done
+adb -d uninstall dev.secrettunnel.android.protectionlab.test
+adb -d uninstall dev.secrettunnel.android.protectionlab
+```
+
+Сценарий переносит только временный ключ из отдельного LIMA_HOME в закрытый каталог QA, открывает один adb reverse и задерживает обмен на уже открытом соединении. По окончании удаляет ключ и своё правило. При обрыве USB восстановите доступ и удалите обе временные установки. После серии удалите VM и временный каталог по инструкции выше.
+
+Две SSH-сессии проходят через один гостевой хост. Резерв открывает новую сессию к тому же гостю. При pause через 24 секунды должен вернуться новый случайный ответ в том же поколении. При stall проверяйте transport_heartbeat_timeout и backup_data, при badPin требуется pin_rejected без работающего SOCKS. Успех требует instrumentation.success. На телефоне время считают от primary_data до подтверждённого ответа, включая задержку опроса перед инъекцией. Этот тест вызывает Rust Core, решение о резерве и JNI без переключения системного VPN. Перехват и утечки выбранных UID проверяются отдельными сценариями.
+
+[Измерения 26–27 декабря](../benchmarks/transport-stall-2026-12-27/README.md)

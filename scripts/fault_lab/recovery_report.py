@@ -83,6 +83,14 @@ def summarize(rows):
 
     attempts = [r for r in future if r["event"].startswith("attempt_")]
     causes = [r["event"][9:] for r in future if r["event"].startswith("detected_")]
+    if case in {"baseline", "healthy", "brief", "pause20", "downlink", "dns", "rtt", "jitter", "loss"}:
+        # A new owner can still deliver every probe after a transient fault.
+        # Exclude retirement due to an explicit stop from this separate check.
+        running = future[:next((i for i, row in enumerate(future) if row["event"] == "stop"), len(future))]
+        result["unexpected_reconnect"] = any(
+            row["event"].startswith(("attempt_", "detected_", "retired", "failover", "socks_ready"))
+            for row in running
+        )
     ready = first("socks_ready", reversed(future))
     # Use the final attempt only for milestones of a successful connection.
     final = future[future.index(attempts[-1]) :] if attempts and ready else []
@@ -230,6 +238,7 @@ if __name__ == "__main__":
     if any(
         run["delivery"] == "FAIL"
         or run["direct_check"] == "FAIL"
+        or run.get("unexpected_reconnect")
         or run.get("peak_published", 0) > 1
         for folder in summary.values()
         for case in folder.values()

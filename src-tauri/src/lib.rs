@@ -478,13 +478,22 @@ fn route_failed(state: &AppState, generation: u64, error: &str) {
     route_failed_cause(state,generation,error,secret_tunnel_session_control::retryable(error))
 }
 fn route_failed_cause(state:&AppState,generation:u64,error:&str,retryable:bool) {
+    record_route_failure(state, generation, error, retryable, false)
+}
+fn record_route_failure(state: &AppState, generation: u64, error: &str, retryable: bool, chain_timeout: bool) {
     let mut f = state.failover.lock().unwrap();
     if f.generation != generation { return; }
     let now = f.now();
-    if f.policy.failed(retryable, now) {
+    let switched = if chain_timeout && retryable {
+        f.policy.chain_heartbeat_timeout(now)
+    } else {
+        f.policy.failed(retryable, now)
+    };
+    if switched {
         f.reason = error.chars().take(500).collect();
         *state.ip_cache.lock().unwrap()=None;
-        log_line(&state.logs, if f.policy.backup { "Резервный маршрут: переключаемся после повторного сбоя" } else { "Резервный маршрут недоступен: повторим основной после паузы" });
+        log_line(&state.logs, if chain_timeout && f.policy.backup { "Нет ответа от цепочки SSH. Проверяем резервный маршрут." }
+            else if f.policy.backup { "Резервный маршрут: переключаемся после повторного сбоя" } else { "Резервный маршрут недоступен: повторим основной после паузы" });
     }
 }
 
@@ -1900,7 +1909,9 @@ fn start_session_workers(app: tauri::AppHandle) {
                         .filter(|plan| (plan.settings.auto_reconnect || plan.settings.backup_server_id.is_some()) && retryable)
                         .map(|plan| Duration::from_secs(plan.settings.reconnect_delay_seconds.max(1).into()));
                     log_line(&state.logs, format!("Tunnel failed: {error}"));
-                    route_failed_cause(&state, runtime.generation, &error, retryable);
+                    let chain_timeout = cause == Some(secret_tunnel_core::session_api::ErrorCode::TransportHeartbeatTimeout)
+                        && runtime.handle.ssh_security().hops.len() > 1;
+                    record_route_failure(&state, runtime.generation, &error, retryable, chain_timeout);
                     state.control.failed_with_code(runtime.generation, error, cause, retry, Instant::now());
                 }
                 runtime.stop(&state.logs);

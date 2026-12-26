@@ -11,6 +11,10 @@ const ACTIVE_INTERVAL: Duration = Duration::from_secs(5);
 const IDLE_INTERVAL: Duration = Duration::from_secs(15);
 const RECENT: usize = 64;
 const MIN_TIMEOUT_MS: u64 = 60_000;
+// The lab has real recoveries without reconnects after 20 s pauses and
+// 24 s return-path outages. Leave room for TCP retransmission after return.
+const MIN_SILENCE_MS: u64 = 32_000;
+const MAX_TICK_GAP: Duration = Duration::from_secs(3);
 const MAX_TIMEOUT_MS: u64 = 180_000;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -41,6 +45,8 @@ pub(super) struct Heartbeat {
     active: bool,
     sequence: u64,
     pending: Option<(u64, Instant)>,
+    flushed: Option<Instant>,
+    silence: Option<Silence>,
     last_probe: Option<Instant>,
     acknowledged: u64,
     unexpected_pongs: u64,
@@ -53,6 +59,15 @@ pub(super) struct Heartbeat {
     recent_us: VecDeque<u64>,
     payload_bytes: (u64, u64),
     payload_at: Option<Instant>,
+}
+
+struct Silence {
+    since: Instant,
+    sampled: Instant,
+    inbound: u64,
+    demand: (u64, u64),
+    first_demand: Option<Instant>,
+    last_demand: Option<Instant>,
 }
 
 pub(super) enum Action {
@@ -93,7 +108,7 @@ impl Heartbeat {
             *sent = Instant::now() - Duration::from_secs(181);
         }
     }
-    fn timeout_ms(&self) -> u64 {
+    fn rtt_budget_ms(&self) -> u64 {
         // Be conservative on mobile handovers and long chains. Only observed
         // matching acknowledgements may lengthen the deadline.
         self.smoothed_us
@@ -101,7 +116,66 @@ impl Heartbeat {
             .saturating_add(self.jitter_us.saturating_mul(4))
             .saturating_mul(8)
             .div_ceil(1000)
-            .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
+    }
+    fn timeout_ms(&self) -> u64 {
+        self.rtt_budget_ms().clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
+    }
+    pub(super) fn flushed(&mut self, nonce: u64, now: Instant) {
+        if self.pending.is_some_and(|(id, _)| id == nonce) {
+            self.flushed = Some(now);
+        }
+    }
+
+    // Only the initiating client takes this earlier path. A queued probe, an
+    // idle connection, local backpressure or a sleeping runtime is not evidence
+    // of an unresponsive exit. The ordinary matching-PONG deadline still applies.
+    fn stalled(&mut self, now: Instant, inbound: u64, demand: (u64, u64), busy: bool) -> bool {
+        if self.flushed.is_none() || self.acknowledged == 0 || busy {
+            self.silence = None;
+            return false;
+        }
+        let Some(window) = self.silence.as_mut().filter(|w| {
+            w.inbound == inbound && now.saturating_duration_since(w.sampled) <= MAX_TICK_GAP
+        }) else {
+            self.silence = Some(Silence {
+                since: now,
+                sampled: now,
+                inbound,
+                demand,
+                first_demand: None,
+                last_demand: None,
+            });
+            return false;
+        };
+        window.sampled = now;
+        if window.demand != demand {
+            window.demand = demand;
+            window.first_demand.get_or_insert(now);
+            window.last_demand = Some(now);
+        }
+        let (Some(first), Some(last)) = (window.first_demand, window.last_demand) else {
+            return false;
+        };
+        // Require independent application activity over time, not just a
+        // burst of new opens at the end of an otherwise idle interval.
+        if last.saturating_duration_since(first) < ACTIVE_INTERVAL
+            || now.saturating_duration_since(last) > ACTIVE_INTERVAL
+        {
+            return false;
+        }
+        let silent = now.saturating_duration_since(window.since);
+        let worst_ms = self
+            .recent_us
+            .iter()
+            .max()
+            .copied()
+            .unwrap_or(0)
+            .div_ceil(1000);
+        let budget = self
+            .rtt_budget_ms()
+            .max(worst_ms.saturating_mul(4))
+            .max(MIN_SILENCE_MS);
+        silent >= Duration::from_millis(budget)
     }
     pub(super) fn step(&mut self, now: Instant) -> Action {
         if !self.active {
@@ -135,6 +209,8 @@ impl Heartbeat {
             return;
         }
         self.pending = None;
+        self.flushed = None;
+        self.silence = None;
         let us = now.duration_since(sent).as_micros().min(u64::MAX as u128) as u64;
         self.acknowledged += 1;
         self.last_ack_at_ms = Some(unix_millis());
@@ -204,7 +280,22 @@ pub(super) async fn run(inner: Arc<Inner>) {
                     .load(std::sync::atomic::Ordering::Relaxed),
                 now,
             );
-            heartbeat.step(now)
+            use std::sync::atomic::Ordering::Relaxed;
+            let c = &inner.counters;
+            if inner.config.heartbeat_initiator
+                && !inner.remote_odd
+                && heartbeat.stalled(
+                    now,
+                    c.frames_rx.load(Relaxed),
+                    (inner.next.load(Relaxed), c.bytes_tx.load(Relaxed)),
+                    c.tx_queue.load(Relaxed) != 0 || c.rx_queue.load(Relaxed) != 0,
+                )
+            {
+                heartbeat.timeouts += 1;
+                Action::Expired
+            } else {
+                heartbeat.step(now)
+            }
         };
         match action {
             Action::Wait => {}
@@ -231,6 +322,90 @@ pub(super) async fn run(inner: Arc<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn warm_probe() -> (Heartbeat, Instant, u64) {
+        let start = Instant::now();
+        let mut h = Heartbeat::new(true);
+        let Action::Probe(first) = h.step(start) else {
+            panic!("no first probe")
+        };
+        h.acknowledge(first, start + Duration::from_millis(100));
+        let sent = start + ACTIVE_INTERVAL;
+        h.payload_progress(1, 0, sent);
+        let Action::Probe(nonce) = h.step(sent) else {
+            panic!("no active probe")
+        };
+        (h, sent, nonce)
+    }
+
+    #[test]
+    fn stall_requires_a_matching_flush_and_repeated_recent_demand() {
+        for kind in [
+            "opens",
+            "data",
+            "idle",
+            "burst",
+            "stale",
+            "wrong_flush",
+            "cold",
+        ] {
+            let (mut h, sent, nonce) = warm_probe();
+            if kind == "cold" {
+                h = Heartbeat::new(true);
+                assert!(matches!(h.step(sent), Action::Probe(1)));
+                h.flushed(1, sent);
+            } else {
+                h.flushed(nonce + u64::from(kind == "wrong_flush"), sent);
+            }
+            for s in 0u64..=32 {
+                let demand = match kind {
+                    "data" => (0, s),
+                    "idle" => (0, 0),
+                    "burst" => (s.saturating_sub(30), 0),
+                    "stale" => (s.min(12), 0),
+                    _ => (s, 0),
+                };
+                let expired = h.stalled(sent + Duration::from_secs(s), 1, demand, false);
+                assert_eq!(
+                    expired,
+                    s == 32 && matches!(kind, "opens" | "data"),
+                    "{kind} {s}"
+                );
+            }
+            // Even a never-flushed probe retains the bounded ordinary timeout.
+            assert!(matches!(
+                h.step(sent + Duration::from_secs(60)),
+                Action::Expired
+            ));
+        }
+    }
+
+    #[test]
+    fn progress_pressure_and_scheduler_gaps_restart_the_silence_window() {
+        for kind in ["frame", "ack", "pressure", "sleep", "worst_rtt", "jitter"] {
+            let (mut h, sent, nonce) = warm_probe();
+            h.flushed(nonce, sent);
+            match kind {
+                "worst_rtt" => h.recent_us.push_back(12_000_000),
+                "jitter" => h.jitter_us = 1_500_000,
+                _ => {}
+            }
+            for s in 0..=40 {
+                if kind == "sleep" && (20..24).contains(&s) {
+                    continue;
+                }
+                let now = sent + Duration::from_secs(s);
+                if kind == "ack" && s == 24 {
+                    h.acknowledge(nonce, now);
+                }
+                let frames = 1 + u64::from(kind == "frame" && s >= 20);
+                assert!(
+                    !h.stalled(now, frames, (s, 0), kind == "pressure" && s == 24),
+                    "{kind} {s}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn heartbeat_ack_is_not_payload_progress_and_age_ignores_wall_clock() {

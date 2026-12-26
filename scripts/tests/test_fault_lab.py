@@ -61,6 +61,20 @@ class Lab(unittest.TestCase):
         rows[4]["hits"] = 1
         self.assertEqual(control(rows), "FAIL")
 
+    def test_transient_pause_must_not_replace_the_session_even_when_delivery_passes(self):
+        from fault_lab.recovery_report import summarize
+        rows = [dict(case="pause20", event="fault", us=0)]
+        rows += [dict(event="probe", us=i*1000, kind=kind, exit=1)
+                 for i, kind in enumerate(("tcp", "udp", "dns"), 1)]
+        rows += [dict(event="stop", us=4000), dict(event="retired", us=5000),
+                 dict(event="finished", delivery=True, us=6000)]
+        self.assertFalse(summarize(rows)["unexpected_reconnect"])
+        rows[1:1] = [dict(event="retired", us=100), dict(event="attempt_primary", us=200),
+                     dict(event="socks_ready", us=300)]
+        result = summarize(rows)
+        self.assertEqual(result["delivery"], "PASS")
+        self.assertTrue(result["unexpected_reconnect"])
+
     def test_backup_requires_all_three_responses_from_second_exit(self):
         from fault_lab.recovery_report import summarize
         rows = [dict(case="backup", event="fault", us=0),

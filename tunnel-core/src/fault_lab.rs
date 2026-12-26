@@ -379,8 +379,13 @@ fn recovery_worker() {
             mark("preflight_verified");
             routes.backup = true;
             mark("failover");
-        } else if routes.failed(retry, elapsed()) {
-            mark("failover");
+        } else {
+            let switch = if hops > 1 && !routes.backup && error.code == StartupCode::TransportHeartbeatTimeout {
+                routes.chain_heartbeat_timeout(elapsed())
+            } else {
+                routes.failed(retry, elapsed())
+            };
+            if switch { mark("failover"); }
         }
         control.failed(
             gen,

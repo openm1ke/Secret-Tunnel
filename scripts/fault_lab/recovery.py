@@ -35,6 +35,7 @@ CASES = (
     "silent",
     "blackhole_backup",
     "bad_backup",
+    "bad_stall_backup",
     "stop_preflight",
     "both_unavailable",
     "downlink",
@@ -517,7 +518,9 @@ def experiment(case, user, policy="current", duration="0"):
         "backup" if case in ("stop_preflight", "both_unavailable") else case
     )
     env["ST_LAB_POLICY"] = policy
-    if case == "bad_backup":
+    if case == "bad_stall_backup":
+        env["ST_LAB_CASE"] = "blackhole_backup"
+    if case in ("bad_backup", "bad_stall_backup"):
         env["ST_LAB_BACKUP"] = env["ST_LAB_PRIMARY"]
     if case in MODES:
         import performance
@@ -584,6 +587,7 @@ def experiment(case, user, policy="current", duration="0"):
         "backup",
         "blackhole_backup",
         "bad_backup",
+        "bad_stall_backup",
         "stop_preflight",
         "both_unavailable",
         "stop_connect",
@@ -655,8 +659,25 @@ def experiment(case, user, policy="current", duration="0"):
         return stage.is_set()
 
     emit("fault", policy=policy, load1=os.getloadavg()[0])
-    if case == "bad_backup":
-        inject("backup", ns)
+    if case in ("bad_backup", "bad_stall_backup"):
+        if case == "bad_stall_backup":
+            inject("blackhole_backup", ns)
+            # Keep demanding data while the primary is silent. The wrong
+            # reserve key must stop recovery before a new listener appears.
+            deadline = time.monotonic() + 95
+            while client.poll() is None and time.monotonic() < deadline:
+                for kind in kinds:
+                    try:
+                        value = probe(kind)
+                    except (OSError, EOFError):
+                        value = None
+                    emit("probe", kind=kind, exit=value)
+                    monitor.sample(emit)
+                    if value == 2:
+                        raise RuntimeError("unverified reserve delivered data")
+                time.sleep(0.15)
+        else:
+            inject("backup", ns)
         if wait_exit(12) != 0:
             raise RuntimeError("owner failed")
         reader.join(1)

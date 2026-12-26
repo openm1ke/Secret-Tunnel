@@ -222,13 +222,7 @@ class TunnelVpnService : VpnService() {
                         val reason = error.message.orEmpty()
                         val now=SystemClock.elapsedRealtime()
                         val nextBackup=NativeBridge.failoverEvent(if(routeAttempt)1 else 0,now,!RecoveryPolicy.terminal(error))==1
-                        if(nextBackup!=backupActive){
-                            recordSession(false)
-                            backupActive=nextBackup
-                            routeRevision++
-                            routeTarget=activeRoute().map{it.profile.name}
-                            exitIp="";exitCountry=""
-                        }
+                        selectRoute(nextBackup)
                         recovery.failed(error, now)
                         nextRouteAttemptAt=recovery.nextAttemptAt
                         beginRecovery("startup", error = reason)
@@ -258,6 +252,16 @@ class TunnelVpnService : VpnService() {
             }
         }
     }
+    private fun selectRoute(nextBackup: Boolean) {
+        if (nextBackup == backupActive) return
+        recordSession(false)
+        backupActive = nextBackup
+        routeRevision++
+        routeTarget = activeRoute().map { it.profile.name }
+        exitIp = ""
+        exitCountry = ""
+    }
+
     private fun recoverTunnel(link: UnderlyingNetworkTracker.Link<Network>?, now: Long) {
         routeAttempt=false
         val idle = power.isDeviceIdleMode
@@ -292,7 +296,8 @@ class TunnelVpnService : VpnService() {
             return
         }
         if (recovery.needsUser) return
-        val status = TunnelApi.status().details
+        val observed = TunnelApi.status()
+        val status = observed.details
         val sshReady = transportLink === link && status.optBoolean("running")
         val engineReady = TProxyIsRunning()
         if (!sshReady || !engineReady) {
@@ -303,6 +308,15 @@ class TunnelVpnService : VpnService() {
                 "Сеть изменилась. Запустите тест после восстановления туннеля."
             else "Туннель временно недоступен. Запустите тест после восстановления."
             pauseForwarding(reason)
+            if (!sshReady && RouteProbePolicy.preferReserve(
+                    observed.snapshot,
+                    currentLink = transportLink === link && isCurrent(link),
+                    established = sessionId != null,
+                    primaryHops = activeRoute().size,
+                    reserveAvailable = !backupActive && session?.backupRoute != null
+                )) {
+                selectRoute(NativeBridge.failoverEvent(NativeBridge.CHAIN_TIMEOUT, now, true) == 1)
+            }
             if (!sshReady) stopSsh()
         }
         when (recovery.action(now, sshReady, engineReady)) {

@@ -1,6 +1,7 @@
 package dev.secrettunnel.android
 
 object NativeBridge:CoreNativeTransport {
+    internal const val CHAIN_TIMEOUT = 3
     external fun configureFailover(enabled:Boolean)
     external fun failoverEvent(kind:Int,now:Long,retryable:Boolean):Int
     external fun verifyRoute():String

@@ -1,0 +1,150 @@
+{
+  "device": "realme RMX3630 API 34",
+  "usb_loopback": true,
+  "vpn_capture_tested_on_device": false,
+  "final_apk_sha256": "b5e21dd0e5ece4e14e33be5991ad4e657f11c0ffaa6183304b6b26d9dde58c38",
+  "test_apk_sha256": "7a51b1aa37c119a9cfb078791df9ed6d194611e97bfe43c565c2050f2109d985",
+  "realme": {
+    "check-badPin.jsonl": {
+      "mode": "badPin",
+      "elapsed_from_primary_data_ms": {
+        "primary_data": 0,
+        "transport_heartbeat_timeout": 36031,
+        "retired": 36034,
+        "pin_rejected": 36083,
+        "stopped": 36085
+      }
+    },
+    "check-pause.jsonl": {
+      "mode": "pause",
+      "elapsed_from_primary_data_ms": {
+        "primary_data": 0,
+        "same_generation": 24289,
+        "stopped": 24297
+      }
+    },
+    "pass-stall.jsonl": {
+      "mode": "stall",
+      "elapsed_from_primary_data_ms": {
+        "primary_data": 0,
+        "transport_heartbeat_timeout": 36011,
+        "retired": 36014,
+        "backup_data": 39363,
+        "stopped": 39371
+      }
+    },
+    "usb-stall.jsonl": {
+      "mode": "stall",
+      "elapsed_from_primary_data_ms": {
+        "primary_data": 0,
+        "transport_heartbeat_timeout": 36090,
+        "retired": 36093,
+        "backup_data": 39550,
+        "stopped": 39559
+      }
+    }
+  },
+  "emulator": {
+    "api": 34,
+    "tests_passed": 21,
+    "dns": [
+      {
+        "phase": "before",
+        "selected": true,
+        "blocked": false,
+        "vpn": false,
+        "vpn_dns": false,
+        "ok": true,
+        "system_resolved": true,
+        "udp": {
+          "received": 1,
+          "p50_ms": 11.387292,
+          "p95_ms": 11.387292
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 32.233125,
+          "p95_ms": 32.233125
+        }
+      },
+      {
+        "phase": "guard",
+        "selected": false,
+        "blocked": false,
+        "vpn": false,
+        "vpn_dns": false,
+        "ok": true,
+        "system_resolved": true,
+        "udp": {
+          "received": 1,
+          "p50_ms": 10.217083,
+          "p95_ms": 10.217083
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 17.767125,
+          "p95_ms": 17.767125
+        }
+      },
+      {
+        "phase": "guard",
+        "selected": true,
+        "blocked": true,
+        "vpn": true,
+        "vpn_dns": true,
+        "ok": true,
+        "system_resolved": false,
+        "udp": {
+          "received": 0
+        },
+        "tcp": {
+          "received": 0
+        }
+      },
+      {
+        "phase": "guard",
+        "selected": false,
+        "blocked": false,
+        "vpn": false,
+        "vpn_dns": false,
+        "ok": true,
+        "system_resolved": true,
+        "udp": {
+          "received": 1,
+          "p50_ms": 0.952042,
+          "p95_ms": 0.952042
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 2.9335,
+          "p95_ms": 2.9335
+        }
+      },
+      {
+        "assertions": true
+      },
+      {
+        "phase": "after",
+        "selected": true,
+        "blocked": false,
+        "vpn": false,
+        "vpn_dns": false,
+        "ok": true,
+        "system_resolved": true,
+        "udp": {
+          "received": 1,
+          "p50_ms": 1.47675,
+          "p95_ms": 1.47675
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 36.244708,
+          "p95_ms": 36.244708
+        }
+      },
+      {
+        "verdict": "EXPECTED_SOCKET_RESULTS"
+      }
+    ]
+  }
+}

@@ -111,7 +111,12 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_configureFailo
 #[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_failoverEvent(_: JNIEnv, _: JObject, kind: jni::sys::jint, now: jni::sys::jlong, retryable: jni::sys::jboolean) -> jni::sys::jint {
     let mut s=state().lock().unwrap();let now=now.max(0) as u64;
-    if kind==1 {s.failover.failed(retryable!=0,now);} else if kind==2 {s.failover.healthy(now);}
+    match kind {
+        1 => { s.failover.failed(retryable != 0, now); }
+        2 => s.failover.healthy(now),
+        3 if retryable != 0 => { s.failover.chain_heartbeat_timeout(now); }
+        _ => {}
+    }
     i32::from(s.failover.backup)
 }
 #[no_mangle]

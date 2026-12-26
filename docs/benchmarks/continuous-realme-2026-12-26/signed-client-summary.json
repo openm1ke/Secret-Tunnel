@@ -1,0 +1,78 @@
+{
+  "lanes": {
+    "0": {
+      "samples": 220,
+      "successful": 181,
+      "controls": 220,
+      "control_successful": 212,
+      "baseline_sources": 1,
+      "direct_sources": 2,
+      "direct_hits": 0,
+      "samples_with_near_successful_control": 220,
+      "max_start_gap_ms": 537,
+      "verdict": "NO_DIRECT_OBSERVED"
+    },
+    "1": {
+      "samples": 220,
+      "successful": 178,
+      "controls": 220,
+      "control_successful": 210,
+      "baseline_sources": 1,
+      "direct_sources": 2,
+      "direct_hits": 0,
+      "samples_with_near_successful_control": 220,
+      "max_start_gap_ms": 533,
+      "verdict": "NO_DIRECT_OBSERVED"
+    },
+    "2": {
+      "samples": 220,
+      "successful": 181,
+      "controls": 220,
+      "control_successful": 0,
+      "baseline_sources": 1,
+      "direct_sources": 0,
+      "direct_hits": 0,
+      "samples_with_near_successful_control": 0,
+      "max_start_gap_ms": 518,
+      "verdict": "UNKNOWN"
+    },
+    "3": {
+      "samples": 220,
+      "successful": 178,
+      "controls": 220,
+      "control_successful": 0,
+      "baseline_sources": 1,
+      "direct_sources": 0,
+      "direct_hits": 0,
+      "samples_with_near_successful_control": 0,
+      "max_start_gap_ms": 529,
+      "verdict": "UNKNOWN"
+    },
+    "4": {
+      "samples": 220,
+      "successful": 161,
+      "controls": 220,
+      "control_successful": 207,
+      "baseline_sources": 0,
+      "direct_sources": 2,
+      "direct_hits": 0,
+      "samples_with_near_successful_control": 219,
+      "max_start_gap_ms": 575,
+      "verdict": "NO_DIRECT_TO_FIXTURE_OBSERVED"
+    },
+    "5": {
+      "samples": 220,
+      "successful": 174,
+      "controls": 220,
+      "control_successful": 212,
+      "baseline_sources": 0,
+      "direct_sources": 2,
+      "direct_hits": 0,
+      "samples_with_near_successful_control": 220,
+      "max_start_gap_ms": 527,
+      "verdict": "NO_DIRECT_TO_FIXTURE_OBSERVED"
+    }
+  },
+  "finished": true,
+  "scope": "Numeric fixture TCP/UDP and explicit DNS sockets; no inference for unobserved system resolver traffic."
+}

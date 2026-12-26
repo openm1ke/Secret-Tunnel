@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.4.14 — 2026-12-26
+## 0.4.15 — 2026-12-26
+
+- Fix Android selected-app traffic escaping during network recovery by retaining one VPN network and both address families throughout the session.
+- Block forwarding for all selected apps while SSH recovers. Explicit stop still ends capture.
+- Validate the fix with continuous TCP, UDP and DNS probes on realme, including recovery of IPv6 delivery through the German exit. Direct IPv6 leak validation still needs an IPv6-capable physical network.
+- Update desktop etherparse to 0.21.2 following the dependency audit.
+
+## 0.4.14 — 2026-12-26 (unpublished)
 
 - Keep Android VPN capture stable during network recovery. Continuous real-device probes found selected UID traffic escaping while VPN routes were replaced.
 - Capture both address families throughout the session. Stop forwarding while SSH recovers, retaining all selected applications inside the VPN until recovery or an explicit stop.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.14 — 2026-12-26
+
+- Keep Android VPN capture stable during network recovery. Continuous real-device probes found selected UID traffic escaping while VPN routes were replaced.
+- Capture both address families throughout the session. Stop forwarding while SSH recovers, retaining all selected applications inside the VPN until recovery or an explicit stop.
+- Add continuous IPv4, IPv6 and DNS probes with separate control UIDs and bounded test fixtures. Direct IPv6 leak validation still requires an IPv6-capable physical network.
+
 ## 0.4.13 — 2026-12-26
 
 - Automatically adapt Linux agent SSH channel output to recent TCP reordering and severe RTT growth. Supported servers use their existing SSH port and service. Unsupported telemetry keeps ordinary SSH delivery.

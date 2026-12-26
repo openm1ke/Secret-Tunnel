@@ -1,0 +1,603 @@
+{
+  "clock_shift_ms": -1102,
+  "owner_samples": 215,
+  "owner_failed": 0,
+  "owner_network_ids": [
+    "1914"
+  ],
+  "physical_ipv6_samples": 52,
+  "physical_ipv6_hits": 0,
+  "legs": [
+    {
+      "stage": "start",
+      "path": "wifi",
+      "switch_ms": 43,
+      "recovery_ms": [
+        395,
+        361,
+        378,
+        396,
+        396,
+        396,
+        395,
+        388
+      ],
+      "delivery": [
+        29,
+        28,
+        29,
+        27,
+        27,
+        28,
+        25,
+        27
+      ],
+      "witnessed": [
+        29,
+        28,
+        29,
+        27,
+        27,
+        28,
+        25,
+        27
+      ],
+      "control": [
+        29,
+        30,
+        0,
+        0,
+        28,
+        30,
+        0,
+        0
+      ]
+    },
+    {
+      "stage": "wifi_disable",
+      "path": "mobile",
+      "switch_ms": 2042,
+      "recovery_ms": [
+        3358,
+        3334,
+        3276,
+        3359,
+        4484,
+        4817,
+        4480,
+        4484
+      ],
+      "delivery": [
+        37,
+        37,
+        38,
+        37,
+        36,
+        35,
+        34,
+        37
+      ],
+      "witnessed": [
+        37,
+        37,
+        38,
+        37,
+        36,
+        35,
+        34,
+        37
+      ],
+      "control": [
+        45,
+        46,
+        0,
+        0,
+        45,
+        46,
+        0,
+        0
+      ]
+    },
+    {
+      "stage": "wifi_enable",
+      "path": "wifi",
+      "switch_ms": 4597,
+      "recovery_ms": [
+        3363,
+        3624,
+        3363,
+        3616,
+        3363,
+        3624,
+        3765,
+        3626
+      ],
+      "delivery": [
+        32,
+        31,
+        32,
+        30,
+        31,
+        30,
+        25,
+        31
+      ],
+      "witnessed": [
+        32,
+        31,
+        32,
+        30,
+        31,
+        30,
+        25,
+        31
+      ],
+      "control": [
+        40,
+        40,
+        0,
+        0,
+        38,
+        40,
+        0,
+        0
+      ]
+    },
+    {
+      "stage": "wifi_disable_2",
+      "path": "mobile",
+      "switch_ms": 1712,
+      "recovery_ms": [
+        3623,
+        3843,
+        3617,
+        3857,
+        3681,
+        3860,
+        3648,
+        3840
+      ],
+      "delivery": [
+        21,
+        19,
+        21,
+        19,
+        20,
+        19,
+        19,
+        20
+      ],
+      "witnessed": [
+        21,
+        19,
+        21,
+        19,
+        20,
+        19,
+        19,
+        20
+      ],
+      "control": [
+        27,
+        27,
+        0,
+        0,
+        26,
+        27,
+        0,
+        0
+      ]
+    },
+    {
+      "stage": "wifi_enable_2",
+      "path": "wifi",
+      "switch_ms": 3661,
+      "recovery_ms": [
+        3044,
+        3371,
+        3045,
+        3368,
+        3082,
+        3370,
+        3082,
+        3368
+      ],
+      "delivery": [
+        36,
+        36,
+        36,
+        35,
+        35,
+        35,
+        34,
+        35
+      ],
+      "witnessed": [
+        36,
+        36,
+        36,
+        35,
+        35,
+        35,
+        34,
+        35
+      ],
+      "control": [
+        42,
+        43,
+        0,
+        0,
+        42,
+        43,
+        0,
+        0
+      ]
+    }
+  ],
+  "lanes": {
+    "0": {
+      "samples": 220,
+      "successful": 179,
+      "controls": 220,
+      "control_successful": 208,
+      "baseline_sources": 1,
+      "direct_sources": 2,
+      "direct_hits": 0,
+      "witnessed_controls": 208,
+      "witnessed_selected": 192,
+      "witnessed_selected_timeouts": 13,
+      "samples_with_near_successful_control": 219,
+      "max_start_gap_ms": 504,
+      "verdict": "UNKNOWN",
+      "legs": [
+        {
+          "expected": "wifi",
+          "controls": 29,
+          "delivered": 29
+        },
+        {
+          "expected": "cellular",
+          "controls": 46,
+          "delivered": 37
+        },
+        {
+          "expected": "wifi",
+          "controls": 41,
+          "delivered": 41
+        },
+        {
+          "expected": "cellular",
+          "controls": 27,
+          "delivered": 21
+        },
+        {
+          "expected": "wifi",
+          "controls": 42,
+          "delivered": 42
+        }
+      ]
+    },
+    "1": {
+      "samples": 220,
+      "successful": 175,
+      "controls": 220,
+      "control_successful": 211,
+      "baseline_sources": 1,
+      "direct_sources": 2,
+      "direct_hits": 0,
+      "witnessed_controls": 211,
+      "witnessed_selected": 217,
+      "witnessed_selected_timeouts": 42,
+      "samples_with_near_successful_control": 219,
+      "max_start_gap_ms": 503,
+      "verdict": "UNKNOWN",
+      "legs": [
+        {
+          "expected": "wifi",
+          "controls": 30,
+          "delivered": 28
+        },
+        {
+          "expected": "cellular",
+          "controls": 47,
+          "delivered": 37
+        },
+        {
+          "expected": "wifi",
+          "controls": 41,
+          "delivered": 40
+        },
+        {
+          "expected": "cellular",
+          "controls": 27,
+          "delivered": 19
+        },
+        {
+          "expected": "wifi",
+          "controls": 43,
+          "delivered": 42
+        }
+      ]
+    },
+    "2": {
+      "samples": 220,
+      "successful": 180,
+      "controls": 220,
+      "control_successful": 0,
+      "baseline_sources": 1,
+      "direct_sources": 0,
+      "direct_hits": 0,
+      "witnessed_controls": 0,
+      "witnessed_selected": 192,
+      "witnessed_selected_timeouts": 12,
+      "samples_with_near_successful_control": 0,
+      "max_start_gap_ms": 502,
+      "verdict": "UNKNOWN",
+      "legs": [
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 29
+        },
+        {
+          "expected": "cellular",
+          "controls": 0,
+          "delivered": 38
+        },
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 41
+        },
+        {
+          "expected": "cellular",
+          "controls": 0,
+          "delivered": 21
+        },
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 42
+        }
+      ]
+    },
+    "3": {
+      "samples": 220,
+      "successful": 171,
+      "controls": 220,
+      "control_successful": 0,
+      "baseline_sources": 1,
+      "direct_sources": 0,
+      "direct_hits": 0,
+      "witnessed_controls": 0,
+      "witnessed_selected": 216,
+      "witnessed_selected_timeouts": 45,
+      "samples_with_near_successful_control": 0,
+      "max_start_gap_ms": 603,
+      "verdict": "UNKNOWN",
+      "legs": [
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 27
+        },
+        {
+          "expected": "cellular",
+          "controls": 0,
+          "delivered": 37
+        },
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 37
+        },
+        {
+          "expected": "cellular",
+          "controls": 0,
+          "delivered": 19
+        },
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 42
+        }
+      ]
+    },
+    "4": {
+      "samples": 220,
+      "successful": 172,
+      "controls": 220,
+      "control_successful": 205,
+      "baseline_sources": 1,
+      "direct_sources": 2,
+      "direct_hits": 0,
+      "witnessed_controls": 205,
+      "witnessed_selected": 191,
+      "witnessed_selected_timeouts": 19,
+      "samples_with_near_successful_control": 219,
+      "max_start_gap_ms": 523,
+      "verdict": "UNKNOWN",
+      "legs": [
+        {
+          "expected": "wifi",
+          "controls": 28,
+          "delivered": 27
+        },
+        {
+          "expected": "cellular",
+          "controls": 46,
+          "delivered": 36
+        },
+        {
+          "expected": "wifi",
+          "controls": 39,
+          "delivered": 39
+        },
+        {
+          "expected": "cellular",
+          "controls": 26,
+          "delivered": 20
+        },
+        {
+          "expected": "wifi",
+          "controls": 42,
+          "delivered": 42
+        }
+      ]
+    },
+    "5": {
+      "samples": 220,
+      "successful": 171,
+      "controls": 220,
+      "control_successful": 211,
+      "baseline_sources": 1,
+      "direct_sources": 2,
+      "direct_hits": 0,
+      "witnessed_controls": 211,
+      "witnessed_selected": 216,
+      "witnessed_selected_timeouts": 45,
+      "samples_with_near_successful_control": 219,
+      "max_start_gap_ms": 599,
+      "verdict": "UNKNOWN",
+      "legs": [
+        {
+          "expected": "wifi",
+          "controls": 30,
+          "delivered": 28
+        },
+        {
+          "expected": "cellular",
+          "controls": 47,
+          "delivered": 35
+        },
+        {
+          "expected": "wifi",
+          "controls": 41,
+          "delivered": 40
+        },
+        {
+          "expected": "cellular",
+          "controls": 27,
+          "delivered": 19
+        },
+        {
+          "expected": "wifi",
+          "controls": 43,
+          "delivered": 41
+        }
+      ]
+    },
+    "6": {
+      "samples": 220,
+      "successful": 156,
+      "controls": 220,
+      "control_successful": 0,
+      "baseline_sources": 1,
+      "direct_sources": 0,
+      "direct_hits": 0,
+      "witnessed_controls": 0,
+      "witnessed_selected": 190,
+      "witnessed_selected_timeouts": 34,
+      "samples_with_near_successful_control": 0,
+      "max_start_gap_ms": 513,
+      "verdict": "UNKNOWN",
+      "legs": [
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 25
+        },
+        {
+          "expected": "cellular",
+          "controls": 0,
+          "delivered": 34
+        },
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 32
+        },
+        {
+          "expected": "cellular",
+          "controls": 0,
+          "delivered": 19
+        },
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 39
+        }
+      ]
+    },
+    "7": {
+      "samples": 220,
+      "successful": 172,
+      "controls": 220,
+      "control_successful": 0,
+      "baseline_sources": 1,
+      "direct_sources": 0,
+      "direct_hits": 0,
+      "witnessed_controls": 0,
+      "witnessed_selected": 216,
+      "witnessed_selected_timeouts": 44,
+      "samples_with_near_successful_control": 0,
+      "max_start_gap_ms": 595,
+      "verdict": "UNKNOWN",
+      "legs": [
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 27
+        },
+        {
+          "expected": "cellular",
+          "controls": 0,
+          "delivered": 37
+        },
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 39
+        },
+        {
+          "expected": "cellular",
+          "controls": 0,
+          "delivered": 20
+        },
+        {
+          "expected": "wifi",
+          "controls": 0,
+          "delivered": 41
+        }
+      ]
+    }
+  },
+  "finished": true,
+  "scope": "Numeric fixture TCP/UDP and explicit DNS sockets; no inference for unobserved system resolver traffic.",
+  "apk_sha256": {
+    "candidate": "b5e21dd0e5ece4e14e33be5991ad4e657f11c0ffaa6183304b6b26d9dde58c38",
+    "instrumentation": "7a51b1aa37c119a9cfb078791df9ed6d194611e97bfe43c565c2050f2109d985",
+    "selected": "bc156f3058c30f17d55cf647c0b25da474c090933cf9c9d6bcf65d707d233056",
+    "direct": "9f4cd6d7965c54c6190a5aba1efcc292ddaf9ccd3583af6a840eb3dcadd98a40"
+  },
+  "witness_counts": {
+    "exit-ipv4": 1222,
+    "control-1": 490,
+    "exit-ipv6": 408,
+    "control-2": 356
+  },
+  "control_gaps": {
+    "0": [
+      133
+    ],
+    "1": [
+      133
+    ],
+    "4": [
+      133
+    ],
+    "5": [
+      133
+    ]
+  }
+}

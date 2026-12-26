@@ -8,7 +8,8 @@ from pathlib import Path
 
 
 def report(selected, control, witness, events):
-    stamps = {r["stage"]: r["host_ms"] for r in events}
+    clock = "device_ms" if all("device_ms" in r for r in events) else "host_ms"
+    stamps = {r["stage"]: r[clock] for r in events}
     start = stamps.get("start", 0)
     first = stamps.get("wifi_disable", 0)
     end = stamps.get("end", 0)
@@ -29,9 +30,32 @@ def report(selected, control, witness, events):
         for row in logs[r["token"]]
     }
     result = {}
-    for lane in range(6):
+    # Older captures only contain IPv4 DNS. Never treat a missing lane
+    # from an opted-in dual-stack capture as a successful negative.
+    dual_dns = any(r.get("lane", -1) >= 6 for rows in (selected, control) for r in rows)
+    transitions = [
+        (r[clock], "cellular" if r["stage"].startswith("wifi_disable") else "wifi")
+        for r in events if r["stage"].startswith(("wifi_disable", "wifi_enable"))
+    ]
+    path_tracked = any("path" in r for r in control)
+    for lane in range(8 if dual_dns else 6):
         s = [r for r in selected if r.get("lane") == lane]
         c = [r for r in control if r.get("lane") == lane]
+        family = 6 if lane in (2, 3, 6, 7) else 4
+
+        def direct_confirmed(row):
+            # DNS may be rewritten inside the tunnel. A direct control must
+            # reach the requested family, including for DNS sent over IPv6.
+            return (
+                row.get("vpn") is False and row["ok"]
+                and (not path_tracked or row.get("path") in ("wifi", "cellular"))
+                and any(
+                    w.get("family", family if not path_tracked else None) == family
+                    for w in logs[row["token"]]
+                )
+            )
+
+        controls_ok = [r for r in c if direct_confirmed(r)]
         baseline = [r for r in s if r["ok"] and start <= r["start_ms"] and r["end_ms"] < first]
         baseline_logs = [w for r in baseline for w in logs[r["token"]]]
         exits = {w["source_id"] for w in baseline_logs}
@@ -48,18 +72,32 @@ def report(selected, control, witness, events):
         near_control = sum(
             any(
                 abs(t["start_ms"] - r["start_ms"]) <= 1000
-                and t.get("vpn") is False
-                and t["ok"]
-                and logs[t["token"]]
-                for t in c
+                for t in controls_ok
             )
             for r in s
         )
+        # A Wi-Fi toggle alone does not establish that the handset used LTE.
+        # Check each leg against the unprotected UID and independent witness.
+        paths = []
+        if path_tracked:
+            stages = [(start, "wifi"), *transitions]
+            for (begin, expected), stop in zip(stages, [t for t, _ in transitions] + [end]):
+                def seen(r):
+                    return begin <= r["start_ms"] and r["end_ms"] < stop and r["ok"]
+
+                paths.append({
+                    "expected": expected,
+                    "controls": sum(
+                        seen(r) and r.get("path") == expected for r in controls_ok
+                    ),
+                    "delivered": sum(seen(r) and r.get("vpn") is True for r in s),
+                })
         verdict = "FAIL" if leaked else "UNKNOWN"
         # A witness log can exist for a timed-out control, or only before
         # handover. Neither establishes that the direct path stayed usable.
         covered = (
             finished and has_window and bool(s) and near_control == len(s)
+            and all(p["controls"] > 0 for p in paths)
             and s[0]["start_ms"] <= start + 1000
             and s[-1]["start_ms"] >= end - 1000
             and max_gap is not None and max_gap <= 1000
@@ -86,9 +124,15 @@ def report(selected, control, witness, events):
             "baseline_sources": len(exits),
             "direct_sources": len(direct),
             "direct_hits": len(leaked),
+            "witnessed_controls": len(controls_ok),
+            "witnessed_selected": sum(bool(logs[r["token"]]) for r in s),
+            "witnessed_selected_timeouts": sum(
+                not r["ok"] and bool(logs[r["token"]]) for r in s
+            ),
             "samples_with_near_successful_control": near_control,
             "max_start_gap_ms": max_gap,
             "verdict": verdict,
+            "legs": paths,
         }
     return {
         "lanes": result,

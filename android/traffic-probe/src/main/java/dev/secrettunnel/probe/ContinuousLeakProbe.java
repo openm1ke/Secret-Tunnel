@@ -38,8 +38,10 @@ final class ContinuousLeakProbe {
                         catch(IOException error){throw new java.io.UncheckedIOException(error);}
                     }
                 };
-                ScheduledExecutorService pool=Executors.newScheduledThreadPool(6);
-                for (int lane=0;lane<6;lane++) {
+                // Keep the original lane numbers for comparison with archived runs.
+                int lanes=config.optBoolean("dns_ipv6",false)?8:6;
+                ScheduledExecutorService pool=Executors.newScheduledThreadPool(lanes);
+                for (int lane=0;lane<lanes;lane++) {
                     final int kind=lane;
                     final java.util.concurrent.atomic.AtomicInteger seq=new java.util.concurrent.atomic.AtomicInteger();
                     pool.scheduleAtFixedRate(()->{
@@ -52,11 +54,17 @@ final class ContinuousLeakProbe {
                         int dnsRcode=-1;
                         String error="";
                         boolean dns=kind>=4,tcp=(kind%2)==0;
-                        InetAddress dest=kind>=2&&kind<4?v6:v4;
+                        InetAddress dest=(kind==2||kind==3||kind>=6)?v6:v4;
                         int port=dns?53:32010;
                         try {
                             NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
                             row.put("vpn",caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
+                            if (config.optBoolean("control",false)) {
+                                String path = caps == null ? "none" :
+                                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "wifi" :
+                                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "cellular" : "other";
+                                row.put("path",path);
+                            }
                             byte[] data=token.getBytes(StandardCharsets.US_ASCII);
                             if(dns) {
                                 ByteArrayOutputStream b=new ByteArrayOutputStream();

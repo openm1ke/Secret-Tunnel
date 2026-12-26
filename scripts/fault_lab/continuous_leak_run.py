@@ -46,11 +46,15 @@ def main():
             data = shell("dumpsys", "connectivity")
             rows = [r for r in data.splitlines() if owner in r]
             networks = [m[1] for r in rows if (m := re.search(r"network\{(\d+)\}", r))]
+            # Compare probe windows on the phone's clock. Wall time on
+            # the host can drift by more than a complete control interval.
+            device_ms = int(shell("date", "+%s%3N"))
             print(
                 json.dumps(
                     {
                         "stage": stage,
                         "host_ms": time.time_ns() // 1000000,
+                        "device_ms": device_ms,
                         "vpn": bool(rows),
                         "networks": networks,
                     }

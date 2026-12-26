@@ -38,6 +38,30 @@ class Continuous(unittest.TestCase):
         events.pop()
         self.assertEqual(verdict(s, c, witness), "UNKNOWN")
 
+    def test_ipv6_dns_needs_direct_observation_on_every_physical_network(self):
+        events = [dict(stage=name, device_ms=t, host_ms=t+1500) for name, t in
+                  (("start", 0), ("wifi_disable", 1000), ("wifi_enable", 2000), ("end", 3000))]
+        selected, control, witness = [], [], []
+        for n in range(7):
+            probe = dict(lane=6, start_ms=n * 500, end_ms=n * 500 + 50, ok=True)
+            selected.append(dict(probe, token=f"s{n}", vpn=True))
+            control.append(dict(probe, token=f"c{n}", vpn=False, path="wifi"))
+            witness.extend([dict(token=f"s{n}", source_id="exit"), dict(token=f"c{n}", source_id="direct", family=6)])
+        selected.append(dict(event="finished"))
+        control.append(dict(event="finished"))
+        def lanes():
+            return report(selected, control, witness, events)["lanes"]
+        self.assertEqual(lanes()["6"]["verdict"], "UNKNOWN")
+        control[2]["path"] = control[3]["path"] = "cellular"
+        self.assertEqual(lanes()["6"]["verdict"], "NO_DIRECT_OBSERVED")
+        self.assertEqual(lanes()["7"]["verdict"], "UNKNOWN")
+        for row in witness:
+            row["family"] = 4
+        self.assertEqual(lanes()["6"]["verdict"], "UNKNOWN")
+        control[2]["path"] = "wifi"
+        witness.append(dict(token="s3", source_id="direct"))
+        self.assertEqual(lanes()["6"]["verdict"], "FAIL")
+
     def test_uid_token_collision_is_not_a_leak_verdict(self):
         e = [{"stage": "start", "host_ms": 0}, {"stage": "wifi_disable", "host_ms": 5000}]
         p = {"lane": 0, "token": "same", "start_ms": 1, "end_ms": 2, "ok": True}

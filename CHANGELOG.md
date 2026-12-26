@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.16 — 2026-12-27
+
+- Detect sustained silence on active SSH transports sooner. Require a flushed heartbeat, previous acknowledgements and repeated traffic demand. Allow extra time for high latency, jitter and local queue pressure.
+- Let a stalled primary SSH chain try its configured backup after a confirmed heartbeat timeout. Preserve host key verification and the switch cooldown.
+- Keep selected Android apps captured when a managed VPN start cannot load the profile. Handle rapid Stop/Start requests and changes to either address family during recovery.
+- Validate four Wi-Fi and mobile handovers on realme. Direct IPv6 validation remains pending. One sample per IPv4 and IPv4 DNS lane lacked a nearby successful control during a network change.
+
 ## 0.4.15 — 2026-12-26
 
 - Fix Android selected-app traffic escaping during network recovery by retaining one VPN network and both address families throughout the session.

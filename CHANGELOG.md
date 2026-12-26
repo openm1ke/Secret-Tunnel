@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.13 — 2026-12-26
+
+- Automatically adapt Linux agent SSH channel output to recent TCP reordering and severe RTT growth. Supported servers use their existing SSH port and service. Unsupported telemetry keeps ordinary SSH delivery.
+- Preserve host trust, STMUX003 and stricter administrator pacing limits. Add numeric channel diagnostics and recovery, multi-hop and leak regressions.
+- Retry Gradle dependency resolution on Maven Central HTTP 429. Preserve compilation and test failures.
+
 ## 0.4.12 — 2026-12-22
 
 - Share TCP pacing between Rust Core on Linux and Android and an optional Linux agent observer. Preserve stricter socket limits and avoid replacing an external change during recovery.

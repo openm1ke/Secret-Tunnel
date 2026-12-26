@@ -60,6 +60,11 @@ MATCHED.update(
             "core-restore",
             "core-downlink",
             "core-downlink-video",
+            "core-downlink-auto",
+            "core-downlink-auto-video",
+            "core-downlink-auto-chain",
+            "core-downlink-auto-fixed",
+            "core-downlink-auto-restore",
             "core-downlink-inet",
             "core-downlink-inet-agent",
             "core-downlink-inet-agent-fixed",
@@ -77,6 +82,7 @@ MATCHED.update(
     )
 )
 MATCHED["core-downlink-inet-agent-fixed"] = "fixed"
+MATCHED["core-downlink-auto-fixed"] = "fixed"
 MODES = (
     *MATCHED,
     *DIAGNOSTIC,
@@ -232,6 +238,8 @@ class Owner:
             or mode in DIAGNOSTIC
             else "1",
         )
+        if mode == "core-downlink-auto-chain":
+            local["ST_LAB_HOPS"] = "3"
         if mode in ("legacy3", "small3"):
             local["ST_LAB_FRAGMENT"] = "1"
         if mode in ("original3", "pause3", "small3", "legacy3", "fan3", "drain3"):
@@ -851,6 +859,10 @@ def run(mode, env, ns, uid, emit, lab, trials):
                 break
             time.sleep(0.45)
             sample("drained", count)
+            # Agent telemetry arrives every five seconds. Don't mistake the
+            # last pre-recovery report for an active limit after recovery.
+            if mode == "core-downlink-auto-restore":
+                time.sleep(5.2)
 
         async def repeated():
             nonlocal valid

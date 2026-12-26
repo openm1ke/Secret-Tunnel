@@ -119,7 +119,7 @@ for flavor in "${flavors[@]}"; do
     tasks+=(":app:test${variant_task}UnitTest" ":app:assemble$variant_task" ":app:lint$variant_task")
 done
 if [[ ${ST_BUILD_TRAFFIC_PROBE:-0} == 1 ]]; then tasks+=(:traffic-probe:assembleDebug); fi
-"${gradle[@]}" -p "$repo/android" --no-daemon "${tasks[@]}"
+bash "$repo/scripts/gradle-with-retry.sh" "${gradle[@]}" -p "$repo/android" --no-daemon "${tasks[@]}"
 mkdir -p "$repo/artifacts/android"
 for flavor in "${flavors[@]}"; do
     suffix=

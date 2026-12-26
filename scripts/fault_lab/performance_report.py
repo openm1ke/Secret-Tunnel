@@ -400,6 +400,28 @@ def link_counters(rows):
     }
 
 
+def channel_samples(rows):
+    observed = []
+    for row in events(rows, "progress"):
+        stats = row.get("channel_pacing")
+        if stats is None and not observed:
+            continue
+        if not isinstance(stats, dict) or type(stats.get("active")) is not bool:
+            return []
+        count, limited = stats.get("samples"), stats.get("limited_bytes")
+        if (
+            type(count) is not int
+            or count < 1
+            or type(limited) is not int
+            or limited < 0
+        ):
+            return []
+        if observed and (count < observed[-1][1] or limited < observed[-1][2]):
+            return []
+        observed.append((row["us"], count, limited, stats["active"]))
+    return observed
+
+
 def pacing_restored(rows):
     """Require a real cap change and return to the original on the same socket."""
     marker = first(rows, "restored").get("us")
@@ -410,6 +432,14 @@ def pacing_restored(rows):
     if None in generations or len(generations) != 1:
         return False
     mode = rows[0].get("case", "")
+    if mode == "core-downlink-auto-restore":
+        series = channel_samples(rows)
+        if not series or series[0][2] != 0 or series[-1][3]:
+            return False
+        return series[-1][0] > marker and any(
+            t < marker and active and limited > 0 and count < series[-1][1]
+            for t, count, limited, active in series
+        )
     if mode.startswith("core-downlink-inet-agent"):
         crash = mode.endswith("-crash-restore")
         rates = [
@@ -482,6 +512,11 @@ def benchmark(rows):
     sender_samples = [
         r["sender_policy"] for r in events(rows, "progress") if "sender_policy" in r
     ]
+    automatic = mode.startswith("core-downlink-auto")
+    channel = channel_samples(rows) if automatic else []
+    channel_ok = bool(channel) and channel[-1][1] > channel[0][1]
+    if automatic and mode.endswith("-fixed"):
+        channel_ok = channel_ok and not any(s[2] or s[3] for s in channel)
     monitored = mode.startswith("core-downlink-inet-agent")
     observed = bool(sender_samples) and len(sender_samples) == len(
         events(rows, "progress")
@@ -514,13 +549,19 @@ def benchmark(rows):
         if mode == "multi"
         else None,
         "restart": first(rows, "restart"),
+        "channel_samples": channel[-1][1] if channel else None,
+        "channel_limited_bytes": channel[-1][2] if channel else None,
         "sender_active": active if monitored else None,
         "sender_limited": limited if monitored else None,
         "pacing_restored": pacing_restored(rows) if restore else None,
         "tcp_ok": bool(levels)
         and all(tcp_ok(mode, r) for r in levels + trials)
         and (not monitored or (healthy and limited != mode.endswith("-fixed")))
-        and (not (restore or monitored) or [r["count"] for r in levels] == [1, 10])
+        and (not automatic or channel_ok)
+        and (
+            not (restore or monitored or automatic)
+            or [r["count"] for r in levels] == [1, 10]
+        )
         and (not restore or pacing_restored(rows)),
         "tcp": [
             {

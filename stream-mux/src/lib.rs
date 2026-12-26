@@ -14,7 +14,7 @@ mod tcp_flight;
 #[cfg(any(test, target_os = "linux", target_os = "android"))]
 pub mod tcp_pacing;
 pub use capacity::socket_capacity;
-pub use diagnostics::{is_flow_cancellation, unix_millis, Diagnostics, TcpStage};
+pub use diagnostics::{is_flow_cancellation, unix_millis, ChannelPacing, Diagnostics, TcpStage};
 pub use heartbeat::HeartbeatSnapshot;
 pub use tcp_flight::TcpFlightSnapshot;
 mod relay;
@@ -739,7 +739,11 @@ impl Endpoint {
         tokio::select! { value = async { self.incoming.lock().await.recv().await } => value, _ = closed.changed() => None }
     }
     pub fn publish_stats(&self, detailed: bool) -> bool {
-        let s = self.snapshot();
+        self.publish_stats_with_pacing(detailed, None)
+    }
+    pub fn publish_stats_with_pacing(&self, detailed: bool, pacing: Option<ChannelPacing>) -> bool {
+        let mut s = self.snapshot();
+        s.diagnostics.channel_pacing = pacing;
         let fields = [
             s.active as u64,
             s.peak as u64,

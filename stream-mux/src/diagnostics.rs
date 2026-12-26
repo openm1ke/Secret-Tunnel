@@ -49,6 +49,8 @@ pub struct UdpCreditStall {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Diagnostics {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel_pacing: Option<ChannelPacing>,
     pub process_id: u32,
     pub heartbeat: crate::HeartbeatSnapshot,
     pub tcp_flight: crate::TcpFlightSnapshot,
@@ -224,6 +226,7 @@ impl Metrics {
     pub(crate) fn snapshot(&self, bytes_tx: u64, bytes_rx: u64) -> Diagnostics {
         let tcp = self.tcp.lock().unwrap();
         Diagnostics {
+            channel_pacing: None,
             process_id: std::process::id(),
             heartbeat: Default::default(),
             tcp_flight: Default::default(),
@@ -276,4 +279,12 @@ pub(crate) const MAX_BYTES: usize = 4096;
 pub(crate) struct PeerReport {
     pub(crate) metrics: Diagnostics,
     pub(crate) last_udp_error: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChannelPacing {
+    pub samples: u64,
+    pub limited_bytes: u64,
+    pub active: bool,
 }

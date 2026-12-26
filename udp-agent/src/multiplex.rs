@@ -24,6 +24,8 @@ use tokio::{
 struct Stdio {
     input: Stdin,
     output: Stdout,
+    #[cfg(target_os = "linux")]
+    pacing: Option<crate::channel_pacing::Writer>,
 }
 impl AsyncRead for Stdio {
     fn poll_read(
@@ -40,6 +42,13 @@ impl AsyncWrite for Stdio {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        #[cfg(target_os = "linux")]
+        {
+            let this = self.as_mut().get_mut();
+            if let Some(pacing) = &mut this.pacing {
+                return pacing.write(&mut this.output, cx, buf);
+            }
+        }
         Pin::new(&mut self.output).poll_write(cx, buf)
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -77,7 +86,13 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool, po
         ));
     }
     let detailed = !matches!(mode, Mode::Basic);
+    #[cfg(target_os = "linux")]
+    let pacing = crate::channel_pacing::Writer::open();
+    #[cfg(target_os = "linux")]
+    let pacing_stats = pacing.as_ref().map(|p| p.stats.clone());
     let mut stream = Stdio {
+        #[cfg(target_os = "linux")]
+        pacing,
         input: tokio::io::stdin(),
         output: tokio::io::stdout(),
     };
@@ -186,7 +201,11 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool, po
                      d.heartbeat.timeouts, d.heartbeat.pending_ms.map(|ms|ms/5000)));
                 if reported != Some(signature) {
                     if detailed { log.report(&s); }
-                    if endpoint.publish_stats(detailed) { reported = Some(signature); }
+                    #[cfg(target_os = "linux")]
+                    let pacing = pacing_stats.as_ref().map(|p| *p.lock().unwrap());
+                    #[cfg(not(target_os = "linux"))]
+                    let pacing = None;
+                    if endpoint.publish_stats_with_pacing(detailed, pacing) { reported = Some(signature); }
                 }
             }
         }

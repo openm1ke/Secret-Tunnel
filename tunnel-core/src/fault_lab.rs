@@ -305,6 +305,7 @@ fn recovery_worker() {
                         println!(
                             "STMETRIC {}",
                             serde_json::json!({
+                                "channel_pacing":stats.peer.as_ref().and_then(|p| p.diagnostics.as_ref()?.channel_pacing),
                                 "io":lab_io::sample(),"tcp":handle.ssh_stats().outer_tcp,"active":stats.active, "peak":stats.peak, "limit":stats.limit,
                                 "rejected":stats.rejected, "frames_tx":stats.frames_tx,
                                 "frames_rx":stats.frames_rx,"write_batches":stats.write_batches,

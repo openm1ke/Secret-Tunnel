@@ -83,6 +83,23 @@ class Lab(unittest.TestCase):
 
 
 class Performance(unittest.TestCase):
+    def test_auto_pacing_requires_fresh_server_evidence(self):
+        from fault_lab.performance_report import pacing_restored
+
+        def sample(t, samples, limited, active):
+            return dict(event="progress", us=t, generation=1, channel_pacing=dict(
+                samples=samples, limited_bytes=limited, active=active))
+
+        rows = [dict(event="manifest", case="core-downlink-auto-restore"),
+                sample(1, 1, 0, False), sample(5, 15, 123, True),
+                dict(event="restored", us=7)]
+        end = sample(10, 22, 234, False)
+        self.assertTrue(pacing_restored(rows + [end]))
+        for bad in [dict(end, generation=2), dict(end, channel_pacing=None),
+                    sample(10, 15, 123, False), sample(10, 22, 0, False),
+                    sample(10, 22, 234, True)]:
+            self.assertFalse(pacing_restored(rows + [bad]))
+
     def test_guest_sender_requires_recent_reordering_and_delay_jump(self):
         import struct
         from fault_lab.recovery import paced_until

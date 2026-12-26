@@ -62,6 +62,30 @@ impl Pacing {
         }
     }
 
+    /// Seed the counter before starting a channel on an established connection.
+    /// Reordering during authentication is not evidence of current pressure.
+    pub fn from_channel(info: &[u8]) -> Option<Self> {
+        let tcp = TcpSnapshot::decode(info)?;
+        (info[0] == 1).then_some(Self {
+            reordered: tcp.reordered?,
+            ..Default::default()
+        })
+    }
+
+    /// For an SSH exec channel that can inspect but cannot own the outer
+    /// socket. Never stack channel pacing on an equal or tighter kernel cap.
+    pub fn channel_rate(&mut self, now: Instant, info: &[u8]) -> Option<u64> {
+        let tcp = TcpSnapshot::decode(info)?;
+        if info[0] != 1 {
+            return None;
+        }
+        Some(if self.needed(now, &tcp) && tcp.max_rate > BURST_LIMIT {
+            BURST_LIMIT
+        } else {
+            0
+        })
+    }
+
     /// One instance per connected TCP socket. False means it has closed.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn observe(&mut self, socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<bool> {
@@ -157,6 +181,28 @@ mod tests {
         let snapshot = TcpSnapshot::decode(&bytes).unwrap();
         assert_eq!(snapshot.reordered, Some(17));
         assert_eq!(snapshot.max_rate, external_limit);
+    }
+
+    #[test]
+    fn channel_requires_new_pressure_and_respects_kernel_limits() {
+        let mut bytes = [0; 224];
+        bytes[0] = 1;
+        for (offset, value) in [(16, 1448u32), (68, 30_000), (80, 3), (148, 200), (220, 9)] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_ne_bytes());
+        }
+        bytes[112..120].copy_from_slice(&u64::MAX.to_ne_bytes());
+        let start = Instant::now();
+        let mut policy = Pacing::from_channel(&bytes).unwrap();
+        assert_eq!(policy.channel_rate(start, &bytes), Some(0));
+        bytes[220..].copy_from_slice(&10u32.to_ne_bytes());
+        assert_eq!(policy.channel_rate(start, &bytes), Some(BURST_LIMIT));
+        bytes[112..120].copy_from_slice(&400_000u64.to_ne_bytes());
+        assert_eq!(policy.channel_rate(start, &bytes), Some(0));
+        bytes[112..120].copy_from_slice(&u64::MAX.to_ne_bytes());
+        assert_eq!(policy.channel_rate(start + HOLD, &bytes), Some(0));
+        assert!(Pacing::from_channel(&bytes[..100]).is_none());
+        bytes[0] = 7;
+        assert!(policy.channel_rate(start + HOLD, &bytes).is_none());
     }
 
     #[test]

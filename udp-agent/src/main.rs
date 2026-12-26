@@ -8,6 +8,10 @@ mod files;
 mod multiplex;
 #[cfg(target_os = "linux")]
 mod ssh_pacing;
+#[cfg(any(test, target_os = "linux"))]
+mod ssh_path;
+#[cfg(target_os = "linux")]
+mod channel_pacing;
 mod policy;
 #[cfg(all(unix, feature = "share-control"))]
 mod share;

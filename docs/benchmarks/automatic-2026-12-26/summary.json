@@ -1,0 +1,39 @@
+{
+  "stop_preflight": {
+    "protection": "PASS"
+  },
+  "bad_backup": {
+    "protection": "PASS"
+  },
+  "core-downlink-auto-video": {
+    "tcp_ok": true,
+    "capture": "PASS",
+    "pacing_restored": null,
+    "channel_samples": 531,
+    "channel_limited_bytes": 9519025
+  },
+  "core-downlink-auto-fixed": {
+    "tcp_ok": true,
+    "capture": "PASS",
+    "pacing_restored": null,
+    "channel_samples": 58,
+    "channel_limited_bytes": 0
+  },
+  "core-downlink-auto-chain": {
+    "tcp_ok": true,
+    "capture": "PASS",
+    "pacing_restored": null,
+    "channel_samples": 510,
+    "channel_limited_bytes": 8617351
+  },
+  "both_unavailable": {
+    "protection": "PASS"
+  },
+  "core-downlink-auto-restore": {
+    "tcp_ok": true,
+    "capture": "PASS",
+    "pacing_restored": true,
+    "channel_samples": 251,
+    "channel_limited_bytes": 4113845
+  }
+}

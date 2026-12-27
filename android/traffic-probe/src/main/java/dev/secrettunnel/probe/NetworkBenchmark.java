@@ -56,8 +56,9 @@ final class NetworkBenchmark {
         return result;
     }
 
-    private static long download() throws Exception {
-        HttpURLConnection connection = (HttpURLConnection)new URL("https://speed.cloudflare.com/__down?bytes=" + BYTES).openConnection();
+    private static long download(int size) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection)new URL("https://speed.cloudflare.com/__down?bytes=" + size).openConnection();
+        connection.setUseCaches(false);
         connection.setConnectTimeout(12000); connection.setReadTimeout(15000);
         try {
             if (connection.getResponseCode() != 200) throw new IOException("Download HTTP status");
@@ -66,16 +67,34 @@ final class NetworkBenchmark {
             try (java.io.InputStream input = connection.getInputStream()) {
                 for (int count; (count = input.read(buffer)) >= 0;) {
                     received += count;
-                    if (received > BYTES) throw new IOException("Oversized download");
+                    if (received > size) throw new IOException("Oversized download");
                 }
             }
-            if (received != BYTES) throw new IOException("Incomplete download");
+            if (received != size) throw new IOException("Incomplete download");
             return received;
         } finally { connection.disconnect(); }
     }
 
     static void run(JSONObject result) throws Exception {
         result.put("udp_idle", udp(() -> true));
+        burst(result, BYTES);
+    }
+
+    /** Exercise the server's idle restart in one continuously captured VPN session. */
+    static void afterIdle(JSONObject result) throws Exception {
+        for (String phase : new String[]{"first", "resumed"}) {
+            JSONObject window = new JSONObject();
+            result.put(phase, window);
+            burst(window, 1024 * 1024);
+            if (!window.getBoolean("benchmark_passed")) {
+                result.put("passed", false);
+                return;
+            }
+            if (phase.equals("first")) Thread.sleep(2000);
+        }
+    }
+
+    private static void burst(JSONObject result, int size) throws Exception {
         ExecutorService workers = Executors.newFixedThreadPool(4);
         AtomicInteger remaining = new AtomicInteger(4);
         AtomicLong finished = new AtomicLong();
@@ -83,7 +102,7 @@ final class NetworkBenchmark {
         long start = System.nanoTime();
         try {
             for (int i = 0; i < 4; i++) downloads.add(workers.submit(() -> {
-                try { return download(); }
+                try { return download(size); }
                 finally {
                     finished.accumulateAndGet(System.nanoTime(), Math::max);
                     remaining.decrementAndGet();
@@ -99,7 +118,8 @@ final class NetworkBenchmark {
             double seconds = (finished.get() - start) / 1e9;
             result.put("tcp_complete", complete).put("tcp_bytes", bytes);
             if (seconds > 0) result.put("tcp_seconds", seconds).put("tcp_mbps", bytes * 8 / seconds / 1e6);
-            result.put("benchmark_passed", complete == 4 && result.getJSONObject("udp_idle").getInt("received") > 0);
+            String required = result.has("udp_idle") ? "udp_idle" : "udp_bulk";
+            result.put("benchmark_passed", complete == 4 && result.getJSONObject(required).getInt("received") > 0);
         } finally { workers.shutdownNow(); }
     }
 }

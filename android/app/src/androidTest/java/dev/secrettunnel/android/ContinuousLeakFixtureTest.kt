@@ -23,6 +23,8 @@ class ContinuousLeakFixtureTest {
             val store = SettingsStore(ctx)
             require(!TunnelVpnService.active && store.backupServerId == null)
             val manifest = JSONObject(plan.readText())
+            // The DNS witness is only used during the outage phase.
+            if (manifest.has("dns_resolver")) store.dnsResolver = manifest.getString("dns_resolver")
             fun install(id: String, key: File, jump: String?) {
                 val data = manifest.getJSONObject(id)
                 val pin = data.getString("fingerprint")

@@ -36,6 +36,9 @@ struct Probe {
     udp_receive_window: Option<FlowWindow>,
     #[serde(default)]
     dual: bool,
+    /// Match the desktop first-hop setting. Never change host routing globally.
+    #[serde(default)]
+    bind_physical_interface: bool,
     socks_port: u16,
     seconds: u64,
 }
@@ -50,7 +53,13 @@ fn main() {
     let logs = Arc::new(Mutex::new(Vec::new()));
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     assert!(!config.dual, "priority UDP unavailable on this target");
+    #[cfg(not(target_os = "macos"))]
+    assert!(
+        !config.bind_physical_interface,
+        "physical interface selection requires macOS"
+    );
     let options = EmbeddedOptions {
+        bind_physical_interface: config.bind_physical_interface,
         host_key_sha256: Some(config.server.host_key_sha256.clone()),
         jumps: config
             .jumps
@@ -98,7 +107,8 @@ fn main() {
     let udp_port = config.socks_port;
     println!(
         "READY {}",
-        json!({"udp_port":udp_port,"ssh":tunnel.ssh_stats(),"agent":tunnel.agent_summary()})
+        json!({"physical_requested":config.bind_physical_interface, "jumps":config.jumps.len(),
+          "udp_port":udp_port,"ssh":tunnel.ssh_stats(),"agent":tunnel.agent_summary()})
     );
     let (stop_tx, stop_rx) = std::sync::mpsc::channel();
     let _keepalive = if std::env::args().any(|arg| arg == "--interactive") {

@@ -190,3 +190,19 @@ python3 benchmarks/ssh-transport/udp_report.py "$out/burst.jsonl"
 ```
 
 Ten paired runs alternate order at each packet size. Each new association receives one warm-up group and 100 measured groups of 32 packets. Timings cover complete groups and include Python, sockets and both ends of SSH. Partial, duplicate and invalid groups invalidate the series. Use a new output file for every attempt. Keep the report outside the input directory.
+
+### Two live exits on a shared clock
+
+Use two pinned `check_route` processes, each with a separate numeric loopback SOCKS port. Set `seconds` to at least 60 and leave both running for the whole measurement. Set `jumps` to the verified entry list in order. On macOS, `bind_physical_interface: true` in the probe JSON requests the same first-hop binding as the desktop setting. The default is false. READY records the request and jump count. Verify the actual SSH peer independently on the exit and entry. A second VPN can otherwise put both comparisons on the same path.
+
+Start a bounded `echo-server.py --seconds 90` on each authorized exit using the pinned Rust SSH helper. Use the printed TCP and UDP ports of each corresponding exit. The loopback destinations below are reached through SSH. A host egress policy can disallow this test. Preserve that policy and record the refusal.
+
+```sh
+umask 077
+python3 benchmarks/ssh-transport/synchronized.py \
+  --left "$left_socks" "$left_tcp" "$left_udp" \
+  --right "$right_socks" "$right_tcp" "$right_udp" \
+  --pps 50 --out "$out/pair.jsonl"
+```
+
+The two 34-second UDP streams start together. Eight stages load both, left, right, both, right, left, both and both exits. Each load verifies two 512 KiB bodies. Rates use the interval from the earliest start to the last completion. The loaded p95 includes responses to packets sent during that interval. The outside p95 can include load on the other route. Loss is reported separately. Use fresh SSH sessions for `--pps 8` so the earlier call detection hold cannot carry over. Save the check_route traces privately. Do not mix an unfinished run into successful pairs.

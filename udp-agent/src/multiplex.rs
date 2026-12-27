@@ -232,18 +232,29 @@ async fn resolve(target: PacketAddress<'_>) -> io::Result<Vec<SocketAddr>> {
         .map(|addresses| addresses.take(8).collect()),
     }
 }
-async fn resolve_tcp(target: &[u8], resolver: &crate::dns::Resolver) -> io::Result<Vec<SocketAddr>> {
+fn tcp_target(target: &[u8]) -> io::Result<PacketAddress<'_>> {
     let parsed = udp_protocol::parse_packet(target)?;
     if !parsed.payload.is_empty() {
         return Err(io::Error::other("Invalid TCP target"));
     }
-    match parsed.address {
-        PacketAddress::Socket(address)=>Ok(vec![address]),
-        PacketAddress::Domain(host,port)=>resolver.lookup(host,port).await,
+    Ok(parsed.address)
+}
+
+async fn resolve_tcp(target: PacketAddress<'_>, resolver: &crate::dns::Resolver) -> io::Result<Vec<SocketAddr>> {
+    match target {
+        PacketAddress::Socket(address) => Ok(vec![address]),
+        PacketAddress::Domain(host, port) => resolver.lookup(host, port).await,
     }
 }
 
 async fn connect(mut addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
+    // Numeric targets and single-answer lookups need neither a race nor a
+    // fallback timer. The caller still owns cancellation and the deadline.
+    if let [address] = addresses.as_slice() {
+        let stream = TcpStream::connect(*address).await?;
+        stream.set_nodelay(true)?;
+        return Ok(stream);
+    }
     if let Some(first) = addresses.first() {
         if let Some(other) = addresses
             .iter()
@@ -284,14 +295,23 @@ async fn connect(mut addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
     Err(last)
 }
 pub(crate) async fn tcp_with(mut flow: Flow, target: Vec<u8>, resolver: crate::dns::Resolver, egress: &EgressPolicy) -> secret_tunnel_mux::Result<()> {
-    if udp_protocol::parse_packet(&target).map_err(|e|e.to_string())?.address.port() == 53 {
+    // Validate the entire target before selecting the DNS-over-TLS path.
+    let destination = match tcp_target(&target) {
+        Ok(address) => address,
+        Err(error) => {
+            flow.record_tcp(TcpStage::Dns, Duration::ZERO, Err(&error.to_string()));
+            flow.reject("Invalid TCP target");
+            return Ok(());
+        }
+    };
+    if destination.port() == 53 {
         if let Some(dot) = resolver.dot() { return tcp_dns(flow, dot).await; }
     }
     let sender = flow.sender();
     let deadline = tokio::time::Instant::now() + secret_tunnel_mux::TCP_DESTINATION_TIMEOUT;
     let dns_started = Instant::now();
     let addresses = tokio::select! {
-        addresses = resolve_tcp(&target, &resolver) => addresses,
+        addresses = resolve_tcp(destination, &resolver) => addresses,
         _ = sender.closed() => {
             flow.record_tcp(TcpStage::Dns, dns_started.elapsed(), Err("Flow cancelled"));
             return Ok(());
@@ -410,16 +430,19 @@ struct Relay {
 impl Relay {
     /// Send `payload` to the first usable address; failures are counted.
     async fn send(&mut self, addresses: &[SocketAddr], payload: &[u8]) {
-        let mut send_error = String::from("UDP destination blocked by agent egress policy");
-        let egress = self.egress.clone();
-        for &destination in addresses.iter().filter(|address| egress.allows(address.ip())) {
+        // Keep the successful datagram path free of error-string allocations.
+        let mut send_error = None;
+        for &destination in addresses {
+            if !self.egress.allows(destination.ip()) {
+                continue;
+            }
             let slot = if destination.is_ipv4() { &mut self.v4 } else { &mut self.v6 };
             if slot.is_none() {
                 let bind = if destination.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
                 let socket = match UdpSocket::bind(bind).await {
                     Ok(socket) => Arc::new(socket),
                     Err(error) => {
-                        send_error = error.to_string();
+                        send_error = Some(error.to_string());
                         continue;
                     }
                 };
@@ -447,7 +470,7 @@ impl Relay {
                 if !destinations.contains_key(&destination) && destinations.len() >= 256 {
                     destinations.retain(|_, last| last.elapsed() < Duration::from_secs(120));
                     if destinations.len() >= 256 {
-                        send_error = "UDP destination capacity reached".into();
+                        send_error = Some("UDP destination capacity reached".into());
                         continue;
                     }
                 }
@@ -456,10 +479,13 @@ impl Relay {
             match secret_tunnel_mux::send_datagram(&self.sender, slot.as_ref().unwrap(), payload, destination).await {
                 Ok(_) => return,
                 Err(_) if self.sender.is_closed() => return,
-                Err(error) => send_error = error.to_string(),
+                Err(error) => send_error = Some(error.to_string()),
             }
         }
-        self.sender.note_udp_failure(UdpFailure::Send, &send_error);
+        self.sender.note_udp_failure(
+            UdpFailure::Send,
+            send_error.as_deref().unwrap_or("UDP destination blocked by agent egress policy"),
+        );
     }
 }
 
@@ -563,8 +589,7 @@ async fn udp_association(
                     PacketAddress::Domain(host, port) => (host.to_owned(), port),
                 };
                 if let Some((addresses, _)) = cache.get(&key).filter(|(_, at)| at.elapsed() < DNS_CACHE) {
-                    let addresses = addresses.clone();
-                    relay.send(&addresses, parsed.payload).await;
+                    relay.send(addresses, parsed.payload).await;
                     continue;
                 }
                 let waiting = pending.contains_key(&key);
@@ -634,6 +659,46 @@ async fn udp_association(
 mod dns_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn tcp_target_rejects_trailing_data_before_dns_dispatch() {
+        for port in [53, 443] {
+            let addr = SocketAddr::from(([192, 0, 2, 1], port));
+            let mut raw = udp_protocol::encode_packet(addr, &[]).unwrap();
+            assert_eq!(tcp_target(&raw).unwrap(), PacketAddress::Socket(addr));
+            raw.push(0);
+            assert!(tcp_target(&raw).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn single_destination_still_requires_egress_approval() {
+        let (a, b) = tokio::io::duplex(65536);
+        let (client, server) = tokio::join!(
+            Endpoint::start(a, Role::Client, Config::default()),
+            Endpoint::start(b, Role::Server, Config::default())
+        );
+        let (client, server) = (client.unwrap(), server.unwrap());
+        let policy: EgressPolicy = serde_json::from_str(r#"{"public_only":true}"#).unwrap();
+        let resolver = crate::dns::Resolver::new(Default::default()).unwrap();
+        let target = udp_protocol::encode_packet(([127, 0, 0, 1], 443).into(), &[]).unwrap();
+        let (opened, result) = tokio::join!(client.open(FlowKind::Tcp, target), async {
+            let request = server.accept().await.unwrap();
+            tcp_with(request.flow, request.target, resolver, &policy).await
+        });
+        result.unwrap();
+        assert!(opened.err().unwrap().contains("blocked by agent egress policy"));
+    }
+
+    #[tokio::test]
+    async fn single_address_preserves_nodelay_and_empty_list_fails() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stream = connect(vec![addr]).await.unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), addr);
+        assert!(stream.nodelay().unwrap());
+        assert!(connect(Vec::new()).await.is_err());
+    }
 
     #[tokio::test]
     async fn a_failed_udp_reader_retires_its_flow_and_capacity_can_be_reused() {

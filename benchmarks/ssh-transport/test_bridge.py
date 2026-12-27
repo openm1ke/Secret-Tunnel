@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from matrix import Link
+import synchronized
 from paired import summarize
 from udp_report import summarize as summarize_bursts
 
@@ -95,6 +96,31 @@ class BurstTest(unittest.TestCase):
                 path.write_text("".join(json.dumps(row) + "\n" for row in rows))
                 with self.assertRaises(ValueError):
                     summarize_bursts(path)
+
+
+class SynchronizedTest(unittest.TestCase):
+    def test_overlap_uses_actual_tcp_times_and_keeps_udp_loss(self):
+        rows = [dict(event="load", region="left", i=0,
+                     loads=[dict(bytes=524288, seconds=1, end_ms=1500),
+                            dict(bytes=524288, seconds=.5, end_ms=1600)]),
+                dict(event="voice", region="left", sent=4, received=3, packets=[
+                    dict(sent_ms=t, rtt_ms=r) for t, r in [(0, 5), (500, None), (1550, 60), (1700, 10)]
+                ]), dict(event="closed")]
+        result = synchronized.summarize(rows, "left")
+        self.assertAlmostEqual(result["tcp_mbps"], 8388.608 / 1100)
+        self.assertEqual(result["p95_loaded_ms"], 60)
+        self.assertEqual(result["p95_outside_ms"], 10)
+        self.assertEqual(result["sent"] - result["received"], 1)
+        for broken in (rows[:-1], [rows[0], *rows], [dict(event="failed"), *rows]):
+            with self.assertRaises(ValueError):
+                synchronized.summarize(broken, "left")
+        rows[0]["loads"][0]["bytes"] -= 1
+        with self.assertRaisesRegex(ValueError, "Incomplete TCP"):
+            synchronized.summarize(rows, "left")
+
+    def test_refuse_shared_listener_before_traffic(self):
+        with self.assertRaises(ValueError):
+            synchronized.run(dict(left=(1, 2, 3), right=(1, 4, 5)), 50, None)
 
 
 class PairTest(unittest.TestCase):

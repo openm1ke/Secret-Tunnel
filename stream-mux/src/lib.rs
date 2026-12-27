@@ -649,7 +649,8 @@ impl Endpoint {
             slots: Arc::new(Semaphore::new(4096)),
             control_slots: Arc::new(Semaphore::new(receive_slot_budget + limit * 4 + 64)),
             heartbeat: Mutex::new(heartbeat::Heartbeat::new(config.heartbeat_initiator)),
-            tcp_flight: tcp_flight::TcpFlight::new(
+            tcp_flight: tcp_flight::TcpFlight::for_role(
+                role,
                 config.outbound_bytes,
                 config.tcp_interactive_bytes,
             ),

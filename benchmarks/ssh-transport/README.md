@@ -206,3 +206,24 @@ python3 benchmarks/ssh-transport/synchronized.py \
 ```
 
 The two 34-second UDP streams start together. Eight stages load both, left, right, both, right, left, both and both exits. Each load verifies two 512 KiB bodies. Rates use the interval from the earliest start to the last completion. The loaded p95 includes responses to packets sent during that interval. The outside p95 can include load on the other route. Loss is reported separately. Use fresh SSH sessions for `--pps 8` so the earlier call detection hold cannot carry over. Save the check_route traces privately. Do not mix an unfinished run into successful pairs.
+
+### Paired congestion control and idle restart
+
+Use the [FR experiment](../../docs/benchmarks/fr-bbr-2026-12-27/README.md) to replay the recorded comparisons without credentials or network access.
+
+```sh
+lab=docs/benchmarks/fr-bbr-2026-12-27
+python3 benchmarks/ssh-transport/congestion.py --archive "$lab/raw.zip" | cmp - "$lab/summary.json"
+python3 -m unittest discover -s benchmarks/ssh-transport
+```
+
+For a new load window use the pinned two-hop route and a bounded loopback responder on the exit as above. With a fresh interactive `check_route` session, record READY and the agent identity before the following command and the endpoint samples afterwards. Use unique output files for every attempt. This command only sends the workload. It has no server administration or key management functions.
+
+```sh
+python3 benchmarks/ssh-transport/congestion.py --measure restart \
+  --ports "$socks" "$echo_tcp" "$echo_udp" > "$out/restart-$attempt.jsonl"
+```
+
+- `mac1` runs one 50 pps stream alongside two bursts of 2 × 512 KiB. `bulk` runs one 8 pps stream with 4 × 1 MiB. Compare CUBIC and BBR only on independent, verified sockets of the same isolated listener. Record TCP_CONGESTION and TCP_INFO from each accepted socket with a unique id at open, during transfer and at close. The default congestion control on the machine is insufficient evidence.
+- `variant` and `restart` each run three offset 8 pps streams and two bursts of 4 × 1 MiB, 3.15 seconds apart. Use ABBA order with a new session at each step. Use 21c2f94 for the control agent and the client. Build the candidate agent from this branch after running the mux tests. Compare against an agent with the same build flags and check the executable of each process. Use `path` for six windows on the installed agent.
+- For Android QA, install a fresh protectionlab APK, its instrumentation APK and the selected traffic probe. Place a private `lab-chain.json` containing objects `entry` and `exit` (each with host, numeric port, user and independently trusted fingerprint) and disposable `entry-test.key`, `exit-test.key` under the QA app's files directory. Run `ContinuousLeakFixtureTest#importPinnedLabChain` with `physicalLeakFixture=true`. Confirm the protected probe UID and VPN owner before traffic, the actual exit and DNS during the run, and the original VPN after cleanup. Never use working private keys or a direct fallback. A physical run needs separate authorization for changing VPN ownership.

@@ -1,0 +1,1838 @@
+{
+  "mac1": {
+    "medians_and_totals": {
+      "cubic": {
+        "mbps": 14.007867649732802,
+        "idle_p95_ms": 74.39987451652996,
+        "loaded_p95_ms": 108.64983301144093,
+        "loaded_p50_ms": 66.19581225095317,
+        "peak_notsent": 73196.0,
+        "sent": 1200,
+        "received": 1200,
+        "loaded_sent": 258,
+        "loaded_received": 258,
+        "retrans_bytes": 21212,
+        "reord_seen": 210,
+        "windows": [
+          {
+            "mbps": 11.970877304305716,
+            "p95_ms": 115.12479148223065
+          },
+          {
+            "mbps": 17.22370500310302,
+            "p95_ms": 92.37393800867721
+          }
+        ]
+      },
+      "bbr": {
+        "mbps": 15.419141298034106,
+        "idle_p95_ms": 75.26243748725392,
+        "loaded_p95_ms": 107.18129147426225,
+        "loaded_p50_ms": 64.459542001714,
+        "peak_notsent": 91948.0,
+        "sent": 1200,
+        "received": 1200,
+        "loaded_sent": 218,
+        "loaded_received": 218,
+        "retrans_bytes": 0,
+        "reord_seen": 215,
+        "windows": [
+          {
+            "mbps": 12.268992891468837,
+            "p95_ms": 125.9326045110356
+          },
+          {
+            "mbps": 20.77050358737796,
+            "p95_ms": 71.72262450330891
+          }
+        ]
+      }
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "arm": "cubic",
+        "socket": 2,
+        "close_code": 1,
+        "retrans_bytes": 9628,
+        "reord_seen": 0,
+        "peak_notsent": 109360,
+        "mbps": 9.793426225854867,
+        "idle_p95_ms": 74.80012503219768,
+        "loaded_p95_ms": 109.71824999433011,
+        "loaded_p50_ms": 68.35162499919534,
+        "sent": 300,
+        "received": 300,
+        "loaded_sent": 85,
+        "loaded_received": 85,
+        "windows": [
+          {
+            "start_ms": 652.4424159433693,
+            "end_ms": 1479.7007909510285,
+            "mbps": 10.140251526522574,
+            "p95_ms": 109.71824999433011,
+            "probes": 41
+          },
+          {
+            "start_ms": 3205.1866659894586,
+            "end_ms": 4091.0382499569096,
+            "mbps": 9.469541119326173,
+            "p95_ms": 107.46441700030118,
+            "probes": 44
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 0,
+        "arm": "bbr",
+        "socket": 3,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 83628,
+        "mbps": 16.517811338239223,
+        "idle_p95_ms": 74.64970799628645,
+        "loaded_p95_ms": 100.18866701284423,
+        "loaded_p50_ms": 63.41320899082348,
+        "sent": 300,
+        "received": 300,
+        "loaded_sent": 51,
+        "loaded_received": 51,
+        "windows": [
+          {
+            "start_ms": 655.4247079766355,
+            "end_ms": 1293.426999996882,
+            "mbps": 13.14824116608941,
+            "p95_ms": 112.76258301222697,
+            "probes": 32
+          },
+          {
+            "start_ms": 3202.157874999102,
+            "end_ms": 3579.860124969855,
+            "mbps": 22.209579108013173,
+            "p95_ms": 71.4785410091281,
+            "probes": 19
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "bbr",
+        "socket": 4,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 214,
+        "peak_notsent": 91912,
+        "mbps": 15.668807810693359,
+        "idle_p95_ms": 74.22758295433596,
+        "loaded_p95_ms": 105.48504098551348,
+        "loaded_p50_ms": 62.51637503737584,
+        "sent": 300,
+        "received": 300,
+        "loaded_sent": 53,
+        "loaded_received": 53,
+        "windows": [
+          {
+            "start_ms": 651.5004169777967,
+            "end_ms": 1313.7964999768883,
+            "mbps": 12.665948380690493,
+            "p95_ms": 125.45991700608283,
+            "probes": 33
+          },
+          {
+            "start_ms": 3204.2939589591697,
+            "end_ms": 3612.7376669319347,
+            "mbps": 20.53797827278405,
+            "p95_ms": 71.33245898876339,
+            "probes": 20
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "cubic",
+        "socket": 5,
+        "close_code": 1,
+        "retrans_bytes": 11584,
+        "reord_seen": 4,
+        "peak_notsent": 69744,
+        "mbps": 12.417822865487445,
+        "idle_p95_ms": 74.69879102427512,
+        "loaded_p95_ms": 117.79470799956471,
+        "loaded_p50_ms": 69.05445799930021,
+        "sent": 300,
+        "received": 300,
+        "loaded_sent": 69,
+        "loaded_received": 69,
+        "windows": [
+          {
+            "start_ms": 660.3653339552693,
+            "end_ms": 1387.541499978397,
+            "mbps": 11.535867636967081,
+            "p95_ms": 117.79470799956471,
+            "probes": 37
+          },
+          {
+            "start_ms": 3205.5683749495074,
+            "end_ms": 3829.451583966147,
+            "mbps": 13.445798634686874,
+            "p95_ms": 117.83962498884648,
+            "probes": 32
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "cubic",
+        "socket": 6,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 206,
+        "peak_notsent": 74088,
+        "mbps": 15.59791243397816,
+        "idle_p95_ms": 74.07691702246666,
+        "loaded_p95_ms": 107.58141602855176,
+        "loaded_p50_ms": 62.70768749527633,
+        "sent": 300,
+        "received": 300,
+        "loaded_sent": 54,
+        "loaded_received": 54,
+        "windows": [
+          {
+            "start_ms": 655.9203329961747,
+            "end_ms": 1332.0999579736963,
+            "mbps": 12.405886971644353,
+            "p95_ms": 121.18737498531118,
+            "probes": 34
+          },
+          {
+            "start_ms": 3206.503583001904,
+            "end_ms": 3605.9304579976015,
+            "mbps": 21.001611371519164,
+            "p95_ms": 76.77729200804606,
+            "probes": 20
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "bbr",
+        "socket": 7,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 112324,
+        "mbps": 14.146844328514076,
+        "idle_p95_ms": 78.51654203841463,
+        "loaded_p95_ms": 109.14195800432935,
+        "loaded_p50_ms": 69.1522499837447,
+        "sent": 300,
+        "received": 300,
+        "loaded_sent": 58,
+        "loaded_received": 58,
+        "windows": [
+          {
+            "start_ms": 654.7282920219004,
+            "end_ms": 1400.9639580035582,
+            "mbps": 11.241231667699717,
+            "p95_ms": 133.95062496419996,
+            "probes": 37
+          },
+          {
+            "start_ms": 3206.3090419978835,
+            "end_ms": 3646.006833005231,
+            "mbps": 19.078121772642305,
+            "p95_ms": 77.4945419980213,
+            "probes": 21
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "bbr",
+        "socket": 8,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 1,
+        "peak_notsent": 91984,
+        "mbps": 15.16947478537485,
+        "idle_p95_ms": 75.87516697822139,
+        "loaded_p95_ms": 108.87754196301103,
+        "loaded_p50_ms": 65.50587501260452,
+        "sent": 300,
+        "received": 300,
+        "loaded_sent": 56,
+        "loaded_received": 56,
+        "windows": [
+          {
+            "start_ms": 654.6606249758042,
+            "end_ms": 1361.2459999858402,
+            "mbps": 11.872037402247184,
+            "p95_ms": 126.40529201598838,
+            "probes": 36
+          },
+          {
+            "start_ms": 3207.4444579775445,
+            "end_ms": 3606.8443749682046,
+            "mbps": 21.00302890197187,
+            "p95_ms": 71.96670799748972,
+            "probes": 20
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "cubic",
+        "socket": 9,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 72304,
+        "mbps": 16.46843286668674,
+        "idle_p95_ms": 74.1009580087848,
+        "loaded_p95_ms": 96.47545899497345,
+        "loaded_p50_ms": 64.039999502711,
+        "sent": 300,
+        "received": 300,
+        "loaded_sent": 50,
+        "loaded_received": 50,
+        "windows": [
+          {
+            "start_ms": 651.2013329775073,
+            "end_ms": 1283.906124997884,
+            "mbps": 13.258328537726387,
+            "p95_ms": 112.45487496489659,
+            "probes": 32
+          },
+          {
+            "start_ms": 3200.586082995869,
+            "end_ms": 3586.631292011589,
+            "mbps": 21.729600067795218,
+            "p95_ms": 77.28345901705325,
+            "probes": 18
+          }
+        ],
+        "limited_bytes": 0
+      }
+    ]
+  },
+  "bulk": {
+    "medians_and_totals": {
+      "cubic": {
+        "mbps": 38.95314842968301,
+        "idle_p95_ms": 76.22418802930042,
+        "loaded_p95_ms": 196.99356250930578,
+        "loaded_p50_ms": 65.87896875862498,
+        "peak_notsent": 231080.0,
+        "sent": 144,
+        "received": 144,
+        "loaded_sent": 13,
+        "loaded_received": 13,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "windows": [
+          {
+            "mbps": 38.95314842968301,
+            "p95_ms": 196.99356250930578
+          }
+        ]
+      },
+      "bbr": {
+        "mbps": 34.17298838028092,
+        "idle_p95_ms": 81.47962499060668,
+        "loaded_p95_ms": 219.35272950213403,
+        "loaded_p50_ms": 73.34404175344389,
+        "peak_notsent": 236866.0,
+        "sent": 144,
+        "received": 144,
+        "loaded_sent": 15,
+        "loaded_received": 15,
+        "retrans_bytes": 264788,
+        "reord_seen": 0,
+        "windows": [
+          {
+            "mbps": 34.17298838028092,
+            "p95_ms": 219.35272950213403
+          }
+        ]
+      }
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "arm": "cubic",
+        "socket": 14,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 237048,
+        "mbps": 39.60240579291834,
+        "idle_p95_ms": 74.21220903052017,
+        "loaded_p95_ms": 195.03050000639632,
+        "loaded_p50_ms": 69.2628544929903,
+        "sent": 72,
+        "received": 72,
+        "loaded_sent": 6,
+        "loaded_received": 6,
+        "windows": [
+          {
+            "start_ms": 655.9751659515314,
+            "end_ms": 1503.257832955569,
+            "mbps": 39.60240579291834,
+            "p95_ms": 195.03050000639632,
+            "probes": 6
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 0,
+        "arm": "bbr",
+        "socket": 15,
+        "close_code": 1,
+        "retrans_bytes": 264788,
+        "reord_seen": 0,
+        "peak_notsent": 236848,
+        "mbps": 31.095127450178374,
+        "idle_p95_ms": 78.95879197167233,
+        "loaded_p95_ms": 222.8216670337133,
+        "loaded_p50_ms": 75.98904150654562,
+        "sent": 72,
+        "received": 72,
+        "loaded_sent": 8,
+        "loaded_received": 8,
+        "windows": [
+          {
+            "start_ms": 660.2065419428982,
+            "end_ms": 1739.2962499288842,
+            "mbps": 31.095127450178374,
+            "p95_ms": 222.8216670337133,
+            "probes": 8
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "bbr",
+        "socket": 16,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 236884,
+        "mbps": 37.250849310383465,
+        "idle_p95_ms": 84.00045800954103,
+        "loaded_p95_ms": 215.88379197055474,
+        "loaded_p50_ms": 70.69904200034216,
+        "sent": 72,
+        "received": 72,
+        "loaded_sent": 7,
+        "loaded_received": 7,
+        "windows": [
+          {
+            "start_ms": 650.6742089986801,
+            "end_ms": 1551.4437920064665,
+            "mbps": 37.250849310383465,
+            "p95_ms": 215.88379197055474,
+            "probes": 7
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "cubic",
+        "socket": 17,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 225112,
+        "mbps": 38.30389106644769,
+        "idle_p95_ms": 78.23616702808067,
+        "loaded_p95_ms": 198.95662501221523,
+        "loaded_p50_ms": 62.49508302425966,
+        "sent": 72,
+        "received": 72,
+        "loaded_sent": 7,
+        "loaded_received": 7,
+        "windows": [
+          {
+            "start_ms": 653.0250000068918,
+            "end_ms": 1529.0308329858817,
+            "mbps": 38.30389106644769,
+            "p95_ms": 198.95662501221523,
+            "probes": 7
+          }
+        ],
+        "limited_bytes": 0
+      }
+    ]
+  },
+  "android": {
+    "medians_and_totals": {
+      "cubic": {
+        "mbps": 16.828944728746016,
+        "idle_p95_ms": 201.0629615,
+        "loaded_p95_ms": 220.1436535,
+        "loaded_p50_ms": 140.527577,
+        "peak_notsent": 202726.0,
+        "sent": 187,
+        "received": 187,
+        "loaded_sent": 91,
+        "loaded_received": 91,
+        "retrans_bytes": 14560,
+        "reord_seen": 0
+      },
+      "bbr": {
+        "mbps": 20.441325697189505,
+        "idle_p95_ms": 188.97657700000002,
+        "loaded_p95_ms": 252.38023099999998,
+        "loaded_p50_ms": 96.8470765,
+        "peak_notsent": 172848.0,
+        "sent": 191,
+        "received": 191,
+        "loaded_sent": 95,
+        "loaded_received": 95,
+        "retrans_bytes": 0,
+        "reord_seen": 0
+      }
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "arm": "cubic",
+        "socket": 10,
+        "close_code": 1,
+        "retrans_bytes": 14560,
+        "reord_seen": 0,
+        "peak_notsent": 205432,
+        "mbps": 11.398937068238894,
+        "idle_p95_ms": 196.280615,
+        "loaded_p95_ms": 220.486461,
+        "loaded_p50_ms": 174.212308,
+        "sent": 96,
+        "received": 96,
+        "loaded_sent": 48,
+        "loaded_received": 48
+      },
+      {
+        "pair": 0,
+        "arm": "bbr",
+        "socket": 11,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 246724,
+        "mbps": 21.29275498795286,
+        "idle_p95_ms": 200.177154,
+        "loaded_p95_ms": 230.431769,
+        "loaded_p50_ms": 96.300615,
+        "sent": 95,
+        "received": 95,
+        "loaded_sent": 47,
+        "loaded_received": 47
+      },
+      {
+        "pair": 1,
+        "arm": "bbr",
+        "socket": 12,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 98972,
+        "mbps": 19.58989640642615,
+        "idle_p95_ms": 177.776,
+        "loaded_p95_ms": 274.328693,
+        "loaded_p50_ms": 97.393538,
+        "sent": 96,
+        "received": 96,
+        "loaded_sent": 48,
+        "loaded_received": 48
+      },
+      {
+        "pair": 1,
+        "arm": "cubic",
+        "socket": 13,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 200020,
+        "mbps": 22.25895238925314,
+        "idle_p95_ms": 205.845308,
+        "loaded_p95_ms": 219.800846,
+        "loaded_p50_ms": 106.842846,
+        "sent": 91,
+        "received": 91,
+        "loaded_sent": 43,
+        "loaded_received": 43
+      }
+    ]
+  },
+  "variant": {
+    "medians_and_totals": {
+      "control": {
+        "mbps": 38.46028384028634,
+        "idle_p95_ms": 77.87408350850455,
+        "loaded_p95_ms": 212.12210401427,
+        "loaded_p50_ms": 73.1071665068157,
+        "peak_notsent": 225774.0,
+        "sent": 672,
+        "received": 672,
+        "loaded_sent": 173,
+        "loaded_received": 173,
+        "retrans_bytes": 2252,
+        "reord_seen": 0,
+        "windows": [
+          {
+            "mbps": 39.30147147912022,
+            "p95_ms": 139.32583353016526
+          },
+          {
+            "mbps": 40.792646768043106,
+            "p95_ms": 215.48604150302708
+          }
+        ]
+      },
+      "startup": {
+        "mbps": 42.180457426658265,
+        "idle_p95_ms": 75.95033300458454,
+        "loaded_p95_ms": 178.02360453060828,
+        "loaded_p50_ms": 76.33218774572015,
+        "peak_notsent": 241090.0,
+        "sent": 672,
+        "received": 672,
+        "loaded_sent": 166,
+        "loaded_received": 166,
+        "retrans_bytes": 204908,
+        "reord_seen": 634,
+        "windows": [
+          {
+            "mbps": 39.24983143835777,
+            "p95_ms": 138.9633539947681
+          },
+          {
+            "mbps": 51.58675534308479,
+            "p95_ms": 171.97112552821636
+          }
+        ]
+      }
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "arm": "control",
+        "socket": 18,
+        "close_code": 1,
+        "retrans_bytes": 1448,
+        "reord_seen": 0,
+        "peak_notsent": 262832,
+        "mbps": 45.08550560081608,
+        "idle_p95_ms": 77.16391701251268,
+        "loaded_p95_ms": 140.229000011459,
+        "loaded_p50_ms": 66.34820898761973,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 35,
+        "loaded_received": 35,
+        "windows": [
+          {
+            "start_ms": 655.2354999585077,
+            "end_ms": 1538.934416952543,
+            "mbps": 37.97043467489786,
+            "p95_ms": 140.229000011459,
+            "probes": 21
+          },
+          {
+            "start_ms": 3804.50954195112,
+            "end_ms": 4409.290416981094,
+            "mbps": 55.48196608951465,
+            "p95_ms": 99.37845898093656,
+            "probes": 14
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 0,
+        "arm": "startup",
+        "socket": 19,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 227412,
+        "mbps": 46.68995142111228,
+        "idle_p95_ms": 80.03950002603233,
+        "loaded_p95_ms": 134.96762502472848,
+        "loaded_p50_ms": 70.9071250166744,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 35,
+        "loaded_received": 35,
+        "windows": [
+          {
+            "start_ms": 653.2084589707665,
+            "end_ms": 1513.028958986979,
+            "mbps": 39.024926713619074,
+            "p95_ms": 134.96762502472848,
+            "probes": 21
+          },
+          {
+            "start_ms": 3805.169624974951,
+            "end_ms": 4382.679041940719,
+            "mbps": 58.101965118239725,
+            "p95_ms": 83.53104098932818,
+            "probes": 14
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "startup",
+        "socket": 20,
+        "close_code": 1,
+        "retrans_bytes": 1384,
+        "reord_seen": 0,
+        "peak_notsent": 254768,
+        "mbps": 29.607981117211747,
+        "idle_p95_ms": 74.22725000651553,
+        "loaded_p95_ms": 335.1678329636343,
+        "loaded_p50_ms": 81.39087504241616,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 55,
+        "loaded_received": 55,
+        "windows": [
+          {
+            "start_ms": 655.382584023755,
+            "end_ms": 1505.4055420332588,
+            "mbps": 39.47473616309648,
+            "p95_ms": 138.0947500001639,
+            "probes": 21
+          },
+          {
+            "start_ms": 3802.511791989673,
+            "end_ms": 5219.069042010233,
+            "mbps": 23.68731090784576,
+            "p95_ms": 378.89545800862834,
+            "probes": 34
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "control",
+        "socket": 21,
+        "close_code": 1,
+        "retrans_bytes": 804,
+        "reord_seen": 0,
+        "peak_notsent": 228196,
+        "mbps": 30.165835792546265,
+        "idle_p95_ms": 83.54924997547641,
+        "loaded_p95_ms": 288.3155000163242,
+        "loaded_p50_ms": 80.96554150688462,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 54,
+        "loaded_received": 54,
+        "windows": [
+          {
+            "start_ms": 655.2387919509783,
+            "end_ms": 1594.4567499682307,
+            "mbps": 35.72592678150607,
+            "p95_ms": 195.32099994830787,
+            "probes": 23
+          },
+          {
+            "start_ms": 3805.1952499663457,
+            "end_ms": 5090.641791932285,
+            "mbps": 26.103327446571562,
+            "p95_ms": 328.78441602224484,
+            "probes": 31
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "control",
+        "socket": 22,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 212376,
+        "mbps": 31.835062079756597,
+        "idle_p95_ms": 74.39079199684784,
+        "loaded_p95_ms": 284.015208017081,
+        "loaded_p50_ms": 73.21308297105134,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 51,
+        "loaded_received": 51,
+        "windows": [
+          {
+            "start_ms": 650.6122499704361,
+            "end_ms": 1467.1615419792943,
+            "mbps": 41.0929656401392,
+            "p95_ms": 134.8548749811016,
+            "probes": 20
+          },
+          {
+            "start_ms": 3804.068708966952,
+            "end_ms": 5095.536792010535,
+            "mbps": 25.981619244451473,
+            "p95_ms": 325.7637079805136,
+            "probes": 31
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "startup",
+        "socket": 23,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 634,
+        "peak_notsent": 330060,
+        "mbps": 40.1204405034604,
+        "idle_p95_ms": 76.30208303453401,
+        "loaded_p95_ms": 113.43141598626971,
+        "loaded_p50_ms": 80.72020849795081,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 40,
+        "loaded_received": 40,
+        "windows": [
+          {
+            "start_ms": 652.25191693753,
+            "end_ms": 1690.409249975346,
+            "mbps": 32.321143368331576,
+            "p95_ms": 155.31766699859872,
+            "probes": 25
+          },
+          {
+            "start_ms": 3805.2119169733487,
+            "end_ms": 4439.739707973786,
+            "mbps": 52.88094938615051,
+            "p95_ms": 104.72341702552512,
+            "probes": 15
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "startup",
+        "socket": 24,
+        "close_code": 1,
+        "retrans_bytes": 203524,
+        "reord_seen": 0,
+        "peak_notsent": 219268,
+        "mbps": 44.240474349856136,
+        "idle_p95_ms": 75.59858297463506,
+        "loaded_p95_ms": 221.0795840364881,
+        "loaded_p50_ms": 71.94416699348949,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 36,
+        "loaded_received": 36,
+        "windows": [
+          {
+            "start_ms": 652.2749579744413,
+            "end_ms": 1502.0012079621665,
+            "mbps": 39.488519979799044,
+            "p95_ms": 139.8319579893723,
+            "probes": 20
+          },
+          {
+            "start_ms": 3805.069124966394,
+            "end_ms": 4472.253915970214,
+            "mbps": 50.29256130001906,
+            "p95_ms": 239.2188340309076,
+            "probes": 16
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "control",
+        "socket": 25,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 223352,
+        "mbps": 48.051361648117485,
+        "idle_p95_ms": 78.58425000449643,
+        "loaded_p95_ms": 138.42266704887152,
+        "loaded_p50_ms": 73.00125004258007,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 33,
+        "loaded_received": 33,
+        "windows": [
+          {
+            "start_ms": 655.3557909792289,
+            "end_ms": 1481.158415961545,
+            "mbps": 40.632508283342574,
+            "p95_ms": 138.42266704887152,
+            "probes": 20
+          },
+          {
+            "start_ms": 3805.197999929078,
+            "end_ms": 4376.002290926408,
+            "mbps": 58.78447749818501,
+            "p95_ms": 105.20837502554059,
+            "probes": 13
+          }
+        ],
+        "limited_bytes": 0
+      }
+    ]
+  },
+  "restart": {
+    "medians_and_totals": {
+      "control": {
+        "mbps": 45.35384478818048,
+        "idle_p95_ms": 75.81868750276044,
+        "loaded_p95_ms": 185.59614598052576,
+        "loaded_p50_ms": 73.23460398765747,
+        "peak_notsent": 274730.0,
+        "sent": 672,
+        "received": 672,
+        "loaded_sent": 158,
+        "loaded_received": 158,
+        "retrans_bytes": 376288,
+        "reord_seen": 899,
+        "windows": [
+          {
+            "mbps": 40.5157198345216,
+            "p95_ms": 143.72208350687288
+          },
+          {
+            "mbps": 54.76173360328517,
+            "p95_ms": 185.59614598052576
+          }
+        ]
+      },
+      "restart": {
+        "mbps": 42.7231599179532,
+        "idle_p95_ms": 78.22964602382854,
+        "loaded_p95_ms": 157.83845851547085,
+        "loaded_p50_ms": 71.23985348152928,
+        "peak_notsent": 174998.0,
+        "sent": 672,
+        "received": 672,
+        "loaded_sent": 152,
+        "loaded_received": 152,
+        "retrans_bytes": 988,
+        "reord_seen": 0,
+        "windows": [
+          {
+            "mbps": 38.495089294157175,
+            "p95_ms": 158.80106299300678
+          },
+          {
+            "mbps": 48.00487338747164,
+            "p95_ms": 84.39339601318352
+          }
+        ]
+      }
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "arm": "control",
+        "socket": 26,
+        "close_code": 1,
+        "retrans_bytes": 109332,
+        "reord_seen": 896,
+        "peak_notsent": 294764,
+        "mbps": 47.388449182794574,
+        "idle_p95_ms": 74.70670802285895,
+        "loaded_p95_ms": 144.9166249949485,
+        "loaded_p50_ms": 70.58239550678991,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 34,
+        "loaded_received": 34,
+        "windows": [
+          {
+            "start_ms": 655.4518339689821,
+            "end_ms": 1474.4629999622703,
+            "mbps": 40.969443877246206,
+            "p95_ms": 144.9166249949485,
+            "probes": 20
+          },
+          {
+            "start_ms": 3805.073083960451,
+            "end_ms": 4402.2058339905925,
+            "mbps": 56.1925836395781,
+            "p95_ms": 138.20645795203745,
+            "probes": 14
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 0,
+        "arm": "restart",
+        "socket": 27,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 147372,
+        "mbps": 43.045304695744676,
+        "idle_p95_ms": 80.3391250083223,
+        "loaded_p95_ms": 159.5418339711614,
+        "loaded_p50_ms": 71.46554096834734,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 37,
+        "loaded_received": 37,
+        "windows": [
+          {
+            "start_ms": 651.6684999805875,
+            "end_ms": 1524.371124978643,
+            "mbps": 38.448872547019974,
+            "p95_ms": 159.5418339711614,
+            "probes": 21
+          },
+          {
+            "start_ms": 3801.853083015885,
+            "end_ms": 4488.179125008173,
+            "mbps": 48.88992978118269,
+            "p95_ms": 84.45254201069474,
+            "probes": 16
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "restart",
+        "socket": 28,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 230784,
+        "mbps": 44.63762879474604,
+        "idle_p95_ms": 76.2177089927718,
+        "loaded_p95_ms": 158.06029201485217,
+        "loaded_p50_ms": 67.75683350861073,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 36,
+        "loaded_received": 36,
+        "windows": [
+          {
+            "start_ms": 655.3201249917038,
+            "end_ms": 1514.631666999776,
+            "mbps": 39.04804062283246,
+            "p95_ms": 158.06029201485217,
+            "probes": 21
+          },
+          {
+            "start_ms": 3805.1518329884857,
+            "end_ms": 4449.254916980863,
+            "mbps": 52.094816550198544,
+            "p95_ms": 84.3342500156723,
+            "probes": 15
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "control",
+        "socket": 29,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 254696,
+        "mbps": 29.514052859659305,
+        "idle_p95_ms": 76.52420899830759,
+        "loaded_p95_ms": 396.1832919740118,
+        "loaded_p50_ms": 75.1767499896232,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 54,
+        "loaded_received": 54,
+        "windows": [
+          {
+            "start_ms": 654.6203750185668,
+            "end_ms": 1492.1830410021357,
+            "mbps": 40.06199579179699,
+            "p95_ms": 142.52754201879725,
+            "probes": 20
+          },
+          {
+            "start_ms": 3805.1132910186425,
+            "end_ms": 5241.344208014198,
+            "mbps": 23.362839222394935,
+            "p95_ms": 437.34524998581037,
+            "probes": 34
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "control",
+        "socket": 30,
+        "close_code": 1,
+        "retrans_bytes": 229308,
+        "reord_seen": 3,
+        "peak_notsent": 245572,
+        "mbps": 43.31924039356639,
+        "idle_p95_ms": 85.17366700107232,
+        "loaded_p95_ms": 198.19987495429814,
+        "loaded_p50_ms": 80.87150001665577,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 37,
+        "loaded_received": 37,
+        "windows": [
+          {
+            "start_ms": 655.3947089705616,
+            "end_ms": 1575.3901249845512,
+            "mbps": 36.472390422747246,
+            "p95_ms": 186.1003750236705,
+            "probes": 22
+          },
+          {
+            "start_ms": 3803.796958993189,
+            "end_ms": 4432.971458940301,
+            "mbps": 53.33088356699224,
+            "p95_ms": 198.19987495429814,
+            "probes": 15
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "restart",
+        "socket": 31,
+        "close_code": 1,
+        "retrans_bytes": 0,
+        "reord_seen": 0,
+        "peak_notsent": 180444,
+        "mbps": 42.40101514016171,
+        "idle_p95_ms": 79.98795801540837,
+        "loaded_p95_ms": 157.61662501608953,
+        "loaded_p50_ms": 73.53743698331527,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 38,
+        "loaded_received": 38,
+        "windows": [
+          {
+            "start_ms": 651.8556249793619,
+            "end_ms": 1522.4652499891818,
+            "mbps": 38.541306041294376,
+            "p95_ms": 157.61662501608953,
+            "probes": 21
+          },
+          {
+            "start_ms": 3801.7504999879748,
+            "end_ms": 4513.859207974747,
+            "mbps": 47.119816993760594,
+            "p95_ms": 83.70258304057643,
+            "probes": 17
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "restart",
+        "socket": 32,
+        "close_code": 1,
+        "retrans_bytes": 988,
+        "reord_seen": 0,
+        "peak_notsent": 169552,
+        "mbps": 39.435872557931376,
+        "idle_p95_ms": 76.4713340322487,
+        "loaded_p95_ms": 136.4972090232186,
+        "loaded_p50_ms": 71.01416599471122,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 41,
+        "loaded_received": 41,
+        "windows": [
+          {
+            "start_ms": 654.3916659429669,
+            "end_ms": 1637.4970829347149,
+            "mbps": 34.13106206115194,
+            "p95_ms": 178.09520801529288,
+            "probes": 24
+          },
+          {
+            "start_ms": 3805.1909159403294,
+            "end_ms": 4523.80679093767,
+            "mbps": 46.69314047664783,
+            "p95_ms": 130.51170902326703,
+            "probes": 17
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "control",
+        "socket": 33,
+        "close_code": 1,
+        "retrans_bytes": 37648,
+        "reord_seen": 0,
+        "peak_notsent": 306180,
+        "mbps": 48.329449536875586,
+        "idle_p95_ms": 75.1131660072133,
+        "loaded_p95_ms": 172.99241700675339,
+        "loaded_p50_ms": 71.29245798569173,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 33,
+        "loaded_received": 33,
+        "windows": [
+          {
+            "start_ms": 655.3898340207525,
+            "end_ms": 1474.195291986689,
+            "mbps": 40.97973660722217,
+            "p95_ms": 141.20608399389312,
+            "probes": 20
+          },
+          {
+            "start_ms": 3800.7130839978345,
+            "end_ms": 4370.4784589936025,
+            "mbps": 58.89166571459213,
+            "p95_ms": 172.99241700675339,
+            "probes": 13
+          }
+        ],
+        "limited_bytes": 0
+      }
+    ]
+  },
+  "calibration": {
+    "socket": 1,
+    "close_code": 1,
+    "retrans_bytes": 0,
+    "reord_seen": 0,
+    "peak_notsent": 0
+  },
+  "path": {
+    "sent": 552,
+    "received": 552,
+    "max_ms": 178.47270797938108,
+    "ru": {
+      "max_rtt_ms": 21.734,
+      "peak_notsent": 30012.0,
+      "bytes_retrans": 0,
+      "reord_seen": 1.0
+    },
+    "fr": {
+      "max_rtt_ms": 91.34,
+      "peak_notsent": 253228.0,
+      "bytes_retrans": 58180.0,
+      "reord_seen": 2.0
+    },
+    "windows": [
+      {
+        "mbps": 40.42804329552769,
+        "p95_ms": 139.84037499176338,
+        "probes": 20
+      },
+      {
+        "mbps": 60.831991040619094,
+        "p95_ms": 119.96016697958112,
+        "probes": 13
+      },
+      {
+        "mbps": 50.614949386921765,
+        "p95_ms": 87.7090830472298,
+        "probes": 16
+      },
+      {
+        "mbps": 58.828644098318286,
+        "p95_ms": 168.82954101311043,
+        "probes": 13
+      },
+      {
+        "mbps": 52.19742878076164,
+        "p95_ms": 83.22058303747326,
+        "probes": 16
+      },
+      {
+        "mbps": 58.372153022025344,
+        "p95_ms": 127.51983298221603,
+        "probes": 14
+      }
+    ]
+  },
+  "directssh": {
+    "medians_and_totals": {
+      "control": {
+        "mbps": 39.291493007639886,
+        "idle_p95_ms": 71.85447899973951,
+        "loaded_p95_ms": 260.51310400362127,
+        "loaded_p50_ms": 72.41879122739192,
+        "sent": 672,
+        "received": 672,
+        "loaded_sent": 167,
+        "loaded_received": 167,
+        "windows": [
+          {
+            "mbps": 40.01586215243823,
+            "p95_ms": 149.35025002341717
+          },
+          {
+            "mbps": 39.352664037781736,
+            "p95_ms": 269.07110400497913
+          }
+        ]
+      },
+      "restart": {
+        "mbps": 44.34124218395956,
+        "idle_p95_ms": 74.93137498386204,
+        "loaded_p95_ms": 143.35260400548577,
+        "loaded_p50_ms": 67.78989550366532,
+        "sent": 672,
+        "received": 672,
+        "loaded_sent": 148,
+        "loaded_received": 148,
+        "windows": [
+          {
+            "mbps": 39.917204141031505,
+            "p95_ms": 174.40927101415582
+          },
+          {
+            "mbps": 50.068349051436996,
+            "p95_ms": 93.08541650534607
+          }
+        ]
+      }
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "arm": "control",
+        "mbps": 45.125242727797975,
+        "idle_p95_ms": 72.01725000049919,
+        "loaded_p95_ms": 138.11991695547476,
+        "loaded_p50_ms": 63.65464552072808,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 36,
+        "loaded_received": 36,
+        "windows": [
+          {
+            "start_ms": 653.0811249394901,
+            "end_ms": 1463.5103339678608,
+            "mbps": 41.40328560002008,
+            "p95_ms": 129.7367499792017,
+            "probes": 20
+          },
+          {
+            "start_ms": 3802.1704589482397,
+            "end_ms": 4478.910291974898,
+            "mbps": 49.58246930719415,
+            "p95_ms": 138.11991695547476,
+            "probes": 16
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 0,
+        "arm": "restart",
+        "mbps": 46.895150841311136,
+        "idle_p95_ms": 72.36812502378598,
+        "loaded_p95_ms": 139.52704099938273,
+        "loaded_p50_ms": 65.45039601041935,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 34,
+        "loaded_received": 34,
+        "windows": [
+          {
+            "start_ms": 650.9947080048732,
+            "end_ms": 1441.9834580039605,
+            "mbps": 42.420871346196414,
+            "p95_ms": 173.31291700247675,
+            "probes": 19
+          },
+          {
+            "start_ms": 3804.506374988705,
+            "end_ms": 4444.558207993396,
+            "mbps": 52.42455418412042,
+            "p95_ms": 86.418291029986,
+            "probes": 15
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "restart",
+        "mbps": 37.98415706527837,
+        "idle_p95_ms": 79.01570800459012,
+        "loaded_p95_ms": 154.477542033419,
+        "loaded_p50_ms": 76.3581249921117,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 42,
+        "loaded_received": 42,
+        "windows": [
+          {
+            "start_ms": 650.5547919659875,
+            "end_ms": 1554.3544999673031,
+            "mbps": 37.12596021324579,
+            "p95_ms": 177.59820900391787,
+            "probes": 22
+          },
+          {
+            "start_ms": 3800.8131670067087,
+            "end_ms": 4663.772791973315,
+            "mbps": 38.88296859925334,
+            "p95_ms": 99.75254198070616,
+            "probes": 20
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "control",
+        "mbps": 47.80296098096574,
+        "idle_p95_ms": 71.3529999484308,
+        "loaded_p95_ms": 194.68304101610556,
+        "loaded_p50_ms": 69.92570796865039,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 34,
+        "loaded_received": 34,
+        "windows": [
+          {
+            "start_ms": 650.6920409738086,
+            "end_ms": 1477.8148750192486,
+            "mbps": 40.567652855000986,
+            "p95_ms": 157.56150003289804,
+            "probes": 20
+          },
+          {
+            "start_ms": 3805.1753750187345,
+            "end_ms": 4381.91670802189,
+            "mbps": 58.17934328597252,
+            "p95_ms": 205.49945801030844,
+            "probes": 14
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "control",
+        "mbps": 32.45582268594992,
+        "idle_p95_ms": 74.91074997233227,
+        "loaded_p95_ms": 326.34316699113697,
+        "loaded_p50_ms": 78.67858302779496,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 49,
+        "loaded_received": 49,
+        "windows": [
+          {
+            "start_ms": 653.0949579901062,
+            "end_ms": 1568.6255000182427,
+            "mbps": 36.65025955952083,
+            "p95_ms": 169.69654202694073,
+            "probes": 22
+          },
+          {
+            "start_ms": 3804.4701669714414,
+            "end_ms": 4956.63837500615,
+            "mbps": 29.122858768369326,
+            "p95_ms": 332.6427499996498,
+            "probes": 27
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "restart",
+        "mbps": 44.64451815881095,
+        "idle_p95_ms": 74.96245799120516,
+        "loaded_p95_ms": 137.90612504817545,
+        "loaded_p50_ms": 65.96068700309843,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 36,
+        "loaded_received": 36,
+        "windows": [
+          {
+            "start_ms": 654.0870829485357,
+            "end_ms": 1458.8909579906613,
+            "mbps": 41.69268195713356,
+            "p95_ms": 175.5056250258349,
+            "probes": 19
+          },
+          {
+            "start_ms": 3805.184291966725,
+            "end_ms": 4503.563041973393,
+            "mbps": 48.04618124431709,
+            "p95_ms": 112.92104201857,
+            "probes": 17
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "restart",
+        "mbps": 44.03796620910816,
+        "idle_p95_ms": 74.90029197651893,
+        "loaded_p95_ms": 147.1781670115888,
+        "loaded_p50_ms": 69.61910400423221,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 36,
+        "loaded_received": 36,
+        "windows": [
+          {
+            "start_ms": 655.3620839840733,
+            "end_ms": 1535.0923750083894,
+            "mbps": 38.14172632492945,
+            "p95_ms": 147.1781670115888,
+            "probes": 21
+          },
+          {
+            "start_ms": 3805.2093340083957,
+            "end_ms": 4449.365584005136,
+            "mbps": 52.0905168585569,
+            "p95_ms": 80.87666699429974,
+            "probes": 15
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "control",
+        "mbps": 33.45774328748179,
+        "idle_p95_ms": 71.69170799897984,
+        "loaded_p95_ms": 327.6927910046652,
+        "loaded_p50_ms": 74.91187448613346,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 48,
+        "loaded_received": 48,
+        "windows": [
+          {
+            "start_ms": 652.1370830014348,
+            "end_ms": 1502.3897499777377,
+            "mbps": 39.46407144987548,
+            "p95_ms": 141.1390000139363,
+            "probes": 21
+          },
+          {
+            "start_ms": 3800.6114159943536,
+            "end_ms": 4956.138500012457,
+            "mbps": 29.03820469817244,
+            "p95_ms": 373.0034999898635,
+            "probes": 27
+          }
+        ],
+        "limited_bytes": 0
+      }
+    ]
+  },
+  "final": {
+    "medians_and_totals": {
+      "control": {
+        "mbps": 36.02627898848232,
+        "idle_p95_ms": 74.49574998463504,
+        "loaded_p95_ms": 227.9803125129547,
+        "loaded_p50_ms": 74.3227394996211,
+        "sent": 672,
+        "received": 672,
+        "loaded_sent": 172,
+        "loaded_received": 172,
+        "windows": [
+          {
+            "mbps": 40.437013949244076,
+            "p95_ms": 174.74650000804104
+          },
+          {
+            "mbps": 33.50841939418871,
+            "p95_ms": 247.44806298986077
+          }
+        ]
+      },
+      "restart": {
+        "mbps": 44.55865152495274,
+        "idle_p95_ms": 74.36704152496532,
+        "loaded_p95_ms": 155.81097902031615,
+        "loaded_p50_ms": 67.8831354889553,
+        "sent": 672,
+        "received": 672,
+        "loaded_sent": 169,
+        "loaded_received": 169,
+        "windows": [
+          {
+            "mbps": 40.104268545217145,
+            "p95_ms": 155.81097902031615
+          },
+          {
+            "mbps": 50.128390298036244,
+            "p95_ms": 101.36985400458798
+          }
+        ]
+      }
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "arm": "control",
+        "mbps": 48.26710555398175,
+        "idle_p95_ms": 73.24304198846221,
+        "loaded_p95_ms": 174.67504198430106,
+        "loaded_p50_ms": 72.20049999887124,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 33,
+        "loaded_received": 33,
+        "windows": [
+          {
+            "start_ms": 654.5712919323705,
+            "end_ms": 1457.2205829317681,
+            "mbps": 41.80459931412956,
+            "p95_ms": 176.7301670042798,
+            "probes": 19
+          },
+          {
+            "start_ms": 3810.0844999426045,
+            "end_ms": 4397.799582977314,
+            "mbps": 57.09302512152534,
+            "p95_ms": 109.94237498380244,
+            "probes": 14
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 0,
+        "arm": "restart",
+        "mbps": 26.001350590569857,
+        "idle_p95_ms": 76.48262497968972,
+        "loaded_p95_ms": 340.55162500590086,
+        "loaded_p50_ms": 92.52974999253638,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 62,
+        "loaded_received": 62,
+        "windows": [
+          {
+            "start_ms": 655.2346249809489,
+            "end_ms": 1845.9191249567084,
+            "mbps": 28.18079180562367,
+            "p95_ms": 302.2948330035433,
+            "probes": 29
+          },
+          {
+            "start_ms": 3810.1060419576243,
+            "end_ms": 5200.397624983452,
+            "mbps": 24.134816328940293,
+            "p95_ms": 399.9202499981038,
+            "probes": 33
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "restart",
+        "mbps": 44.81448496344266,
+        "idle_p95_ms": 74.36191703891382,
+        "loaded_p95_ms": 142.16437499271706,
+        "loaded_p50_ms": 65.81324996659532,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 36,
+        "loaded_received": 36,
+        "windows": [
+          {
+            "start_ms": 655.3077909629792,
+            "end_ms": 1490.509040944744,
+            "mbps": 40.17526554316412,
+            "p95_ms": 142.16437499271706,
+            "probes": 20
+          },
+          {
+            "start_ms": 3809.5329999923706,
+            "end_ms": 4471.813290962018,
+            "mbps": 50.66500159754536,
+            "p95_ms": 93.50383299170062,
+            "probes": 16
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 1,
+        "arm": "control",
+        "mbps": 32.55066576789935,
+        "idle_p95_ms": 75.74845798080787,
+        "loaded_p95_ms": 274.5329170138575,
+        "loaded_p50_ms": 77.77837550383992,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 50,
+        "loaded_received": 50,
+        "windows": [
+          {
+            "start_ms": 658.3891249611042,
+            "end_ms": 1517.2302499995567,
+            "mbps": 39.06942858435858,
+            "p95_ms": 167.25212504388765,
+            "probes": 21
+          },
+          {
+            "start_ms": 3810.0635419832543,
+            "end_ms": 5012.89650000399,
+            "mbps": 27.896169435874036,
+            "p95_ms": 323.9479169715196,
+            "probes": 29
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "control",
+        "mbps": 37.58895826047853,
+        "idle_p95_ms": 78.80941702751443,
+        "loaded_p95_ms": 181.42770801205188,
+        "loaded_p50_ms": 74.09287500195205,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 43,
+        "loaded_received": 43,
+        "windows": [
+          {
+            "start_ms": 658.4320839610882,
+            "end_ms": 1554.0528749697842,
+            "mbps": 37.46499895587418,
+            "p95_ms": 181.42770801205188,
+            "probes": 22
+          },
+          {
+            "start_ms": 3807.80725000659,
+            "end_ms": 4697.520958958194,
+            "mbps": 37.71374056890609,
+            "p95_ms": 170.94820900820196,
+            "probes": 21
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 2,
+        "arm": "restart",
+        "mbps": 44.302818086462814,
+        "idle_p95_ms": 74.37216601101682,
+        "loaded_p95_ms": 156.18566604098305,
+        "loaded_p50_ms": 69.95302101131529,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 36,
+        "loaded_received": 36,
+        "windows": [
+          {
+            "start_ms": 660.3527919505723,
+            "end_ms": 1498.5164169338532,
+            "mbps": 40.03327154727017,
+            "p95_ms": 156.18566604098305,
+            "probes": 20
+          },
+          {
+            "start_ms": 3800.2939169527963,
+            "end_ms": 4476.906707976013,
+            "mbps": 49.591778998527126,
+            "p95_ms": 99.86345801735297,
+            "probes": 16
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "restart",
+        "mbps": 46.32937756833981,
+        "idle_p95_ms": 71.52491598390043,
+        "loaded_p95_ms": 155.43629199964926,
+        "loaded_p50_ms": 65.73441700311378,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 35,
+        "loaded_received": 35,
+        "windows": [
+          {
+            "start_ms": 660.0943329976872,
+            "end_ms": 1483.5188330034725,
+            "mbps": 40.74985866920919,
+            "p95_ms": 155.43629199964926,
+            "probes": 20
+          },
+          {
+            "start_ms": 3810.1989579736255,
+            "end_ms": 4435.29087502975,
+            "mbps": 53.67919674601595,
+            "p95_ms": 102.87624999182299,
+            "probes": 15
+          }
+        ],
+        "limited_bytes": 0
+      },
+      {
+        "pair": 3,
+        "arm": "control",
+        "mbps": 34.463599716486115,
+        "idle_p95_ms": 73.05083295796067,
+        "loaded_p95_ms": 328.2335829571821,
+        "loaded_p50_ms": 74.55260399729013,
+        "sent": 168,
+        "received": 168,
+        "loaded_sent": 46,
+        "loaded_received": 46,
+        "windows": [
+          {
+            "start_ms": 660.3417919832282,
+            "end_ms": 1462.4993749894202,
+            "mbps": 41.83022477235746,
+            "p95_ms": 172.7628330118023,
+            "probes": 19
+          },
+          {
+            "start_ms": 3803.2523749861866,
+            "end_ms": 4948.333749955054,
+            "mbps": 29.303098219471323,
+            "p95_ms": 367.0897499541752,
+            "probes": 27
+          }
+        ],
+        "limited_bytes": 0
+      }
+    ]
+  }
+}

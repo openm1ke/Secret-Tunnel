@@ -9,6 +9,53 @@ import org.junit.Assume.assumeTrue
 
 /** Fresh isolated test install only. Keys are imported by the pinned fixture importer. */
 class ContinuousLeakFixtureTest {
+    /** The exit accepts only the entry IP. Its independent pin is checked
+     * during the nested handshake, never by contacting the exit directly. */
+    @Test fun importPinnedLabChain() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(ctx.packageName == "dev.secrettunnel.android.protectionlab")
+        assumeTrue(InstrumentationRegistry.getArguments().getString("physicalLeakFixture") == "true")
+        val plan = File(ctx.filesDir, "lab-chain.json")
+        val entry = File(ctx.filesDir, "entry-test.key")
+        val exit = File(ctx.filesDir, "exit-test.key")
+        assumeTrue(plan.isFile)
+        try {
+            val store = SettingsStore(ctx)
+            require(!TunnelVpnService.active && store.backupServerId == null)
+            val manifest = JSONObject(plan.readText())
+            fun install(id: String, key: File, jump: String?) {
+                val data = manifest.getJSONObject(id)
+                val pin = data.getString("fingerprint")
+                val port = data.getInt("port")
+                require(isTrustedSshPin(pin) && port in 1..65535)
+                val host = data.getString("host")
+                val user = data.getString("user")
+                require(host.isNotBlank() && user.isNotBlank())
+                store.saveServer(ServerProfile(id, "QA $id", host, port, user, jump))
+                val scoped = SettingsStore(ctx, id)
+                scoped.fingerprint = pin
+                val bytes = key.readBytes()
+                try { scoped.importKey(bytes) } finally { bytes.fill(0) }
+            }
+            install("entry", entry, null)
+            install("exit", exit, "entry")
+            store.saveProxy(ProxyProfile("paired", "QA", "exit", 1080))
+            store.activeProxyId = "paired"
+            store.packages = setOf("dev.secrettunnel.probe")
+            store.protectedPackages = store.packages
+            store.verifyProxy = false
+            assertTrue(store.prefs.edit().commit())
+            val snapshot = store.snapshot()
+            assertEquals(listOf("entry", "exit"), snapshot.route.map { it.profile.id })
+            assertEquals(setOf("dev.secrettunnel.probe"), snapshot.protectedPackages)
+            assertNull(snapshot.backupRoute)
+        } finally {
+            entry.delete()
+            exit.delete()
+            plan.delete()
+        }
+    }
+
     /** Add a pinned entry to an already verified exit, without a direct fallback. */
     @Test fun addPhysicalEntry() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext

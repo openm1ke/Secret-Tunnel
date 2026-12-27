@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.18 — 2026-12-27
+
+- Close STMUX before disconnecting SSH hops on normal Stop. Retire a stale Linux agent earlier only with a flushed heartbeat and corroborating TCP retransmission and ACK evidence.
+- Bound server TCP bursts during repeated DNS replies on long paths. Validate mixed HTTPS and DNS traffic in eight realme sessions across two SSH hops.
+- Finish IPv6 probing once both TCP and UDP are verified. Preserve selected-app capture and the network stabilization interval on Android.
+- Reduce idle Android accounting and monitoring work. Wake the sampler on the first packet or shutdown.
+
 ## 0.4.17 — 2026-12-27
 
 - Resume server-side STMUX TCP transfers gradually after a confirmed bulk idle interval. Preserve initial credit after light requests and retain delay feedback at the lower bound.

@@ -1,0 +1,1893 @@
+{
+  "base": "e5de3f4",
+  "budgets": {
+    "n": 4,
+    "p95_ms": {
+      "bootstrap_95_pct": [
+        -26.660010156429003,
+        -11.834774014559201
+      ],
+      "budget64": 147.5335414870642,
+      "budget96": 176.2891250255052,
+      "paired_change_pct": -16.8589794648053
+    },
+    "pairs": {
+      "0": {
+        "budget64": {
+          "missing": 0,
+          "p95_ms": 148.8029170432128,
+          "sent": 432,
+          "tcp_mbps": 3.838264468697105
+        },
+        "budget96": {
+          "missing": 0,
+          "p95_ms": 168.7773329904303,
+          "sent": 366,
+          "tcp_mbps": 4.521022622639218
+        }
+      },
+      "1": {
+        "budget64": {
+          "missing": 0,
+          "p95_ms": 145.1839579967782,
+          "sent": 431,
+          "tcp_mbps": 3.8444239569707306
+        },
+        "budget96": {
+          "missing": 0,
+          "p95_ms": 168.80800004582852,
+          "sent": 366,
+          "tcp_mbps": 4.523071433176157
+        }
+      },
+      "2": {
+        "budget64": {
+          "missing": 0,
+          "p95_ms": 147.52462500473484,
+          "sent": 432,
+          "tcp_mbps": 3.838226179885692
+        },
+        "budget96": {
+          "missing": 0,
+          "p95_ms": 183.77025000518188,
+          "sent": 366,
+          "tcp_mbps": 4.524957262574631
+        }
+      },
+      "3": {
+        "budget64": {
+          "missing": 0,
+          "p95_ms": 147.54245796939358,
+          "sent": 435,
+          "tcp_mbps": 3.8162832365572483
+        },
+        "budget96": {
+          "missing": 0,
+          "p95_ms": 201.17600000230595,
+          "sent": 366,
+          "tcp_mbps": 4.521367020851627
+        }
+      }
+    },
+    "tcp_mbps": {
+      "bootstrap_95_pct": [
+        -15.594482399740507,
+        -15.004129079802563
+      ],
+      "budget64": 3.8382453242913983,
+      "budget96": 4.522219227013892,
+      "paired_change_pct": -15.139186523042941
+    }
+  },
+  "bursts": {
+    "burst.jsonl": {
+      "1200": {
+        "p50_us": {
+          "base": 817.4375,
+          "candidate": 808.97925,
+          "change_pct": 0.7342541779121414,
+          "ci95_pct": [
+            -0.8469793505795575,
+            1.384260181496666
+          ]
+        },
+        "p95_us": {
+          "base": 963.1665,
+          "candidate": 998.0,
+          "change_pct": 0.4516491753725427,
+          "ci95_pct": [
+            -3.3533160654366236,
+            5.185154543545334
+          ]
+        }
+      },
+      "160": {
+        "p50_us": {
+          "base": 529.54175,
+          "candidate": 521.46875,
+          "change_pct": -0.737074035927654,
+          "ci95_pct": [
+            -3.738162036215298,
+            2.9673188939234096
+          ]
+        },
+        "p95_us": {
+          "base": 637.5415,
+          "candidate": 631.0,
+          "change_pct": -0.6812076421185087,
+          "ci95_pct": [
+            -5.955878297911676,
+            3.1426470394147032
+          ]
+        }
+      }
+    },
+    "client-next.jsonl": {
+      "1200": {
+        "p50_us": {
+          "base": 806.9480000000001,
+          "candidate": 793.6355,
+          "change_pct": -2.149044185153431,
+          "ci95_pct": [
+            -3.5122726753235636,
+            -0.2712228206808387
+          ]
+        },
+        "p95_us": {
+          "base": 985.896,
+          "candidate": 936.1875,
+          "change_pct": -3.5648748802365793,
+          "ci95_pct": [
+            -11.270796746869832,
+            -0.655628197650393
+          ]
+        }
+      },
+      "160": {
+        "p50_us": {
+          "base": 520.22925,
+          "candidate": 521.65625,
+          "change_pct": -1.7461567549280022,
+          "ci95_pct": [
+            -2.328915984737767,
+            1.0753882516433722
+          ]
+        },
+        "p95_us": {
+          "base": 619.5415,
+          "candidate": 617.2080000000001,
+          "change_pct": 1.2426487452514179,
+          "ci95_pct": [
+            -2.377156139523567,
+            4.880043384323773
+          ]
+        }
+      }
+    },
+    "client.jsonl": {
+      "1200": {
+        "p50_us": {
+          "base": 819.80225,
+          "candidate": 814.9580000000001,
+          "change_pct": 0.19504004676765274,
+          "ci95_pct": [
+            -1.223654260724566,
+            8.376378495641957
+          ]
+        },
+        "p95_us": {
+          "base": 980.646,
+          "candidate": 992.854,
+          "change_pct": 3.04183531434582,
+          "ci95_pct": [
+            -1.528355352366051,
+            12.257778528184971
+          ]
+        }
+      },
+      "160": {
+        "p50_us": {
+          "base": 561.41675,
+          "candidate": 553.58325,
+          "change_pct": -0.08459313961788895,
+          "ci95_pct": [
+            -2.6178113199621986,
+            1.9477490631535033
+          ]
+        },
+        "p95_us": {
+          "base": 617.542,
+          "candidate": 645.167,
+          "change_pct": 2.0674055501306077,
+          "ci95_pct": [
+            -1.804300264051295,
+            9.371346168836215
+          ]
+        }
+      }
+    }
+  },
+  "encode": [
+    {
+      "after_ns": 19.217602499999998,
+      "before_ns": 67.75573,
+      "change_pct": -71.63693387998329,
+      "ipv6": false,
+      "size": 32
+    },
+    {
+      "after_ns": 19.628542500000002,
+      "before_ns": 67.71073,
+      "change_pct": -71.01117873046118,
+      "ipv6": false,
+      "size": 160
+    },
+    {
+      "after_ns": 29.02031,
+      "before_ns": 76.67625,
+      "change_pct": -62.152152720040434,
+      "ipv6": false,
+      "size": 1200
+    },
+    {
+      "after_ns": 18.29354,
+      "before_ns": 111.09093750000001,
+      "change_pct": -83.53282417838989,
+      "ipv6": true,
+      "size": 32
+    },
+    {
+      "after_ns": 17.3955175,
+      "before_ns": 108.0539625,
+      "change_pct": -83.90108322034003,
+      "ipv6": true,
+      "size": 160
+    },
+    {
+      "after_ns": 26.6021875,
+      "before_ns": 118.999895,
+      "change_pct": -77.64520086341253,
+      "ipv6": true,
+      "size": 1200
+    }
+  ],
+  "guard": {
+    "bad_backup": {
+      "aggregate": {
+        "delivery": {
+          "NOT APPLICABLE": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 0,
+        "retries": 2
+      },
+      "runs": [
+        {
+          "after_return_ms": null,
+          "agent_ms": null,
+          "alarm_ms": 674.896,
+          "attempts_ms": [
+            1745.351,
+            4022.818
+          ],
+          "capture": "NOT APPLICABLE",
+          "case": "bad_backup",
+          "causes": [
+            "NetworkUnavailable",
+            "SshUnavailable",
+            "HostKeyRejected"
+          ],
+          "data_ms": null,
+          "decision_ms": 679.266,
+          "delivery": "NOT APPLICABLE",
+          "detected_ms": 678.808,
+          "direct_check": "PASS",
+          "expected_exit": 1,
+          "fault_us": 1087352,
+          "file": "002-bad_backup.jsonl",
+          "first_failed_probe_ms": 4031.795,
+          "first_ok_ms": {
+            "dns": null,
+            "tcp": null,
+            "tcp6": null,
+            "udp": null,
+            "udp6": null
+          },
+          "injection_end_ms": null,
+          "observed_outage_ms": null,
+          "peak_published": 1,
+          "recovery_ms": null,
+          "release_ms": 3.113,
+          "retries": 2,
+          "schedule_ms": 4.37,
+          "socks_ms": null,
+          "ssh_ms": null,
+          "stmux_ms": null,
+          "stop": "PASS",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": null,
+          "wait_ms": 1066.085
+        }
+      ]
+    },
+    "baseline": {
+      "aggregate": {
+        "delivery": {
+          "PASS": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 0,
+        "retries": 0
+      },
+      "runs": [
+        {
+          "after_return_ms": null,
+          "agent_ms": null,
+          "alarm_ms": null,
+          "attempts_ms": [],
+          "capture": "NOT APPLICABLE",
+          "case": "baseline",
+          "causes": [],
+          "data_ms": null,
+          "decision_ms": null,
+          "delivery": "PASS",
+          "detected_ms": null,
+          "direct_check": "PASS",
+          "expected_exit": 1,
+          "fault_us": 694655,
+          "file": "000-baseline.jsonl",
+          "first_failed_probe_ms": null,
+          "first_ok_ms": {
+            "dns": 138.818,
+            "tcp": 49.057,
+            "udp": 94.21
+          },
+          "injection_end_ms": 5.394,
+          "observed_outage_ms": null,
+          "peak_published": 1,
+          "recovery_ms": null,
+          "release_ms": 16.342,
+          "resources": {
+            "cpu_ms": 0.0,
+            "processes": [
+              17,
+              17
+            ],
+            "rss_kib": [
+              8192,
+              8320
+            ],
+            "sockets": [
+              2,
+              2
+            ]
+          },
+          "retries": 0,
+          "schedule_ms": null,
+          "socks_ms": null,
+          "ssh_ms": null,
+          "stmux_ms": null,
+          "stop": "PASS",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": null,
+          "unexpected_reconnect": false,
+          "wait_ms": null
+        }
+      ]
+    },
+    "both_down": {
+      "aggregate": {
+        "delivery": {
+          "PASS": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 1,
+        "retries": 3
+      },
+      "runs": [
+        {
+          "after_return_ms": 4160.923,
+          "agent_ms": 7481.748,
+          "alarm_ms": 9.735,
+          "attempts_ms": [
+            1065.725,
+            3253.543,
+            7357.616
+          ],
+          "capture": "NOT APPLICABLE",
+          "case": "both_down",
+          "causes": [
+            "NetworkUnavailable",
+            "SshUnavailable",
+            "TcpConnectFailed"
+          ],
+          "data_ms": 47.71,
+          "decision_ms": 9.749,
+          "delivery": "PASS",
+          "detected_ms": 9.745,
+          "direct_check": "PASS",
+          "expected_exit": 2,
+          "fault_us": 846179,
+          "file": "003-both_down.jsonl",
+          "first_failed_probe_ms": 2.094,
+          "first_ok_ms": {
+            "dns": 7527.169,
+            "tcp": 7518.281,
+            "tcp6": 7529.464,
+            "udp": 7521.391,
+            "udp6": 7533.384
+          },
+          "injection_end_ms": 3372.461,
+          "observed_outage_ms": 7531.29,
+          "outage": "PASS",
+          "peak_published": 1,
+          "recovery_ms": 7533.384,
+          "release_ms": 19.23,
+          "resources": {
+            "cpu_ms": 30.0,
+            "processes": [
+              17,
+              16
+            ],
+            "rss_kib": [
+              8320,
+              8072
+            ],
+            "sockets": [
+              2,
+              4
+            ]
+          },
+          "retries": 3,
+          "schedule_ms": 0.014,
+          "socks_ms": 7485.674,
+          "ssh_ms": 7395.326,
+          "stmux_ms": 7485.618,
+          "stop": "PASS",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": 128.002,
+          "wait_ms": 1055.976
+        }
+      ]
+    },
+    "dns": {
+      "aggregate": {
+        "delivery": {
+          "PASS": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 1,
+        "retries": 0
+      },
+      "runs": [
+        {
+          "after_return_ms": null,
+          "agent_ms": null,
+          "alarm_ms": null,
+          "attempts_ms": [],
+          "capture": "NOT APPLICABLE",
+          "case": "dns",
+          "causes": [],
+          "data_ms": null,
+          "decision_ms": null,
+          "delivery": "PASS",
+          "detected_ms": null,
+          "direct_check": "PASS",
+          "expected_exit": 1,
+          "fault_us": 833622,
+          "file": "001-dns.jsonl",
+          "first_failed_probe_ms": 536.841,
+          "first_ok_ms": {
+            "dns": 2575.875,
+            "tcp": 822.22,
+            "tcp6": 580.584,
+            "udp": 909.853,
+            "udp6": 625.593
+          },
+          "injection_end_ms": 2428.958,
+          "observed_outage_ms": 2039.034,
+          "peak_published": 1,
+          "recovery_ms": 2575.875,
+          "release_ms": 17.141,
+          "resources": {
+            "cpu_ms": 50.0,
+            "processes": [
+              17,
+              17
+            ],
+            "rss_kib": [
+              8192,
+              8192
+            ],
+            "sockets": [
+              2,
+              4
+            ]
+          },
+          "retries": 0,
+          "schedule_ms": null,
+          "socks_ms": null,
+          "ssh_ms": null,
+          "stmux_ms": null,
+          "stop": "PASS",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": null,
+          "unexpected_reconnect": false,
+          "wait_ms": null
+        }
+      ]
+    },
+    "entry": {
+      "aggregate": {
+        "delivery": {
+          "PASS": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 1,
+        "retries": 1
+      },
+      "runs": [
+        {
+          "after_return_ms": null,
+          "agent_ms": 1428.762,
+          "alarm_ms": 8.085,
+          "attempts_ms": [
+            1066.551
+          ],
+          "capture": "NOT APPLICABLE",
+          "case": "entry",
+          "causes": [
+            "NetworkUnavailable"
+          ],
+          "data_ms": 347.845,
+          "decision_ms": 8.166,
+          "delivery": "PASS",
+          "detected_ms": 8.155,
+          "direct_check": "PASS",
+          "expected_exit": 1,
+          "fault_us": 983004,
+          "file": "006-entry.jsonl",
+          "first_failed_probe_ms": 3.952,
+          "first_ok_ms": {
+            "dns": 1632.979,
+            "tcp": 1584.905,
+            "tcp6": 1689.44,
+            "udp": 1589.224,
+            "udp6": 1782.049
+          },
+          "injection_end_ms": 627.527,
+          "observed_outage_ms": 1778.097,
+          "peak_published": 1,
+          "recovery_ms": 1782.049,
+          "release_ms": 23.712,
+          "resources": {
+            "cpu_ms": 20.0,
+            "processes": [
+              17,
+              19
+            ],
+            "rss_kib": [
+              8064,
+              8180
+            ],
+            "sockets": [
+              2,
+              4
+            ]
+          },
+          "retries": 1,
+          "schedule_ms": 0.081,
+          "socks_ms": 1434.204,
+          "ssh_ms": 1290.16,
+          "stmux_ms": 1433.996,
+          "stop": "PASS",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": 367.445,
+          "wait_ms": 1058.385
+        }
+      ]
+    },
+    "exit": {
+      "aggregate": {
+        "delivery": {
+          "PASS": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 1,
+        "retries": 1
+      },
+      "runs": [
+        {
+          "after_return_ms": null,
+          "agent_ms": 1431.601,
+          "alarm_ms": 6.402,
+          "attempts_ms": [
+            1061.553
+          ],
+          "capture": "NOT APPLICABLE",
+          "case": "exit",
+          "causes": [
+            "NetworkUnavailable"
+          ],
+          "data_ms": 353.301,
+          "decision_ms": 6.42,
+          "delivery": "PASS",
+          "detected_ms": 6.413,
+          "direct_check": "PASS",
+          "expected_exit": 1,
+          "fault_us": 987953,
+          "file": "008-exit.jsonl",
+          "first_failed_probe_ms": 3.059,
+          "first_ok_ms": {
+            "dns": 1685.64,
+            "tcp": 1587.334,
+            "tcp6": 1731.288,
+            "udp": 1633.246,
+            "udp6": 1788.917
+          },
+          "injection_end_ms": 624.541,
+          "observed_outage_ms": 1785.858,
+          "peak_published": 1,
+          "recovery_ms": 1788.917,
+          "release_ms": 23.476,
+          "resources": {
+            "cpu_ms": 10.0,
+            "processes": [
+              17,
+              19
+            ],
+            "rss_kib": [
+              8192,
+              8164
+            ],
+            "sockets": [
+              2,
+              4
+            ]
+          },
+          "retries": 1,
+          "schedule_ms": 0.018,
+          "socks_ms": 1435.616,
+          "ssh_ms": 1285.518,
+          "stmux_ms": 1435.494,
+          "stop": "PASS",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": 373.941,
+          "wait_ms": 1055.133
+        }
+      ]
+    },
+    "jump": {
+      "aggregate": {
+        "delivery": {
+          "PASS": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 1,
+        "retries": 1
+      },
+      "runs": [
+        {
+          "after_return_ms": null,
+          "agent_ms": 1424.053,
+          "alarm_ms": 15.77,
+          "attempts_ms": [
+            1075.362
+          ],
+          "capture": "NOT APPLICABLE",
+          "case": "jump",
+          "causes": [
+            "NetworkUnavailable"
+          ],
+          "data_ms": 447.056,
+          "decision_ms": 15.793,
+          "delivery": "PASS",
+          "detected_ms": 15.785,
+          "direct_check": "PASS",
+          "expected_exit": 1,
+          "fault_us": 1073171,
+          "file": "007-jump.jsonl",
+          "first_failed_probe_ms": 5.629,
+          "first_ok_ms": {
+            "dns": 1728.149,
+            "tcp": 1600.21,
+            "tcp6": 1788.993,
+            "udp": 1676.028,
+            "udp6": 1874.976
+          },
+          "injection_end_ms": 629.905,
+          "observed_outage_ms": 1869.347,
+          "peak_published": 1,
+          "recovery_ms": 1874.976,
+          "release_ms": 16.758,
+          "resources": {
+            "cpu_ms": 40.0,
+            "processes": [
+              17,
+              20
+            ],
+            "rss_kib": [
+              8192,
+              8244
+            ],
+            "sockets": [
+              4,
+              2
+            ]
+          },
+          "retries": 1,
+          "schedule_ms": 0.023,
+          "socks_ms": 1427.92,
+          "ssh_ms": 1290.073,
+          "stmux_ms": 1427.871,
+          "stop": "PASS",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": 352.509,
+          "wait_ms": 1059.569
+        }
+      ]
+    },
+    "stop_backoff": {
+      "aggregate": {
+        "delivery": {
+          "NOT APPLICABLE": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 0,
+        "retries": 0
+      },
+      "runs": [
+        {
+          "after_return_ms": null,
+          "agent_ms": null,
+          "alarm_ms": 10.288,
+          "attempts_ms": [],
+          "capture": "NOT APPLICABLE",
+          "case": "stop_backoff",
+          "causes": [
+            "NetworkUnavailable"
+          ],
+          "data_ms": null,
+          "decision_ms": 10.3,
+          "delivery": "NOT APPLICABLE",
+          "detected_ms": 10.295,
+          "direct_check": "PASS",
+          "expected_exit": 1,
+          "fault_us": 1103772,
+          "file": "005-stop_backoff.jsonl",
+          "first_failed_probe_ms": 29.483,
+          "first_ok_ms": {
+            "dns": null,
+            "tcp": null,
+            "tcp6": null,
+            "udp": null,
+            "udp6": null
+          },
+          "injection_end_ms": null,
+          "observed_outage_ms": null,
+          "peak_published": 1,
+          "recovery_ms": null,
+          "release_ms": 16.769,
+          "retries": 0,
+          "schedule_ms": 0.012,
+          "socks_ms": null,
+          "ssh_ms": null,
+          "stmux_ms": null,
+          "stop": "PASS",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": null,
+          "wait_ms": null
+        }
+      ]
+    },
+    "worker_crash": {
+      "aggregate": {
+        "delivery": {
+          "NOT APPLICABLE": 1
+        },
+        "n": 1,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "recovery_n": 0,
+        "retries": 0
+      },
+      "runs": [
+        {
+          "after_return_ms": null,
+          "agent_ms": null,
+          "alarm_ms": null,
+          "attempts_ms": [],
+          "capture": "NOT APPLICABLE",
+          "case": "worker_crash",
+          "causes": [],
+          "data_ms": null,
+          "decision_ms": null,
+          "delivery": "NOT APPLICABLE",
+          "detected_ms": null,
+          "direct_check": "PASS",
+          "expected_exit": 1,
+          "fault_us": 1097202,
+          "file": "004-worker_crash.jsonl",
+          "first_failed_probe_ms": 3.321,
+          "first_ok_ms": {
+            "dns": null,
+            "tcp": null,
+            "tcp6": null,
+            "udp": null,
+            "udp6": null
+          },
+          "injection_end_ms": null,
+          "observed_outage_ms": null,
+          "peak_published": 1,
+          "recovery_ms": null,
+          "release_ms": null,
+          "released": true,
+          "retries": 0,
+          "schedule_ms": null,
+          "socks_ms": null,
+          "ssh_ms": null,
+          "stmux_ms": null,
+          "stop": "NOT APPLICABLE",
+          "strict": "NOT APPLICABLE",
+          "transport_ms": null,
+          "wait_ms": null
+        }
+      ]
+    }
+  },
+  "load": {
+    "000-core1.jsonl": {
+      "ack_delay": {},
+      "capture": "PASS",
+      "channel_limited_bytes": null,
+      "channel_samples": null,
+      "completed": true,
+      "env": {
+        "algorithms": [
+          "reno",
+          "cubic"
+        ],
+        "arch": "aarch64",
+        "case": "core1",
+        "cc": "cubic",
+        "cpus": 2,
+        "event": "env",
+        "kernel": "6.8.0-147-generic",
+        "load": [
+          0.2587890625,
+          0.1640625,
+          0.0654296875
+        ],
+        "ram_kib": 1491472,
+        "us": 287618
+      },
+      "error": null,
+      "held": [
+        {
+          "active": [
+            1
+          ],
+          "agent_sockets": [
+            2
+          ],
+          "agents": 1,
+          "count": 1
+        },
+        {
+          "active": [
+            10
+          ],
+          "agent_sockets": [
+            11
+          ],
+          "agents": 1,
+          "count": 10
+        },
+        {
+          "active": [
+            50
+          ],
+          "agent_sockets": [
+            51
+          ],
+          "agents": 1,
+          "count": 50
+        },
+        {
+          "active": [
+            100
+          ],
+          "agent_sockets": [
+            101
+          ],
+          "agents": 1,
+          "count": 100
+        },
+        {
+          "active": [
+            250
+          ],
+          "agent_sockets": [
+            251
+          ],
+          "agents": 1,
+          "count": 250
+        },
+        {
+          "active": [
+            500
+          ],
+          "agent_sockets": [
+            501
+          ],
+          "agents": 1,
+          "count": 500
+        },
+        {
+          "active": [
+            1000
+          ],
+          "agent_sockets": [
+            1001
+          ],
+          "agents": 1,
+          "count": 1000
+        }
+      ],
+      "link_counters": {},
+      "owner_ms": [
+        85.06762
+      ],
+      "pacing_restored": null,
+      "peer_survived": null,
+      "pressure": {},
+      "remaining_agents": 0,
+      "repeated": {
+        "cost": {
+          "agents": {
+            "cpu_ms": 380.0,
+            "cpu_ticks": 38,
+            "read_chars": 126114941,
+            "syscr": 5563,
+            "syscw": 63465,
+            "write_chars": 126362071
+          },
+          "clients": {
+            "cpu_ms": 540.0,
+            "cpu_ticks": 54,
+            "read_chars": 0,
+            "syscr": 0,
+            "syscw": 5425,
+            "write_chars": 52152
+          }
+        },
+        "mbps": {
+          "max": 1541.903,
+          "mean": 777.73071,
+          "min": 375.21029,
+          "n": 30,
+          "p50": 510.38108,
+          "p90": 1387.98644,
+          "p95": 1523.52641,
+          "sd": 428.25968
+        },
+        "open_ms": {
+          "max": 1.74408,
+          "mean": 0.52181,
+          "min": 0.33985,
+          "n": 30,
+          "p50": 0.47327,
+          "p90": 0.59049,
+          "p95": 0.73708,
+          "sd": 0.24829
+        },
+        "success": {
+          "n": 30,
+          "ok": 30,
+          "rate": 1.0
+        }
+      },
+      "resources": {
+        "agents": {
+          "fds": {
+            "max": 1007,
+            "mean": 113.16667,
+            "min": 7,
+            "n": 18,
+            "p50": 7.0,
+            "p90": 507,
+            "sd": 256.92944
+          },
+          "rss_kib": {
+            "max": 16764,
+            "mean": 4268,
+            "min": 2432,
+            "n": 18,
+            "p50": 3192.0,
+            "p90": 9548,
+            "sd": 3556.25183
+          },
+          "threads": {
+            "max": 19,
+            "mean": 9.66667,
+            "min": 4,
+            "n": 18,
+            "p50": 10.0,
+            "p90": 19,
+            "sd": 3.91077
+          }
+        },
+        "clients": {
+          "fds": {
+            "max": 1008,
+            "mean": 114.16667,
+            "min": 8,
+            "n": 18,
+            "p50": 8.0,
+            "p90": 508,
+            "sd": 256.92944
+          },
+          "rss_kib": {
+            "max": 24048,
+            "mean": 10276,
+            "min": 8192,
+            "n": 18,
+            "p50": 8884.0,
+            "p90": 16064,
+            "sd": 3917.08079
+          },
+          "threads": {
+            "max": 6,
+            "mean": 6,
+            "min": 6,
+            "n": 18,
+            "p50": 6.0,
+            "p90": 6,
+            "sd": 0.0
+          }
+        }
+      },
+      "restart": {},
+      "restored_agents": {},
+      "sender_active": null,
+      "sender_limited": null,
+      "tcp": [
+        {
+          "accepted": 1,
+          "count": 1,
+          "errors": {},
+          "max_verified_gap_ms": 41.075831,
+          "mbps": 307.354789830159,
+          "open_ms": {
+            "max": 2.30205,
+            "mean": 2.30205,
+            "min": 2.30205,
+            "n": 1,
+            "p50": 2.30205,
+            "sd": null
+          },
+          "transfer_ms": {
+            "max": 109.06936,
+            "mean": 109.06936,
+            "min": 109.06936,
+            "n": 1,
+            "p50": 109.06936,
+            "sd": null
+          },
+          "verified": 1,
+          "verified_bytes": 4194304
+        },
+        {
+          "accepted": 10,
+          "count": 10,
+          "errors": {},
+          "max_verified_gap_ms": 49.869905,
+          "mbps": 326.8225602279101,
+          "open_ms": {
+            "max": 6.96293,
+            "mean": 6.13318,
+            "min": 5.66882,
+            "n": 10,
+            "p50": 5.96896,
+            "p90": 6.5752,
+            "sd": 0.4112
+          },
+          "transfer_ms": {
+            "max": 101.46445,
+            "mean": 79.62451,
+            "min": 52.36879,
+            "n": 10,
+            "p50": 88.23771,
+            "p90": 100.17829,
+            "sd": 20.40692
+          },
+          "verified": 10,
+          "verified_bytes": 4194300
+        },
+        {
+          "accepted": 50,
+          "count": 50,
+          "errors": {},
+          "max_verified_gap_ms": 124.716351,
+          "mbps": 268.9610662216109,
+          "open_ms": {
+            "max": 10.56407,
+            "mean": 8.69833,
+            "min": 0.93463,
+            "n": 50,
+            "p50": 8.79231,
+            "p90": 10.04817,
+            "p95": 10.1998,
+            "sd": 1.74365
+          },
+          "transfer_ms": {
+            "max": 123.59916,
+            "mean": 120.59255,
+            "min": 116.21881,
+            "n": 50,
+            "p50": 120.8656,
+            "p90": 122.63824,
+            "p95": 123.38953,
+            "sd": 1.79707
+          },
+          "verified": 50,
+          "verified_bytes": 4194300
+        },
+        {
+          "accepted": 100,
+          "count": 100,
+          "errors": {},
+          "max_verified_gap_ms": 60.314936,
+          "mbps": 555.3748961787885,
+          "open_ms": {
+            "max": 13.28303,
+            "mean": 10.60583,
+            "min": 5.02997,
+            "n": 100,
+            "p50": 10.78292,
+            "p90": 12.99377,
+            "p95": 13.11157,
+            "p99": 13.17678,
+            "sd": 2.17877
+          },
+          "transfer_ms": {
+            "max": 58.16391,
+            "mean": 49.88309,
+            "min": 25.69198,
+            "n": 100,
+            "p50": 50.97634,
+            "p90": 55.79595,
+            "p95": 56.56341,
+            "p99": 58.00436,
+            "sd": 5.4612
+          },
+          "verified": 100,
+          "verified_bytes": 4194300
+        },
+        {
+          "accepted": 250,
+          "count": 250,
+          "errors": {},
+          "max_verified_gap_ms": 62.518092,
+          "mbps": 536.304004230079,
+          "open_ms": {
+            "max": 20.33992,
+            "mean": 9.75111,
+            "min": 2.37533,
+            "n": 250,
+            "p50": 9.49751,
+            "p90": 14.94302,
+            "p95": 15.2657,
+            "p99": 18.46766,
+            "sd": 3.93192
+          },
+          "transfer_ms": {
+            "max": 59.76337,
+            "mean": 44.54545,
+            "min": 19.64201,
+            "n": 250,
+            "p50": 47.5971,
+            "p90": 51.9923,
+            "p95": 53.83344,
+            "p99": 59.40518,
+            "sd": 8.50498
+          },
+          "verified": 250,
+          "verified_bytes": 4194250
+        },
+        {
+          "accepted": 500,
+          "count": 500,
+          "errors": {},
+          "max_verified_gap_ms": 88.471101,
+          "mbps": 379.02630298171084,
+          "open_ms": {
+            "max": 12.74072,
+            "mean": 5.5188,
+            "min": 0.90063,
+            "n": 500,
+            "p50": 4.57054,
+            "p90": 10.38906,
+            "p95": 11.21119,
+            "p99": 12.61105,
+            "sd": 2.66668
+          },
+          "transfer_ms": {
+            "max": 85.10035,
+            "mean": 51.32185,
+            "min": 19.43597,
+            "n": 500,
+            "p50": 50.20593,
+            "p90": 67.07645,
+            "p95": 73.16158,
+            "p99": 79.61995,
+            "sd": 11.9802
+          },
+          "verified": 500,
+          "verified_bytes": 4194000
+        },
+        {
+          "accepted": 1000,
+          "count": 1000,
+          "errors": {},
+          "max_verified_gap_ms": 75.892121,
+          "mbps": 436.6068506259073,
+          "open_ms": {
+            "max": 10.79257,
+            "mean": 4.00861,
+            "min": 1.21014,
+            "n": 1000,
+            "p50": 3.44294,
+            "p90": 5.64253,
+            "p95": 9.65472,
+            "p99": 10.48901,
+            "sd": 1.97887
+          },
+          "transfer_ms": {
+            "max": 73.00452,
+            "mean": 56.14551,
+            "min": 41.25085,
+            "n": 1000,
+            "p50": 56.46124,
+            "p90": 63.71065,
+            "p95": 67.2722,
+            "p99": 70.67041,
+            "sd": 6.0392
+          },
+          "verified": 1000,
+          "verified_bytes": 4194000
+        }
+      ],
+      "tcp_ok": true,
+      "udp": [
+        {
+          "burst": 1,
+          "jitter_ms": 0.13917829032258064,
+          "loss": 0,
+          "mbps": 26.020411793345076,
+          "rtt_ms": {
+            "max": 1.26939,
+            "mean": 0.36591,
+            "min": 0.20434,
+            "n": 32,
+            "p50": 0.30322,
+            "p90": 0.4924,
+            "p95": 0.97788,
+            "sd": 0.21813
+          },
+          "sent": 32
+        },
+        {
+          "burst": 32,
+          "jitter_ms": 0.02172358357771261,
+          "loss": 0,
+          "mbps": 313.3636275308104,
+          "rtt_ms": {
+            "max": 2.13951,
+            "mean": 0.73988,
+            "min": 0.26326,
+            "n": 1024,
+            "p50": 0.69205,
+            "p90": 1.02063,
+            "p95": 1.1488,
+            "p99": 1.50386,
+            "sd": 0.24417
+          },
+          "sent": 1024
+        }
+      ]
+    },
+    "001-core3.jsonl": {
+      "ack_delay": {},
+      "capture": "PASS",
+      "channel_limited_bytes": null,
+      "channel_samples": null,
+      "completed": true,
+      "env": {
+        "algorithms": [
+          "reno",
+          "cubic"
+        ],
+        "arch": "aarch64",
+        "case": "core3",
+        "cc": "cubic",
+        "cpus": 2,
+        "event": "env",
+        "kernel": "6.8.0-147-generic",
+        "load": [
+          0.21875,
+          0.158203125,
+          0.064453125
+        ],
+        "ram_kib": 1491472,
+        "us": 290772
+      },
+      "error": null,
+      "held": [
+        {
+          "active": [
+            1
+          ],
+          "agent_sockets": [
+            2
+          ],
+          "agents": 1,
+          "count": 1
+        },
+        {
+          "active": [
+            10
+          ],
+          "agent_sockets": [
+            11
+          ],
+          "agents": 1,
+          "count": 10
+        },
+        {
+          "active": [
+            50
+          ],
+          "agent_sockets": [
+            51
+          ],
+          "agents": 1,
+          "count": 50
+        },
+        {
+          "active": [
+            100
+          ],
+          "agent_sockets": [
+            101
+          ],
+          "agents": 1,
+          "count": 100
+        },
+        {
+          "active": [
+            250
+          ],
+          "agent_sockets": [
+            251
+          ],
+          "agents": 1,
+          "count": 250
+        },
+        {
+          "active": [
+            500
+          ],
+          "agent_sockets": [
+            501
+          ],
+          "agents": 1,
+          "count": 500
+        },
+        {
+          "active": [
+            1000
+          ],
+          "agent_sockets": [
+            1001
+          ],
+          "agents": 1,
+          "count": 1000
+        }
+      ],
+      "link_counters": {},
+      "owner_ms": [
+        227.769902
+      ],
+      "pacing_restored": null,
+      "peer_survived": null,
+      "pressure": {},
+      "remaining_agents": 0,
+      "repeated": {
+        "cost": {
+          "agents": {
+            "cpu_ms": 340.0,
+            "cpu_ticks": 34,
+            "read_chars": 126114591,
+            "syscr": 3008,
+            "syscw": 62447,
+            "write_chars": 126348428
+          },
+          "clients": {
+            "cpu_ms": 990.0,
+            "cpu_ticks": 99,
+            "read_chars": 0,
+            "syscr": 0,
+            "syscw": 4960,
+            "write_chars": 48796
+          }
+        },
+        "mbps": {
+          "max": 867.30525,
+          "mean": 604.28826,
+          "min": 254.35178,
+          "n": 30,
+          "p50": 723.18433,
+          "p90": 843.54015,
+          "p95": 866.4372,
+          "sd": 219.88853
+        },
+        "open_ms": {
+          "max": 1.86119,
+          "mean": 0.6087,
+          "min": 0.42822,
+          "n": 30,
+          "p50": 0.56302,
+          "p90": 0.68469,
+          "p95": 0.77982,
+          "sd": 0.24892
+        },
+        "success": {
+          "n": 30,
+          "ok": 30,
+          "rate": 1.0
+        }
+      },
+      "resources": {
+        "agents": {
+          "fds": {
+            "max": 1007,
+            "mean": 113.16667,
+            "min": 7,
+            "n": 18,
+            "p50": 7.0,
+            "p90": 507,
+            "sd": 256.92944
+          },
+          "rss_kib": {
+            "max": 16820,
+            "mean": 4228.88889,
+            "min": 2432,
+            "n": 18,
+            "p50": 3052.0,
+            "p90": 9488,
+            "sd": 3581.02176
+          },
+          "threads": {
+            "max": 26,
+            "mean": 14,
+            "min": 4,
+            "n": 18,
+            "p50": 16.0,
+            "p90": 26,
+            "sd": 6.28724
+          }
+        },
+        "clients": {
+          "fds": {
+            "max": 1008,
+            "mean": 114.16667,
+            "min": 8,
+            "n": 18,
+            "p50": 8.0,
+            "p90": 508,
+            "sd": 256.92944
+          },
+          "rss_kib": {
+            "max": 25112,
+            "mean": 11224.44444,
+            "min": 8448,
+            "n": 18,
+            "p50": 10026.0,
+            "p90": 17020,
+            "sd": 3995.92001
+          },
+          "threads": {
+            "max": 6,
+            "mean": 6,
+            "min": 6,
+            "n": 18,
+            "p50": 6.0,
+            "p90": 6,
+            "sd": 0.0
+          }
+        }
+      },
+      "restart": {},
+      "restored_agents": {},
+      "sender_active": null,
+      "sender_limited": null,
+      "tcp": [
+        {
+          "accepted": 1,
+          "count": 1,
+          "errors": {},
+          "max_verified_gap_ms": 8.264813,
+          "mbps": 416.62211695843007,
+          "open_ms": {
+            "max": 2.10334,
+            "mean": 2.10334,
+            "min": 2.10334,
+            "n": 1,
+            "p50": 2.10334,
+            "sd": null
+          },
+          "transfer_ms": {
+            "max": 80.44658,
+            "mean": 80.44658,
+            "min": 80.44658,
+            "n": 1,
+            "p50": 80.44658,
+            "sd": null
+          },
+          "verified": 1,
+          "verified_bytes": 4194304
+        },
+        {
+          "accepted": 10,
+          "count": 10,
+          "errors": {},
+          "max_verified_gap_ms": 67.817171,
+          "mbps": 223.56026464012288,
+          "open_ms": {
+            "max": 48.28556,
+            "mean": 39.29809,
+            "min": 5.46439,
+            "n": 10,
+            "p50": 47.54314,
+            "p90": 47.86638,
+            "sd": 17.72427
+          },
+          "transfer_ms": {
+            "max": 149.329,
+            "mean": 116.28477,
+            "min": 107.18919,
+            "n": 10,
+            "p50": 109.03392,
+            "p90": 144.33271,
+            "sd": 16.15478
+          },
+          "verified": 10,
+          "verified_bytes": 4194300
+        },
+        {
+          "accepted": 50,
+          "count": 50,
+          "errors": {},
+          "max_verified_gap_ms": 76.85572,
+          "mbps": 434.36897525574926,
+          "open_ms": {
+            "max": 10.47897,
+            "mean": 8.71409,
+            "min": 1.51377,
+            "n": 50,
+            "p50": 8.99783,
+            "p90": 10.03749,
+            "p95": 10.21104,
+            "sd": 1.65494
+          },
+          "transfer_ms": {
+            "max": 70.93502,
+            "mean": 63.59344,
+            "min": 53.87011,
+            "n": 50,
+            "p50": 65.87986,
+            "p90": 69.32587,
+            "p95": 70.62197,
+            "sd": 5.67459
+          },
+          "verified": 50,
+          "verified_bytes": 4194300
+        },
+        {
+          "accepted": 100,
+          "count": 100,
+          "errors": {},
+          "max_verified_gap_ms": 75.542048,
+          "mbps": 444.02403624285455,
+          "open_ms": {
+            "max": 56.43087,
+            "mean": 25.39719,
+            "min": 5.5496,
+            "n": 100,
+            "p50": 13.09821,
+            "p90": 55.79064,
+            "p95": 56.13132,
+            "p99": 56.26591,
+            "sd": 19.6965
+          },
+          "transfer_ms": {
+            "max": 70.59531,
+            "mean": 56.05748,
+            "min": 26.78698,
+            "n": 100,
+            "p50": 60.60827,
+            "p90": 63.98413,
+            "p95": 64.77045,
+            "p99": 68.03229,
+            "sd": 11.29202
+          },
+          "verified": 100,
+          "verified_bytes": 4194300
+        },
+        {
+          "accepted": 250,
+          "count": 250,
+          "errors": {},
+          "max_verified_gap_ms": 122.696181,
+          "mbps": 273.3022081806794,
+          "open_ms": {
+            "max": 44.62602,
+            "mean": 10.97501,
+            "min": 2.10267,
+            "n": 250,
+            "p50": 12.00822,
+            "p90": 14.97479,
+            "p95": 15.13617,
+            "p99": 15.47056,
+            "sd": 4.28856
+          },
+          "transfer_ms": {
+            "max": 115.41069,
+            "mean": 53.11513,
+            "min": 23.9396,
+            "n": 250,
+            "p50": 56.4265,
+            "p90": 66.59333,
+            "p95": 68.05356,
+            "p99": 110.71942,
+            "sd": 16.24549
+          },
+          "verified": 250,
+          "verified_bytes": 4194250
+        },
+        {
+          "accepted": 500,
+          "count": 500,
+          "errors": {},
+          "max_verified_gap_ms": 89.716274,
+          "mbps": 373.6111055589339,
+          "open_ms": {
+            "max": 46.71277,
+            "mean": 6.1492,
+            "min": 1.8702,
+            "n": 500,
+            "p50": 5.01915,
+            "p90": 10.18072,
+            "p95": 10.85866,
+            "p99": 46.32034,
+            "sd": 5.84421
+          },
+          "transfer_ms": {
+            "max": 85.6172,
+            "mean": 55.14687,
+            "min": 27.27649,
+            "n": 500,
+            "p50": 55.14782,
+            "p90": 73.10319,
+            "p95": 79.22371,
+            "p99": 83.20136,
+            "sd": 13.99402
+          },
+          "verified": 500,
+          "verified_bytes": 4194000
+        },
+        {
+          "accepted": 1000,
+          "count": 1000,
+          "errors": {},
+          "max_verified_gap_ms": 86.713497,
+          "mbps": 386.0700690479967,
+          "open_ms": {
+            "max": 43.05718,
+            "mean": 5.284,
+            "min": 1.74611,
+            "n": 1000,
+            "p50": 3.77358,
+            "p90": 9.78619,
+            "p95": 12.25937,
+            "p99": 42.57007,
+            "sd": 5.6458
+          },
+          "transfer_ms": {
+            "max": 82.52126,
+            "mean": 61.18132,
+            "min": 46.70506,
+            "n": 1000,
+            "p50": 62.59898,
+            "p90": 72.03462,
+            "p95": 73.8449,
+            "p99": 79.11901,
+            "sd": 7.81894
+          },
+          "verified": 1000,
+          "verified_bytes": 4194000
+        }
+      ],
+      "tcp_ok": true,
+      "udp": [
+        {
+          "burst": 1,
+          "jitter_ms": 0.9313747096774203,
+          "loss": 0,
+          "mbps": 0.2253710351138461,
+          "rtt_ms": {
+            "max": 46.84899,
+            "mean": 42.56491,
+            "min": 41.63336,
+            "n": 32,
+            "p50": 42.23638,
+            "p90": 43.56925,
+            "p95": 44.48928,
+            "sd": 1.01688
+          },
+          "sent": 32
+        },
+        {
+          "burst": 32,
+          "jitter_ms": 0.6019572864125123,
+          "loss": 0,
+          "mbps": 7.8527501725210165,
+          "rtt_ms": {
+            "max": 49.59617,
+            "mean": 38.07278,
+            "min": 1.25454,
+            "n": 1024,
+            "p50": 44.23833,
+            "p90": 48.05266,
+            "p95": 48.5421,
+            "p99": 49.3965,
+            "sd": 15.90993
+          },
+          "sent": 1024
+        }
+      ]
+    }
+  },
+  "production": {
+    "de": {
+      "current": {
+        "bytes": 4194304,
+        "drops": 0,
+        "heartbeat_acks": 10,
+        "loaded": 256,
+        "loaded_ok": 256,
+        "median_loaded_p95_ms": 144.31400000000002,
+        "median_mbps": 9.783999999999999,
+        "received": 600,
+        "sent": 600,
+        "server_drops": 0
+      },
+      "mbps": {
+        "ci95_pct": [
+          1.2049373040752265,
+          118.00130208333334
+        ],
+        "paired_change_pct": 8.739013868730861
+      },
+      "next": {
+        "bytes": 4194304,
+        "drops": 0,
+        "heartbeat_acks": 9,
+        "loaded": 182,
+        "loaded_ok": 182,
+        "median_loaded_p95_ms": 155.655,
+        "median_mbps": 10.487,
+        "received": 600,
+        "sent": 600,
+        "server_drops": 0
+      },
+      "p95_ms": {
+        "ci95_pct": [
+          -61.03353246120368,
+          25.950474670632072
+        ],
+        "paired_change_pct": 7.8583888239800785
+      }
+    },
+    "fr": {
+      "current": {
+        "bytes": 4194304,
+        "drops": 0,
+        "heartbeat_acks": 9,
+        "loaded": 245,
+        "loaded_ok": 245,
+        "median_loaded_p95_ms": 149.8715,
+        "median_mbps": 10.2725,
+        "received": 600,
+        "sent": 600,
+        "server_drops": 0
+      },
+      "mbps": {
+        "ci95_pct": [
+          -13.535146228835293,
+          191.9158023184869
+        ],
+        "paired_change_pct": -7.02721792640979
+      },
+      "next": {
+        "bytes": 4194304,
+        "drops": 0,
+        "heartbeat_acks": 9,
+        "loaded": 173,
+        "loaded_ok": 173,
+        "median_loaded_p95_ms": 148.85000000000002,
+        "median_mbps": 9.6675,
+        "received": 600,
+        "sent": 600,
+        "server_drops": 0
+      },
+      "p95_ms": {
+        "ci95_pct": [
+          -48.04830533541406,
+          13.488247325889402
+        ],
+        "paired_change_pct": 1.7525388905557442
+      }
+    }
+  },
+  "restart_ms": [
+    [
+      1298,
+      6096
+    ],
+    [
+      1289,
+      5842
+    ],
+    [
+      1271,
+      5817
+    ]
+  ],
+  "sha256": {
+    "current": {
+      "agent": "7c6002167e0ea2f524d1b6b0dac21e910ce03c9b7771c9d3074b0787df1e87b1",
+      "client": "efc27de11bdfedfc48cd4ffdd684f25a3666ad21ba85d7b637aabef33300bba8"
+    },
+    "next": {
+      "agent": "30cd2f35976f952e8772795f164af62af205d70e56c66b5834b4862a21964649",
+      "client": "60f98915eb1b38923a5b153645e62046cd49735a143590ce8ec5c4d037e04fe8"
+    }
+  }
+}

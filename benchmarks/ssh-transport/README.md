@@ -3,7 +3,7 @@
 `matrix.py` compares the actual shared embedded SSH engine with the same TCP
 and UDP workload, directly and through configured jump hosts. It changes only
 the requested SSH queue size and optional TCP budget. The cipher is Auto,
-the receive window is 2 MiB, and UDP windows come from the input configuration.
+the default benchmark receive window is 2 MiB, and UDP windows come from the input configuration.
 
 The local bridge adds a pipelined propagation delay and a rate limit to the
 physical entry byte stream. It never drops encrypted bytes. It is **not** an
@@ -174,3 +174,19 @@ python3 benchmarks/ssh-transport/paired.py "$out"
 ```
 
 The report uses median pairwise relative changes (dual over single) and a percentile bootstrap over pairs. Keep failed attempts. A missing pair, recorded failure, missing priority traffic or inconsistent workload invalidates the comparison. Inspect loss and loaded packet counts separately. The results are exploratory until replicated on independent links with resource measurements.
+
+### TCP budget and UDP work per datagram
+
+To match the current Core receive window, pass `--window-mib 4`. The historical matrix defaults to 2 MiB. For a budget-only comparison use a fresh directory, a single SSH connection and the same route, queue, duration, workload and shaper. Alternate `--tcp-budget-kib 96` and `--tcp-budget-kib 64` within each pair, reversing order on odd repetitions. Use the same `--first-repeat` within a pair and `--repeats 1` per command. With a 4 MiB window the result filenames include both the window and budget. Run `python3 benchmarks/ssh-transport/paired.py "$out" --budgets`. It verifies the recorded runtime tuning and reports changes from 96 to 64 KiB.
+
+For isolated encoder timing, build the same `stream-mux/examples/udp_encode.rs` with each version of the library, including the baseline. Use `cargo build --manifest-path stream-mux/Cargo.toml --release --example udp_encode --locked` and save separate executables. Run them sequentially in ABBA BAAB order. Each JSONL row times 100,000 calls after warm-up. Measure the median time per call within each process and then the median across processes. This excludes encryption and network I/O.
+
+For full UDP forwarding compare two already running pinned check_route builds, each bound to its own numeric loopback SOCKS port. Use the guest UDP port reported by the corresponding loopback-only echo-server.py. For a client-only comparison both clients can use the same exit and echo port. Use isolated guests for burst loads.
+
+```sh
+python3 benchmarks/ssh-transport/udp_burst.py --base "$socks_a" "$echo_a" \
+  --candidate "$socks_b" "$echo_b" --out "$out/burst.jsonl"
+python3 benchmarks/ssh-transport/udp_report.py "$out/burst.jsonl"
+```
+
+Ten paired runs alternate order at each packet size. Each new association receives one warm-up group and 100 measured groups of 32 packets. Timings cover complete groups and include Python, sockets and both ends of SSH. Partial, duplicate and invalid groups invalidate the series. Use a new output file for every attempt. Keep the report outside the input directory.

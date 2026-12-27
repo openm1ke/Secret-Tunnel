@@ -214,12 +214,14 @@ def run_one(args, base, route, scenario, queue, repetition):
     delay_ms, mbps = SCENARIOS[scenario]
     link = Link(entry["host"], entry["port"], delay_ms, mbps)
     entry.update(host="127.0.0.1", port=link.port)
-    config["ssh_tuning"] = {"cipher": "auto", "channel_buffer_messages": queue, "channel_receive_window_bytes": 2097152}
+    config["ssh_tuning"] = {"cipher": "auto", "channel_buffer_messages": queue, "channel_receive_window_bytes": args.window_mib * 1024**2}
     config["ssh_tuning"]["tcp_interactive_bytes"] = args.tcp_budget_kib * 1024 if args.tcp_budget_kib else None
     config["socks_port"] = args.socks_port
     config["seconds"] = 100
     config["dual"] = args.dual
     name = f"{repetition}-{route}-{scenario}-s{args.tcp_streams}-q{queue}"
+    if args.window_mib != 2:
+        name += f"-w{args.window_mib}-b{args.tcp_budget_kib}"
     if args.dual:
         name += "-dual"
     config_file = args.output / (name + ".config.json")
@@ -248,7 +250,7 @@ def run_one(args, base, route, scenario, queue, repetition):
                 if args.voice_lead_seconds: time.sleep(args.voice_lead_seconds)
                 bulk_start_ms = 1000 * (time.monotonic() - load_start)
                 bulk = [pool.submit(tcp_load, args.socks_port, base["targets"].get("host", "127.0.0.1"), base["targets"]["tcp_port"], 2 * TCP_BYTES // args.tcp_streams) for _ in range(args.tcp_streams)]
-                result = {"route": route, "scenario": scenario, "queue": queue, "window_bytes": 2097152, "cipher": "auto",
+                result = {"route": route, "scenario": scenario, "queue": queue, "window_bytes": config["ssh_tuning"]["channel_receive_window_bytes"], "cipher": "auto",
                           "repetition": repetition, "tcp_streams": args.tcp_streams, "tcp_budget_kib":args.tcp_budget_kib, "voice_lead_seconds":args.voice_lead_seconds, "added_one_way_delay_ms": delay_ms, "per_direction_mbps": mbps or None,
                           "load_started_unix": started, "tcp": [item.result() for item in bulk], "voice": udp.result()}
             bulk_end_ms = 1000 * (max(item.pop("finished_monotonic") for item in result["tcp"]) - load_start)
@@ -300,6 +302,7 @@ def main():
     parser.add_argument("--socks-port", type=int, default=1082)
     parser.add_argument("--tcp-streams", type=int, default=2)
     parser.add_argument("--tcp-budget-kib", type=int, default=0)
+    parser.add_argument("--window-mib", type=int, choices=(2, 4), default=2)
     parser.add_argument("--dual", action="store_true", help="Route voice through the existing priority SSH")
     parser.add_argument("--voice-lead-seconds",type=int,default=0)
     args = parser.parse_args()

@@ -147,7 +147,14 @@ public class ProbeActivity extends Activity {
                 }
                 if (getIntent().getBooleanExtra("after_idle", false)) {
                     if (!result.getBoolean("vpn")) throw new IllegalStateException("VPN required");
-                    NetworkBenchmark.afterIdle(result);
+                    NetworkBenchmark.afterIdle(result, false);
+                    if (result.getBoolean("passed") && getIntent().getBooleanExtra("paired_fixture", false)) {
+                        Thread.sleep(2000);
+                        JSONObject fixed = new JSONObject().put("passed", true);
+                        result.put("fixed", fixed);
+                        NetworkBenchmark.afterIdle(fixed, true);
+                        if (!fixed.getBoolean("passed")) result.put("passed", false);
+                    }
                 } else if (getIntent().getBooleanExtra("benchmark", false)) NetworkBenchmark.run(result);
             } catch (Exception error) {
                 try { result.put("passed", false); result.put("error", error.toString()); } catch (Exception ignored) { }

@@ -251,6 +251,8 @@ impl Round {
 #[derive(Default)]
 struct Bulk {
     round_start: Option<Instant>,
+    /// Light-only preflight traffic has no bulk history to restart.
+    used: bool,
     /// Last peer receipt that drained the entire TCP session.
     empty_since: Option<Instant>,
     /// Delay of the budget's bytes acknowledged in the current round, as a sum
@@ -479,6 +481,11 @@ impl TcpFlight {
     /// for a real idle interval, then earn the bulk window back gradually.
     fn restart_bulk(&self, state: &mut State, now: Instant) {
         let Some(since) = state.bulk.empty_since.take() else { return };
+        // At the floor a restart cannot reduce the next burst. Keep the
+        // measured feedback unless a pending drain could reopen the window.
+        if state.limit <= BULK_FLOOR && state.bulk.drain_until.is_none() {
+            return;
+        }
         let rtt = state.recent.current.unwrap_or_default();
         let idle = rtt.saturating_mul(4).max(Duration::from_secs(1));
         if now.saturating_duration_since(since) < idle {
@@ -565,8 +572,12 @@ impl TcpFlight {
         if let Some(sent_at) = sent_at {
             let now = Instant::now();
             self.follow_delay(&mut state, now.duration_since(sent_at), charged, now);
-            if self.restart_after_idle && state.held.is_empty() && state.active_until.is_none() {
-                state.bulk.empty_since = Some(now);
+            if self.restart_after_idle && state.active_until.is_none() {
+                // A light receipt may be the last one after a charged packet.
+                state.bulk.used |= charged > 0;
+                if state.bulk.used && state.held.is_empty() {
+                    state.bulk.empty_since = Some(now);
+                }
             }
         }
         Ok(())
@@ -857,6 +868,41 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn light_only_preflight_must_not_restart_the_first_bulk_download() {
+        let budget = TcpFlight::new(MAX, Some(65536));
+        let closed = AtomicBool::new(false);
+        for id in 1..=4 {
+            budget.reserve(id, 1024).await.unwrap().commit(id, &closed, || Ok(())).unwrap();
+            budget.acknowledge(id, 1024, 1).unwrap();
+        }
+        let mut state = budget.state.lock().unwrap();
+        budget.restart_bulk(&mut state, Instant::now() + Duration::from_secs(3));
+        assert_eq!(state.limit, BULK_START);
+        assert!(state.slow_start);
+    }
+    #[test]
+    fn idle_at_the_floor_preserves_feedback_unless_a_drain_would_restore_a_larger_window() {
+        let budget = TcpFlight::new(MAX, Some(65536));
+        let now = Instant::now();
+        let mut state = budget.state.lock().unwrap();
+        budget.resize(&mut state, BULK_FLOOR);
+        state.slow_start = false;
+        state.bulk.empty_since = Some(now);
+        state.bulk.bytes = 16384;
+        state.bulk.delay_bytes = 16384 * 50_000_000;
+        budget.restart_bulk(&mut state, now + Duration::from_secs(2));
+        assert_eq!(state.bulk.bytes, 16384);
+        assert_eq!(state.bulk.delay_bytes, 16384 * 50_000_000);
+        assert!(state.bulk.empty_since.is_none());
+        state.bulk.empty_since = Some(now);
+        state.bulk.restore = BULK_START;
+        state.bulk.drain_until = Some(now + Duration::from_millis(100));
+        budget.restart_bulk(&mut state, now + Duration::from_secs(2));
+        assert!(state.bulk.drain_until.is_none());
+        assert_eq!(state.bulk.restore, 0);
+        assert_eq!(state.limit, BULK_FLOOR);
+    }
+    #[tokio::test]
     async fn idle_restart_is_server_only_and_requires_final_peer_receipt() {
         let closed = AtomicBool::new(false);
         for (role, target, enabled) in [
@@ -865,10 +911,11 @@ mod tests {
             (Role::Server, Some(65536), true),
         ] {
             let budget = TcpFlight::for_role(role, MAX, target);
-            for id in 1..=2 {
-                budget.reserve(id, 1024).await.unwrap().commit(id, &closed, || Ok(())).unwrap();
+            for _ in 0..3 {
+                budget.reserve(1, crate::TCP_CHUNK).await.unwrap().commit(1, &closed, || Ok(())).unwrap();
             }
-            budget.acknowledge(1, 1024, 1).unwrap();
+            budget.reserve(2, 1024).await.unwrap().commit(2, &closed, || Ok(())).unwrap();
+            budget.acknowledge(1, 3 * crate::TCP_CHUNK, 3).unwrap();
             assert!(budget.state.lock().unwrap().bulk.empty_since.is_none());
             budget.acknowledge(2, 1024, 1).unwrap();
             assert_eq!(budget.state.lock().unwrap().bulk.empty_since.is_some(), enabled);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.17 — 2026-12-27
+
+- Resume server-side STMUX TCP transfers gradually after a confirmed bulk idle interval. Preserve initial credit after light requests and retain delay feedback at the lower bound.
+- Reuse the bounded STMUX write batch and reduce UDP allocations. Keep DNS policy enforcement on mixed UDP associations and validate server TCP targets before dispatch.
+- Exercise idle downloads and agent loss through two SSH hops on realme. Direct IPv6 verification still requires a suitable physical network.
+
 ## 0.4.16 — 2026-12-27
 
 - Detect sustained silence on active SSH transports sooner. Require a flushed heartbeat, previous acknowledgements and repeated traffic demand. Allow extra time for high latency, jitter and local queue pressure.

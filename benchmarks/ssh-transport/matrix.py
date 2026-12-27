@@ -39,9 +39,12 @@ class Link:
         self.port = self.server.sockets[0].getsockname()[1]
 
     async def start(self):
+        # Concurrent SSH sockets share one physical link per direction.
+        self.available = [0.0, 0.0]
+        self.gates = [asyncio.Lock(), asyncio.Lock()]
         return await asyncio.start_server(self.accept, "127.0.0.1", 0, limit=16384)
 
-    async def pipe(self, reader, writer):
+    async def pipe(self, reader, writer, direction):
         queue = asyncio.Queue(maxsize=8)  # <=64 KiB in the explicit delay queue.
 
         async def read():
@@ -57,20 +60,24 @@ class Link:
                 await queue.put((time.monotonic(), error))
 
         producer = asyncio.create_task(read())
-        available = time.monotonic()
         try:
             while True:
                 due, data = await queue.get()
                 if isinstance(data, Exception):
                     raise data
-                await asyncio.sleep(max(0, max(due, available) - time.monotonic()))
+                await asyncio.sleep(max(0, due - time.monotonic()))
                 if not data:
                     if writer.can_write_eof():
                         writer.write_eof()
                     return
-                writer.write(data)
+                async with self.gates[direction]:
+                    wait = self.available[direction] - time.monotonic()
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    writer.write(data)
+                    if self.rate:
+                        self.available[direction] = time.monotonic() + len(data) / self.rate
                 await writer.drain()
-                available = max(time.monotonic(), available) + (len(data) / self.rate if self.rate else 0)
         finally:
             producer.cancel()
             await asyncio.gather(producer, return_exceptions=True)
@@ -82,7 +89,7 @@ class Link:
         pipes = []
         try:
             incoming, upstream = await asyncio.open_connection(self.host, self.port_target, limit=16384)
-            pipes = [asyncio.create_task(self.pipe(reader, upstream)), asyncio.create_task(self.pipe(incoming, writer))]
+            pipes = [asyncio.create_task(self.pipe(reader, upstream, 0)), asyncio.create_task(self.pipe(incoming, writer, 1))]
             await asyncio.gather(*pipes)
         except OSError as error:
             self.errors.append(str(error))
@@ -211,7 +218,10 @@ def run_one(args, base, route, scenario, queue, repetition):
     config["ssh_tuning"]["tcp_interactive_bytes"] = args.tcp_budget_kib * 1024 if args.tcp_budget_kib else None
     config["socks_port"] = args.socks_port
     config["seconds"] = 100
+    config["dual"] = args.dual
     name = f"{repetition}-{route}-{scenario}-s{args.tcp_streams}-q{queue}"
+    if args.dual:
+        name += "-dual"
     config_file = args.output / (name + ".config.json")
     config_file.write_text(json.dumps(config), encoding="utf-8")
     trace_file = args.output / (name + ".trace")
@@ -225,12 +235,16 @@ def run_one(args, base, route, scenario, queue, repetition):
                 assert process.poll() is None, trace_file.read_text(encoding="utf-8")
                 assert time.monotonic() < deadline, "SSH startup timed out"
                 time.sleep(.2)
-            # Include an idle probe before bulk. All loaded probes share SSH.
+            ready = next(line for line in trace_file.read_text().splitlines() if line.startswith("READY "))
+            udp_port = json.loads(ready[6:]).get("udp_port", args.socks_port)
+            if args.dual and udp_port == args.socks_port:
+                raise RuntimeError("Priority listener unavailable")
+            # Include an idle probe before bulk.
             time.sleep(1.5)
             started = time.time()
             load_start = time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=args.tcp_streams + 1) as pool:
-                udp = pool.submit(voice, args.socks_port, base["targets"].get("host", "127.0.0.1"), base["targets"]["udp_port"], args.duration + args.voice_lead_seconds, load_start)
+                udp = pool.submit(voice, udp_port, base["targets"].get("host", "127.0.0.1"), base["targets"]["udp_port"], args.duration + args.voice_lead_seconds, load_start)
                 if args.voice_lead_seconds: time.sleep(args.voice_lead_seconds)
                 bulk_start_ms = 1000 * (time.monotonic() - load_start)
                 bulk = [pool.submit(tcp_load, args.socks_port, base["targets"].get("host", "127.0.0.1"), base["targets"]["tcp_port"], 2 * TCP_BYTES // args.tcp_streams) for _ in range(args.tcp_streams)]
@@ -246,6 +260,9 @@ def run_one(args, base, route, scenario, queue, repetition):
             samples = [json.loads(row.split(" ", 1)[1]) for row in trace_file.read_text(encoding="utf-8").splitlines() if row.startswith("SAMPLE ")]
             assert process.poll() is None, "Transport exited while measuring"
             assert samples and samples[-1]["client"]["heartbeat"]["acknowledged"] > 0, "No end-to-end heartbeat"
+            result["dual"] = args.dual
+            if args.dual and not all(samples[-1].get("priority_bytes") or [0]):
+                raise RuntimeError("No bidirectional traffic on priority SSH")
             result["samples"] = samples
             result["bridge_errors"] = list(link.errors)
             assert not link.errors, link.errors
@@ -283,6 +300,7 @@ def main():
     parser.add_argument("--socks-port", type=int, default=1082)
     parser.add_argument("--tcp-streams", type=int, default=2)
     parser.add_argument("--tcp-budget-kib", type=int, default=0)
+    parser.add_argument("--dual", action="store_true", help="Route voice through the existing priority SSH")
     parser.add_argument("--voice-lead-seconds",type=int,default=0)
     args = parser.parse_args()
     base = json.loads(args.config.read_text(encoding="utf-8-sig"))
@@ -290,6 +308,8 @@ def main():
     assert 1 <= args.repeats <= 10 and 3 <= args.duration <= 60
     assert args.tcp_streams in (2, 4, 8, 16)
     assert args.tcp_budget_kib == 0 or 64 <= args.tcp_budget_kib <= 8192
+    if args.dual and args.tcp_budget_kib != 64:
+        parser.error("--dual requires --tcp-budget-kib 64")
     assert 0 <= args.voice_lead_seconds <= 10
     routes, scenarios, queues = args.routes.split(","), args.scenarios.split(","), list(map(int, args.queues.split(",")))
     assert set(routes) <= {"direct", "chain"} and set(scenarios) <= SCENARIOS.keys()

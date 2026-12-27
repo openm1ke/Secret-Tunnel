@@ -147,3 +147,30 @@ sends IP-addressed packets in two associations while one waits on a deliberately
 slow domain lookup. It also checks whether a delayed positive DNS answer leads
 to UDP egress after the agent processed `Abort`. The JSON is a measurement and
 reports the observed behavior, including `udp_sent_after_abort`.
+
+### Paired UDP priority test
+
+Use the release build of check_route on macOS or Windows and an isolated SSH fixture as above. The default experiment uses one SSH connection. With `--dual`, the same Rust client opens the existing priority transport and sends voice through its loopback UDP listener. Use a 64 KiB budget in both runs. Two sockets share the same directional rate limit. The bridge keeps separate per-socket buffers and does not model packet loss. Results are not directly comparable to earlier versions of this shaper.
+
+Use a new private output directory and keep it outside version control. The example runs four exploratory pairs with reversed order. Do not mix builds, target hosts, durations or other workloads in this directory.
+
+```bash
+set -e
+umask 077
+out=$(mktemp -d)
+for n in 0 1 2 3; do
+  modes=(single dual)
+  if (( n % 2 )); then modes=(dual single); fi
+  for mode in "${modes[@]}"; do
+    flags=()
+    if [[ $mode == dual ]]; then flags=(--dual); fi
+    python3 benchmarks/ssh-transport/matrix.py --config "$config" --probe "$probe" \
+      --routes direct --scenarios mobile --queues 32 --tcp-budget-kib 64 --duration 10 \
+      --tcp-streams 2 --repeats 1 --socks-port 31948 --first-repeat "$n" \
+      --output "$out" "${flags[@]}"
+  done
+done
+python3 benchmarks/ssh-transport/paired.py "$out"
+```
+
+The report uses median pairwise relative changes (dual over single) and a percentile bootstrap over pairs. Keep failed attempts. A missing pair, recorded failure, missing priority traffic or inconsistent workload invalidates the comparison. Inspect loss and loaded packet counts separately. The results are exploratory until replicated on independent links with resource measurements.

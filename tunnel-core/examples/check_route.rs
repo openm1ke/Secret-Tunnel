@@ -34,6 +34,8 @@ struct Probe {
     #[serde(default)]
     ssh_tuning: SshTuning,
     udp_receive_window: Option<FlowWindow>,
+    #[serde(default)]
+    dual: bool,
     socks_port: u16,
     seconds: u64,
 }
@@ -46,6 +48,24 @@ fn main() {
     assert!((1..=600).contains(&config.seconds));
     config.ssh_tuning.validate().unwrap();
     let logs = Arc::new(Mutex::new(Vec::new()));
+    #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+    assert!(!config.dual, "priority UDP unavailable on this target");
+    let options = EmbeddedOptions {
+        host_key_sha256: Some(config.server.host_key_sha256.clone()),
+        jumps: config
+            .jumps
+            .iter()
+            .map(|hop| EmbeddedJump {
+                server: hop.endpoint(),
+                host_key_sha256: Some(hop.host_key_sha256.clone()),
+            })
+            .collect(),
+        ssh_tuning: config.ssh_tuning,
+        udp_receive_window: config.udp_receive_window,
+        #[cfg(any(target_os = "macos", target_os = "android", windows))]
+        priority_udp: config.dual.then(PriorityUdpRouter::default),
+        ..Default::default()
+    };
     let tunnel = start_with_options(
         config.server.endpoint(),
         EmbeddedProxy {
@@ -53,25 +73,32 @@ fn main() {
             port: config.socks_port,
         },
         logs.clone(),
-        EmbeddedOptions {
-            host_key_sha256: Some(config.server.host_key_sha256),
-            jumps: config
-                .jumps
-                .iter()
-                .map(|hop| EmbeddedJump {
-                    server: hop.endpoint(),
-                    host_key_sha256: Some(hop.host_key_sha256.clone()),
-                })
-                .collect(),
-            ssh_tuning: config.ssh_tuning,
-            udp_receive_window: config.udp_receive_window,
-            ..Default::default()
-        },
+        options.clone(),
     )
     .expect("SSH startup");
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    let priority = options.priority_udp.clone().map(|router| {
+        let handle =
+            start_priority_udp_transport(config.server.endpoint(), logs.clone(), options, &|| {
+                false
+            })
+            .expect("priority SSH startup");
+        router.attach(&handle);
+        handle
+    });
+    #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+    let priority: Option<EmbeddedTunnelHandle> = None;
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    let udp_port = if config.dual {
+        tunnel.priority_udp_port().expect("priority SOCKS")
+    } else {
+        config.socks_port
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+    let udp_port = config.socks_port;
     println!(
         "READY {}",
-        json!({"ssh":tunnel.ssh_stats(),"agent":tunnel.agent_summary()})
+        json!({"udp_port":udp_port,"ssh":tunnel.ssh_stats(),"agent":tunnel.agent_summary()})
     );
     let (stop_tx, stop_rx) = std::sync::mpsc::channel();
     let _keepalive = if std::env::args().any(|arg| arg == "--interactive") {
@@ -91,10 +118,14 @@ fn main() {
             break;
         }
         assert!(tunnel.try_wait().is_none(), "tunnel stopped");
+        let priority_bytes = priority.as_ref().map(|handle| {
+            assert!(handle.try_wait().is_none(), "priority transport stopped");
+            handle.traffic_totals()
+        });
         let stats = tunnel.transport_stats();
         println!(
             "SAMPLE {}",
-            json!({"ssh":tunnel.ssh_stats(),"client":stats.diagnostics,
+            json!({"priority_bytes":priority_bytes,"ssh":tunnel.ssh_stats(),"client":stats.diagnostics,
             "server":stats.peer.as_ref().and_then(|p|p.diagnostics.clone()),"send_queue_bytes":stats.send_queue_bytes,
             "receive_queue_bytes":stats.receive_queue_bytes,"udp_drops":stats.udp_drops,
             "send_queue_peak":stats.send_queue_peak,"receive_queue_peak":stats.receive_queue_peak,
@@ -104,4 +135,7 @@ fn main() {
         );
     }
     tunnel.stop();
+    if let Some(handle) = priority {
+        handle.stop();
+    }
 }

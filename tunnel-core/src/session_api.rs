@@ -278,7 +278,10 @@ pub fn source() -> Arc<Source> {
 pub enum Command {
     Start { config: Box<Config> },
     Stop {},
-    Snapshot {},
+    Snapshot {
+        #[serde(default)]
+        monitor: bool,
+    },
     CheckAgent { config: Box<Config> },
     ValidateDns { policy: DnsPolicy },
 }
@@ -317,6 +320,8 @@ pub trait Backend {
     fn start(&mut self, config: Config) -> Result<(), ApiError>;
     fn stop(&mut self);
     fn status(&mut self) -> Status;
+    // Platforms can omit the UI-only details between diagnostic samples.
+    fn monitor_status(&mut self) -> Status { self.status() }
     fn check(&mut self, config: Config) -> Result<String, ApiError>;
 }
 pub fn response(result: Result<Output, ApiError>) -> String {
@@ -384,8 +389,8 @@ pub fn dispatch(raw: &str, backend: &mut impl Backend) -> String {
                 backend.stop();
                 Ok(Output::Success {})
             }
-            Command::Snapshot {} => {
-                let mut status=backend.status();
+            Command::Snapshot { monitor } => {
+                let mut status = if monitor { backend.monitor_status() } else { backend.status() };
                 if let Some(details)=status.details.as_object_mut(){
                     details.insert("diagnostics".into(),serde_json::json!(crate::diagnostics::project(&status.snapshot,None)));
                 }

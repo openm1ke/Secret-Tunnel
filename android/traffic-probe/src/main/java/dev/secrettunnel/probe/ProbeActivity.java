@@ -74,6 +74,44 @@ public class ProbeActivity extends Activity {
             return output.toByteArray();
         }
     }
+    // The phone may have no native IPv6. Check the observed exit separately
+    // from the local default route and the lab-only echo fixture.
+    private void ipv6Exit(TextView output) {
+        JSONObject result = new JSONObject();
+        try {
+            ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+            NetworkCapabilities caps = manager.getNetworkCapabilities(manager.getActiveNetwork());
+            boolean vpn = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+            result.put("vpn", vpn);
+            if (!vpn) throw new IllegalStateException("VPN required");
+            HttpURLConnection ip = (HttpURLConnection) new URL("https://api6.ipify.org/").openConnection();
+            ip.setConnectTimeout(12000);
+            ip.setReadTimeout(12000);
+            ip.setUseCaches(false);
+            ip.setInstanceFollowRedirects(false);
+            try {
+                int status = ip.getResponseCode();
+                result.put("https_status", status);
+                if (status != 200) throw new java.io.IOException("Unexpected HTTP status");
+                String value = new String(read(ip.getInputStream()), StandardCharsets.US_ASCII).trim();
+                if (!value.contains(":") || !value.matches("[0-9A-Fa-f:]+")
+                        || !(InetAddress.getByName(value) instanceof Inet6Address))
+                    throw new java.io.IOException("Expected an IPv6 literal");
+                result.put("egress_ip", value);
+            } finally { ip.disconnect(); }
+        } catch (Exception error) {
+            try { result.put("error", error.getClass().getSimpleName()); } catch (Exception ignored) { }
+        }
+        try (java.io.FileOutputStream file = openFileOutput("ipv6-exit.json", MODE_PRIVATE)) {
+            file.write(result.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (java.io.IOException error) {
+            runOnUiThread(() -> output.setText("Failed to save IPv6 probe"));
+            return;
+        }
+        runOnUiThread(() -> output.setText(result.has("egress_ip")
+            ? "IPv6 observed. Verify exit address." : "IPv6 probe failed"));
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if (getIntent().getBooleanExtra("continuous_leak_fixture", false)) {
@@ -94,6 +132,10 @@ public class ProbeActivity extends Activity {
         }
         if (getIntent().getBooleanExtra("dns_policy_fixture", false)) {
             new Thread(() -> DnsPolicyProbe.run(this, output), "dns-policy-probe").start();
+            return;
+        }
+        if (getIntent().getBooleanExtra("ipv6_exit", false)) {
+            new Thread(() -> ipv6Exit(output), "ipv6-exit-probe").start();
             return;
         }
         if (getIntent().getBooleanExtra("ipv6_fixture", false)) {

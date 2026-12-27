@@ -468,7 +468,13 @@ impl Inner {
     /// DNS never counts: a resolver that shares one flow is not a call either.
     /// Large datagrams count only towards the flow's volume, see `tcp_flight`.
     fn note_datagram(&self, state: &State, data: &[u8], outgoing: bool) {
-        if !self.tcp_flight.enabled() || tcp_flight::datagram_port(data) == Some(53) {
+        if !self.tcp_flight.enabled() {
+            return;
+        }
+        if tcp_flight::datagram_port(data) == Some(53) {
+            if outgoing {
+                self.tcp_flight.dns_reply(Instant::now());
+            }
             return;
         }
         let now = Instant::now();

@@ -294,6 +294,8 @@ struct State {
     /// Doubling until the first queue, and again after a call.
     slow_start: bool,
     bulk: Bulk,
+    // A reply already in the ordered SSH stream cannot pass a bulk burst.
+    last_dns: Option<Instant>,
     /// Rounds while a call is active.
     call: Round,
 }
@@ -338,6 +340,7 @@ impl TcpFlight {
                 recent: Recent::default(),
                 slow_start: true,
                 bulk: Bulk::default(),
+                last_dns: None,
                 call: Round::default(),
             }),
         })
@@ -374,6 +377,24 @@ impl TcpFlight {
             self.resize(&mut state, self.floor());
         }
     }
+    /// DNS should not activate the voice budget. On a long path, avoid
+    /// opening with a full MiB ahead of repeated latency-sensitive replies.
+    pub(super) fn dns_reply(&self, now: Instant) {
+        if !self.restart_after_idle {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        let repeated = state.last_dns.replace(now)
+            .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_secs(1));
+        if repeated && state.active_until.is_none() && state.slow_start
+            && state.base.is_some_and(|base| base >= Duration::from_millis(40))
+        {
+            state.slow_start = false;
+            let limit = state.limit.min(BULK_FLOOR);
+            self.resize(&mut state, limit);
+        }
+    }
+
     /// Adapt the budget to one `Delivered` round trip of `bytes`.
     fn follow_delay(&self, state: &mut State, sample: Duration, bytes: usize, now: Instant) {
         let base = state.base.map_or(sample, |known| known.min(sample));
@@ -406,11 +427,19 @@ impl TcpFlight {
             }
         }
     }
-    /// Without a call: once per round trip, follow the round's fastest sample.
+    /// Without a call, follow the byte-weighted mean delay of each round.
     fn follow_bulk(&self, state: &mut State, base: Duration, sample: Duration, bytes: usize, now: Instant) {
         // Bytes in flight when this packet was acknowledged, itself included.
         let flight = (state.limit.saturating_sub(self.available.available_permits()) + bytes).min(state.limit);
-        let floor = BULK_FLOOR.min(self.normal);
+        // Keep adapting when the usual floor still queues more than a
+        // round trip in front of DNS. Preserve the negotiated voice floor.
+        let dns = self.restart_after_idle && state.last_dns.is_some_and(|last|
+            now.saturating_duration_since(last) < Duration::from_secs(1));
+        let floor = if dns && base >= Duration::from_millis(40) {
+            (128 * 1024).max(self.floor()).min(BULK_FLOOR)
+        } else {
+            BULK_FLOOR
+        }.min(self.normal);
         let bulk = &mut state.bulk;
         bulk.delay_bytes += sample.as_nanos() * bytes as u128;
         bulk.bytes += bytes as u128;
@@ -867,6 +896,30 @@ mod tests {
             budget.give_back(&mut state, Permit { permit, light: false });
         }
     }
+    #[test]
+    fn dns_and_bulk_share_a_bounded_long_path_without_activating_voice() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        for (role, base, expected) in [(Role::Client, 75, BULK_START),
+            (Role::Server, 10, BULK_START), (Role::Server, 75, BULK_FLOOR)] {
+            let b = TcpFlight::for_role(role, MAX, Some(65536));
+            acknowledged(&b, ms(base), now, 0);
+            b.dns_reply(now);
+            b.dns_reply(now + ms(1500));
+            assert_eq!(b.snapshot().effective_bytes, BULK_START);
+            b.dns_reply(now + ms(1600));
+            assert_eq!(b.snapshot().effective_bytes, expected);
+            assert!(!b.snapshot().interactive);
+            if expected == BULK_FLOOR {
+                acknowledged(&b, ms(350), now + ms(1700), 16384);
+                assert_eq!(b.snapshot().effective_bytes, 128 * 1024);
+                acknowledged(&b, ms(75), now + ms(1900), 16384);
+                assert!(b.snapshot().effective_bytes > 128 * 1024);
+                assert_eq!(b.available.available_permits(), b.snapshot().effective_bytes);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn light_only_preflight_must_not_restart_the_first_bulk_download() {
         let budget = TcpFlight::new(MAX, Some(65536));

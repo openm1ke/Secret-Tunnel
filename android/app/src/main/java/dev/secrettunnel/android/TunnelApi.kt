@@ -22,8 +22,10 @@ internal object TunnelApi {
     }
     fun start(config:String,service:Any){call(JSONObject().put("op","start").put("config",JSONObject(config)),service)}
     fun stop(){call(JSONObject().put("op","stop"))}
-    fun status():CoreStatus {
-        val response=call(JSONObject().put("op","snapshot"));check(response.getString("kind")=="snapshot")
+    fun status(monitor: Boolean = false):CoreStatus {
+        val action = JSONObject().put("op","snapshot")
+        if (monitor) action.put("monitor", true)
+        val response=call(action);check(response.getString("kind")=="snapshot")
         val value=response.getJSONObject("data");val snapshot=CoreSnapshot.decode(value.getJSONObject("snapshot"))
         // Existing diagnostic renderers keep their projection; basic state has one owner.
         val details=value.getJSONObject("details").put("running",snapshot.phase==CorePhase.CONNECTED)

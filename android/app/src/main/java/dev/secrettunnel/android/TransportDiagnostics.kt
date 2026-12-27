@@ -116,8 +116,10 @@ internal object TransportDiagnostics {
         private var server = ""
         private var ssh = ""
 
+        fun due(now: Long) = now >= nextSample
+
         fun sample(now: Long, transport: JSONObject) {
-            if (now < nextSample) return
+            if (!due(now)) return
             nextSample = now + 5000
             client = emit("client", transport, client)
             transport.optJSONObject("server")?.let { server = emit("server", it, server) }

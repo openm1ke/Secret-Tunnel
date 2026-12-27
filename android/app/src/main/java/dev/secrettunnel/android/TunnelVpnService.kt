@@ -247,7 +247,7 @@ class TunnelVpnService : VpnService() {
                         polling = false
                         if (prepared && !stopping.get()) {
                             main.removeCallbacks(this)
-                            main.postDelayed(this, if (link !== underlying.currentLink()) 0 else delay)
+                            main.postDelayed(this, underlying.pollDelay(link, now, SystemClock.elapsedRealtime(), delay))
                         }
                     }
                 }
@@ -298,7 +298,7 @@ class TunnelVpnService : VpnService() {
             return
         }
         if (recovery.needsUser) return
-        val observed = TunnelApi.status()
+        val observed = TunnelApi.status(monitor = !diagnostics.due(now))
         val status = observed.details
         val sshReady = transportLink === link && status.optBoolean("running")
         val engineReady = TProxyIsRunning()
@@ -626,16 +626,20 @@ class TunnelVpnService : VpnService() {
             sessionBeganAt = sessionSavedAt
             sessionId = sessionStarted.toString()
             if(!samplingStarted){
-            samplingStarted=true
-            sampling.scheduleWithFixedDelay({
-                if (!stopping.get()) {
+                samplingStarted = true
+                sampling.scheduleWithFixedDelay({
+                    if (stopping.get()) return@scheduleWithFixedDelay
+                    // Native accounting may park only this sampler when idle.
+                    // Measure time and totals after the wakeup, never before it.
+                    val currentAccounting = appTraffic
+                    val rows = if (currentAccounting != null) TProxyDrainTraffic() else null
+                    if (stopping.get()) return@scheduleWithFixedDelay
                     val now = SystemClock.elapsedRealtime()
                     val (rx, tx) = NativeBridge.trafficTotals()
                     traffic.sample(now, rx, tx)
-                    appTraffic?.sample(now,TProxyDrainTraffic() ?: ByteArray(0),observationSession)
+                    currentAccounting?.sample(now, rows ?: ByteArray(0), observationSession)
                     if (now - sessionSavedAt >= 30_000) recordSession(true)
-                }
-            }, 0, 250, TimeUnit.MILLISECONDS)
+                }, 0, 250, TimeUnit.MILLISECONDS)
             }
             if (verifyExit) {
                 val revision=routeRevision
@@ -778,13 +782,13 @@ class TunnelVpnService : VpnService() {
         SpeedTest.tunnelUnavailable("Туннель остановлен. Подключите его и запустите тест заново.")
         main.removeCallbacks(monitor)
         main.removeCallbacks(networkWatch)
+        if (enginesReady) TProxySetAccounting(false) // wake an idle native sampler before joining it
         sampling.shutdownNow()
         sampling.awaitTermination(1, TimeUnit.SECONDS)
         recordSession(false)
         exitIp = ""; exitCountry = ""
         if (enginesReady) {
             TProxyStopService() // join native reader before closing its borrowed fd
-            TProxySetAccounting(false)
         }
         tun?.close(); tun = null; capturedPackages = emptySet(); protectedCount = 0
         if (enginesReady) NativeBridge.stop()

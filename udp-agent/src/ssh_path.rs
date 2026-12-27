@@ -144,9 +144,128 @@ impl Path {
     }
 }
 
+// Do not shorten normal heartbeat deadlines on mobile sleep, slow paths or
+// multi-hop links with a responsive last hop. Require independent TCP evidence
+// of sustained loss on the same socket across two five-second telemetry ticks.
+#[derive(Default)]
+pub(crate) struct StalePath {
+    #[cfg(target_os = "linux")]
+    path: Option<Path>,
+    previous: Option<(std::time::Instant, u64, u64, u64)>,
+}
+
+impl StalePath {
+    #[cfg(target_os = "linux")]
+    pub fn expired(&mut self, hb: &secret_tunnel_mux::HeartbeatSnapshot, busy: bool) -> bool {
+        if busy || !Self::candidate(hb) {
+            self.previous = None;
+            self.path = None;
+            return false;
+        }
+        let mut buf = [0; 1024];
+        if self.path.is_none() {
+            self.path = Path::open();
+        }
+        let sample = self.path.as_mut().and_then(|path| path.sample(&mut buf));
+        self.observe(hb, sample, std::time::Instant::now())
+    }
+
+    fn candidate(hb: &secret_tunnel_mux::HeartbeatSnapshot) -> bool {
+        hb.acknowledged > 0
+            && hb.flushed_age_ms.is_some_and(|age| age >= 30_000)
+            && hb.last_payload_age_ms.is_none_or(|age| age >= 30_000)
+            && hb.timeout_ms == 60_000
+            && hb.last_rtt_ms.is_some_and(|ms| ms < 4_000)
+    }
+
+    fn observe(
+        &mut self,
+        hb: &secret_tunnel_mux::HeartbeatSnapshot,
+        info: Option<&[u8]>,
+        now: std::time::Instant,
+    ) -> bool {
+        let old = self.previous.take();
+        // Linux UAPI tcp_info. Require ESTABLISHED, outstanding bytes, repeated
+        // RTOs, no recent inbound data/ACK, and no movement of either counter.
+        let Some(tcp) = info.filter(|v| v.len() >= 136) else {
+            return false;
+        };
+        let word = |n| u32::from_ne_bytes(tcp[n..n + 4].try_into().unwrap());
+        if !Self::candidate(hb)
+            || tcp[0] != 1
+            || tcp[2] < 3
+            || word(24) == 0
+            || word(52) < 30_000
+            || word(56) < 30_000
+        {
+            return false;
+        }
+        let ack = u64::from_ne_bytes(tcp[120..128].try_into().unwrap());
+        let rx = u64::from_ne_bytes(tcp[128..136].try_into().unwrap());
+        self.previous = Some((now, hb.probes, ack, rx));
+        old.is_some_and(|(at, probe, sent, received)| {
+            (4_000..=7_000).contains(&now.saturating_duration_since(at).as_millis())
+                && (probe, sent, received) == (hb.probes, ack, rx)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_repeated_transport_stall_retires_the_agent() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let later = now + Duration::from_secs(5);
+        let hb = secret_tunnel_mux::HeartbeatSnapshot {
+            acknowledged: 2,
+            probes: 3,
+            flushed_age_ms: Some(31_000),
+            last_rtt_ms: Some(90),
+            timeout_ms: 60_000,
+            ..Default::default()
+        };
+        let mut tcp = [0u8; 136];
+        tcp[0] = 1;
+        tcp[2] = 4;
+        tcp[24..28].copy_from_slice(&1u32.to_ne_bytes());
+        for n in [52, 56] {
+            tcp[n..n + 4].copy_from_slice(&33_000u32.to_ne_bytes());
+        }
+        let first = || {
+            let mut path = StalePath::default();
+            assert!(!path.observe(&hb, Some(&tcp), now));
+            path
+        };
+        assert!(first().observe(&hb, Some(&tcp), later));
+        for n in [0, 2, 24, 52, 56, 120, 128] {
+            let mut changed = tcp;
+            if n < 120 {
+                changed[n..n + 4].fill(0);
+            } else {
+                changed[n] = 1;
+            }
+            assert!(!first().observe(&hb, Some(&changed), later));
+        }
+        for change in 0..6 {
+            let mut other = hb.clone();
+            match change {
+                0 => other.acknowledged = 0,
+                1 => other.flushed_age_ms = None,
+                2 => other.flushed_age_ms = Some(24_000),
+                3 => other.last_payload_age_ms = Some(100),
+                4 => other.probes += 1,
+                _ => other.timeout_ms = 80_000,
+            }
+            assert!(!first().observe(&other, Some(&tcp), later));
+        }
+        assert!(!first().observe(&hb, Some(&tcp), later + Duration::from_secs(5)));
+        let mut path = first();
+        assert!(!path.observe(&hb, Some(&tcp[..135]), later));
+        assert!(!path.observe(&hb, Some(&tcp), later + Duration::from_secs(5)));
+    }
+
     #[test]
     fn exact_tuple_and_cookie_only() {
         let mut msg = request("192.0.2.1 40000 192.0.2.2 22").unwrap();

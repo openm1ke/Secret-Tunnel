@@ -36,6 +36,9 @@ pub struct HeartbeatSnapshot {
     pub p95_rtt_ms: Option<u64>,
     pub recent_samples: usize,
     pub pending_ms: Option<u64>,
+    /// Local evidence only. A peer report must never trigger local teardown.
+    #[serde(skip)]
+    pub flushed_age_ms: Option<u64>,
     pub timeout_ms: u64,
     pub interval_ms: u64,
 }
@@ -250,6 +253,7 @@ impl Heartbeat {
             pending_ms: self
                 .pending
                 .map(|(_, sent)| now.duration_since(sent).as_millis().min(u64::MAX as u128) as u64),
+            flushed_age_ms: self.flushed.map(|sent| now.saturating_duration_since(sent).as_millis() as u64),
             timeout_ms: self.timeout_ms(),
             interval_ms: self.interval(now).as_millis() as u64,
         }
@@ -443,6 +447,26 @@ mod tests {
         assert_eq!(snapshot.smoothed_rtt_ms, Some(100));
         assert_eq!(snapshot.timeout_ms, MIN_TIMEOUT_MS);
     }
+    #[test]
+    fn only_a_local_matching_flush_can_start_the_server_stall_clock() {
+        let now = Instant::now();
+        let mut hb = Heartbeat::new(true);
+        let Action::Probe(nonce) = hb.step(now) else { panic!("no probe") };
+        hb.flushed(nonce + 1, now);
+        let late = now + Duration::from_secs(40);
+        assert_eq!(hb.snapshot(late).flushed_age_ms, None);
+        hb.flushed(nonce, now + Duration::from_secs(7));
+        let snapshot = hb.snapshot(late);
+        assert_eq!(snapshot.flushed_age_ms, Some(33_000));
+        let mut peer = serde_json::to_value(snapshot).unwrap();
+        assert!(peer.get("flushed_age_ms").is_none());
+        peer["flushed_age_ms"] = 60_000.into();
+        let decoded: HeartbeatSnapshot = serde_json::from_value(peer).unwrap();
+        assert_eq!(decoded.flushed_age_ms, None);
+        hb.acknowledge(nonce, late);
+        assert_eq!(hb.snapshot(late).flushed_age_ms, None);
+    }
+
     #[test]
     fn peer_activity_does_not_hide_a_missing_ack_and_timeout_is_bounded() {
         let mut heartbeat = Heartbeat::new(false);

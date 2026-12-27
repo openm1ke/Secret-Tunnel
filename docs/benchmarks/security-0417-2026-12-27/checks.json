@@ -1,0 +1,234 @@
+{
+  "commit": "65f4d9716f3d592768915a66d3fdd36745402a1d",
+  "rust": {
+    "release-trust": {
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0
+    },
+    "session-control": {
+      "passed": 15,
+      "failed": 0,
+      "ignored": 0
+    },
+    "stream-mux": {
+      "passed": 80,
+      "failed": 0,
+      "ignored": 0
+    },
+    "udp-agent": {
+      "passed": 39,
+      "failed": 0,
+      "ignored": 0
+    },
+    "tunnel-core": {
+      "passed": 162,
+      "failed": 0,
+      "ignored": 12
+    },
+    "profile-transfer": {
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    },
+    "routing-engine": {
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0
+    },
+    "aws": {
+      "passed": 162,
+      "failed": 0,
+      "ignored": 12
+    },
+    "desktop": {
+      "passed": 76,
+      "failed": 0,
+      "ignored": 24
+    }
+  },
+  "android": {
+    "tests": 57,
+    "failures": 0,
+    "skipped": 0,
+    "errors": 0
+  },
+  "android_realme": 15,
+  "python": {
+    "passed": 145,
+    "skipped": 6
+  },
+  "cargo_audit": [
+    {
+      "lock": "src-tauri/Cargo.lock",
+      "count": 0,
+      "warnings": [
+        [
+          "unmaintained",
+          "basic-toml",
+          "RUSTSEC-2026-0374"
+        ],
+        [
+          "unmaintained",
+          "chrono",
+          "RUSTSEC-2026-0543"
+        ],
+        [
+          "unmaintained",
+          "daemonize",
+          "RUSTSEC-2025-0069"
+        ],
+        [
+          "unmaintained",
+          "paste",
+          "RUSTSEC-2024-0436"
+        ],
+        [
+          "unmaintained",
+          "proc-macro-error",
+          "RUSTSEC-2024-0370"
+        ],
+        [
+          "unsound",
+          "glib",
+          "RUSTSEC-2024-0429"
+        ]
+      ]
+    },
+    {
+      "lock": "tunnel-core/Cargo.lock",
+      "count": 0,
+      "warnings": [
+        [
+          "unmaintained",
+          "basic-toml",
+          "RUSTSEC-2026-0374"
+        ],
+        [
+          "unmaintained",
+          "chrono",
+          "RUSTSEC-2026-0543"
+        ]
+      ]
+    },
+    {
+      "lock": "android/native/Cargo.lock",
+      "count": 0,
+      "warnings": [
+        [
+          "unmaintained",
+          "basic-toml",
+          "RUSTSEC-2026-0374"
+        ],
+        [
+          "unmaintained",
+          "chrono",
+          "RUSTSEC-2026-0543"
+        ]
+      ]
+    },
+    {
+      "lock": "ios/native/Cargo.lock",
+      "count": 0,
+      "warnings": [
+        [
+          "unmaintained",
+          "basic-toml",
+          "RUSTSEC-2026-0374"
+        ],
+        [
+          "unmaintained",
+          "chrono",
+          "RUSTSEC-2026-0543"
+        ]
+      ]
+    },
+    {
+      "lock": "stream-mux/Cargo.lock",
+      "count": 0,
+      "warnings": []
+    },
+    {
+      "lock": "udp-agent/Cargo.lock",
+      "count": 0,
+      "warnings": [
+        [
+          "unmaintained",
+          "basic-toml",
+          "RUSTSEC-2026-0374"
+        ]
+      ]
+    },
+    {
+      "lock": "profile-transfer/Cargo.lock",
+      "count": 0,
+      "warnings": []
+    },
+    {
+      "lock": "hosting-catalog/Cargo.lock",
+      "count": 0,
+      "warnings": []
+    },
+    {
+      "lock": "session-control/Cargo.lock",
+      "count": 0,
+      "warnings": []
+    },
+    {
+      "lock": "routing-engine/Cargo.lock",
+      "count": 0,
+      "warnings": []
+    },
+    {
+      "lock": "release-trust/Cargo.lock",
+      "count": 0,
+      "warnings": []
+    },
+    {
+      "lock": "windows-guard/Cargo.lock",
+      "count": 0,
+      "warnings": []
+    },
+    {
+      "lock": "file-core/Cargo.lock",
+      "count": 0,
+      "warnings": [
+        [
+          "unmaintained",
+          "basic-toml",
+          "RUSTSEC-2026-0374"
+        ]
+      ]
+    }
+  ],
+  "npm": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  },
+  "qa_log": {
+    "rows": 13,
+    "tags": 5,
+    "hits": {
+      "host": 0,
+      "pin": 0,
+      "key_header": 0,
+      "fixture_key": 0,
+      "device_wifi": 0,
+      "device_cellular": 0
+    }
+  },
+  "cleanup": {
+    "access": true,
+    "rollback": true,
+    "removed": true,
+    "wifi": true,
+    "primary": true,
+    "app_match": true,
+    "agent_match": true,
+    "settings_restored": true
+  }
+}

@@ -1075,6 +1075,9 @@ fn start_embedded_worker(
     let tunnel_counters = Arc::clone(&counters);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let (ready_tx, ready_rx) = mpsc::channel();
+    // Only an unfinished startup may be interrupted from outside the worker.
+    // Once ready, the tunnel must consume Stop and close STMUX and the SSH hops.
+    let (cancel_startup, cancelled_startup) = tokio::sync::oneshot::channel();
     let (outcome_tx, outcome) = mpsc::channel();
     let join = thread::spawn(move || {
         let mut exit=ExitNotification(options.on_exit.clone());
@@ -1091,11 +1094,10 @@ fn start_embedded_worker(
             }
         };
 
-        let mut interrupted = stop_rx.clone();
         let result = runtime.block_on(async {
             tokio::select! {
                 biased;
-                _ = async {if !*interrupted.borrow(){let _=interrupted.changed().await;}} => Ok(()),
+                Ok(()) = cancelled_startup => Ok(()),
                 result=run_embedded_tunnel(listener,server,stop_rx,tunnel_counters,ready_tx,logs,options,startup) => result,
             }
         });
@@ -1117,7 +1119,7 @@ fn start_embedded_worker(
         }
     };
     if readiness.is_err() {
-        let _ = stop_tx.send(true);
+        let _ = cancel_startup.send(());
         let _ = join.join();
         if cancelled() {
             return Err(StartupError::new(StartupCode::Cancelled,"Tunnel startup cancelled"));
@@ -1398,9 +1400,7 @@ async fn run_embedded_tunnel(
     tcp_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         if *stop.borrow() {
-            transport.shutdown();
-            route.disconnect().await;
-            return Ok(());
+            break;
         }
         tokio::select! {
             _ = tcp_tick.tick(), if log_tcp => {
@@ -1463,7 +1463,7 @@ async fn run_embedded_tunnel(
                     }
                 });
             }
-            _ = stop.changed() => { transport.shutdown(); route.disconnect().await; return Ok(()); }
+            _ = stop.changed() => break,
             _ = transport.closed() => {
                 let code = if transport.snapshot().diagnostics.heartbeat.timeouts > 0 {
                     StartupCode::TransportHeartbeatTimeout
@@ -1474,6 +1474,14 @@ async fn run_embedded_tunnel(
             },
         }
     }
+    drop(listener);
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    drop(priority_listener);
+    transport.shutdown();
+    // A vanished physical path may have blocked the SSH writer. Do not spend
+    // the whole diagnostic disconnect timeout before Android can reconnect.
+    let _ = tokio::time::timeout(Duration::from_millis(100), route.disconnect()).await;
+    Ok(())
 }
 
 /// The transport refuses new flows in bursts of hundreds once a session budget

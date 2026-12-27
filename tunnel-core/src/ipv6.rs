@@ -52,16 +52,27 @@ async fn probe_targets_mode(
     limit: Duration,
     ntp: bool,
 ) -> Ipv6Support {
-    let (tcp_a, tcp_b, udp_a, udp_b) = tokio::join!(
-        probe_tcp(transport, tcp[0], limit),
-        probe_tcp(transport, tcp[1], limit),
-        probe_udp(transport, udp[0], limit, ntp),
-        probe_udp(transport, udp[1], limit, ntp),
+    let (tcp, udp) = tokio::join!(
+        first_success(probe_tcp(transport, tcp[0], limit), probe_tcp(transport, tcp[1], limit)),
+        first_success(probe_udp(transport, udp[0], limit, ntp), probe_udp(transport, udp[1], limit, ntp)),
     );
     Ipv6Support {
-        tcp: tcp_a || tcp_b,
-        udp: udp_a || udp_b,
+        tcp,
+        udp,
         checked_at_ms: secret_tunnel_mux::unix_millis(),
+    }
+}
+
+// A failed attempt cannot veto its peer. Once one target is verified the
+// redundant future is dropped here, releasing its STMUX flow even on timeout.
+async fn first_success(
+    a: impl std::future::Future<Output = bool>,
+    b: impl std::future::Future<Output = bool>,
+) -> bool {
+    tokio::pin!(a, b);
+    tokio::select! {
+        ok = &mut a => ok || b.await,
+        ok = &mut b => ok || a.await,
     }
 }
 
@@ -165,7 +176,7 @@ mod tests {
                                     .unwrap();
                                 reply[0] ^= 1;
                             }
-                            if udp {
+                            if udp && target.port() != 5353 {
                                 flow.sender()
                                     .send(udp_protocol::encode_packet(target, &reply).unwrap())
                                     .await
@@ -209,6 +220,33 @@ mod tests {
             server.shutdown();
             task.await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn early_failure_still_waits_for_the_other_target() {
+        for success in [true, false] {
+            let later = async { tokio::task::yield_now().await; success };
+            assert_eq!(first_success(async { false }, later).await, success);
+        }
+    }
+
+    #[tokio::test]
+    async fn working_exit_does_not_wait_for_a_silent_duplicate() {
+        let (client, server, task) = fixture(true, true, false).await;
+        for silent in [0, 1] {
+            let mut udp = targets(53);
+            udp[silent].set_port(5353); // the fixture withholds this reply
+            let result = tokio::time::timeout(
+                Duration::from_secs(1),
+                probe_targets(&client, targets(443), udp, Duration::from_secs(3)),
+            ).await.expect("one verified target per transport suffices");
+            assert!(result.enabled());
+            assert_eq!(client.snapshot().active, 0);
+            assert!(client.error().is_none());
+        }
+        client.shutdown();
+        server.shutdown();
+        task.await.unwrap();
     }
 
     #[tokio::test]

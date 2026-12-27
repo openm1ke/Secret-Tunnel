@@ -1031,9 +1031,13 @@ async fn ready_socks_greets_and_relays_first_udp_after_repeated_rebind() {
             .unwrap()
             .iter()
             .any(|line| line.contains("\"stage\":\"socks_ready\"")));
+        // A retained endpoint must see the explicit shutdown, even before
+        // the last external owner drops it. Runtime teardown alone cannot do this.
+        let retained = handle.transport.clone();
         tokio::task::spawn_blocking(move || handle.stop())
             .await
             .unwrap();
+        assert_eq!(retained.error().as_deref(), Some("Multiplex transport stopped"));
         let events = logs
             .lock()
             .unwrap()

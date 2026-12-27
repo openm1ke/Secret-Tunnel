@@ -1,7 +1,9 @@
 package dev.secrettunnel.android
 
 import android.app.*
+import android.content.ComponentName
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -542,12 +544,44 @@ class TunnelVpnService : VpnService() {
             }
         }
     }
+
+    // Android 14 can unbind the last VPN client on interface removal before
+    // ActivityManager handles process death. The failed unbind drops this
+    // service from the sticky restart list. Share that binding only for the
+    // lifetime of a managed start, without auto-creation or priority changes.
+    private val managedConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) = Unit
+        override fun onServiceDisconnected(name: ComponentName) = Unit
+    }
+    private var managedBound = false
+
+    private fun setManagedBinding(required: Boolean) {
+        if (Build.VERSION.SDK_INT != 34 || required == managedBound) return
+        if (required) {
+            val service = Intent(this, TunnelVpnService::class.java).setAction(SERVICE_INTERFACE)
+            managedBound = try {
+                bindService(service, managedConnection, BIND_WAIVE_PRIORITY)
+            } catch (_: SecurityException) {
+                false
+            }
+            if (managedBound) return
+        }
+        // Android also requires releasing the connection after a rejected bind.
+        managedBound = false
+        try {
+            unbindService(managedConnection)
+        } catch (_: IllegalArgumentException) {
+            // No registration was retained by this system.
+        }
+    }
+
     private fun updateSystemMode() {
         if (Build.VERSION.SDK_INT < 29) return
         val managed = isAlwaysOn
         val captured = interceptionActive || protectedCount > 0
         val alwaysOn = managed || systemLaunch && !captured
         if (managed || captured) systemLaunch = false
+        setManagedBinding(alwaysOn && !revoked && !stopping.get())
         val lockdown = isLockdownEnabled
         if (systemAlwaysOn == alwaysOn && systemLockdown == lockdown) return
         systemAlwaysOn = alwaysOn
@@ -792,8 +826,10 @@ class TunnelVpnService : VpnService() {
                 samplingStarted = false
                 started.set(false)
                 stopping.set(false)
+                updateSystemMode()
                 beginStart(next.action == ACTION_CONNECT, next.getStringExtra("start_permit"))
             } else {
+                setManagedBinding(false)
                 active = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -810,6 +846,7 @@ class TunnelVpnService : VpnService() {
         }
     }
     override fun onDestroy() {
+        setManagedBinding(false)
         getSharedPreferences("tunnel", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(languageChanged)
         runCatching{connectivity.unregisterNetworkCallback(networkCallback)}
         if (active && !stopping.get()) stopAsync()

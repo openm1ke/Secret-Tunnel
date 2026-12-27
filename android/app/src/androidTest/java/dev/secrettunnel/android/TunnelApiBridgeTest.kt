@@ -12,6 +12,23 @@ import java.io.File
 class TunnelApiBridgeTest {
     @Keep class LoopbackProtector {@Keep fun bindSshSocket(fd:Int)=fd>=0}
     private fun waitFor(condition:()->Boolean){val until=SystemClock.elapsedRealtime()+30_000;while(!condition()&&SystemClock.elapsedRealtime()<until)Thread.sleep(25);assertTrue(condition())}
+    @Test fun monitorRetainsHealthAndOmitsUiDetails() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(context.packageName == "dev.secrettunnel.android.protectionlab")
+        val full = TunnelApi.status()
+        val monitor = TunnelApi.status(monitor = true)
+        assertEquals(full.snapshot.phase, monitor.snapshot.phase)
+        assertEquals(full.snapshot.error, monitor.snapshot.error)
+        assertEquals(full.details.getString("error"), monitor.details.getString("error"))
+        assertTrue(monitor.details.has("checks"))
+        val transport = monitor.details.getJSONObject("transport")
+        assertTrue(transport.has("rejected") && transport.has("server"))
+        assertFalse(transport.has("ssh"))
+        assertFalse(monitor.details.has("logs"))
+        assertTrue(full.details.has("logs"))
+        assertTrue(monitor.details.toString().length < full.details.toString().length)
+    }
+
     @Test fun liveStartDnsAndWorkerExitUseTypedEventsWithoutStatusPolling() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val fixture=File(context.filesDir,"drive-qa/server.json");assumeTrue("Disposable loopback fixture required",fixture.isFile)

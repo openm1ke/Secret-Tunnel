@@ -15,7 +15,14 @@ impl session_api::Backend for Backend<'_, '_> {
         stop_native();
     }
     fn status(&mut self) -> session_api::Status {
-        let details = status_value();
+        let details = status_value(false);
+        session_api::Status {
+            snapshot: session_api::source().snapshot(),
+            details,
+        }
+    }
+    fn monitor_status(&mut self) -> session_api::Status {
+        let details = status_value(true);
         session_api::Status {
             snapshot: session_api::source().snapshot(),
             details,

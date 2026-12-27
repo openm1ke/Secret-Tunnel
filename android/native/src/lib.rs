@@ -406,7 +406,7 @@ fn stop_native() {
 }
 #[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_stop(_:JNIEnv,_:JObject){stop_native();}
-fn status_value()->serde_json::Value {
+fn status_value(monitor: bool)->serde_json::Value {
     let mut s = state().lock().unwrap();
     if let Some(error) = s.tunnel.as_ref().and_then(|t| t.primary.try_wait_typed()) {
         session_api::source().failed(GENERATION.load(Ordering::SeqCst),error.code);
@@ -435,9 +435,20 @@ fn status_value()->serde_json::Value {
         .map(|t| t.primary.transport_stats())
         .or_else(|| s.transport.clone())
         .unwrap_or_default();
+    let running = s.tunnel.is_some() && s.error.is_empty();
+    let checks = if running { s.checks.snapshot() } else { Default::default() };
+    session_api::source().measured(GENERATION.load(Ordering::SeqCst),totals.0,totals.1,checks.probes());
+    if monitor {
+        // Keep the worker result, probe history and both refusal counters on
+        // every poll. Skip serializing logs and inspecting the SSH socket.
+        return json!({
+            "error":s.error, "checks":checks,
+            "transport":{"rejected":stats.rejected,
+                         "server":stats.peer.as_ref().map(|p|json!({"rejected":p.rejected}))}
+        });
+    }
     let peer=stats.peer.as_ref().map(|p|json!({"active":p.active,"peak":p.peak,"limit":p.limit,"rejected":p.rejected,"udp_drops":p.udp_drops,"last_udp_error":p.last_udp_error,"protocol_errors":p.protocol_errors,"diagnostics":p.diagnostics,
         "receive_queue_bytes":p.receive_queue_bytes,"receive_queue_peak":p.receive_queue_peak,"receive_budget":p.receive_budget,"send_queue_bytes":p.send_queue_bytes,"send_queue_peak":p.send_queue_peak,"send_budget":p.send_budget}));
-    let running = s.tunnel.is_some() && s.error.is_empty();
     let priority = s.tunnel.as_ref().filter(|t| running && (t.priority.is_some() || t.priority_error.is_some()));
     let separate = priority.is_some_and(|t| t.priority.is_some() && t.priority_error.is_none());
     let transport = json!({"version":3,"ssh_channels":u8::from(running)+u8::from(separate),"active":stats.active,"peak":stats.peak,"limit":stats.limit,"rejected":stats.rejected,"server":peer,"peer_udp_window":stats.peer_udp_window,
@@ -450,14 +461,11 @@ fn status_value()->serde_json::Value {
         let (rx, tx) = t.priority.as_ref().map(EmbeddedTunnelHandle::traffic_totals).unwrap_or_default();
         json!({"separate":separate,"error":t.priority_error,"port":t.primary.priority_udp_port(),"rx":rx,"tx":tx,"health":t.priority.as_ref().filter(|_|separate).map(EmbeddedTunnelHandle::transport_health),"security":t.priority.as_ref().filter(|_|separate).map(EmbeddedTunnelHandle::ssh_security)})
     });
-    let checks = if running { s.checks.snapshot() } else { Default::default() };
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
-    let value=json!({"ssh_security":s.tunnel.as_ref().filter(|_|running).map(|t|t.primary.ssh_security()),"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()});
-    session_api::source().measured(GENERATION.load(Ordering::SeqCst),totals.0,totals.1,checks.probes());
-    value
+    json!({"ssh_security":s.tunnel.as_ref().filter(|_|running).map(|t|t.primary.ssh_security()),"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()})
 }
 #[no_mangle]
-pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(mut env:JNIEnv,_:JObject)->jstring {output(&mut env,status_value().to_string())}
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_status(mut env:JNIEnv,_:JObject)->jstring {output(&mut env,status_value(false).to_string())}
 #[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_checkConnection(
     mut env: JNIEnv,

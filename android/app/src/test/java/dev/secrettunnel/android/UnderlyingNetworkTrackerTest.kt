@@ -4,6 +4,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UnderlyingNetworkTrackerTest {
+    @Test fun delayedCleanupUsesOnlyTheRemainingSettleWindow() {
+        val tracker = UnderlyingNetworkTracker<Int>()
+        tracker.available(1, 0)
+        val first = tracker.currentLink()!!
+        assertEquals(750L, tracker.pollDelay(first, 0, 0, 1000))
+        assertEquals(150L, tracker.pollDelay(first, 100, 600, 1000))
+        assertEquals(0L, tracker.pollDelay(first, 500, 780, 1000))
+        assertEquals(1000L, tracker.pollDelay(first, 750, 760, 1000))
+        tracker.connectedOn(first)
+        assertEquals(1000L, tracker.pollDelay(first, 900, 920, 1000))
+        tracker.available(2, 1000)
+        assertEquals(0L, tracker.pollDelay(first, 900, 1020, 1000))
+        assertEquals(50L, tracker.pollDelay(tracker.currentLink(), 1020, 1030, 50))
+        assertEquals(UnderlyingNetworkTracker.Action.WAIT, tracker.action(1749))
+        assertEquals(UnderlyingNetworkTracker.Action.RECONNECT, tracker.action(1750))
+        tracker.lost(2)
+        assertEquals(1000L, tracker.pollDelay(null, 1800, 1800, 1000))
+    }
+
     @Test fun handoverIgnoresLateLossAndRepeatedCapabilitiesOfTheNewNetwork() {
         val tracker=UnderlyingNetworkTracker<Int>()
         tracker.available(1,0);tracker.connectedOn(tracker.currentLink()!!)

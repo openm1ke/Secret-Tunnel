@@ -61,6 +61,14 @@ internal class UnderlyingNetworkTracker<N : Any>(private val settleMs: Long = 75
         publish()
         return true
     }
+    // When stopping the old transport takes part of the settle window,
+    // resume at its original deadline instead of adding another whole poll.
+    @Synchronized fun pollDelay(link: Link<N>?, polledAt: Long, now: Long, normal: Long): Long {
+        if (link !== current) return 0
+        if (link == null || link === connected || polledAt - link.availableAt >= settleMs) return normal
+        return (settleMs - (now - link.availableAt)).coerceIn(0L, normal)
+    }
+
     @Synchronized fun action(now: Long): Action {
         val link = current ?: return Action.OFFLINE
         return when {

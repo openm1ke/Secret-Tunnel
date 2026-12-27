@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define SLOTS 2048u
 #define ROW_SIZE 64u
@@ -21,6 +22,12 @@ typedef struct {
 _Static_assert(sizeof(TrafficRow) == ROW_SIZE, "unexpected traffic row layout");
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_bool enabled;
+/* Only the accounting thread sleeps. The packet engine signals the first row
+ * of a new batch, so short connections are still attributed promptly. */
+static pthread_cond_t available = PTHREAD_COND_INITIALIZER_MONOTONIC_NP;
+static unsigned empty_drains;
+static int pending;
+static int waiting;
 static TrafficRow rows[SLOTS + 1]; /* final slot contains unattributed bytes */
 
 static int flow_key(const uint8_t *ip, size_t length, int down, uint8_t key[40])
@@ -91,6 +98,10 @@ void st_traffic_packet(struct pbuf *packet, unsigned int size, int down)
     int syn = flow_key(ip, length, down, key);
 
     pthread_mutex_lock(&lock);
+    if (!atomic_load_explicit(&enabled, memory_order_relaxed)) {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
     TrafficRow *row = &rows[SLOTS];
     if (key[0]) {
         uint32_t hash = 2166136261u;
@@ -110,6 +121,11 @@ void st_traffic_packet(struct pbuf *packet, unsigned int size, int down)
     else
         row->up += size;
     row->syn |= syn;
+    if (!pending) {
+        pending = 1;
+        if (waiting)
+            pthread_cond_signal(&available);
+    }
     pthread_mutex_unlock(&lock);
 }
 
@@ -117,17 +133,51 @@ void st_traffic_enable(JNIEnv *env, jobject service, jboolean value)
 {
     pthread_mutex_lock(&lock);
     memset(rows, 0, sizeof(rows));
+    pending = 0;
+    empty_drains = 0;
+    if (waiting)
+        pthread_cond_signal(&available);
     atomic_store_explicit(&enabled, value != JNI_FALSE, memory_order_relaxed);
     pthread_mutex_unlock(&lock);
 }
 
+static int await_rows(void)
+{
+    pthread_mutex_lock(&lock);
+    /* Eight empty 250 ms samples precede idle mode. Bound even a completely
+     * idle interval to one second including the scheduled sampling delay. */
+    if (!pending && empty_drains >= 8 && atomic_load_explicit(&enabled, memory_order_relaxed)) {
+        struct timespec deadline;
+        if (clock_gettime(CLOCK_MONOTONIC, &deadline) == 0) {
+            deadline.tv_nsec += 750000000L;
+            if (deadline.tv_nsec >= 1000000000L) {
+                deadline.tv_nsec -= 1000000000L;
+                ++deadline.tv_sec;
+            }
+            waiting = 1;
+            pthread_cond_timedwait(&available, &lock, &deadline);
+            waiting = 0;
+        }
+    }
+    int ready = pending;
+    if (ready)
+        empty_drains = 0;
+    else if (empty_drains < 8)
+        ++empty_drains;
+    pthread_mutex_unlock(&lock);
+    return ready;
+}
+
 jbyteArray st_traffic_drain(JNIEnv *env, jobject service)
 {
+    if (!await_rows())
+        return NULL;
     TrafficRow *result = malloc(sizeof(rows));
     if (!result)
         return NULL;
     size_t count = 0;
     pthread_mutex_lock(&lock);
+    pending = 0;
     for (size_t i = 0; i <= SLOTS; ++i) {
         if (rows[i].up || rows[i].down) {
             result[count++] = rows[i];

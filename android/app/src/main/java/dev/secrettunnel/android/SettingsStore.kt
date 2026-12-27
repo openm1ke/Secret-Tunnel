@@ -358,7 +358,7 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
     }
 
     /** One preferences commit: existing profiles and the running session stay intact. */
-    internal fun importTransferred(document: JSONObject): List<String> = synchronized(SettingsStore::class.java) {
+    internal fun importTransferred(document: JSONObject, createProxy: Boolean = true): List<String> = synchronized(SettingsStore::class.java) {
         require(!TunnelVpnService.active) { "Сначала остановите туннель, чтобы добавить серверы" }
         val incoming=document.getJSONArray("servers")
         require(incoming.length() in 1..32) { "Некорректное число серверов" }
@@ -385,18 +385,20 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
                 .putString(prefix+"user",server.user).putString(prefix+"jumpServerId",server.jumpServerId).putString(prefix+"fingerprint",item.getString("host_key_sha256"))
         }
         editor.putString("server_ids",JSONArray(ids()+added.map{it.id}).toString())
-        val proxyProfiles=proxies().toMutableList();val ports=proxyProfiles.map{it.port}.toMutableSet()
-        val firstNew=proxyProfiles.size
-        for(id in roots) {
-            val server=added.first{it.id==id};val port=(1080..65535).first{it !in ports};ports.add(port)
-            proxyProfiles.add(ProxyProfile(java.util.UUID.randomUUID().toString(),server.name,id,port))
+        if(createProxy) {
+            val proxyProfiles=proxies().toMutableList();val ports=proxyProfiles.map{it.port}.toMutableSet()
+            val firstNew=proxyProfiles.size
+            for(id in roots) {
+                val server=added.first{it.id==id};val port=(1080..65535).first{it !in ports};ports.add(port)
+                proxyProfiles.add(ProxyProfile(java.util.UUID.randomUUID().toString(),server.name,id,port))
+            }
+            val encoded=JSONArray()
+            proxyProfiles.forEach { encoded.put(JSONObject().put("id",it.id).put("name",it.name).put("serverId",it.serverId).put("port",it.port)
+                .put("udpReceive",it.udpReceive?.toJson()).put("udpAgentReceive",it.udpAgentReceive?.toJson()).put("ssh",it.ssh.toJson())) }
+            editor.putString("proxy_profiles",encoded.toString())
+            val activeReady=activeProxy?.let{proxy->server(proxy.serverId)?.let{it.host.isNotBlank()&&it.user.isNotBlank()&&SettingsStore(context,it.id).hasKey()}}?:false
+            if(!activeReady) editor.putString("active_proxy",proxyProfiles[firstNew].id)
         }
-        val encoded=JSONArray()
-        proxyProfiles.forEach { encoded.put(JSONObject().put("id",it.id).put("name",it.name).put("serverId",it.serverId).put("port",it.port)
-            .put("udpReceive",it.udpReceive?.toJson()).put("udpAgentReceive",it.udpAgentReceive?.toJson()).put("ssh",it.ssh.toJson())) }
-        editor.putString("proxy_profiles",encoded.toString())
-        val activeReady=activeProxy?.let{proxy->server(proxy.serverId)?.let{it.host.isNotBlank()&&it.user.isNotBlank()&&SettingsStore(context,it.id).hasKey()}}?:false
-        if(!activeReady) editor.putString("active_proxy",proxyProfiles[firstNew].id)
         require(!TunnelVpnService.active) { "Туннель запущен. Повторите импорт после его остановки" }
         check(editor.commit()) { "Не удалось сохранить серверы" }
         roots

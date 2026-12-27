@@ -24,7 +24,7 @@ pub fn export(raw: &str) -> Result<String, String> {
     Ok(serde_json::json!({"qr_available":transfer::qr_svg(&link).is_some(),"link":link,"code":code,"server_count":document.servers.len(),"encrypted_keys":encrypted.iter().filter(|value| **value).count()}).to_string())
 }
 pub fn open(payload: &str, code: &str, preview: bool) -> Result<String, String> {
-    let mut document = transfer::decrypt(payload, code)?;
+    let mut document = crate::embedded_ssh::devices::decrypt(payload, code)?;
     let encrypted = keys(&mut document)?;
     if preview {
         let mut value =
@@ -37,8 +37,10 @@ pub fn open(payload: &str, code: &str, preview: bool) -> Result<String, String> 
         {
             server["key_encrypted"] = encrypted.into();
         }
+        crate::embedded_ssh::devices::preview(&document, &mut value)?;
         serde_json::to_string(&value)
     } else {
+        crate::embedded_ssh::devices::accept(&mut document)?;
         serde_json::to_string(&document)
     }
     .map_err(|_| "Не удалось прочитать перенос".into())

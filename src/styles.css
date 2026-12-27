@@ -1313,3 +1313,12 @@ button.appInfoButton:hover { background: var(--accent-wash); color: var(--accent
 .symptoms [aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
 .advice { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .advice [role=status] p { color: var(--ink); font-size: 14px; line-height: 1.5; }
+
+.devicesDialog { width: min(490px, 94vw); max-height: 90vh; }
+.devicesDialog fieldset { display: grid; gap: 10px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.devicesDialog label { display: flex; align-items: center; gap: 10px; }
+.devicesDialog label :is(select, input:not([type="checkbox"])) { min-width: 0; flex: 1; }
+.devicesDialog p { margin: 0; }
+.devicesDialog article { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.devicesDialog img { width: min(320px,100%); background: white; justify-self: center; }
+.devicesDialog code { font-size: 19px; text-align: center; padding: 18px; user-select: all; }

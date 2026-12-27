@@ -30,6 +30,15 @@ async page => {
       metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}}, transformCallback:()=>0, unregisterCallback:()=>{},
       invoke: async (method, args) => {
         if (f.offline && method === "tunnel_status") throw Error("IPC unavailable");
+        if (method === "device_access") {
+          const {serverId, request} = args;
+          if (serverId !== "s") throw Error("Unexpected server");
+          (f.deviceOps ??= []).push(request);
+          const device = {id:"1".repeat(32),access:{name:"Телевизор",tunnel:true,files:false},expires:null};
+          if (request.op === "invite") return { device:{...device,expires:Date.now()/1000+600},link:"demo-link",code:"demo-code",qr_svg:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"></svg>' };
+          if (request.op === "revoke") f.revoked = true;
+          return {owner:!f.guest, devices:f.revoked && !f.guest ? [] : [device]};
+        }
         if (method === "wizard_probe") return "fixture";
         if (method === "wizard_access") {
           f.config.servers = [profile("s", "Demo")];
@@ -243,6 +252,27 @@ async page => {
   await button("Серверы").click();
   await button("Мои устройства").click();
   assert((await dialog.innerText()).includes("Отзыв общего ключа"),"Missing key sharing warning");
+  assert(!await page.evaluate(() => window.__overview.deviceOps),"Network called before consent");
+  await button("Показать устройства").click();
+  await dialog.getByRole("textbox").fill("Планшет");
+  await dialog.screenshot({path:"output/playwright/p2-devices.png"});
+  await button("Создать приглашение").click();
+  await dialog.locator("img").evaluate(img => img.decode());
+  await button("Показать код").click();
+  assert((await dialog.innerText()).includes("demo-code") && !await dialog.locator("input").count(),"Link shown alongside code");
+  await button("Обновить список").click();
+  await button("Отозвать доступ").click();
+  await button("Назад").click();
+  assert(!await page.evaluate(() => window.__overview.revoked),"Revoked without confirmation");
+  await button("Отозвать доступ").click();
+  await button("Подтвердить").click();
+  await dialog.getByText("Доступ отозван").waitFor();
+  const ops = await page.evaluate(() => window.__overview.deviceOps);
+  assert(ops[1].access.tunnel && !ops[1].access.files && ops[3].id === "1".repeat(32) && ops[3].pending === false,"Incorrect grants");
+  await page.evaluate(() => window.__overview.guest = true);
+  await button("Обновить список").click();
+  await dialog.getByText(/Вам доступен только/).waitFor();
+  assert(!await button("Создать приглашение").count() && !await button("Отозвать доступ").count(),"Guest can manage devices");
   await page.keyboard.press("Escape");
   if (errors.length) throw Error(errors.join("\n"));
   return "PASS: home controls, keyboard, measured lanes, idle, reduced/hidden, recovery, real route, stale IPC, masked errors, first run and missing proxy; mocked IPC.";

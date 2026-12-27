@@ -1117,27 +1117,7 @@ class MainActivity:LocalizedActivity() {
     }
 
     private fun showDevices() {
-        val panel = column().apply { setPadding(dp(20),dp(10),dp(20),dp(8)) }
-        panel.addView(label(if (isTv) tr("Этот телевизор") else tr("Это устройство"),16,true))
-        val profiles = store.servers().filter { it.host.isNotBlank() }
-        for (profile in profiles) {
-            val scoped = SettingsStore(this, profile.id)
-            val state = when {
-                !scoped.hasKey() -> tr("Добавьте SSH-ключ")
-                !isTrustedSshPin(scoped.fingerprint) -> tr("Сервер ещё не проверен")
-                else -> tr("Ключ и отпечаток сохранены")
-            }
-            panel.addView(label(profile.name + " · " + state,14),spaced(8))
-        }
-        if (profiles.isEmpty()) panel.addView(label(tr("На этом устройстве пока нет настроенных серверов."),14),spaced(8))
-        panel.addView(label(tr("Здесь видны только местные профили. Чтобы отзывать доступ по отдельности, создайте на каждом устройстве свой ключ через мастер с паролем сервера."),14,false,palette.muted),spaced(16))
-        panel.addView(label(tr("Импорт профиля копирует ключ. Отзыв общего ключа затронет все его копии."),14,false,palette.muted),spaced(10))
-        AlertDialog.Builder(uiContext).setTitle(tr("Мои устройства"))
-            .setView(ScrollView(uiContext).apply { addView(panel) })
-            .setNegativeButton(tr("Закрыть"),null)
-            .setPositiveButton(tr("Мастер настройки")) { _, _ ->
-                startActivityForResult(Intent(this,SetupActivity::class.java),105)
-            }.create().showWithRemoteFocus()
+        startActivityForResult(Intent(this,DeviceAccessActivity::class.java),107)
     }
 
     private fun serversPage(){

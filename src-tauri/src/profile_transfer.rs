@@ -1,5 +1,15 @@
 use super::*;
 use secret_tunnel_profile_transfer as exchange;
+use embedded_ssh::devices;
+
+#[tauri::command]
+pub async fn device_access(server_id: String, request: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = load_config()?;
+        let profile = server_by_id(&config, &server_id)?;
+        devices::manage(embedded_server(&profile), embedded_route(&config, &profile)?, &request.to_string())
+    }).await.map_err(|_| "Не удалось получить список устройств".to_owned())?
+}
 
 #[derive(Serialize)]
 pub struct ExportedProfiles { link: String, code: String, qr_svg: Option<String>, server_count: usize, encrypted_keys: usize, skipped: Vec<String> }
@@ -62,7 +72,7 @@ pub async fn transfer_export(server_ids: Vec<String>) -> Result<ExportedProfiles
 #[tauri::command]
 pub async fn transfer_preview(payload: String, code: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let document = exchange::decrypt(&payload, &code)?;
+        let document = devices::decrypt(&payload, &code)?;
         return preview_document(&document);
     }).await.map_err(|_| "Не удалось расшифровать серверы".to_string())?
 }
@@ -72,16 +82,24 @@ fn preview_document(document: &exchange::Document) -> Result<Value, String> {
     for (server, item) in document.servers.iter().zip(value["servers"].as_array_mut().ok_or("Не удалось прочитать перенос")?) {
         item["key_encrypted"] = embedded_ssh::identity::prepare_transfer(&server.private_key)?.encrypted.into();
     }
+    devices::preview(document, &mut value)?;
     Ok(value)
 }
 
 #[tauri::command]
 pub async fn transfer_import(payload: String, code: String) -> Result<Vec<String>, String> {
-    return tauri::async_runtime::spawn_blocking(move || import_document(exchange::decrypt(&payload, &code)?))
+    return tauri::async_runtime::spawn_blocking(move || {
+        let mut document = devices::decrypt(&payload, &code)?;
+        let mut permissions = serde_json::json!({});
+        devices::preview(&document, &mut permissions)?;
+        let allow_tunnel = permissions["invitation"]["tunnel"].as_bool().unwrap_or(true);
+        devices::accept(&mut document)?;
+        import_document(document, allow_tunnel)
+    })
         .await.map_err(|_| "Не удалось сохранить серверы".to_string())?;
 }
 
-fn import_document(document: exchange::Document) -> Result<Vec<String>, String> {
+fn import_document(document: exchange::Document, allow_tunnel: bool) -> Result<Vec<String>, String> {
     document.validate()?;
     let mut prepared = Vec::new();
     // Validate every key before creating files or changing the configuration.
@@ -116,6 +134,7 @@ fn import_document(document: exchange::Document) -> Result<Vec<String>, String> 
         let roots: Vec<_> = document.roots.iter().map(|id| ids[id].clone()).collect();
         mutate_config(|config| {
             config.servers.extend(profiles);
+            if !allow_tunnel { return Ok(()); }
             if config.selected_server_id.is_empty() || config.selected_server_id == "example" { config.selected_server_id = roots[0].clone(); }
             if config.proxies.is_empty() { config.proxies = default_config().proxies; config.selected_proxy_id = config.proxies[0].id.clone(); }
             Ok(())
@@ -133,7 +152,8 @@ pub async fn transfer_read_file(path: String) -> Result<String, String> {
         fs::File::open(path).map_err(|e| e.to_string())?.take(exchange::MAX_INPUT as u64 + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
         if data.len() > exchange::MAX_INPUT { return Err("Файл переноса больше 1 МБ".into()); }
         let text = String::from_utf8(data).map_err(|_| "Это не файл переноса Secret Tunnel")?;
-        if !text.trim().trim_start_matches('\u{feff}').starts_with(exchange::LINK_PREFIX) { return Err("Это не файл переноса Secret Tunnel".into()); }
+        let link = text.trim().trim_start_matches('\u{feff}');
+        if !link.starts_with(exchange::LINK_PREFIX) && !link.starts_with(devices::PREFIX) { return Err("Это не файл переноса Secret Tunnel".into()); }
         Ok(text)
     }).await.map_err(|_| "Не удалось открыть файл".to_string())?
 }
@@ -141,7 +161,7 @@ pub async fn transfer_read_file(path: String) -> Result<String, String> {
 #[tauri::command]
 pub async fn transfer_write_file(path: String, payload: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if payload.len() > exchange::MAX_INPUT || !payload.starts_with(exchange::LINK_PREFIX) { return Err("Некорректные данные переноса".into()); }
+        if payload.len() > exchange::MAX_INPUT || !(payload.starts_with(exchange::LINK_PREFIX) || payload.starts_with(devices::PREFIX)) { return Err("Некорректные данные переноса".into()); }
         fs::write(path, payload).map_err(|e| e.to_string())
     }).await.map_err(|_| "Не удалось сохранить файл".to_string())?
 }

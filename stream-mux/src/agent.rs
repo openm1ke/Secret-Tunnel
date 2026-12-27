@@ -432,3 +432,5 @@ mod dns_settings_tests {
         assert!(serde_json::from_str::<crate::dns::DnsPolicy>("{\"domains\":\"auto-fallback\"}").is_err());
     }
 }
+
+pub mod devices;

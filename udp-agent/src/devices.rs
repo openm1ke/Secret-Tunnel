@@ -1,0 +1,479 @@
+//! A single atomic authorized_keys edit both consumes the invitation and grants
+//! access. A forced command always re-reads the entry, including on an existing
+//! SSH connection. No client-supplied command is evaluated by a shell.
+use base64::{engine::general_purpose::STANDARD, Engine};
+use secret_tunnel_mux::agent::{self, devices::*};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const MAX_KEYS: u64 = 1024 * 1024;
+const MARK: &str = " st-device-v1:";
+fn deny() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, "Device access denied")
+}
+fn require(ok: bool) -> io::Result<()> {
+    if !ok {
+        return Err(deny());
+    }
+    Ok(())
+}
+fn now() -> io::Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| deny())?
+        .as_secs())
+}
+fn id() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+fn utc(seconds: u64) -> io::Result<String> {
+    let raw: libc::time_t = seconds.try_into().map_err(|_| deny())?;
+    let mut tm = std::mem::MaybeUninit::uninit();
+    // gmtime_r writes into our own buffer and returns null for unrepresentable dates.
+    unsafe {
+        require(!libc::gmtime_r(&raw, tm.as_mut_ptr()).is_null())?;
+        let t = tm.assume_init();
+        Ok(format!(
+            "{:04}{:02}{:02}{:02}{:02}{:02}Z",
+            t.tm_year + 1900,
+            t.tm_mon + 1,
+            t.tm_mday,
+            t.tm_hour,
+            t.tm_min,
+            t.tm_sec
+        ))
+    }
+}
+fn blob(public: &str) -> io::Result<&str> {
+    let b = public.strip_prefix("ssh-ed25519 ").ok_or_else(deny)?;
+    require(b.len() == 68)?;
+    let bytes = STANDARD.decode(b).map_err(|_| deny())?;
+    require(bytes.len() == 51 && bytes.starts_with(b"\0\0\0\x0bssh-ed25519\0\0\0\x20"))?;
+    Ok(b)
+}
+fn line(d: &Device, public: &str) -> io::Result<String> {
+    blob(public)?;
+    require(valid_id(&d.id) && d.access.valid())?;
+    let (kind, expiry) = match d.expires {
+        Some(until) => ("invite", format!("expiry-time=\"{}\",", utc(until)?)),
+        None => ("active", String::new()),
+    };
+    Ok(format!(
+        r#"restrict,{expiry}command="exec \"$HOME/.local/bin/secret-tunnel-agent\" --device-v1 {kind} {}" {public}{MARK}{}"#,
+        d.id,
+        serde_json::to_string(d)?
+    ))
+}
+struct Entry<'a> {
+    device: Device,
+    raw: &'a str,
+}
+fn entries(text: &str) -> io::Result<Vec<Entry<'_>>> {
+    let mut entries: Vec<Entry<'_>> = Vec::new();
+    for raw in text.split_terminator('\n') {
+        if !raw.starts_with("restrict,") || !raw.contains(MARK) {
+            continue;
+        }
+        let (part, meta) = raw.split_once(MARK).ok_or_else(deny)?;
+        let d: Device = serde_json::from_str(meta).map_err(|_| deny())?;
+        let public = part.rsplit_once("\" ").ok_or_else(deny)?.1;
+        require(line(&d, public)? == raw && !entries.iter().any(|e| e.device.id == d.id))?;
+        let encoded = blob(public)?;
+        require(text.matches(encoded).take(2).count() == 1)?;
+        entries.push(Entry { device: d, raw });
+        require(entries.len() <= LIMIT)?;
+    }
+    Ok(entries)
+}
+fn check_meta(m: &fs::Metadata) -> io::Result<()> {
+    require(m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0)
+}
+fn read(dir: &Path) -> io::Result<String> {
+    let meta = dir.symlink_metadata()?;
+    check_meta(&meta)?;
+    require(meta.is_dir())?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join("authorized_keys"))?;
+    let meta = file.metadata()?;
+    check_meta(&meta)?;
+    require(meta.is_file() && meta.nlink() == 1 && meta.len() <= MAX_KEYS)?;
+    let mut data = String::new();
+    file.take(MAX_KEYS + 1).read_to_string(&mut data)?;
+    require(data.len() as u64 <= MAX_KEYS && !data.contains('\0'))?;
+    Ok(data)
+}
+fn replace(dir: &Path, original: &str, data: &str) -> io::Result<()> {
+    require(data.len() as u64 <= MAX_KEYS)?;
+    let path = dir.join(format!(".st-{}.tmp", id()?));
+    let mut file = OpenOptions::new()
+        .mode(0o600)
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    let result = (|| {
+        file.write_all(data.as_bytes())?;
+        file.sync_all()?;
+        require(read(dir)? == original)?;
+        fs::rename(&path, dir.join("authorized_keys"))?;
+        File::open(dir)?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<Vec<Device>> {
+    let parent = dir.symlink_metadata()?;
+    check_meta(&parent)?;
+    require(parent.is_dir())?;
+    let lock = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(".secret-tunnel-key-lock"))?;
+    let meta = lock.metadata()?;
+    check_meta(&meta)?;
+    require(meta.is_file() && meta.nlink() == 1)?;
+    lock.lock()?;
+    let original = read(dir)?;
+    let rows = entries(&original)?;
+    let time = now()?;
+    let mut remove = None;
+    let mut add = None;
+    match (request, claimant) {
+        (Request::List, None) => return Ok(rows.into_iter().map(|e| e.device).collect()),
+        (Request::Invite { access, public }, None) => {
+            require(rows.len() < LIMIT && access.valid())?;
+            let device = Device {
+                id: id()?,
+                access,
+                expires: Some(time + TTL),
+            };
+            add = Some((device, public));
+        }
+        (Request::Revoke { id, pending }, None) => {
+            let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
+            // A stale cancel button must never revoke an already enrolled device.
+            require(pending == row.device.expires.is_some())?;
+            remove = Some(row.raw);
+        }
+        (Request::Claim { id, public }, Some(expected)) if id == expected => {
+            let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
+            require(row.device.expires.is_some_and(|until| time < until))?;
+            remove = Some(row.raw);
+            add = Some((
+                Device {
+                    id,
+                    access: row.device.access.clone(),
+                    expires: None,
+                },
+                public,
+            ));
+        }
+        _ => return Err(deny()),
+    }
+    let mut next: String = original
+        .split_inclusive('\n')
+        .filter(|s| Some(s.trim_end_matches('\n')) != remove)
+        .collect();
+    let mut reply = Vec::new();
+    if let Some((device, public)) = add {
+        require(!original.contains(blob(&public)?))?;
+        if !next.is_empty() && !next.ends_with('\n') {
+            next.push('\n');
+        }
+        next.push_str(&line(&device, &public)?);
+        next.push('\n');
+        reply.push(device);
+    }
+    entries(&next)?;
+    replace(dir, &original, &next)?;
+    Ok(reply)
+}
+
+fn send(owner: bool, devices: Vec<Device>) -> io::Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string(&Reply {
+            version: 1,
+            owner,
+            devices
+        })?
+    );
+    Ok(())
+}
+fn request() -> io::Result<Request> {
+    let mut data = Vec::new();
+    io::stdin().take(4097).read_to_end(&mut data)?;
+    require(data.len() <= 4096)?;
+    serde_json::from_slice(&data).map_err(|_| deny())
+}
+fn active(dir: &Path, id: &str) -> io::Result<Device> {
+    let data = read(dir)?;
+    entries(&data)?
+        .into_iter()
+        .map(|e| e.device)
+        .find(|d| d.id == id && d.expires.is_none())
+        .ok_or_else(deny)
+}
+fn allowed(access: &Access, original: &str) -> io::Result<Vec<String>> {
+    if access.files && original == r#""$HOME/.local/bin/secret-tunnel-agent" --file-stdio-v1"# {
+        return Ok(vec!["--file-stdio-v1".into()]);
+    }
+    require(access.tunnel)?;
+    if original == agent::QUERY_COMMAND {
+        return Ok(vec!["--capabilities".into()]);
+    }
+    for base in [
+        agent::START_COMMAND,
+        agent::DIAGNOSTICS_COMMAND,
+        agent::FLOW_CONTROL_COMMAND,
+        agent::UDP_CONFIG_COMMAND,
+        agent::QOS_COMMAND,
+    ] {
+        for elastic in [false, true] {
+            let command = agent::command(base, elastic);
+            if original == command || original == format!("{command} {}", agent::DNS_CONFIG_FLAG) {
+                return Ok(original
+                    .split_ascii_whitespace()
+                    .skip(2)
+                    .map(str::to_owned)
+                    .collect());
+            }
+        }
+    }
+    Err(deny())
+}
+pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
+    let dir = std::path::PathBuf::from(std::env::var_os("HOME").ok_or_else(deny)?).join(".ssh");
+    if args == ["--devices-v1"] {
+        send(true, transact(&dir, request()?, None)?)?;
+        return Ok(None);
+    }
+    let [_, kind, id] = args else {
+        return Err(deny());
+    };
+    require(valid_id(id))?;
+    let original = std::env::var("SSH_ORIGINAL_COMMAND").map_err(|_| deny())?;
+    if kind == "invite" && original == CLAIM {
+        send(false, transact(&dir, request()?, Some(id))?)?;
+        return Ok(None);
+    }
+    require(kind == "active")?;
+    let device = active(&dir, id)?;
+    if original == WHO || original == MANAGE {
+        match (original.as_str(), request()?) {
+            (WHO, Request::Who) | (MANAGE, Request::List) => {}
+            _ => return Err(deny()),
+        }
+        send(false, vec![device])?;
+        return Ok(None);
+    }
+    let flags = allowed(&device.access, &original)?;
+    // A long-lived STMUX or Drive channel must also lose access after revocation.
+    std::thread::Builder::new()
+        .name("device-access".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(2));
+            if active(&dir, &device.id).ok().as_ref() != Some(&device) {
+                std::process::exit(77);
+            }
+        })?;
+    Ok(Some(flags))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    fn key(value: u8) -> String {
+        let mut b = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+        b.extend([value; 32]);
+        format!("ssh-ed25519 {}", STANDARD.encode(b))
+    }
+    fn fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(
+            dir.path().join("authorized_keys"),
+            format!("# owner\n{} existing\n", key(1)),
+        )
+        .unwrap();
+        dir
+    }
+    fn invite(dir: &Path, n: u8) -> Device {
+        transact(
+            dir,
+            Request::Invite {
+                access: Access {
+                    name: format!("Телефон {n}"),
+                    tunnel: true,
+                    files: false,
+                },
+                public: key(n),
+            },
+            None,
+        )
+        .unwrap()
+        .remove(0)
+    }
+    fn claim(dir: &Path, d: &Device, n: u8) -> io::Result<Vec<Device>> {
+        transact(
+            dir,
+            Request::Claim {
+                id: d.id.clone(),
+                public: key(n),
+            },
+            Some(&d.id),
+        )
+    }
+    #[test]
+    fn one_use_and_independent_revocation() {
+        let folder = fixture();
+        let dir = folder.path();
+        let initial = read(dir).unwrap();
+        let a = invite(dir, 2);
+        let b = invite(dir, 3);
+        let pending = read(dir).unwrap();
+        assert!(pending.contains("expiry-time="));
+        assert!(active(dir, &a.id).is_err());
+        assert!(claim(dir, &a, 1).is_err());
+        assert!(claim(dir, &a, 2).is_err());
+        assert_eq!(read(dir).unwrap(), pending);
+        claim(dir, &b, 4).unwrap();
+        let winners = std::thread::scope(|s| {
+            let workers: Vec<_> = (5..13)
+                .map(|n| {
+                    s.spawn({
+                        let a = &a;
+                        move || claim(dir, a, n).is_ok()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .filter_map(|w| w.join().ok())
+                .filter(|v| *v)
+                .count()
+        });
+        assert_eq!(winners, 1);
+        assert!(claim(dir, &a, 13).is_err());
+        assert!(active(dir, &a.id).is_ok());
+        assert!(transact(
+            dir,
+            Request::Revoke {
+                id: a.id.clone(),
+                pending: true
+            },
+            None
+        )
+        .is_err());
+        transact(
+            dir,
+            Request::Revoke {
+                id: a.id.clone(),
+                pending: false,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(active(dir, &a.id).is_err());
+        assert_eq!(active(dir, &b.id).unwrap().access, b.access);
+        transact(
+            dir,
+            Request::Revoke {
+                id: b.id,
+                pending: false,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(read(dir).unwrap(), initial);
+    }
+    #[test]
+    fn expiry_cancel_and_untrusted_inputs_fail_closed() {
+        let folder = fixture();
+        let dir = folder.path();
+        let d = invite(dir, 2);
+        let mut expired = d.clone();
+        expired.expires = Some(now().unwrap() - 1);
+        let data = read(dir).unwrap().replace(
+            &line(&d, &key(2)).unwrap(),
+            &line(&expired, &key(2)).unwrap(),
+        );
+        fs::write(dir.join("authorized_keys"), &data).unwrap();
+        assert!(claim(dir, &d, 3).is_err());
+        assert!(transact(dir, Request::List, Some(&d.id)).is_err());
+        assert!(transact(
+            dir,
+            Request::Invite {
+                access: d.access.clone(),
+                public: format!("{}\n{}", key(4), key(5))
+            },
+            None
+        )
+        .is_err());
+        assert_eq!(read(dir).unwrap(), data);
+        transact(
+            dir,
+            Request::Revoke {
+                id: d.id.clone(),
+                pending: true,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(claim(dir, &d, 4).is_err());
+        let keys = dir.join("authorized_keys");
+        fs::rename(&keys, dir.join("owner")).unwrap();
+        std::os::unix::fs::symlink("owner", keys).unwrap();
+        assert!(read(dir).is_err());
+    }
+    #[test]
+    fn only_exact_granted_services_are_allowed() {
+        let mut a = Access {
+            name: "TV".into(),
+            tunnel: true,
+            files: false,
+        };
+        let files = r#""$HOME/.local/bin/secret-tunnel-agent" --file-stdio-v1"#;
+        for (tunnel, drive) in [(true, false), (false, true), (true, true)] {
+            a.tunnel = tunnel;
+            a.files = drive;
+            assert_eq!(allowed(&a, files).is_ok(), drive);
+            assert_eq!(allowed(&a, agent::QUERY_COMMAND).is_ok(), tunnel);
+            let current = format!(
+                "{} {}",
+                agent::command(agent::QOS_COMMAND, true),
+                agent::DNS_CONFIG_FLAG
+            );
+            assert_eq!(allowed(&a, &current).is_ok(), tunnel);
+            if tunnel {
+                assert_eq!(
+                    allowed(&a, &current).unwrap(),
+                    ["--stdio-v3-qos", "--elastic-tcp", "--dns-config"]
+                );
+            }
+            for invalid in [
+                "",
+                "sh",
+                "sftp",
+                MANAGE,
+                CLAIM,
+                &format!("{current} --other"),
+            ] {
+                assert!(allowed(&a, invalid).is_err());
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import ProfileList from "./ProfileList";
-import { Import, Route, Share2, WandSparkles, Check, Copy, Eye, EyeOff, FolderOpen, Plus, Save, Star, Terminal, Trash2 } from "lucide-react";
+import { MonitorSmartphone, Import, Route, Share2, WandSparkles, Check, Copy, Eye, EyeOff, FolderOpen, Plus, Save, Star, Terminal, Trash2 } from "lucide-react";
 import { t, translateMessage, formatLocale } from "./i18n";
 import { AppConfig, BusyAction, emptyServer, maskValue, serverChain } from "./appModel";
 import { maskAddresses, RouteRibbon } from "./components";
@@ -13,6 +13,7 @@ type Props = { config: AppConfig; editor: ProfileEditors; busy: BusyAction; sess
   onSetup: () => void; onTransfer: (id: string | null) => void };
 
 export default function ServerProfilesPanel({ config, editor, busy, sessionActive, showSensitive, copiedField, onCopy, onSetup, onTransfer }: Props) {
+  const devices = useRef<HTMLDialogElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const serverDraft = editor.server.value;
   const route = serverChain(serverDraft, config.servers)?.filter(Boolean);
@@ -38,7 +39,20 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
           }}
         </ProfileList>
         {!config.servers.length && <p className="emptyHint">{t("Серверов пока нет. Нажмите «Добавить» и укажите адрес, пользователя и ключ SSH.")}</p>}
+        <dialog ref={devices} className="confirmationDialog appDetails" aria-labelledby="devices-heading">
+          <h2 id="devices-heading">{t("Мои устройства")}</h2>
+          <strong>{t("Этот компьютер")}</strong>
+          {config.servers.length ? <ul>{config.servers.map(server => <li key={server.id}>
+            {server.name} · {server.key_path ? t("Указан путь к ключу") : t("Добавьте SSH-ключ")}
+          </li>)}</ul> : <p>{t("На этом устройстве пока нет настроенных серверов.")}</p>}
+          <p>{t("Здесь видны только местные профили. Чтобы отзывать доступ по отдельности, создайте на каждом устройстве свой ключ через мастер с паролем сервера.")}</p>
+          <p className="fieldNote">{t("Импорт профиля копирует ключ. Отзыв общего ключа затронет все его копии.")}</p>
+          <div><button onClick={() => devices.current?.close()}>{t("Закрыть")}</button>
+            <button className="primary" onClick={() => { devices.current?.close(); onSetup(); }}>{t("Мастер настройки")}</button>
+          </div>
+        </dialog>
         <div className="profileTools">
+          <button className="ghost" onClick={() => devices.current?.showModal()}><MonitorSmartphone size={16}/>{t("Мои устройства")}</button>
           <button className="ghost" onClick={onSetup}><WandSparkles size={16}/>{t("Мастер настройки")}</button>
           <button className="ghost" onClick={() => onTransfer(null)}><Import size={16}/>{t("Импортировать")}</button>
         </div>

@@ -206,7 +206,12 @@ class SetupActivity : LocalizedActivity() {
         if (session.busy) return
         if (session.step == SetupStep.SERVER || session.saved) finish() else session.back()
     }
+    private val focusMemory = FocusMemory()
     private fun render() {
+        if (::body.isInitialized) {
+            val previous = body.parent as? ScrollView
+            if (previous != null) focusMemory.remember(renderedStep?.name.orEmpty(), previous, previous)
+        }
         val scroll = ScrollView(this).apply { isFillViewport = true; setBackgroundColor(palette.background) }
         body = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(24),dp(20),dp(24)) }
         scroll.addView(body)
@@ -268,10 +273,10 @@ class SetupActivity : LocalizedActivity() {
                 button(tr("Доверять и настроить"),true) { session.configure() }
             }
             SetupStep.FINISH -> {
-                text(if(session.done)tr("Подключение готово") else if(session.busy)tr("Настраиваем подключение") else tr("Настройка не завершена"),20,true)
+                text(if(session.done)tr("Сервер готов") else if(session.busy)tr("Настраиваем подключение") else tr("Настройка не завершена"),20,true)
                 if(session.done) {
-                    text(tr("Ключ и сервер проверены. Выберите приложения для туннеля на главной."))
-                    button(tr("Готово"),true) { setResult(RESULT_OK); finish() }
+                    text(tr("Ключ и сервер проверены. Выберите приложения, затем подключите туннель."))
+                    button(tr("Выбрать приложения"),true) { setResult(RESULT_OK); finish() }
                 } else if(session.saved && !session.busy) {
                     text(tr("Доступ по SSH сохранён. Агент передаёт TCP и UDP через туннель. Установка добавит его в домашнюю папку пользователя."))
                     button(tr("Установить агент и проверить"),true) { session.configure(true) }
@@ -290,7 +295,8 @@ class SetupActivity : LocalizedActivity() {
         if(session.step!=SetupStep.SERVER && !session.done && !session.saved) button(tr("Назад")) { session.back() }
         if(isTv && !session.done) button(tr("Закрыть мастер")) { finish() }
         setContentView(scroll)
-        if (!isTv && renderedStep != session.step) body.enterPhonePage()
+        if (!scroll.isInTouchMode) focusMemory.restore(session.step.name, scroll, scroll)
+        else if (!isTv && renderedStep != session.step) body.enterPhonePage()
         renderedStep = session.step
     }
     private fun text(value:String,size:Int=14,bold:Boolean=false): TextView = TextView(this).apply {

@@ -104,7 +104,10 @@ class ProfileTransferActivity:LocalizedActivity(){
     override fun onDestroy(){session.changed=null;if(isFinishing)session.clear();super.onDestroy()}
     @Deprecated("Platform back") override fun onBackPressed(){if(!session.busy)finish()}
 
+    private val focusMemory = FocusMemory()
+    private var previousPage: ScrollView? = null
     private fun render(){
+        previousPage?.let { focusMemory.remember("transfer", it, it) }
         val scroll=ScrollView(this).apply{isFillViewport=true;setBackgroundColor(palette.background)}
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(24),dp(20),dp(24))}
         val frame=FrameLayout(this);frame.addView(body,FrameLayout.LayoutParams(if(tv)dp(minOf(640,resources.configuration.screenWidthDp))else -1,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL));scroll.addView(frame)
@@ -115,6 +118,8 @@ class ProfileTransferActivity:LocalizedActivity(){
         if(session.error.isNotEmpty())text(tr(session.error),14,false,palette.error)
         if(session.notice.isNotEmpty())text(tr(session.notice),14,false,palette.muted)
         button(tr("Закрыть")){finish()}
+        previousPage = scroll
+        if (!scroll.isInTouchMode) focusMemory.restore("transfer", scroll, scroll)
     }
     private fun importUi(){
         if(session.done){
@@ -141,6 +146,7 @@ class ProfileTransferActivity:LocalizedActivity(){
             button(tr("Добавить серверы"),true){session.importProfiles()}
             button(tr("Назад")){session.preview=null;render()};return
         }
+        text(tr("Импорт профиля копирует ключ. Отзыв общего ключа затронет все его копии."))
         text(tr("Вставьте ссылку или откройте файл .stprofile. Код переноса получите у отправителя отдельно."))
         if(!tv&&packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))button(tr("Сканировать QR-код"),true){
             IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt(tr("Наведите камеру на QR-код Secret Tunnel"))

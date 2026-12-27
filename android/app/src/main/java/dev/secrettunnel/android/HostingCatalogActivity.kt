@@ -143,8 +143,9 @@ class HostingCatalogActivity : LocalizedActivity() {
         if (intent.getBooleanExtra("from_wizard", false)) { setResult(RESULT_OK); finish() }
         else startActivity(Intent(this, SetupActivity::class.java).putExtra("server_purchased", true))
     }
+    private val focusMemory = FocusMemory()
     private fun render() {
-        val focusedID = currentFocus?.id
+        catalogScroll?.let { focusMemory.remember("catalog",it,it) }
         val oldOffset = catalogScroll?.scrollY ?: 0
         val root = column().apply { setBackgroundColor(palette.background) }
         val top = line().apply { setPadding(dp(20), dp(4), dp(20), dp(4)) }
@@ -201,11 +202,10 @@ class HostingCatalogActivity : LocalizedActivity() {
             if (wide && chunk.size == 1) row.addView(Space(this), LinearLayout.LayoutParams(0, 0, 1f).apply { marginStart = dp(16) })
             body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         }
-        button(body, if (explanation) tr("Как сравнивать серверы  ⌃") else tr("Как сравнивать серверы  ⌄")) { explanation = !explanation; render() }
+        button(body, if (explanation) tr("Как сравнивать серверы  ⌃") else tr("Как сравнивать серверы  ⌄")) { explanation = !explanation; render() }.tag = "catalog-explanation"
         if (explanation) text(body, tr("Флаг — страна сервера. Задержка — медиана пяти TCP-подключений из текущей сети, не ICMP-пинг. Другой VPN влияет на результат. Скорость порта заявлена хостером и не гарантирует скорость SSH. Тестовый узел и будущий VPS могут различаться. Цены в исходной валюте; итоговая сумма — у хостера."), 13, color = palette.muted)
         button(body, tr("Сервер уже куплен — настроить SSH")) { purchase() }
-        scroll.post { scroll.scrollTo(0, oldOffset) }
-        if (focusedID == probeButtonID) probe.requestFocus()
+        if (scroll.isInTouchMode || !focusMemory.restore("catalog",scroll,scroll)) scroll.post { scroll.scrollTo(0, oldOffset) }
     }
     private fun offerCard(o: JSONObject): LinearLayout {
         val id = o.getString("id")

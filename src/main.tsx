@@ -1,6 +1,7 @@
 import { AppSettings, InstalledApp, Leak, Followed, Tab, voiceTcpBudget, selectedServer, selectedProxy, serverChain, maskValue } from "./appModel";
 import SettingsPanel, { type Appearance, type Accent } from "./SettingsPanel";
 import ServerProfilesPanel from "./ServerProfilesPanel";
+import { AppDetails, AppInfoButton, SetupProgress } from "./ApplicationStatus";
 import ApplicationControls from "./ApplicationControls";
 import ProxyProfilesPanel from "./ProxyProfilesPanel";
 import { useDesktopState } from "./hooks/useDesktopState";
@@ -197,6 +198,9 @@ function App() {
   const appTipTimer = useRef<number>();
   const [release, setRelease] = useState<Release | null>(null);
   const [updatePrompt, setUpdatePrompt] = useState<Release | null>(null);
+  const [setupServer, setSetupServer] = useState("");
+  const [detailApp, setDetailApp] = useState<InstalledApp | null>(null);
+  const [historyAt, setHistoryAt] = useState<number | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupPurchased, setSetupPurchased] = useState(false);
   const [transfer, setTransfer] = useState<{ serverId: string | null; driveTarget?: string } | null>(null);
@@ -281,6 +285,33 @@ function App() {
     }
     return totals;
   }, [sessions, appChoices]);
+  const setupTarget = config.servers.find(item => item.id === setupServer);
+  const openAppDetails = (app: InstalledApp) => { hideAppTip(); setDetailApp(app); };
+  const liveSession = connected && status.started_at && historyAt !== null && performance.now() - historyAt <= 10_000
+    ? sessions.find(item => item.active && item.started_at === status.started_at && item.server === status.server_name)
+    : undefined;
+  const liveUsage = useMemo(() => {
+    const totals = new Map<string, { rx: number; tx: number }>();
+    if (!liveSession) return totals;
+    const match = knownAppMatcher(appChoices);
+    for (const row of liveSession.apps) {
+      const app = match(row.name);
+      if (!app || !(row.rx > 0 || row.tx > 0)) continue;
+      const total = totals.get(app.id) ?? { rx: 0, tx: 0 };
+      total.rx += row.rx;
+      total.tx += row.tx;
+      totals.set(app.id, total);
+    }
+    return totals;
+  }, [liveSession, appChoices]);
+  const trackSetup = !!setupTarget && activeTab === "connect" && connected && status.server_id === setupTarget.id;
+  const setupProgress = setupTarget && <SetupProgress fresh={fresh} status={status} redirect={redirect}
+    observed={trackSetup && selectedApps.some(app => liveUsage.has(app.id))}
+    choosing={activeTab === "applications"} server={setupTarget.name}
+    matches={(sessionActive ? status.server_id : currentServer.id) === setupTarget.id}
+    picked={(selectedApps.length > 0 || windowsRouteMode !== "selected") && appApplyState !== "saving" && appApplyState !== "error"}
+    onNext={() => setActiveTab(activeTab === "applications" ? "connect" : "privacy")}
+    onClose={() => setSetupServer("")}/>;
   // Installed applications that appear in the session history, for icons.
   const statsKnownApps = useMemo(() => {
     const match = knownAppMatcher(installedApps);
@@ -648,14 +679,24 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [status.app_version, config.settings.check_updates]);
 
-  // Session history refreshes while the statistics are on screen.
+  // The first-run guide also needs per-process counters, only while verifying its own session.
   useEffect(() => {
-    if (activeTab !== "stats" && activeTab !== "applications") return;
-    const load = () => invoke<SessionRecord[]>("session_history").then(setSessions).catch(() => undefined);
+    if (activeTab !== "stats" && activeTab !== "applications" && !trackSetup) return;
+    let revision = 0;
+    setHistoryAt(null);
+    const load = () => {
+      const current = ++revision;
+      const at = performance.now();
+      void invoke<SessionRecord[]>("session_history").then(rows => {
+        if (revision !== current) return;
+        setSessions(rows);
+        setHistoryAt(at);
+      }).catch(() => { if (revision === current) setHistoryAt(null); });
+    };
     load();
     const timer = window.setInterval(load, 3000);
-    return () => window.clearInterval(timer);
-  }, [activeTab]);
+    return () => { revision++; window.clearInterval(timer); };
+  }, [activeTab, trackSetup]);
 
   const ipActions = (light: boolean) => (
     <span className="inlineActions">
@@ -705,6 +746,7 @@ function App() {
           {activeTab === "privacy" && <PrivacyPanel status={status} redirect={redirect} sampledAt={sampledAt} latest={latest}
             onCheck={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}
             onApplications={() => setActiveTab("applications")} onSettings={() => setActiveTab("settings")}/>}
+          {activeTab === "connect" && setupProgress}
           {activeTab === "connect" && (
             <OverviewPanel desktop={desktop} device={deviceLabel} onSetup={() => setSetupOpen(true)}
               onImport={() => setTransfer({serverId: null})}
@@ -820,6 +862,11 @@ function App() {
 
           {activeTab === "applications" && (
             <section className="panel appsPanel">
+              {setupProgress}
+              {detailApp && <AppDetails app={detailApp} fresh={fresh} status={status} redirect={redirect}
+                selected={isAppSelected(detailApp)} editing={appApplyState} usage={appTraffic.get(detailApp.id)}
+                current={liveUsage.get(detailApp.id)} onClose={() => setDetailApp(null)}
+                onCheck={() => { setDetailApp(null); setActiveTab("privacy"); }}/>}
               <ApplicationControls desktop={desktop} count={selectedApps.length}
                 mode={windowsRouteMode} canStart={canStartInterception}
                 onStart={startInterception} onChange={applicationChanged} />
@@ -913,7 +960,7 @@ function App() {
                         const added = settingsDraft.app_added_at?.[app.id];
                         return (
                           <tr key={app.id} className={selected ? "selected" : undefined} onContextMenu={(event) => openAppMenu(event, app)} onKeyDown={(event) => appMenuKey(event, app)}>
-                            <td><span className="appName"><AppIcon app={app} icon={appIcons[app.executable]} /><strong title={app.name}>{app.name}</strong></span></td>
+                            <td><span className="appName"><AppIcon app={app} icon={appIcons[app.executable]} /><strong title={app.name}>{app.name}</strong><AppInfoButton app={app} open={openAppDetails}/></span></td>
                             <td className="path" title={app.executable}>{app.executable}</td>
                             <td className="num">{app.patterns.length}</td>
                             <td className="num">{usage ? formatBytes(usage.rx + usage.tx) : "—"}</td>
@@ -943,12 +990,13 @@ function App() {
                           {appView === "cards" && (
                             <span className="appFacts">
                               <span className="path">{app.executable}</span>
-                              <span>{usage ? t("{0} за 30 дней · {1} {2}", formatBytes(usage.rx + usage.tx), usage.sessions, plural(usage.sessions, t("сеанс"), t("сеанса"), t("сеансов"))) : t("Через туннель ещё не ходила")}</span>
-                              <span>{selected ? (added ? t("Через туннель с {0}", formatDay(added)) : t("Через туннель")) : t("Работает напрямую")} · {app.patterns.length} {plural(app.patterns.length, t("процесс"), t("процесса"), t("процессов"))}</span>
+                              <span>{usage ? t("{0} за 30 дней · {1} {2}", formatBytes(usage.rx + usage.tx), usage.sessions, plural(usage.sessions, t("сеанс"), t("сеанса"), t("сеансов"))) : t("Нет данных за 30 дней")}</span>
+                              <span>{selected ? (added ? t("Выбрано с {0}", formatDay(added)) : t("Выбрано для туннеля")) : t("Нет отдельного правила")} · {app.patterns.length} {plural(app.patterns.length, t("процесс"), t("процесса"), t("процессов"))}</span>
                             </span>
                           )}
                           {selected && showPriorityChoices && priorityCheckbox(app)}
                         </span>
+                        <AppInfoButton app={app} open={openAppDetails}/>
                         <input id={`app-tunnel-${app.id}`} type="checkbox" className="switch" checked={selected} disabled={busy !== null} onChange={(event) => toggleApplication(app, event.target.checked)}
                           aria-label={t("Направлять {0} через туннель", app.name)} />
                       </div>
@@ -1092,7 +1140,10 @@ function App() {
             </div>
           </div>
         )}
-        {setupOpen && <SetupWizard serverPurchased={setupPurchased} onClose={() => { setSetupOpen(false); setSetupPurchased(false); }} onSaved={id => {
+        {setupOpen && <SetupWizard serverPurchased={setupPurchased} onContinue={id => {
+          setSetupOpen(false); setSetupPurchased(false); setSetupServer(id);
+          setSelectedAppsOnly(false); setAppSearch(""); setActiveTab("applications");
+        }} onClose={() => { setSetupOpen(false); setSetupPurchased(false); }} onSaved={id => {
           const request = profiles.server.snapshot();
           void reloadConfig().then(next => {
             if (!next || !profiles.server.isCurrent(request)) return;

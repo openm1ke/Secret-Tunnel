@@ -51,6 +51,19 @@ class TunnelApplication : Application() {
 
 /** Per-app locale also covers Android resources and native dialogs. */
 open class LocalizedActivity : Activity() {
+    private var remoteFocus: RemoteFocus? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        remoteFocus = RemoteFocus(window.decorView).also { it.attach() }
+    }
+
+    override fun onDetachedFromWindow() {
+        remoteFocus?.detach()
+        remoteFocus = null
+        super.onDetachedFromWindow()
+    }
+
     override fun attachBaseContext(base: Context) {
         val configuration = Configuration(base.resources.configuration)
         configuration.setLocale(AppLocalization.language.locale)

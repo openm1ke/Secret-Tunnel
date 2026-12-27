@@ -53,6 +53,8 @@ class TunnelVpnService : VpnService() {
             private set
         @Volatile internal var nextRouteAttemptAt=0L
             private set
+        @Volatile internal var appliedApps: AppliedApps? = null
+            private set
         @Volatile var protectedCount = 0
             private set
         @Volatile var connectedSocksPort: Int? = null
@@ -398,7 +400,7 @@ class TunnelVpnService : VpnService() {
         val guarded = session?.protectedPackages.orEmpty()
         // Keep the same UID routes and TUN through recovery. Replacing the
         // VPN network can expose sockets created during Android's route handover.
-        if (tun == null && guarded.isNotEmpty()) establishRoutes(checkNotNull(session).packages)
+        if (tun == null && guarded.isNotEmpty()) establishRoutes(checkNotNull(session).packages, guarded)
     }
 
     private fun stopSsh() {
@@ -489,7 +491,7 @@ class TunnelVpnService : VpnService() {
                 if (earlyGuard.isNotEmpty()) {
                     // Capture the complete session once. Stopped packet forwarding blocks
                     // these UIDs until SSH is ready, including during address-family changes.
-                    establishRoutes(installed)
+                    establishRoutes(installed, guarded, systemAlwaysOn)
                     protectedCount = earlyGuard.size
                 }
                 val waitForUnlock = DeviceKeyVault(this).enabled && !TunnelStartAuthorization.consume(permit)
@@ -659,7 +661,7 @@ class TunnelVpnService : VpnService() {
         if (verifyExit) NativeBridge.checkConnection()
         ConnectionAttempt.clear(this)
     }
-    private fun establishRoutes(next: Set<String>) {
+    private fun establishRoutes(next: Set<String>, guarded: Set<String>, managed: Boolean = false) {
         if (tun != null && next == capturedPackages) return
         ConnectionAttempt.mark(this, "Создание VPN-интерфейса Android")
         val builder = Builder().setSession("Secret Tunnel SSH").setMtu(1500)
@@ -673,6 +675,8 @@ class TunnelVpnService : VpnService() {
         val previous = tun
         tun = replacement
         capturedPackages = next
+        // Do not publish a requested rule before Android accepts the new interface.
+        appliedApps = AppliedApps(next.toSet(), guarded.toSet(), managed)
         previous?.close()
     }
     private fun startPacketEngine(link: UnderlyingNetworkTracker.Link<Network>) {
@@ -707,7 +711,7 @@ class TunnelVpnService : VpnService() {
         TProxyStopService() // join the native reader before replacing its borrowed descriptor
         // Core rejects unsupported IPv6 destinations. Keep both families captured
         // so IPv6 capability changes never require replacing Android's VPN network.
-        establishRoutes(current.packages)
+        establishRoutes(current.packages, current.protectedPackages)
         val priorityPort = status.optJSONObject("priority_udp_ssh")?.optInt("port") ?: 0
         ConnectionAttempt.mark(this, "Запуск обработчика TCP/UDP")
         if (!isCurrent(link)) return
@@ -790,6 +794,7 @@ class TunnelVpnService : VpnService() {
         if (enginesReady) {
             TProxyStopService() // join native reader before closing its borrowed fd
         }
+        appliedApps = null
         tun?.close(); tun = null; capturedPackages = emptySet(); protectedCount = 0
         if (enginesReady) NativeBridge.stop()
         SshKeyAccess.endSession(this)
@@ -842,6 +847,7 @@ class TunnelVpnService : VpnService() {
     }
     override fun onRevoke() {
         revoked = true
+        appliedApps = null
         // Binder may deliver revocation off the main thread. Serialize the
         // stop with pendingStart so a concurrent restart cannot outlive it.
         main.post {

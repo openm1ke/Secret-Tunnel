@@ -30,6 +30,17 @@ async page => {
       metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}}, transformCallback:()=>0, unregisterCallback:()=>{},
       invoke: async (method, args) => {
         if (f.offline && method === "tunnel_status") throw Error("IPC unavailable");
+        if (method === "wizard_probe") return "fixture";
+        if (method === "wizard_access") {
+          f.config.servers = [profile("s", "Demo")];
+          f.config.selected_server_id = "s";
+          f.config.settings.redirect_processes = ["demo.exe"];
+          f.demo = true;
+          return "s";
+        }
+        if (method === "wizard_finish") return "ok";
+        if (method === "scan_installed_applications" && f.demo)
+          return [{id:"demo", name:"Demo", executable:"demo.exe", patterns:["demo.exe"], source:"manual"}];
         if (method === "get_config") return structuredClone(f.config);
         if (method === "select_server") {
           f.config.selected_server_id=args.id;
@@ -44,7 +55,8 @@ async page => {
         if (method === "tunnel_status") return structuredClone(f.status);
         if (method === "redirect_status") return structuredClone(f.redirect);
         if (method === "traffic_history") return [{ts:Math.floor(Date.now()/1000)-f.delay, rx_bps:f.rx, tx_bps:f.tx, latency_ms:20}];
-        if (["get_logs","session_history","scan_installed_applications","speedtest_history"].includes(method)) return [];
+        if (method === "session_history") return structuredClone(f.sessions || []);
+        if (["get_logs","scan_installed_applications","speedtest_history"].includes(method)) return [];
         if (method === "application_icons") return {};
         if (method === "update_status") return {ready:false, running:false, error:""};
         if (method === "ssh_key_state") return {encrypted:false,unlocked:true};
@@ -170,6 +182,43 @@ async page => {
   await update({config:{servers:[{id:"x",name:"Тест"}],selected_server_id:"x",proxies:[]}});
   await page.getByText("Для запуска добавьте локальный прокси.").waitFor();
   assert(await button("Старт").isDisabled(),"Started without local proxy");
+  await update({config:{servers:[], selected_server_id:"", proxies:[{id:"local",name:"Local",host:"127.0.0.1",port:1080}]}});
+  await button("Мастер настройки").click();
+  await button("Да, сервер уже куплен").click();
+  await button("Продолжить").click();
+  await page.locator(".setupForm input").first().fill("example.test");
+  await page.locator(".setupForm input[type=password]").fill("test-only");
+  await button("Проверить адрес").click();
+  await button("Доверять и настроить").click();
+  await button("Выбрать приложения").click();
+  await button("Далее к подключению").waitFor();
+  await button("Как работает Demo").click();
+  const dialog = page.locator("dialog.appDetails[open]");
+  assert((await dialog.innerText()).includes("Подключите туннель"),"Saved rule must not claim capture");
+  await page.keyboard.press("Escape");
+  await button("Далее к подключению").click();
+  await update({status:{state:"running",server_name:"Demo",server_id:"s",ssh_route:["Demo"]},redirect:{running:false,starting:false,last_error:""}});
+  await page.getByText("Сервер подключён. Перехват приложений выключен.",{exact:true}).waitFor();
+  const now = await page.evaluate(() => Math.floor(Date.now()/1000));
+  const ok = {status:"passed"};
+  const report = {checked_at:now,tcp:ok,udp:ok,dns:ok};
+  const session = {server:"Demo",active:true,started_at:now-10,apps:[{name:"Demo",rx:1024,tx:64}]};
+  const guide = page.locator(".setupProgress");
+  await update({redirect:{running:true},status:{started_at:now,checks:{running:false,report}},sessions:[session]},3600);
+  await guide.getByText("TCP, UDP и DNS отвечают").waitFor();
+  assert(!(await guide.innerText()).includes("Замечен трафик"),"Earlier session counted as app traffic");
+  await update({sessions:[{...session,started_at:now}]},4000);
+  await guide.getByText(/Замечен трафик/).waitFor();
+  await update({status:{checks:{running:false,report:{...report,dns:{status:"failed"}}}}});
+  await guide.getByText("Есть ошибки. Откройте диагностику.").waitFor();
+  await update({status:{checks:{running:false,report:{...report,checked_at:now-180}}}});
+  assert(!(await guide.innerText()).includes("DNS отвечают"),"Stale probe treated as current");
+  await page.locator(".setupProgress button").first().click();
+  await page.locator(".privacyPanel").waitFor();
+  await button("Серверы").click();
+  await button("Мои устройства").click();
+  assert((await dialog.innerText()).includes("Отзыв общего ключа"),"Missing key sharing warning");
+  await page.keyboard.press("Escape");
   if (errors.length) throw Error(errors.join("\n"));
   return "PASS: home controls, keyboard, measured lanes, idle, reduced/hidden, recovery, real route, stale IPC, masked errors, first run and missing proxy; mocked IPC.";
 }

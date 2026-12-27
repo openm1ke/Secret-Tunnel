@@ -74,6 +74,7 @@ export default function ProfileTransfer({ serverId, servers, onClose, onImported
       </>}
     </> : done ? <><h3>{t("Серверы добавлены")}</h3><p>{t("Существующие подключения сохранены. Выберите нужный сервер и проверьте соединение.")}</p><button className="primary" onClick={onClose}><Check size={16}/>{t("Готово")}</button></> : <>
       {!preview ? <>
+        <p className="setupNote">{t("Импорт профиля копирует ключ. Отзыв общего ключа затронет все его копии.")}</p>
         <p>{t("Вставьте ссылку или откройте зашифрованный файл .stprofile. Код переноса получите у отправителя отдельно.")}</p>
         <button disabled={busy} onClick={() => void action(async () => {
           const path = await open({ multiple: false, filters: [{ name: t("Серверы Secret Tunnel"), extensions: ["stprofile"] }] });

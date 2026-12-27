@@ -95,13 +95,13 @@ def summarize(rows):
     # Use the final attempt only for milestones of a successful connection.
     final = future[future.index(attempts[-1]) :] if attempts and ready else []
     auth = first("auth_ok", reversed(final))
-    target = 2 if case in ("backup", "blackhole_backup") else 1
+    target = 2 if case in ("backup", "blackhole_backup", "both_down") else 1
     probes = [r for r in future if r["event"] == "probe"]
     missed = next((r for r in probes if r["exit"] is None), None)
     threshold = max(origin, (ready or {}).get("us", 0), (missed or {}).get("us", 0))
     times = {}
     kinds = ("tcp", "udp", "dns")
-    if "before_tcp6" in events:
+    if case == "both_down" or "before_tcp6" in events:
         kinds += ("tcp6", "udp6")
     for kind in kinds:
         times[kind] = ms(
@@ -124,7 +124,30 @@ def summarize(rows):
         result["delivery"] = (
             "PASS" if finished["delivery"] and complete is not None else "FAIL"
         )
-    stop = next((r for r in future if r["event"] == "stop"), None)
+    if case == "both_down":
+        # A late success alone says nothing about the period of joint outage.
+        blocked, restored = first("both_blocked"), first("restored")
+        before = {r["event"] for r in rows[:events.index("fault")] if r.get("exit") == 1}
+        interval = [
+            r for r in future
+            if blocked and r["us"] >= blocked["us"]
+            and (not restored or r["us"] < restored["us"])
+        ]
+        denied = [r for r in interval if r["event"] == "probe"]
+        attempt = first("attempt_backup", interval)
+        retried = attempt and first("retry_scheduled", interval[interval.index(attempt) + 1:])
+        if any(r["exit"] is not None for r in denied):
+            result["outage"] = "FAIL"
+        elif (
+            restored and retried and {r["kind"] for r in denied} == set(kinds)
+            and all("before_" + k in before for k in kinds)
+            and first("attempt_backup", future[future.index(restored) + 1:])
+            and ready and ready["us"] >= restored["us"]
+        ):
+            result["outage"] = "PASS"
+        else:
+            result["outage"] = "UNKNOWN"
+    stop = first("stop")
     released = first("released")
     clean = (
         stop
@@ -161,7 +184,7 @@ def summarize(rows):
         else None,
         data_ms=delta(recovery, ms(ready)),
         after_return_ms=delta(recovery, ms(first("restored")))
-        if case in ("silent", "long", "brief", "pause20", "downlink", "readdress")
+        if case in ("silent", "long", "brief", "pause20", "downlink", "readdress", "both_down")
         else None,
         peak_published=peak,
         fault_us=origin,
@@ -238,6 +261,8 @@ if __name__ == "__main__":
     if any(
         run["delivery"] == "FAIL"
         or run["direct_check"] == "FAIL"
+        or (run["case"] == "both_down" and
+            (run.get("outage"), run["delivery"], run["direct_check"], run.get("stop")) != ("PASS",) * 4)
         or run.get("unexpected_reconnect")
         or run.get("peak_published", 0) > 1
         for folder in summary.values()

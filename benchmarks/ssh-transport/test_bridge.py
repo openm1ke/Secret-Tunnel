@@ -1,10 +1,14 @@
 """Check that the impairment bridge preserves bytes and exposes upstream RST."""
+import json
+from pathlib import Path
+import tempfile
 import socket
 import struct
 import threading
 import time
 import unittest
 from matrix import Link
+from paired import summarize
 
 
 class BridgeTest(unittest.TestCase):
@@ -34,6 +38,34 @@ class BridgeTest(unittest.TestCase):
             finally:
                 link.close(); worker.join(3)
 
+    def test_connections_share_the_direction_budget(self):
+        # Two sockets must not each receive a full independent rate limit.
+        with socket.socket() as server:
+            server.settimeout(3)
+            server.bind(("127.0.0.1", 0))
+            server.listen()
+            link = Link("127.0.0.1", server.getsockname()[1], 0, 1)
+            try:
+                with socket.create_connection(("127.0.0.1", link.port), timeout=3) as a, \
+                        socket.create_connection(("127.0.0.1", link.port), timeout=3) as b, \
+                        server.accept()[0] as x, server.accept()[0] as y:
+                    payload = bytes(32768)
+                    start = time.monotonic()
+                    for client in (a, b):
+                        client.sendall(payload)
+                        client.shutdown(socket.SHUT_WR)
+                    for peer in (x, y):
+                        peer.settimeout(3)
+                        received = bytearray()
+                        while chunk := peer.recv(8192):
+                            received.extend(chunk)
+                        self.assertEqual(received, payload)
+                    # The last write (up to 8192 B) is billed after it is sent.
+                    minimum = (2 * len(payload) - 8192) * 8 / 1e6
+                    self.assertGreaterEqual(time.monotonic() - start, minimum - 0.01)
+            finally:
+                link.close()
+
     def test_upstream_reset_does_not_leave_a_silent_open_tunnel(self):
         with socket.socket() as server:
             server.bind(("127.0.0.1", 0)); server.listen()
@@ -51,6 +83,35 @@ class BridgeTest(unittest.TestCase):
                 self.assertTrue(link.errors)
             finally:
                 link.close(); worker.join(3)
+
+
+class PairTest(unittest.TestCase):
+    def test_requires_matching_workloads_and_separate_traffic(self):
+        with tempfile.TemporaryDirectory() as output:
+            folder = Path(output)
+            row = dict(route="direct", scenario="mobile", queue=32, tcp_streams=2,
+                       tcp_budget_kib=64, voice_lead_seconds=0, per_direction_mbps=5,
+                       added_one_way_delay_ms=50, window_bytes=2097152, cipher="auto",
+                       repetition=0, bridge_errors=[], dual=False, tcp_mbps=4,
+                       samples=[dict(priority_bytes=None)],
+                       voice_during_tcp=dict(sent=20, received=19, p95_all_received_ms=150))
+            (folder / "single.json").write_text(json.dumps(row))
+            with self.assertRaises(ValueError):
+                summarize(folder)
+            row.update(dual=True, tcp_mbps=5, samples=[dict(priority_bytes=[0, 0])])
+            dual = folder / "dual.json"
+            dual.write_text(json.dumps(row))
+            with self.assertRaises(ValueError):
+                summarize(folder)
+            row.update(samples=[dict(priority_bytes=[3040, 3200])], queue=8)
+            dual.write_text(json.dumps(row))
+            with self.assertRaises(ValueError):
+                summarize(folder)
+            row.update(queue=32)
+            dual.write_text(json.dumps(row))
+            report = summarize(folder)
+            self.assertEqual(report["pairs"][0]["dual"]["missing"], 1)
+            self.assertEqual(report["tcp_mbps"]["paired_change_pct"], 25)
 
 
 if __name__ == "__main__":

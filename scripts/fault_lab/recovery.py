@@ -38,6 +38,7 @@ CASES = (
     "bad_stall_backup",
     "stop_preflight",
     "both_unavailable",
+    "both_down",
     "downlink",
     "readdress",
     "pause20",
@@ -515,7 +516,7 @@ def experiment(case, user, policy="current", duration="0"):
 
     env, ns, uid = setup(user, case)
     env["ST_LAB_CASE"] = (
-        "backup" if case in ("stop_preflight", "both_unavailable") else case
+        "backup" if case in ("stop_preflight", "both_unavailable", "both_down") else case
     )
     env["ST_LAB_POLICY"] = policy
     if case == "bad_stall_backup":
@@ -546,18 +547,24 @@ def experiment(case, user, policy="current", duration="0"):
     ready = threading.Event()
     retry = threading.Event()
     reconnect = threading.Event()
+    reserve_failed = threading.Event()
 
     preflight = threading.Event()
     terminal = threading.Event()
     rejected = threading.Event()
 
     def read():
+        on_reserve = False
         for line in client.stdout:
             if b"STMETRIC " in line:
                 emit("sample", **json.loads(line.split(b"STMETRIC ", 1)[1]))
             if b"STLAB " in line:
                 stamp, event = line.split(b"STLAB ", 1)[1].split()
                 emit(event.decode(), core_us=int(stamp))
+                if event in (b"attempt_primary", b"attempt_backup"):
+                    on_reserve = event == b"attempt_backup"
+                if on_reserve and event == b"retry_scheduled":
+                    reserve_failed.set()
                 if event == b"preflight_start":
                     preflight.set()
                 if event == b"terminal":
@@ -590,6 +597,7 @@ def experiment(case, user, policy="current", duration="0"):
         "bad_stall_backup",
         "stop_preflight",
         "both_unavailable",
+        "both_down",
         "stop_connect",
         "stop_backoff",
         "worker_crash",
@@ -722,6 +730,14 @@ def experiment(case, user, policy="current", duration="0"):
             raise RuntimeError("worker failed")
         if case == "both_unavailable" and not terminal.wait(1):
             raise RuntimeError("reserve denial missing")
+    elif case == "both_down":
+        # Block the reserve first. Only restore it after a failed attempt
+        # under the shipping policy, keeping the primary down until teardown.
+        reserve_rule = ("OUTPUT", "-o", "path2", "-p", "tcp", "--dport", "32103",
+                        "-j", "REJECT", "--reject-with", "tcp-reset")
+        call("iptables", "-A", *reserve_rule)
+        inject("backup", ns)
+        emit("both_blocked")
     elif case == "worker_crash":
         client.kill()
         if wait_exit(5) != -signal.SIGKILL:
@@ -767,12 +783,17 @@ def experiment(case, user, policy="current", duration="0"):
     start = now()
     restored = False
     succeeded = set()
-    target = 2 if case in ("backup", "blackhole_backup") else 1
+    target = 2 if case in ("backup", "blackhole_backup", "both_down") else 1
     while (
         now() - start
         < (max(delay, 80 if case in ("hang", "readdress") else 0) + 48) * 1e6
     ):
-        if not restored and now() - start >= delay * 1e6:
+        if not restored and case == "both_down":
+            if reserve_failed.is_set():
+                call("iptables", "-D", *reserve_rule)
+                emit("restored")
+                restored = True
+        elif not restored and now() - start >= delay * 1e6:
             call("iptables", "-F", "OUTPUT")
             call(*ns[1], "iptables", "-F", "OUTPUT")
             if case in ("jitter", "rtt", "loss"):
@@ -795,6 +816,8 @@ def experiment(case, user, policy="current", duration="0"):
             except (OSError, EOFError):
                 value = None
             emit("probe", kind=kind, exit=value)
+            if case == "both_down" and not restored and value is not None:
+                raise RuntimeError("delivery with both routes disabled")
             if (restored or case == "blackhole_backup") and value == target:
                 succeeded.add(kind)
         monitor.sample(emit)
@@ -853,15 +876,16 @@ def main():
         parser.error("trials require --bench and 0..1000")
     if args.cases is None:
         args.cases = [
-            case
-            for case in CASES
-            if case not in ("stop_preflight", "both_unavailable")
-            or args.policy == "preflight"
+            case for case in CASES
+            if (case not in ("stop_preflight", "both_unavailable") or args.policy == "preflight")
+            and (case != "both_down" or args.policy == "current")
         ]
+    if "both_down" in args.cases and args.policy != "current":
+        parser.error("both_down requires --policy current")
     if args.policy != "preflight" and set(args.cases).intersection(
         ("stop_preflight", "both_unavailable")
     ):
-        parser.error("reserve outage tests require --policy preflight")
+        parser.error("stop_preflight and both_unavailable require --policy preflight")
     seconds = PROFILES.get(args.soak, args.trials)
     from vm import context, remote, shell
 

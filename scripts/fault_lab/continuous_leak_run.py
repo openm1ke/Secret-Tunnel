@@ -27,24 +27,39 @@ def main():
     if not match:
         raise RuntimeError("VPN package UID unavailable")
     uid = match[1]
-    owner = "OwnerUid: " + uid
-    if owner not in shell("dumpsys", "connectivity"):
+    owner = re.compile(r"\bOwnerUid: " + uid + r"\b")
+
+    def vpn_rows():
+        return [r for r in shell("dumpsys", "connectivity").splitlines()
+                if "ni{VPN CONNECTED" in r and owner.search(r)]
+
+    if not vpn_rows():
         raise RuntimeError("Expected VPN is not active")
     for app in ("dev.secrettunnel.probe", "dev.secrettunnel.directprobe"):
+        # A previous DNS probe may still own the foreground activity. Android
+        # can just raise that task without calling onCreate with the new flags.
+        shell("am", "force-stop", app)
+        shell("run-as", app, "rm", "-f", "files/continuous.jsonl")
         shell(
             "am",
             "start",
+            "-W",
             "-n",
             app + "/dev.secrettunnel.probe.ProbeActivity",
             "--ez",
             "continuous_leak_fixture",
             "true",
         )
+        deadline = time.monotonic() + 5
+        while shell("run-as", app, "test", "-s", "files/continuous.jsonl",
+                    "&&", "echo", "ready", "||", "true").strip() != "ready":
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Probe did not start: " + app)
+            time.sleep(0.1)
     with (args.out / "events.jsonl").open("x") as stream:
 
         def event(stage):
-            data = shell("dumpsys", "connectivity")
-            rows = [r for r in data.splitlines() if owner in r]
+            rows = vpn_rows()
             networks = [m[1] for r in rows if (m := re.search(r"network\{(\d+)\}", r))]
             # Compare probe windows on the phone's clock. Wall time on
             # the host can drift by more than a complete control interval.

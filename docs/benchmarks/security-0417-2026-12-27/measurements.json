@@ -1,0 +1,1991 @@
+{
+  "control": [
+    {
+      "network": "WIFI",
+      "data": {
+        "vpn": false,
+        "metered": false,
+        "ipv6_route": true,
+        "dns": true,
+        "https_status": 200,
+        "https_bytes": 577,
+        "udp_dns_replies": 8,
+        "passed": true
+      }
+    },
+    {
+      "network": "CELLULAR",
+      "data": {
+        "vpn": false,
+        "metered": true,
+        "ipv6_route": false,
+        "dns": true,
+        "https_status": 200,
+        "https_bytes": 577,
+        "udp_dns_replies": 8,
+        "passed": true
+      }
+    }
+  ],
+  "overlap": [
+    {
+      "stage": "WIFI-process",
+      "data": {
+        "seconds": 1.129
+      },
+      "elapsed": 16.691
+    },
+    {
+      "stage": "WIFI-dns",
+      "data": {
+        "vpn": true,
+        "system_resolved": true,
+        "udp": {
+          "received": 1,
+          "p50_ms": 403.518769,
+          "p95_ms": 403.518769
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 159.155307,
+          "p95_ms": 159.155307
+        },
+        "udp_errors": 0,
+        "tcp_errors": 0,
+        "outage": false,
+        "passed": true
+      },
+      "elapsed": 18.449
+    },
+    {
+      "stage": "WIFI-dns-time",
+      "data": 2.887,
+      "elapsed": 18.449
+    },
+    {
+      "stage": "WIFI-traffic",
+      "data": {
+        "vpn": true,
+        "metered": false,
+        "ipv6_route": true,
+        "dns": true,
+        "https_status": 200,
+        "https_bytes": 577,
+        "udp_dns_replies": 8,
+        "passed": true,
+        "first": {
+          "start_ms": 1798386186300,
+          "udp_bulk": {
+            "samples": [
+              {
+                "sent_ms": 1798386186303,
+                "rtt_ms": 323.128538
+              },
+              {
+                "sent_ms": 1798386186647,
+                "rtt_ms": 138.832692
+              },
+              {
+                "sent_ms": 1798386186806,
+                "rtt_ms": 212.15077
+              },
+              {
+                "sent_ms": 1798386187039,
+                "rtt_ms": 79.621231
+              },
+              {
+                "sent_ms": 1798386187139,
+                "rtt_ms": 65.307693
+              },
+              {
+                "sent_ms": 1798386187225,
+                "rtt_ms": 349.715154
+              },
+              {
+                "sent_ms": 1798386187595,
+                "rtt_ms": 153.072077
+              },
+              {
+                "sent_ms": 1798386187769,
+                "rtt_ms": 605.16
+              },
+              {
+                "sent_ms": 1798386188394,
+                "rtt_ms": 89.580308
+              },
+              {
+                "sent_ms": 1798386188504,
+                "rtt_ms": 159.016077
+              },
+              {
+                "sent_ms": 1798386188684,
+                "rtt_ms": 253.889615
+              },
+              {
+                "sent_ms": 1798386188958,
+                "rtt_ms": 98.063769
+              },
+              {
+                "sent_ms": 1798386189076,
+                "rtt_ms": 450.011
+              },
+              {
+                "sent_ms": 1798386189546,
+                "rtt_ms": 233.402231
+              },
+              {
+                "sent_ms": 1798386189800,
+                "rtt_ms": 84.067077
+              },
+              {
+                "sent_ms": 1798386189905,
+                "rtt_ms": 71.563154
+              },
+              {
+                "sent_ms": 1798386189997,
+                "rtt_ms": 64.384077
+              },
+              {
+                "sent_ms": 1798386190081,
+                "rtt_ms": 103.253462
+              }
+            ],
+            "sent": 18,
+            "received": 18,
+            "loss_percent": 0,
+            "mean_rtt_delta_ms": 173.51493211764705,
+            "p50_ms": 138.832692,
+            "p95_ms": 605.16,
+            "p99_ms": 605.16
+          },
+          "tcp_complete": 4,
+          "tcp_bytes": 4194304,
+          "tcp_seconds": 3.886146462,
+          "tcp_mbps": 8.634371434042981,
+          "benchmark_passed": true
+        },
+        "resumed": {
+          "start_ms": 1798386192210,
+          "udp_bulk": {
+            "samples": [
+              {
+                "sent_ms": 1798386192214,
+                "rtt_ms": 250.266461
+              },
+              {
+                "sent_ms": 1798386192485,
+                "rtt_ms": 382.510154
+              },
+              {
+                "sent_ms": 1798386192887,
+                "rtt_ms": 88.556
+              },
+              {
+                "sent_ms": 1798386192997,
+                "rtt_ms": 126.861307
+              },
+              {
+                "sent_ms": 1798386193144,
+                "rtt_ms": 83.086846
+              },
+              {
+                "sent_ms": 1798386193247,
+                "rtt_ms": 467.566769
+              },
+              {
+                "sent_ms": 1798386193735,
+                "rtt_ms": 110.585847
+              },
+              {
+                "sent_ms": 1798386193866,
+                "rtt_ms": 276.321769
+              },
+              {
+                "sent_ms": 1798386194163,
+                "rtt_ms": 72.616615
+              },
+              {
+                "sent_ms": 1798386194256,
+                "rtt_ms": 134.294462
+              },
+              {
+                "sent_ms": 1798386194410,
+                "rtt_ms": 81.995308
+              },
+              {
+                "sent_ms": 1798386194512,
+                "rtt_ms": 107.520923
+              }
+            ],
+            "sent": 12,
+            "received": 12,
+            "loss_percent": 0,
+            "mean_rtt_delta_ms": 159.88019563636365,
+            "p50_ms": 110.585847,
+            "p95_ms": 467.566769,
+            "p99_ms": 467.566769
+          },
+          "tcp_complete": 4,
+          "tcp_bytes": 4194304,
+          "tcp_seconds": 2.33718277,
+          "tcp_mbps": 14.356785626996556,
+          "benchmark_passed": true
+        },
+        "exit_verified": true
+      },
+      "elapsed": 30.834
+    },
+    {
+      "stage": "WIFI-ipv6",
+      "data": {
+        "vpn": true,
+        "status": 200,
+        "verified": true,
+        "error": null
+      },
+      "elapsed": 32.957
+    },
+    {
+      "stage": "WIFI-continuity",
+      "data": true,
+      "elapsed": 33.949
+    },
+    {
+      "stage": "CELLULAR-switch",
+      "data": 3.416,
+      "elapsed": 37.441
+    },
+    {
+      "stage": "failed",
+      "data": "RuntimeError",
+      "elapsed": 70.031
+    },
+    {
+      "stage": "selected_capture",
+      "data": [
+        [
+          15.866,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          16.72,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          17.635,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          18.539,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          19.559,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          20.387,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          21.263,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          22.166,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          23.054,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          23.929,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          24.817,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          25.656,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          26.522,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          27.409,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          28.312,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          29.192,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          30.059,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          30.889,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          31.74,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          32.526,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          33.376,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          34.237,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          35.937,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          36.805,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          37.631,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          38.519,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          39.417,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          40.306,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          41.173,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          42.065,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          42.957,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          43.774,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          44.703,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          45.576,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          46.454,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          47.368,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          48.263,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          49.162,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          50.034,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          50.968,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          51.807,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          52.66,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          53.535,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          54.391,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          55.277,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          56.168,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          57.073,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          57.984,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          58.909,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          59.8,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          60.656,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          61.534,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          62.421,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          63.282,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          64.15,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          64.985,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          65.841,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          66.727,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          67.566,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          68.477,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          69.39,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          70.265,
+          [
+            true,
+            true
+          ]
+        ]
+      ],
+      "elapsed": 70.266
+    }
+  ],
+  "observer_error": [
+    {
+      "stage": "failed",
+      "data": "RuntimeError",
+      "elapsed": 45.573
+    },
+    {
+      "stage": "selected_capture",
+      "data": [
+        [
+          12.137,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          13.042,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          13.892,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          14.797,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          15.698,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          16.618,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          17.495,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          18.365,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          19.227,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          20.105,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          20.996,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          21.878,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          22.752,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          23.646,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          24.542,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          25.388,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          26.269,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          27.159,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          28.081,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          28.981,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          29.93,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          30.825,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          31.732,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          32.628,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          33.497,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          34.394,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          35.273,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          36.168,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          37.087,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          37.919,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          38.803,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          39.684,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          40.575,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          41.479,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          42.366,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          43.263,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          44.19,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          45.07,
+          [
+            true,
+            true
+          ]
+        ]
+      ],
+      "elapsed": 45.598
+    }
+  ],
+  "handover": [
+    {
+      "stage": "WIFI-process",
+      "data": {
+        "seconds": 1.154
+      },
+      "elapsed": 10.07
+    },
+    {
+      "stage": "WIFI-dns",
+      "data": {
+        "vpn": true,
+        "system_resolved": true,
+        "udp": {
+          "received": 1,
+          "p50_ms": 150.362077,
+          "p95_ms": 150.362077
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 282.65977,
+          "p95_ms": 282.65977
+        },
+        "udp_errors": 0,
+        "tcp_errors": 0,
+        "outage": false,
+        "passed": true
+      },
+      "elapsed": 11.764
+    },
+    {
+      "stage": "WIFI-dns-time",
+      "data": 2.848,
+      "elapsed": 11.764
+    },
+    {
+      "stage": "WIFI-traffic",
+      "data": {
+        "vpn": true,
+        "metered": false,
+        "ipv6_route": true,
+        "dns": true,
+        "https_status": 200,
+        "https_bytes": 577,
+        "udp_dns_replies": 8,
+        "passed": true,
+        "first": {
+          "start_ms": 1798386345945,
+          "udp_bulk": {
+            "samples": [
+              {
+                "sent_ms": 1798386345948,
+                "rtt_ms": 239.084615
+              },
+              {
+                "sent_ms": 1798386346208,
+                "rtt_ms": 85.39023
+              },
+              {
+                "sent_ms": 1798386346314,
+                "rtt_ms": 112.537308
+              },
+              {
+                "sent_ms": 1798386346447,
+                "rtt_ms": 62.582769
+              },
+              {
+                "sent_ms": 1798386346530,
+                "rtt_ms": 121.567923
+              },
+              {
+                "sent_ms": 1798386346672,
+                "rtt_ms": 62.938384
+              },
+              {
+                "sent_ms": 1798386346755,
+                "rtt_ms": 151.516847
+              },
+              {
+                "sent_ms": 1798386346927,
+                "rtt_ms": 109.611154
+              },
+              {
+                "sent_ms": 1798386347056,
+                "rtt_ms": 93.204307
+              },
+              {
+                "sent_ms": 1798386347171,
+                "rtt_ms": 143.593539
+              },
+              {
+                "sent_ms": 1798386347335,
+                "rtt_ms": 368.856615
+              },
+              {
+                "sent_ms": 1798386347724,
+                "rtt_ms": 124.762847
+              },
+              {
+                "sent_ms": 1798386347869,
+                "rtt_ms": 95.268385
+              },
+              {
+                "sent_ms": 1798386347985,
+                "rtt_ms": 67.616923
+              },
+              {
+                "sent_ms": 1798386348073,
+                "rtt_ms": 140.723692
+              },
+              {
+                "sent_ms": 1798386348234,
+                "rtt_ms": 245.80423
+              },
+              {
+                "sent_ms": 1798386348500,
+                "rtt_ms": 59.068
+              },
+              {
+                "sent_ms": 1798386348580,
+                "rtt_ms": 446.26123
+              },
+              {
+                "sent_ms": 1798386349046,
+                "rtt_ms": 152.968923
+              }
+            ],
+            "sent": 19,
+            "received": 19,
+            "loss_percent": 0,
+            "mean_rtt_delta_ms": 117.64459844444443,
+            "p50_ms": 121.567923,
+            "p95_ms": 446.26123,
+            "p99_ms": 446.26123
+          },
+          "tcp_complete": 4,
+          "tcp_bytes": 4194304,
+          "tcp_seconds": 3.262973462,
+          "tcp_mbps": 10.283391020726603,
+          "benchmark_passed": true
+        },
+        "resumed": {
+          "start_ms": 1798386351222,
+          "udp_bulk": {
+            "samples": [
+              {
+                "sent_ms": 1798386351227,
+                "rtt_ms": 132.101538
+              },
+              {
+                "sent_ms": 1798386351379,
+                "rtt_ms": 447.234538
+              },
+              {
+                "sent_ms": 1798386351847,
+                "rtt_ms": 402.498385
+              },
+              {
+                "sent_ms": 1798386352270,
+                "rtt_ms": 238.579769
+              },
+              {
+                "sent_ms": 1798386352529,
+                "rtt_ms": 101.78177
+              },
+              {
+                "sent_ms": 1798386352651,
+                "rtt_ms": 109.386769
+              },
+              {
+                "sent_ms": 1798386352781,
+                "rtt_ms": 123.661615
+              },
+              {
+                "sent_ms": 1798386352925,
+                "rtt_ms": 488.801
+              },
+              {
+                "sent_ms": 1798386353434,
+                "rtt_ms": 169.474693
+              },
+              {
+                "sent_ms": 1798386353624,
+                "rtt_ms": 65.040538
+              },
+              {
+                "sent_ms": 1798386353709,
+                "rtt_ms": 72.735308
+              }
+            ],
+            "sent": 11,
+            "received": 11,
+            "loss_percent": 0,
+            "mean_rtt_delta_ms": 147.906023,
+            "p50_ms": 132.101538,
+            "p95_ms": 488.801,
+            "p99_ms": 488.801
+          },
+          "tcp_complete": 4,
+          "tcp_bytes": 4194304,
+          "tcp_seconds": 2.568508615,
+          "tcp_mbps": 13.063780204607179,
+          "benchmark_passed": true
+        },
+        "exit_verified": true
+      },
+      "elapsed": 22.928
+    },
+    {
+      "stage": "WIFI-ipv6",
+      "data": {
+        "vpn": true,
+        "status": 200,
+        "verified": true,
+        "error": null
+      },
+      "elapsed": 25.188
+    },
+    {
+      "stage": "WIFI-continuity",
+      "data": true,
+      "elapsed": 26.246
+    },
+    {
+      "stage": "CELLULAR-switch",
+      "data": 3.405,
+      "elapsed": 29.73
+    },
+    {
+      "stage": "CELLULAR-process",
+      "data": {
+        "seconds": 4.615
+      },
+      "elapsed": 30.862
+    },
+    {
+      "stage": "CELLULAR-dns",
+      "data": {
+        "vpn": true,
+        "system_resolved": true,
+        "udp": {
+          "received": 1,
+          "p50_ms": 176.61877,
+          "p95_ms": 176.61877
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 296.678153,
+          "p95_ms": 296.678153
+        },
+        "udp_errors": 0,
+        "tcp_errors": 0,
+        "outage": false,
+        "passed": true
+      },
+      "elapsed": 32.566
+    },
+    {
+      "stage": "CELLULAR-dns-time",
+      "data": 6.32,
+      "elapsed": 32.566
+    },
+    {
+      "stage": "CELLULAR-traffic",
+      "data": {
+        "vpn": true,
+        "metered": true,
+        "ipv6_route": true,
+        "dns": true,
+        "https_status": 200,
+        "https_bytes": 577,
+        "udp_dns_replies": 8,
+        "passed": true,
+        "first": {
+          "start_ms": 1798386366267,
+          "udp_bulk": {
+            "samples": [
+              {
+                "sent_ms": 1798386366270,
+                "rtt_ms": 153.566769
+              },
+              {
+                "sent_ms": 1798386366444,
+                "rtt_ms": 115.542154
+              },
+              {
+                "sent_ms": 1798386366580,
+                "rtt_ms": 167.181461
+              },
+              {
+                "sent_ms": 1798386366768,
+                "rtt_ms": 191.204385
+              },
+              {
+                "sent_ms": 1798386366979,
+                "rtt_ms": 383.528308
+              },
+              {
+                "sent_ms": 1798386367383,
+                "rtt_ms": 366.802462
+              },
+              {
+                "sent_ms": 1798386367770,
+                "rtt_ms": 791.52223
+              },
+              {
+                "sent_ms": 1798386368582,
+                "rtt_ms": 492.095384
+              },
+              {
+                "sent_ms": 1798386369095,
+                "rtt_ms": 629.433308
+              },
+              {
+                "sent_ms": 1798386369745,
+                "rtt_ms": 337.448615
+              },
+              {
+                "sent_ms": 1798386370103,
+                "rtt_ms": 260.935154
+              },
+              {
+                "sent_ms": 1798386370384,
+                "rtt_ms": 209.316308
+              },
+              {
+                "sent_ms": 1798386370614,
+                "rtt_ms": 854.297846
+              },
+              {
+                "sent_ms": 1798386371489,
+                "rtt_ms": 971.253231
+              },
+              {
+                "sent_ms": 1798386372480,
+                "rtt_ms": 329.920615
+              },
+              {
+                "sent_ms": 1798386372831,
+                "rtt_ms": 85.711
+              }
+            ],
+            "sent": 16,
+            "received": 16,
+            "loss_percent": 0,
+            "mean_rtt_delta_ms": 216.7878204666667,
+            "p50_ms": 329.920615,
+            "p95_ms": 971.253231,
+            "p99_ms": 971.253231
+          },
+          "tcp_complete": 4,
+          "tcp_bytes": 4194304,
+          "tcp_seconds": 6.607664539,
+          "tcp_mbps": 5.078107673589329,
+          "benchmark_passed": true
+        },
+        "resumed": {
+          "start_ms": 1798386374938,
+          "udp_bulk": {
+            "samples": [
+              {
+                "sent_ms": 1798386374942,
+                "rtt_ms": 443.866461
+              },
+              {
+                "sent_ms": 1798386375406,
+                "rtt_ms": 330.496384
+              },
+              {
+                "sent_ms": 1798386375757,
+                "rtt_ms": 165.017154
+              },
+              {
+                "sent_ms": 1798386375943,
+                "rtt_ms": 626.025231
+              },
+              {
+                "sent_ms": 1798386376589,
+                "rtt_ms": 613.187462
+              },
+              {
+                "sent_ms": 1798386377223,
+                "rtt_ms": 418.070846
+              },
+              {
+                "sent_ms": 1798386377661,
+                "rtt_ms": 309.862461
+              },
+              {
+                "sent_ms": 1798386377991,
+                "rtt_ms": 257.86123
+              },
+              {
+                "sent_ms": 1798386378270,
+                "rtt_ms": 200.98577
+              },
+              {
+                "sent_ms": 1798386378491,
+                "rtt_ms": 400.05323
+              },
+              {
+                "sent_ms": 1798386378911,
+                "rtt_ms": 578.21077
+              },
+              {
+                "sent_ms": 1798386379510,
+                "rtt_ms": 714.487693
+              },
+              {
+                "sent_ms": 1798386380245,
+                "rtt_ms": 191.428923
+              },
+              {
+                "sent_ms": 1798386380457,
+                "rtt_ms": 577.334846
+              },
+              {
+                "sent_ms": 1798386381055,
+                "rtt_ms": 79.295385
+              },
+              {
+                "sent_ms": 1798386381154,
+                "rtt_ms": 88.845154
+              }
+            ],
+            "sent": 16,
+            "received": 16,
+            "loss_percent": 0,
+            "mean_rtt_delta_ms": 206.33017939999996,
+            "p50_ms": 330.496384,
+            "p95_ms": 714.487693,
+            "p99_ms": 714.487693
+          },
+          "tcp_complete": 4,
+          "tcp_bytes": 4194304,
+          "tcp_seconds": 6.256214692,
+          "tcp_mbps": 5.363376043169843,
+          "benchmark_passed": true
+        },
+        "exit_verified": true
+      },
+      "elapsed": 50.029
+    },
+    {
+      "stage": "CELLULAR-ipv6",
+      "data": {
+        "vpn": true,
+        "status": 200,
+        "verified": true,
+        "error": null
+      },
+      "elapsed": 52.247
+    },
+    {
+      "stage": "CELLULAR-continuity",
+      "data": true,
+      "elapsed": 53.244
+    },
+    {
+      "stage": "WIFI-switch",
+      "data": 5.383,
+      "elapsed": 58.711
+    },
+    {
+      "stage": "WIFI-process",
+      "data": {
+        "seconds": 6.564
+      },
+      "elapsed": 59.809
+    },
+    {
+      "stage": "WIFI-dns",
+      "data": {
+        "vpn": true,
+        "system_resolved": true,
+        "udp": {
+          "received": 1,
+          "p50_ms": 221.705847,
+          "p95_ms": 221.705847
+        },
+        "tcp": {
+          "received": 1,
+          "p50_ms": 279.269231,
+          "p95_ms": 279.269231
+        },
+        "udp_errors": 0,
+        "tcp_errors": 0,
+        "outage": false,
+        "passed": true
+      },
+      "elapsed": 61.6
+    },
+    {
+      "stage": "WIFI-dns-time",
+      "data": 8.356,
+      "elapsed": 61.6
+    },
+    {
+      "stage": "WIFI-traffic",
+      "data": {
+        "vpn": true,
+        "metered": false,
+        "ipv6_route": true,
+        "dns": true,
+        "https_status": 200,
+        "https_bytes": 577,
+        "udp_dns_replies": 8,
+        "passed": true,
+        "exit_verified": true
+      },
+      "elapsed": 64.387
+    },
+    {
+      "stage": "WIFI-ipv6",
+      "data": {
+        "vpn": true,
+        "status": 200,
+        "verified": true,
+        "error": null
+      },
+      "elapsed": 66.579
+    },
+    {
+      "stage": "WIFI-continuity",
+      "data": true,
+      "elapsed": 67.608
+    },
+    {
+      "stage": "finished",
+      "data": true,
+      "elapsed": 67.609
+    },
+    {
+      "stage": "selected_capture",
+      "data": [
+        [
+          9.14,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          10.05,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          11.027,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          11.855,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          12.839,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          13.654,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          14.586,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          15.452,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          16.364,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          17.224,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          18.124,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          18.995,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          19.862,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          20.75,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          21.638,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          22.485,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          23.333,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          24.193,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          25.008,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          25.894,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          26.943,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          28.22,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          29.142,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          29.99,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          30.83,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          31.718,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          32.632,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          33.512,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          34.291,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          35.123,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          35.982,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          36.851,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          37.729,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          38.595,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          39.481,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          40.353,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          41.221,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          42.125,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          42.998,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          43.886,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          44.75,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          45.633,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          46.492,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          47.353,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          48.269,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          49.179,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          50.067,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          50.98,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          51.883,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          52.743,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          53.63,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          54.51,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          55.389,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          56.302,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          57.147,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          57.999,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          58.814,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          59.673,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          60.598,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          61.423,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          62.385,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          63.273,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          64.171,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          65.041,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          65.949,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          66.74,
+          [
+            true,
+            true
+          ]
+        ],
+        [
+          67.648,
+          [
+            true,
+            true
+          ]
+        ]
+      ],
+      "elapsed": 67.648
+    }
+  ]
+}

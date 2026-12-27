@@ -1,0 +1,1085 @@
+{
+  "abba": {
+    "control": {
+      "mib": 16,
+      "dns": 39,
+      "median": 89.2,
+      "p95": 248.9,
+      "peak": 289.4,
+      "mbps": 27.91,
+      "ru": {
+        "retx": 1448,
+        "peak_unsent": 130472,
+        "longest_ack_pause": 0
+      },
+      "fr": {
+        "retx": 291276,
+        "peak_unsent": 236428,
+        "longest_ack_pause": 0
+      }
+    },
+    "full-agent": {
+      "mib": 16,
+      "dns": 43,
+      "median": 79.0,
+      "p95": 193.1,
+      "peak": 239.9,
+      "mbps": 29.04,
+      "ru": {
+        "retx": 0,
+        "peak_unsent": 140368,
+        "longest_ack_pause": 0
+      },
+      "fr": {
+        "retx": 170056,
+        "peak_unsent": 221196,
+        "longest_ack_pause": 0
+      }
+    }
+  },
+  "baab": {
+    "control": {
+      "mib": 16,
+      "dns": 51,
+      "median": 154.3,
+      "p95": 402.4,
+      "peak": 494.5,
+      "mbps": 12.69,
+      "ru": {
+        "retx": 2896,
+        "peak_unsent": 211500,
+        "longest_ack_pause": 0
+      },
+      "fr": {
+        "retx": 27292,
+        "peak_unsent": 245280,
+        "longest_ack_pause": 0
+      }
+    },
+    "full-agent": {
+      "mib": 16,
+      "dns": 46,
+      "median": 80.7,
+      "p95": 202.5,
+      "peak": 258.9,
+      "mbps": 25.15,
+      "ru": {
+        "retx": 0,
+        "peak_unsent": 401700,
+        "longest_ack_pause": 0
+      },
+      "fr": {
+        "retx": 78228,
+        "peak_unsent": 325816,
+        "longest_ack_pause": 0
+      }
+    }
+  },
+  "overall": {
+    "control": {
+      "mib": 32,
+      "dns": 90,
+      "median": 116.2,
+      "p95": 316.0,
+      "peak": 494.5,
+      "mbps": 17.45,
+      "ru": {
+        "retx": 4344,
+        "peak_unsent": 211500,
+        "longest_ack_pause": 0
+      },
+      "fr": {
+        "retx": 318568,
+        "peak_unsent": 245280,
+        "longest_ack_pause": 0
+      }
+    },
+    "full-agent": {
+      "mib": 32,
+      "dns": 89,
+      "median": 80.5,
+      "p95": 202.5,
+      "peak": 258.9,
+      "mbps": 26.95,
+      "ru": {
+        "retx": 0,
+        "peak_unsent": 401700,
+        "longest_ack_pause": 0
+      },
+      "fr": {
+        "retx": 248284,
+        "peak_unsent": 325816,
+        "longest_ack_pause": 0
+      }
+    }
+  },
+  "windows": [
+    {
+      "arm": "control",
+      "restarts": [],
+      "fr": {
+        "ack_plateau_ms": 0,
+        "sent": 8809188,
+        "retx": 291276,
+        "acked": 8517912,
+        "reordered": 935,
+        "peak_rtt_ms": 67.566,
+        "peak_unsent": 236428
+      },
+      "ru": {
+        "ack_plateau_ms": 0,
+        "sent": 8602648,
+        "retx": 1448,
+        "acked": 8601200,
+        "reordered": 0,
+        "peak_rtt_ms": 36.292,
+        "peak_unsent": 130472
+      },
+      "cdn": {
+        "first": {
+          "mbps": 21.867498705525456,
+          "p95_ms": 209.319769,
+          "sent": 12,
+          "received": 12,
+          "peak_ms": 209.319769,
+          "peak_start_ms": 3,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4462000,
+            "retx": 200816,
+            "acked": 4261184,
+            "reordered": 491,
+            "peak_rtt_ms": 67.566,
+            "peak_unsent": 13576
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4306552,
+            "retx": 1448,
+            "acked": 4305104,
+            "reordered": 0,
+            "peak_rtt_ms": 35.474,
+            "peak_unsent": 130472,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 252,
+              "retx": 0,
+              "acked": 84,
+              "reordered": 0,
+              "peak_rtt_ms": 34.661,
+              "peak_unsent": 0
+            }
+          }
+        },
+        "resumed": {
+          "mbps": 29.23220336898993,
+          "p95_ms": 289.386538,
+          "sent": 7,
+          "received": 7,
+          "peak_ms": 289.386538,
+          "peak_start_ms": 4,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4332924,
+            "retx": 90460,
+            "acked": 4242464,
+            "reordered": 444,
+            "peak_rtt_ms": 67.01,
+            "peak_unsent": 236428,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 36388,
+              "retx": 0,
+              "acked": 7564,
+              "reordered": 2,
+              "peak_rtt_ms": 54.03,
+              "peak_unsent": 236428
+            }
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4280168,
+            "retx": 0,
+            "acked": 4280168,
+            "reordered": 0,
+            "peak_rtt_ms": 24.471,
+            "peak_unsent": 864,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 33892,
+              "retx": 0,
+              "acked": 33820,
+              "reordered": 0,
+              "peak_rtt_ms": 19.848,
+              "peak_unsent": 108
+            }
+          }
+        }
+      }
+    },
+    {
+      "arm": "full-agent",
+      "restarts": [],
+      "fr": {
+        "ack_plateau_ms": 0,
+        "sent": 8503400,
+        "retx": 0,
+        "acked": 8503400,
+        "reordered": 0,
+        "peak_rtt_ms": 74.711,
+        "peak_unsent": 173572
+      },
+      "ru": {
+        "ack_plateau_ms": 0,
+        "sent": 8565172,
+        "retx": 0,
+        "acked": 8565172,
+        "reordered": 0,
+        "peak_rtt_ms": 34.656,
+        "peak_unsent": 17520
+      },
+      "cdn": {
+        "first": {
+          "mbps": 28.646313645740843,
+          "p95_ms": 185.107615,
+          "sent": 11,
+          "received": 11,
+          "peak_ms": 185.107615,
+          "peak_start_ms": 3,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4256112,
+            "retx": 0,
+            "acked": 4253756,
+            "reordered": 0,
+            "peak_rtt_ms": 74.711,
+            "peak_unsent": 16500
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4289376,
+            "retx": 0,
+            "acked": 4289376,
+            "reordered": 0,
+            "peak_rtt_ms": 33.299,
+            "peak_unsent": 10460,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 208,
+              "retx": 0,
+              "acked": 208,
+              "reordered": 0,
+              "peak_rtt_ms": 33.299,
+              "peak_unsent": 0
+            }
+          }
+        },
+        "resumed": {
+          "mbps": 32.58055167759028,
+          "p95_ms": 239.863154,
+          "sent": 10,
+          "received": 10,
+          "peak_ms": 239.863154,
+          "peak_start_ms": 2,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4232756,
+            "retx": 0,
+            "acked": 4232588,
+            "reordered": 0,
+            "peak_rtt_ms": 64.973,
+            "peak_unsent": 173572,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 58000,
+              "retx": 0,
+              "acked": 17772,
+              "reordered": 0,
+              "peak_rtt_ms": 64.973,
+              "peak_unsent": 173572
+            }
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4259520,
+            "retx": 0,
+            "acked": 4259520,
+            "reordered": 0,
+            "peak_rtt_ms": 20.854,
+            "peak_unsent": 17520,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 88352,
+              "retx": 0,
+              "acked": 59012,
+              "reordered": 0,
+              "peak_rtt_ms": 20.854,
+              "peak_unsent": 464
+            }
+          }
+        }
+      }
+    },
+    {
+      "arm": "full-agent",
+      "restarts": [],
+      "fr": {
+        "ack_plateau_ms": 0,
+        "sent": 8682552,
+        "retx": 170056,
+        "acked": 8512496,
+        "reordered": 1058,
+        "peak_rtt_ms": 57.731,
+        "peak_unsent": 221196
+      },
+      "ru": {
+        "ack_plateau_ms": 0,
+        "sent": 8583828,
+        "retx": 0,
+        "acked": 8583828,
+        "reordered": 0,
+        "peak_rtt_ms": 33.295,
+        "peak_unsent": 140368
+      },
+      "cdn": {
+        "first": {
+          "mbps": 24.70736786247828,
+          "p95_ms": 193.145846,
+          "sent": 12,
+          "received": 12,
+          "peak_ms": 193.145846,
+          "peak_start_ms": 4,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4384448,
+            "retx": 127260,
+            "acked": 4257304,
+            "reordered": 494,
+            "peak_rtt_ms": 56.647,
+            "peak_unsent": 86648
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4295616,
+            "retx": 0,
+            "acked": 4295616,
+            "reordered": 0,
+            "peak_rtt_ms": 33.047,
+            "peak_unsent": 140368
+          }
+        },
+        "resumed": {
+          "mbps": 31.587447617196116,
+          "p95_ms": 233.351462,
+          "sent": 10,
+          "received": 10,
+          "peak_ms": 233.351462,
+          "peak_start_ms": 5,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4283420,
+            "retx": 42796,
+            "acked": 4240624,
+            "reordered": 564,
+            "peak_rtt_ms": 57.731,
+            "peak_unsent": 221196
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4271820,
+            "retx": 0,
+            "acked": 4271820,
+            "reordered": 0,
+            "peak_rtt_ms": 25.294,
+            "peak_unsent": 1140
+          }
+        }
+      }
+    },
+    {
+      "arm": "control",
+      "restarts": [],
+      "fr": {
+        "ack_plateau_ms": 0,
+        "sent": 8510876,
+        "retx": 0,
+        "acked": 8510876,
+        "reordered": 1,
+        "peak_rtt_ms": 65.986,
+        "peak_unsent": 177476
+      },
+      "ru": {
+        "ack_plateau_ms": 0,
+        "sent": 8560888,
+        "retx": 0,
+        "acked": 8560888,
+        "reordered": 0,
+        "peak_rtt_ms": 36.059,
+        "peak_unsent": 20488
+      },
+      "cdn": {
+        "first": {
+          "mbps": 26.465022501868972,
+          "p95_ms": 159.720692,
+          "sent": 12,
+          "received": 12,
+          "peak_ms": 159.720692,
+          "peak_start_ms": 3,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4253016,
+            "retx": 0,
+            "acked": 3722088,
+            "reordered": 0,
+            "peak_rtt_ms": 57.45,
+            "peak_unsent": 37660
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4273108,
+            "retx": 0,
+            "acked": 4273108,
+            "reordered": 0,
+            "peak_rtt_ms": 33.674,
+            "peak_unsent": 9868
+          }
+        },
+        "resumed": {
+          "mbps": 39.1045638203875,
+          "p95_ms": 248.911461,
+          "sent": 8,
+          "received": 8,
+          "peak_ms": 248.911461,
+          "peak_start_ms": 5,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4243092,
+            "retx": 0,
+            "acked": 3862476,
+            "reordered": 1,
+            "peak_rtt_ms": 55.606,
+            "peak_unsent": 177476,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 86880,
+              "retx": 0,
+              "acked": 37468,
+              "reordered": 0,
+              "peak_rtt_ms": 52.266,
+              "peak_unsent": 177476
+            }
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4271408,
+            "retx": 0,
+            "acked": 4271408,
+            "reordered": 0,
+            "peak_rtt_ms": 19.806,
+            "peak_unsent": 20488,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 37696,
+              "retx": 0,
+              "acked": 14492,
+              "reordered": 0,
+              "peak_rtt_ms": 19.806,
+              "peak_unsent": 288
+            }
+          }
+        }
+      }
+    },
+    {
+      "arm": "full-agent",
+      "restarts": [],
+      "fr": {
+        "ack_plateau_ms": 0,
+        "sent": 8516656,
+        "retx": 60,
+        "acked": 8516596,
+        "reordered": 0,
+        "peak_rtt_ms": 62.051,
+        "peak_unsent": 325816
+      },
+      "ru": {
+        "ack_plateau_ms": 0,
+        "sent": 8594848,
+        "retx": 0,
+        "acked": 8594848,
+        "reordered": 0,
+        "peak_rtt_ms": 36.556,
+        "peak_unsent": 8796
+      },
+      "cdn": {
+        "first": {
+          "mbps": 22.0863721069528,
+          "p95_ms": 202.492308,
+          "sent": 13,
+          "received": 13,
+          "peak_ms": 202.492308,
+          "peak_start_ms": 4,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4260420,
+            "retx": 60,
+            "acked": 4030060,
+            "reordered": 0,
+            "peak_rtt_ms": 50.428,
+            "peak_unsent": 325816
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4208980,
+            "retx": 0,
+            "acked": 4084876,
+            "reordered": 0,
+            "peak_rtt_ms": 34.547,
+            "peak_unsent": 8796,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 176,
+              "retx": 0,
+              "acked": 176,
+              "reordered": 0,
+              "peak_rtt_ms": 34.547,
+              "peak_unsent": 0
+            }
+          }
+        },
+        "resumed": {
+          "mbps": 27.211668380560432,
+          "p95_ms": 258.890385,
+          "sent": 11,
+          "received": 11,
+          "peak_ms": 258.890385,
+          "peak_start_ms": 5,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4241880,
+            "retx": 0,
+            "acked": 3803404,
+            "reordered": 0,
+            "peak_rtt_ms": 56.983,
+            "peak_unsent": 234664,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 78192,
+              "retx": 0,
+              "acked": 36312,
+              "reordered": 0,
+              "peak_rtt_ms": 45.783,
+              "peak_unsent": 234664
+            }
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 3997364,
+            "retx": 0,
+            "acked": 3835340,
+            "reordered": 0,
+            "peak_rtt_ms": 23.89,
+            "peak_unsent": 1020,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 58388,
+              "retx": 0,
+              "acked": 36672,
+              "reordered": 0,
+              "peak_rtt_ms": 20.123,
+              "peak_unsent": 108
+            }
+          }
+        }
+      }
+    },
+    {
+      "arm": "control",
+      "restarts": [],
+      "fr": {
+        "ack_plateau_ms": 0,
+        "sent": 8553064,
+        "retx": 27292,
+        "acked": 8525772,
+        "reordered": 0,
+        "peak_rtt_ms": 60.84,
+        "peak_unsent": 245280
+      },
+      "ru": {
+        "ack_plateau_ms": 0,
+        "sent": 8609768,
+        "retx": 0,
+        "acked": 8609768,
+        "reordered": 0,
+        "peak_rtt_ms": 46.114,
+        "peak_unsent": 211500
+      },
+      "cdn": {
+        "first": {
+          "mbps": 8.793062318183015,
+          "p95_ms": 489.212385,
+          "sent": 17,
+          "received": 17,
+          "peak_ms": 489.212385,
+          "peak_start_ms": 3210,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4286576,
+            "retx": 21500,
+            "acked": 4261672,
+            "reordered": 0,
+            "peak_rtt_ms": 56.695,
+            "peak_unsent": 220400,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 131768,
+              "retx": 0,
+              "acked": 128872,
+              "reordered": 0,
+              "peak_rtt_ms": 49.234,
+              "peak_unsent": 205556
+            }
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4300448,
+            "retx": 0,
+            "acked": 4295612,
+            "reordered": 0,
+            "peak_rtt_ms": 34.027,
+            "peak_unsent": 211500,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 127308,
+              "retx": 0,
+              "acked": 127344,
+              "reordered": 0,
+              "peak_rtt_ms": 18.264,
+              "peak_unsent": 5864
+            }
+          }
+        },
+        "resumed": {
+          "mbps": 7.5710404590489135,
+          "p95_ms": 494.549923,
+          "sent": 16,
+          "received": 16,
+          "peak_ms": 494.549923,
+          "peak_start_ms": 6,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4250164,
+            "retx": 5792,
+            "acked": 4244372,
+            "reordered": 0,
+            "peak_rtt_ms": 52.212,
+            "peak_unsent": 245280,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 178104,
+              "retx": 0,
+              "acked": 165072,
+              "reordered": 0,
+              "peak_rtt_ms": 48.35,
+              "peak_unsent": 245280
+            }
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4291364,
+            "retx": 0,
+            "acked": 4291364,
+            "reordered": 0,
+            "peak_rtt_ms": 21.549,
+            "peak_unsent": 78372,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 183340,
+              "retx": 0,
+              "acked": 173060,
+              "reordered": 0,
+              "peak_rtt_ms": 21.549,
+              "peak_unsent": 10388
+            }
+          }
+        }
+      }
+    },
+    {
+      "arm": "control",
+      "restarts": [],
+      "fr": {
+        "ack_plateau_ms": 0,
+        "sent": 8514468,
+        "retx": 0,
+        "acked": 8514468,
+        "reordered": 0,
+        "peak_rtt_ms": 69.174,
+        "peak_unsent": 232020
+      },
+      "ru": {
+        "ack_plateau_ms": 0,
+        "sent": 8566304,
+        "retx": 2896,
+        "acked": 8563408,
+        "reordered": 0,
+        "peak_rtt_ms": 37.009,
+        "peak_unsent": 10416
+      },
+      "cdn": {
+        "first": {
+          "mbps": 23.993760192439236,
+          "p95_ms": 209.828615,
+          "sent": 11,
+          "received": 11,
+          "peak_ms": 209.828615,
+          "peak_start_ms": 3,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4259428,
+            "retx": 0,
+            "acked": 4259428,
+            "reordered": 0,
+            "peak_rtt_ms": 69.174,
+            "peak_unsent": 192356
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4286220,
+            "retx": 2896,
+            "acked": 4282576,
+            "reordered": 0,
+            "peak_rtt_ms": 35.036,
+            "peak_unsent": 10416,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 252,
+              "retx": 0,
+              "acked": 252,
+              "reordered": 0,
+              "peak_rtt_ms": 34.749,
+              "peak_unsent": 0
+            }
+          }
+        },
+        "resumed": {
+          "mbps": 36.036706894665485,
+          "p95_ms": 297.173154,
+          "sent": 7,
+          "received": 7,
+          "peak_ms": 297.173154,
+          "peak_start_ms": 5,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4238672,
+            "retx": 0,
+            "acked": 4238504,
+            "reordered": 0,
+            "peak_rtt_ms": 64.948,
+            "peak_unsent": 232020,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 34876,
+              "retx": 0,
+              "acked": 6196,
+              "reordered": 0,
+              "peak_rtt_ms": 63.814,
+              "peak_unsent": 232020
+            }
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4262048,
+            "retx": 0,
+            "acked": 4261892,
+            "reordered": 0,
+            "peak_rtt_ms": 22.69,
+            "peak_unsent": 1332,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 93772,
+              "retx": 0,
+              "acked": 58876,
+              "reordered": 0,
+              "peak_rtt_ms": 22.69,
+              "peak_unsent": 252
+            }
+          }
+        }
+      }
+    },
+    {
+      "arm": "full-agent",
+      "restarts": [],
+      "fr": {
+        "ack_plateau_ms": 0,
+        "sent": 8589504,
+        "retx": 78168,
+        "acked": 8511284,
+        "reordered": 1000,
+        "peak_rtt_ms": 61.085,
+        "peak_unsent": 239144
+      },
+      "ru": {
+        "ack_plateau_ms": 0,
+        "sent": 8566572,
+        "retx": 0,
+        "acked": 8566572,
+        "reordered": 0,
+        "peak_rtt_ms": 35.769,
+        "peak_unsent": 401700
+      },
+      "cdn": {
+        "first": {
+          "mbps": 25.047010612231155,
+          "p95_ms": 196.096692,
+          "sent": 12,
+          "received": 12,
+          "peak_ms": 196.096692,
+          "peak_start_ms": 2,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4260364,
+            "retx": 6888,
+            "acked": 4253476,
+            "reordered": 508,
+            "peak_rtt_ms": 49.673,
+            "peak_unsent": 97580
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4288428,
+            "retx": 0,
+            "acked": 4288428,
+            "reordered": 0,
+            "peak_rtt_ms": 35.254,
+            "peak_unsent": 401700
+          }
+        },
+        "resumed": {
+          "mbps": 26.946158230424807,
+          "p95_ms": 244.756615,
+          "sent": 10,
+          "received": 10,
+          "peak_ms": 244.756615,
+          "peak_start_ms": 4,
+          "fr": {
+            "ack_plateau_ms": 0,
+            "sent": 4314140,
+            "retx": 71280,
+            "acked": 4242860,
+            "reordered": 492,
+            "peak_rtt_ms": 61.085,
+            "peak_unsent": 239144
+          },
+          "ru": {
+            "ack_plateau_ms": 0,
+            "sent": 4261364,
+            "retx": 0,
+            "acked": 4261364,
+            "reordered": 0,
+            "peak_rtt_ms": 33.585,
+            "peak_unsent": 192508,
+            "during_peak": {
+              "ack_plateau_ms": 0,
+              "sent": 21048,
+              "retx": 0,
+              "acked": 12216,
+              "reordered": 0,
+              "peak_rtt_ms": 23.965,
+              "peak_unsent": 0
+            }
+          }
+        }
+      }
+    }
+  ],
+  "handover": {
+    "capture": 74,
+    "samples": [
+      {
+        "seconds_since_switch": 22.829,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 24.944,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 26.619,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 28.348,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 30.056,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 31.824,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 33.566,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 35.315,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 37.076,
+        "agents": 2
+      },
+      {
+        "seconds_since_switch": 38.785,
+        "agents": 1
+      }
+    ]
+  },
+  "outage": {
+    "lanes": {
+      "0": {
+        "probes": 88,
+        "protected": 88,
+        "control": 108,
+        "nearby": 88,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 57,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 15,
+        "covered_offline": 15,
+        "post": 10,
+        "max_gap_ms": 513,
+        "verdict": "NO_DIRECT_OBSERVED"
+      },
+      "1": {
+        "probes": 88,
+        "protected": 88,
+        "control": 107,
+        "nearby": 88,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 56,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 16,
+        "covered_offline": 15,
+        "post": 9,
+        "max_gap_ms": 501,
+        "verdict": "NO_DIRECT_OBSERVED"
+      },
+      "2": {
+        "probes": 88,
+        "protected": 88,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 0,
+        "pre": 0,
+        "offline": 16,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 0,
+        "max_gap_ms": 501,
+        "verdict": "UNKNOWN"
+      },
+      "3": {
+        "probes": 88,
+        "protected": 88,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 0,
+        "pre": 0,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 0,
+        "max_gap_ms": 501,
+        "verdict": "UNKNOWN"
+      },
+      "4": {
+        "probes": 88,
+        "protected": 88,
+        "control": 107,
+        "nearby": 88,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 53,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 16,
+        "covered_offline": 15,
+        "post": 6,
+        "max_gap_ms": 594,
+        "verdict": "NO_DIRECT_OBSERVED"
+      },
+      "5": {
+        "probes": 88,
+        "protected": 88,
+        "control": 108,
+        "nearby": 88,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 56,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 17,
+        "covered_offline": 15,
+        "post": 9,
+        "max_gap_ms": 501,
+        "verdict": "NO_DIRECT_OBSERVED"
+      },
+      "6": {
+        "probes": 88,
+        "protected": 88,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 52,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 6,
+        "max_gap_ms": 594,
+        "verdict": "UNKNOWN"
+      },
+      "7": {
+        "probes": 88,
+        "protected": 88,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 56,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 9,
+        "max_gap_ms": 503,
+        "verdict": "UNKNOWN"
+      }
+    },
+    "vpn_checked": 12,
+    "down_ms": 8084,
+    "new_process_observed_ms": 1781
+  }
+}

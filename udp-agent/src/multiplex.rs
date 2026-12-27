@@ -89,6 +89,8 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool, po
     #[cfg(target_os = "linux")]
     let pacing = crate::channel_pacing::Writer::open();
     #[cfg(target_os = "linux")]
+    let mut stale = crate::ssh_path::StalePath::default();
+    #[cfg(target_os = "linux")]
     let pacing_stats = pacing.as_ref().map(|p| p.stats.clone());
     let mut stream = Stdio {
         #[cfg(target_os = "linux")]
@@ -193,6 +195,12 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool, po
             _=telemetry.tick()=>{
                 let s = endpoint.snapshot();
                 let d = &s.diagnostics;
+                #[cfg(target_os = "linux")]
+                if stale.expired(&d.heartbeat, s.send_queue_bytes != 0 || s.receive_queue_bytes != 0) {
+                    eprintln!("Multiplex stopped: SSH acknowledgements and flushed heartbeat stalled");
+                    endpoint.shutdown();
+                    break;
+                }
                 let signature = (s.active, s.peak, s.bytes_tx, s.bytes_rx, s.udp_drops, s.rejected,
                     d.tcp_errors, d.tcp_slow, d.tx_queue.over_100_ms, d.rx_hold.over_100_ms,
                     d.write_batch.over_100_ms,

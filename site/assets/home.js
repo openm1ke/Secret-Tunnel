@@ -82,3 +82,39 @@
   chooser.hidden = false;
   choose(/Android/i.test(navigator.userAgent) ? "android" : "desktop");
 })();
+
+// A local illustration of per-app rules. No network, storage or real profile.
+(() => {
+  const demo = document.querySelector("#demo");
+  const apps = [...demo.querySelectorAll("fieldset input")];
+  const guard = demo.querySelector(".demo-guard input");
+  const connection = demo.querySelector(".demo-connection");
+  const toggle = connection.querySelector("button");
+  const note = demo.querySelector('[role="status"]');
+  let online = true;
+  function show() {
+    const picked = apps.filter(app => app.checked);
+    const route = online ? "Через сервер" : guard.checked ? "Заблокировано" : "Возможен прямой выход";
+    for (const app of apps) {
+      const row = app.closest("label");
+      row.querySelector("span").textContent = app.checked ? route : "Напрямую";
+      row.classList.toggle("interrupted", !online && app.checked);
+    }
+    connection.querySelector("span").textContent = online ? "Сервер подключён" : "Связь прервана";
+    toggle.textContent = online ? "Имитировать обрыв" : "Восстановить связь";
+    note.textContent = !picked.length ? "Все приложения идут напрямую. Выберите хотя бы одно для примера."
+      : picked.map(app => app.value).join(", ") + " — " + route.toLowerCase() + ". " +
+        (online ? "В примере перехват работает." : guard.checked
+          ? "В примере блокировка действует до восстановления связи."
+          : "Без блокировки приложение может выйти в сеть мимо сервера.");
+  }
+  demo.addEventListener("change", show);
+  toggle.addEventListener("click", () => { online = !online; show(); });
+  demo.querySelector(".demo-reset").addEventListener("click", () => {
+    for (const input of [...apps, guard]) input.checked = input.defaultChecked;
+    online = true;
+    show();
+  });
+  show();
+  demo.hidden = false;
+})();

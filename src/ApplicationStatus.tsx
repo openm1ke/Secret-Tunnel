@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { CircleHelp, X } from "lucide-react";
 import type { InstalledApp, RedirectStatus, TunnelStatus } from "./appModel";
 import { formatBytes } from "./components";
-import { probeLifetime } from "./connectionView";
+import { currentProbeAge } from "./connectionView";
 import { t } from "./i18n";
 
 export function AppInfoButton({ app, open }: { app: InstalledApp; open: (app: InstalledApp) => void }) {
@@ -65,8 +65,7 @@ export function SetupProgress({ fresh, status, redirect, server, matches, choosi
 }) {
   const captured = fresh && matches && status.state === "running" && redirect.running && !redirect.starting && !redirect.last_error;
   const report = status.checks?.report;
-  const age = report ? Date.now() - report.checked_at * 1000 : Infinity;
-  const recent = report && status.started_at && report.checked_at >= status.started_at && age >= -5000 && age <= probeLifetime;
+  const recent = currentProbeAge(report?.checked_at, status.started_at, Date.now()) !== null;
   const probes = (["tcp", "udp", "dns"] as const).map(key => report?.[key]?.status);
   const result = status.checks?.running ? t("Проверяем соединение")
     : !recent ? t("Проверьте соединение")

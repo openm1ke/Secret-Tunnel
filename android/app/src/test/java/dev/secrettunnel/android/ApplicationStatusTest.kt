@@ -36,15 +36,15 @@ class ApplicationStatusTest {
     }
     @Test fun onlyCompleteFreshProbeCanSucceed() {
         val data = JSONObject("""{"report":{"checked_at":1000,"tcp":{"status":"passed"},"udp":{"status":"passed"},"dns":{"status":"passed"}}}""")
-        val passed = probeSummary(data,1_000_000)
+        val passed = probeSummary(data,1_000_000,300_000)
         assertNotNull(passed)
-        assertNull(probeSummary(data,1_121_000))
-        assertNull(probeSummary(data,990_000))
-        assertNull(probeSummary(data.put("running",true),1_000_000))
+        assertNull(probeSummary(data,1_121_000,300_000))
+        assertNull(probeSummary(data,990_000,300_000))
+        assertNull(probeSummary(data.put("running",true),1_000_000,300_000))
         data.put("running",false)
         data.getJSONObject("report").remove("udp")
-        assertNotEquals(passed,probeSummary(data,1_000_000))
+        assertNotEquals(passed,probeSummary(data,1_000_000,300_000))
         data.getJSONObject("report").getJSONObject("dns").put("status","failed")
-        assertNotEquals(passed,probeSummary(data,1_000_000))
+        assertNotEquals(passed,probeSummary(data,1_000_000,300_000))
     }
 }

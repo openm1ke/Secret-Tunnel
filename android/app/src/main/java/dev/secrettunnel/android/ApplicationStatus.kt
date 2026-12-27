@@ -45,11 +45,17 @@ internal fun applicationStatus(
         route.ifBlank { tr("Маршрут уточняется") }, protection, pending, true)
 }
 
-internal fun probeSummary(checks: org.json.JSONObject?, now: Long): String? {
+// Timestamps have second precision. The first second may still contain a previous session.
+internal fun currentProbeAge(report: org.json.JSONObject?, now: Long, sessionAge: Long?): Long? {
+    val checked = report?.optLong("checked_at") ?: return null
+    if (sessionAge == null || checked <= (now - sessionAge) / 1000) return null
+    return (now - checked * 1000).takeIf { it in -5000..120_000 }?.coerceAtLeast(0)
+}
+
+internal fun probeSummary(checks: org.json.JSONObject?, now: Long, sessionAge: Long?): String? {
     if (checks?.optBoolean("running") == true) return null
     val report = checks?.optJSONObject("report") ?: return null
-    val checked = report.optLong("checked_at")
-    if (checked !in (now / 1000 - 120)..(now / 1000 + 5)) return null
+    if (currentProbeAge(report, now, sessionAge) == null) return null
     val outcomes = listOf("tcp", "udp", "dns").map { report.optJSONObject(it)?.optString("status") }
     return when {
         outcomes.all { it == "passed" } -> tr("TCP, UDP и DNS отвечают")

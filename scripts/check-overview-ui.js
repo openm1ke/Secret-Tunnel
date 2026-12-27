@@ -34,9 +34,20 @@ async page => {
         if (method === "wizard_access") {
           f.config.servers = [profile("s", "Demo")];
           f.config.selected_server_id = "s";
-          f.config.settings.redirect_processes = ["demo.exe"];
+          f.config.settings.redirect_processes = [];
           f.demo = true;
           return "s";
+        }
+        if (method === "save_application_settings" || method === "save_settings") {
+          Object.assign(f.config.settings, args.patch ?? args.settings);
+          return structuredClone(f.config);
+        }
+        if (method === "start_redirect") {
+          if (f.status.state !== "running" || !f.config.settings.macos_app_guard ||
+            !f.config.settings.redirect_processes.includes("demo.exe")) throw Error("Missing required first-run choices");
+          f.redirect.running = true;
+          f.redirect.application_guard = {active:true,ready:true,error:""};
+          return "accepted";
         }
         if (method === "wizard_finish") return "ok";
         if (method === "scan_installed_applications" && f.demo)
@@ -192,19 +203,29 @@ async page => {
   await button("Доверять и настроить").click();
   await button("Выбрать приложения").click();
   await button("Далее к подключению").waitFor();
+  await button("Как работает Demo").waitFor();
+  assert(await button("Далее к подключению").isDisabled(),"Skipped empty application selection");
+  await page.locator(".appsPanel input.switch").first().check();
+  await page.locator('.appApplyState[data-state="saved"]').waitFor();
+  await page.locator(".appGuardSettings input").check();
+  await page.locator('.appApplyState[data-state="saved"]').waitFor();
   await button("Как работает Demo").click();
   const dialog = page.locator("dialog.appDetails[open]");
   assert((await dialog.innerText()).includes("Подключите туннель"),"Saved rule must not claim capture");
   await page.keyboard.press("Escape");
   await button("Далее к подключению").click();
+  await button("Старт").click();
+  await phase("starting");
   await update({status:{state:"running",server_name:"Demo",server_id:"s",ssh_route:["Demo"]},redirect:{running:false,starting:false,last_error:""}});
   await page.getByText("Сервер подключён. Перехват приложений выключен.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:/^Включить перехват/}).click();
+  await page.waitForFunction(()=>window.__overview.redirect.running);
   const now = await page.evaluate(() => Math.floor(Date.now()/1000));
   const ok = {status:"passed"};
-  const report = {checked_at:now,tcp:ok,udp:ok,dns:ok};
+  const report = {checked_at:now+1,tcp:ok,udp:ok,dns:ok};
   const session = {server:"Demo",active:true,started_at:now-10,apps:[{name:"Demo",rx:1024,tx:64}]};
   const guide = page.locator(".setupProgress");
-  await update({redirect:{running:true},status:{started_at:now,checks:{running:false,report}},sessions:[session]},3600);
+  await update({status:{started_at:now,checks:{running:false,report}},sessions:[session]},3600);
   await guide.getByText("TCP, UDP и DNS отвечают").waitFor();
   assert(!(await guide.innerText()).includes("Замечен трафик"),"Earlier session counted as app traffic");
   await update({sessions:[{...session,started_at:now}]},4000);
@@ -215,6 +236,10 @@ async page => {
   assert(!(await guide.innerText()).includes("DNS отвечают"),"Stale probe treated as current");
   await page.locator(".setupProgress button").first().click();
   await page.locator(".privacyPanel").waitFor();
+  const help = page.locator(".troubleshoot");
+  await help.locator("summary").click();
+  await help.getByText("Приложение не открывается",{exact:true}).click();
+  await help.getByText("Нужна свежая проверка",{exact:true}).waitFor();
   await button("Серверы").click();
   await button("Мои устройства").click();
   assert((await dialog.innerText()).includes("Отзыв общего ключа"),"Missing key sharing warning");

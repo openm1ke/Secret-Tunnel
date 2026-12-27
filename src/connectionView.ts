@@ -5,6 +5,13 @@ import { t } from "./i18n";
 export const sampleLifetime = 10_000;
 export const probeLifetime = 120_000;
 
+// A report in the start second could belong to the previous session.
+export function currentProbeAge(checked: number | undefined, started: number | null, now: number) {
+  if (!checked || !started || Math.floor(checked) <= started) return null;
+  const age = now - checked * 1000;
+  return age >= -5000 && age <= probeLifetime ? Math.max(0, age) : null;
+}
+
 export function sessionInProgress(state: string) {
   return ["running", "starting", "reconnecting", "stopping"].includes(state);
 }

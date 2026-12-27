@@ -743,7 +743,10 @@ function App() {
               </div>
             </div>
           </header>
-          {activeTab === "privacy" && <PrivacyPanel status={status} redirect={redirect} sampledAt={sampledAt} latest={latest}
+          {activeTab === "privacy" && <PrivacyPanel
+            help={{ configured: config.servers.length > 0, filesAvailable, onNavigate: setActiveTab,
+              noApps: windowsRouteMode === "selected" && !settingsDraft.redirect_processes.length && !domainRulesOn && !systemDnsRequested }}
+            status={status} redirect={redirect} sampledAt={sampledAt} latest={latest}
             onCheck={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}
             onApplications={() => setActiveTab("applications")} onSettings={() => setActiveTab("settings")}/>}
           {activeTab === "connect" && setupProgress}

@@ -139,12 +139,14 @@ class MainActivity:LocalizedActivity() {
     private var privacyView:PrivacyStatusView?=null
     private var coreEvents:CoreSessionEvents?=null
     private var corePhase:CorePhase?=null
+    private var coreFailure: CoreErrorCode? = null
     private var coreGeneration = -1L
     private fun observeCoreSession(){
         if(coreEvents!=null)return
         coreEvents=runCatching{CoreSessionEvents {snapshot->
             val changed=corePhase!=snapshot.phase||coreGeneration!=snapshot.generation
             corePhase=snapshot.phase;coreGeneration=snapshot.generation
+            coreFailure = snapshot.error.takeIf { snapshot.phase == CorePhase.FAILED }
             lastStatus.put("running",snapshot.phase==CorePhase.CONNECTED)
                 .put("starting",snapshot.phase==CorePhase.CONNECTING||snapshot.phase==CorePhase.RECONNECTING)
                 .put("rx",snapshot.rx).put("tx",snapshot.tx)
@@ -232,6 +234,7 @@ class MainActivity:LocalizedActivity() {
         store=SettingsStore(this);selected.addAll(store.packages);protectedApps.addAll(store.protectedPackages)
         applyAppearance(store.appearance.isDark(resources.configuration))
         page=savedInstanceState?.getString("page")?.takeUnless{isTv&&it=="more"}?:"home"
+        helpTopic = savedInstanceState?.getString("helpTopic")?.takeIf { it.isEmpty() || it in troubleshooter.options }
         setupGuide = savedInstanceState?.getBoolean("setupGuide") ?: false
         phoneParent = savedInstanceState?.getString("phoneParent") ?: "more"
         appFilterSelected = savedInstanceState?.getBoolean("selectedOnly") ?: false
@@ -304,6 +307,7 @@ class MainActivity:LocalizedActivity() {
         }
         coreEvents?.close();coreEvents=null;main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
     override fun onSaveInstanceState(out:Bundle){
+        out.putString("helpTopic", helpTopic)
         out.putBoolean("setupGuide", setupGuide)
         out.putString("phoneParent", phoneParent)
         out.putBoolean("selectedOnly", appFilterSelected)
@@ -351,6 +355,11 @@ class MainActivity:LocalizedActivity() {
     override fun onBackPressed(){if(::store.isInitialized)handleBack() else finish()}
     private fun handleBack(){when{
         startupFailed->finish()
+        page=="privacy" && helpTopic!=null->{
+            helpTopic = if (helpTopic.isNullOrEmpty()) null else ""
+            refreshAdvice?.invoke()
+            if (!content.isInTouchMode) content.findViewWithTag<View>("advice:toggle")?.requestFocus()
+        }
         page.endsWith("Editor")->go(if(page=="serverEditor")"servers" else "proxies")
         page=="help"->go("about")
         page in moreSections->go(phoneParent)
@@ -386,7 +395,7 @@ class MainActivity:LocalizedActivity() {
         }
         val enteringApps = destination == "apps" && page != destination
         val changed = page != destination
-        if (changed) revealIp = false
+        if (changed) { revealIp = false; helpTopic = null }
         if (isTv && destination == "privacy" && !content.hasFocus()) phoneParent = "home"
         page=destination;formDraft=null;render()
         if (!isTv && changed && content.isInTouchMode) content.enterPhonePage()
@@ -437,6 +446,7 @@ class MainActivity:LocalizedActivity() {
         phoneOverview = null; healthPanel = null; trafficPanel = null; sessionTechnical = null
         heroTitle=null;heroDetail=null;connectButton=null;downSpeed=null;upSpeed=null;downTotal=null;upTotal=null;chart=null;logView=null
         observationSerial++;observationBusy=false;observationText=null;observationCapture=null;observationState=null
+        refreshAdvice=null
         privacyView=null
         setupNext = null
         appAdapter = null
@@ -597,6 +607,8 @@ class MainActivity:LocalizedActivity() {
         lastStatusSampleAt = SystemClock.elapsedRealtime()
     }
 
+    private fun sessionAge() = TunnelVpnService.sessionBeganAt?.let { SystemClock.elapsedRealtime() - it }
+
     private fun forwardingConfirmed(): Boolean {
         val age = lastStatusSampleAt?.let { SystemClock.elapsedRealtime() - it } ?: return false
         return TunnelVpnService.active && TunnelVpnService.phase == "Работает" &&
@@ -630,7 +642,7 @@ class MainActivity:LocalizedActivity() {
             val confirmed = forwardingConfirmed()
             val checks = if (confirmed) lastStatus.optJSONObject("checks") else null
             val running = checks?.optBoolean("running") == true
-            val result = probeSummary(checks, System.currentTimeMillis())
+            val result = probeSummary(checks, System.currentTimeMillis(), sessionAge())
             update(title, when {
                 !confirmed && TunnelVpnService.active -> tr("Проверяем соединение")
                 !confirmed -> tr("Подключите туннель для проверки")
@@ -700,6 +712,14 @@ class MainActivity:LocalizedActivity() {
             body.addView(this, spaced(12))
         }
         val health=card()
+        health.addView(button(tr("Что-то не работает?")) {
+            go("privacy")
+            if (page == "privacy") {
+                helpTopic = ""
+                refreshAdvice?.invoke()
+                if (!content.isInTouchMode) content.findViewWithTag<View>("advice:toggle")?.requestFocus()
+            }
+        }, spaced(8))
         connectionLayers=label("",14,true).also{health.addView(it)}
         if (!isTv) {
             health.background = null
@@ -884,17 +904,114 @@ class MainActivity:LocalizedActivity() {
 
     }
 
+    private val troubleshooter by lazy {
+        Troubleshooter(JSONObject(assets.open("troubleshooting.json").bufferedReader().use { it.readText() }))
+    }
+    private var helpTopic: String? = null
+    private var refreshAdvice: (() -> Unit)? = null
+
+    private fun troubleshootingPanel() {
+        val guide = troubleshooter
+        val panel = card()
+        val choices = column()
+        val result = column()
+        val title = label("", 17, true)
+        val step = label("", 15)
+        val evidence = label("", 13, false, palette.muted)
+        var destination = ""
+        val open = button("", true) {
+            if (destination == "speed") speedDirect = false
+            if (destination.isNotEmpty()) go(destination)
+        }.apply { tag = "advice:open" }
+        val check = button(tr("Запустить проверку")) {
+            if (forwardingConfirmed() && lastStatus.optJSONObject("checks")?.optBoolean("running") != true) {
+                val error = NativeBridge.checkConnection()
+                if (error.isNotBlank()) toast(tr("Проверка не запустилась. Попробуйте ещё раз."))
+                sampleStatus()
+                refreshAdvice?.invoke()
+            }
+        }.apply { tag = "advice:probe" }
+        val change = button(tr("Другая проблема")) {
+            helpTopic = ""
+            refreshAdvice?.invoke()
+            if (!panel.isInTouchMode) choices.getChildAt(1).requestFocus()
+        }
+        val toggle = button(tr("Что-то не работает?")) {
+            helpTopic = if (helpTopic == null) "" else null
+            refreshAdvice?.invoke()
+            if (helpTopic != null && !panel.isInTouchMode) choices.getChildAt(1).requestFocus()
+        }
+        toggle.tag = "advice:toggle"
+        body.addView(toggle)
+        body.addView(panel, spaced(8))
+        choices.addView(label(tr("Выберите, что случилось"), 16, true))
+        for ((key, name) in guide.options) {
+            choices.addView(button(tr(name)) {
+                helpTopic = key
+                refreshAdvice?.invoke()
+                if (!panel.isInTouchMode) when {
+                    open.isShown -> open.requestFocus()
+                    check.isShown -> check.requestFocus()
+                    else -> change.requestFocus()
+                }
+                panel.post { if (panel.isShown) pageScroll?.scrollTo(0, 0) }
+            }, spaced(8))
+        }
+        panel.addView(choices)
+        panel.addView(result)
+        result.addView(title)
+        for (line in listOf(step, evidence, open, check, change)) result.addView(line, spaced(10))
+        val configured = store.servers().any { it.host.isNotBlank() }
+        val actions = mapOf("servers" to tr("Открыть серверы"), "home" to tr("Перейти к подключению"),
+            "apps" to tr("Открыть приложения"), "files" to tr("Открыть файлы"),
+            "settings" to tr("Открыть настройки"), "speed" to tr("Перейти к замеру скорости"))
+        refreshAdvice = refresh@{
+            val topic = helpTopic
+            panel.visibility = if (topic == null) View.GONE else View.VISIBLE
+            choices.visibility = if (topic.isNullOrEmpty()) View.VISIBLE else View.GONE
+            result.visibility = if (topic.isNullOrEmpty()) View.GONE else View.VISIBLE
+            if (topic.isNullOrEmpty()) return@refresh
+            val pending = TunnelVpnService.appliedApps?.let {
+                it.packages != selected || it.guarded != protectedApps
+            } ?: false
+            val advice = guide.diagnose(topic, configured, TunnelVpnService.active, TunnelVpnService.phase,
+                forwardingConfirmed(), pending, lastStatus, System.currentTimeMillis(),
+                sessionAge(), coreFailure)
+            update(title, advice.title)
+            update(step, advice.step)
+            destination = advice.action
+            open.visibility = if (destination in actions) View.VISIBLE else View.GONE
+            update(open, actions[destination].orEmpty())
+            evidence.visibility = if (advice.canCheck && !advice.checking) View.VISIBLE else View.GONE
+            update(evidence, (advice.age?.let {
+                tr("Проверено {0} с назад", it) + " · " + tr("Ответы через туннель не подтверждают работу конкретного приложения.")
+            } ?: tr("Проверка отправит тестовые запросы через туннель. Настройки останутся прежними.")) +
+                (advice.rtt?.let { "\n" + tr("Задержка до агента · {0} мс", it) } ?: ""))
+            check.visibility = if (advice.canCheck) View.VISIBLE else View.GONE
+            check.setActionAvailable(!advice.checking)
+            update(check, when {
+                advice.checking -> tr("Проверяем TCP, UDP и DNS…")
+                advice.age == null -> tr("Запустить проверку")
+                else -> tr("Проверить ещё раз")
+            })
+        }
+    }
+
     private fun privacyPage() {
+        troubleshootingPanel()
         privacyView=PrivacyStatusView(uiContext,palette,{
             attempt { val error=NativeBridge.checkConnection();if(error.isNotBlank())toast(error) }
-        },{go("connections")},{go("settings")}).also{body.addView(it)}
+        },{go("connections")},{go("settings")}).also{body.addView(it,spaced(16))}
         refreshPrivacy(TrafficMeter.Rate(0.0,0.0))
     }
     private fun refreshPrivacy(rate:TrafficMeter.Rate) {
-        // A service that has never started is an observed idle state, not failed IPC.
-        val age=if(lastStatus.length()==0&&!TunnelVpnService.active)0L else lastStatusSampleAt?.let{SystemClock.elapsedRealtime()-it}?:Long.MAX_VALUE
-        privacyView?.show(PrivacyStatus.snapshot(lastStatus,age,TunnelVpnService.phase,TunnelVpnService.interceptionActive,
-            TunnelVpnService.protectedCount,System.currentTimeMillis(),rate),age)
+        refreshAdvice?.invoke()
+        // Core events populate counters even while idle. Never reuse an earlier VPN's report.
+        val active = TunnelVpnService.active
+        val age = if (!active) 0L else lastStatusSampleAt?.let { SystemClock.elapsedRealtime() - it } ?: Long.MAX_VALUE
+        privacyView?.show(PrivacyStatus.snapshot(if (active) lastStatus else JSONObject(), age,
+            TunnelVpnService.phase, active && TunnelVpnService.interceptionActive,
+            if (active) TunnelVpnService.protectedCount else 0, System.currentTimeMillis(), rate, sessionAge()), age)
     }
 
     private fun refreshConnectionHealth() {
@@ -929,17 +1046,18 @@ class MainActivity:LocalizedActivity() {
         }
         update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute)+routeInfo+retryInfo+systemVpn)
         val checks=lastStatus.optJSONObject("checks")
-        val usable=connected && phase=="Работает"
+        val usable=forwardingConfirmed()
         val hasTransport=usable && lastStatus.optJSONObject("health")!=null
         transportDetailsButton?.visibility=if(hasTransport)View.VISIBLE else View.GONE
         connectionTransport?.visibility=if(hasTransport && transportExpanded)View.VISIBLE else View.GONE
         if(hasTransport && transportExpanded) update(connectionTransport,ConnectionTransport.describeSession(lastStatus,TunnelVpnService.connectedRoute))
         val running=usable && checks?.optBoolean("running")==true
         val report=if(usable)checks?.optJSONObject("report") else null
+        val expired = report != null && currentProbeAge(report, System.currentTimeMillis(), sessionAge()) == null
         val labels=listOf("tcp" to "TCP","udp" to "UDP","dns" to "DNS","ipv6" to "IPv6")
         val summary=labels.joinToString("\n") { (key,label) ->
             val result=report?.optJSONObject(key)
-            val value=if(running)tr("Проверяем…") else when(result?.optString("status")) {
+            val value=if(running)tr("Проверяем…") else if (expired) tr("Результат устарел") else when(result?.optString("status")) {
                 "passed" -> tr("{0} мс", result.optLong("ms"))
                 "failed" -> result.optString("detail").ifBlank{tr("Нет ответа")}
                 "unverified" -> tr("Не подтверждено")

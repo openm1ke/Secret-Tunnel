@@ -6,14 +6,14 @@ import org.json.JSONObject
 internal object PrivacyStatus {
     data class Row(val id:String,val title:String,val value:String,val detail:String,val caution:Boolean=false)
     data class Snapshot(val fresh:Boolean,val connected:Boolean,val checking:Boolean,val rows:List<Row>)
-    fun snapshot(status:JSONObject,sampleAge:Long,phase:String,interception:Boolean,protectedCount:Int,now:Long,rate:TrafficMeter.Rate):Snapshot {
+    fun snapshot(status:JSONObject,sampleAge:Long,phase:String,interception:Boolean,protectedCount:Int,now:Long,rate:TrafficMeter.Rate,sessionAge:Long?):Snapshot {
         val fresh=sampleAge in 0..10_000
         val connected=fresh&&phase=="Работает"&&status.optBoolean("running")
         val checks=if(connected)status.optJSONObject("checks") else null
         val checking=checks?.optBoolean("running")==true
         val report=checks?.optJSONObject("report")
-        val probeAge=report?.let{now-it.optLong("checked_at")*1000}?:Long.MAX_VALUE
-        val current=probeAge in -5000..120_000
+        val probeAge=currentProbeAge(report,now,sessionAge) ?: Long.MAX_VALUE
+        val current=probeAge != Long.MAX_VALUE
         val security=if(connected)status.optJSONObject("ssh_security") else null
         val hops=security?.optJSONArray("hops")
         val route=hops?.let{array->(0 until array.length()).joinToString(" → "){array.getJSONObject(it).optString("name")}}.orEmpty()

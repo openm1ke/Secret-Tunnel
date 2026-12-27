@@ -1,8 +1,9 @@
+import Troubleshooter, { type HelpContext } from "./Troubleshooter";
 import { useEffect, useState } from "react";
 import { Activity, RefreshCcw } from "lucide-react";
 import type { RedirectStatus, TunnelStatus } from "./appModel";
 import { formatBitRate, type TrafficPoint } from "./components";
-import { currentPoint, sampleLifetime, probeLifetime } from "./connectionView";
+import { currentPoint, sampleLifetime, currentProbeAge } from "./connectionView";
 import { windowsSystemDnsStatus } from "./DnsSettings";
 import RecoveryStatus from "./RecoveryStatus";
 import { t, translateMessage } from "./i18n";
@@ -38,7 +39,8 @@ function Observation({ title, value, note, caution = false }: { title: string; v
   return <section className="observation"><h3>{title}</h3><p className={`privacyValue${caution ? " privacyCaution" : ""}`}>{value}</p><p>{note}</p></section>;
 }
 
-export default function PrivacyPanel({ status, redirect, sampledAt, latest, onCheck, onApplications, onSettings }: {
+export default function PrivacyPanel({ status, redirect, sampledAt, latest, onCheck, onApplications, onSettings, help }: {
+  help: HelpContext;
   status: TunnelStatus; redirect: RedirectStatus; sampledAt: number | null; latest?: TrafficPoint;
   onCheck: () => Promise<void>; onApplications: () => void; onSettings: () => void;
 }) {
@@ -53,8 +55,8 @@ export default function PrivacyPanel({ status, redirect, sampledAt, latest, onCh
   const guard = fresh ? redirect.application_guard : null;
   const checks = connected ? status.checks : null;
   const report = checks?.report;
-  const probeAge = report ? tick.wall - report.checked_at * 1000 : Infinity;
-  const currentReport = probeAge >= -5000 && probeAge <= probeLifetime;
+  const probeAge = currentProbeAge(report?.checked_at, status.started_at, tick.wall);
+  const currentReport = probeAge !== null;
   const interception = fresh && redirect.running;
   const checking = requested || !!checks?.running;
   const point = connected ? currentPoint(latest, status.started_at, tick.wall) : undefined;
@@ -65,6 +67,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, latest, onCh
   const route = security?.hops.map(hop => hop.name).join(" → ");
   return <article className="privacyPanel" aria-label={t("Приватность")}>
     <h2 className="visuallyHidden">{t("Приватность")}</h2>
+    <Troubleshooter {...help} status={status} redirect={redirect} fresh={fresh} now={tick.wall} checking={checking} onCheck={check}/>
     <section className="privacyCard" aria-label={t("Результаты проверок")}>
       <header className="privacySectionHeading">
         <h3><Activity size={17}/>{t("Результаты проверок")}</h3>
@@ -92,7 +95,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, latest, onCh
       </header>
       <Observation title={t("Туннель SSH")} value={!fresh ? t("Нет свежих данных") : connected ? t("Подключён") : t("Не подключён")}
         note={connected ? route || t("Маршрут SSH не подтверждён телеметрией") : t("Подключите туннель, чтобы проверить действующий маршрут.")}/>
-      <Observation title={t("Перехват приложений")} value={!fresh ? t("Нет свежих данных") : redirect.starting ? t("Запускается") : interception ? t("Работает") : t("Выключен")}
+      <Observation title={t("Перехват приложений")} value={!fresh ? t("Нет свежих данных") : redirect.starting ? t("Запускается") : redirect.last_error ? t("Ошибка перехвата") : interception ? t("Работает") : t("Выключен")}
         note={t("Передачу отдельных программ можно проверить в наблюдаемых соединениях.")}/>
       <Observation title={t("DNS текущего сеанса")} value={dns ? dns.resolver : t("Нет данных в этом сеансе")}
         note={dns ? dns.domains === "selected" ? t("Домены SOCKS и захваченный DNS используют выбранный резолвер на VPS.")

@@ -75,6 +75,37 @@ class RemoteFocusTest {
         await("Lost app after returning from diagnostics") { activity.currentFocus?.tag == original }
     }
 
+    @Test fun helpForFirstConnection() = runScreen { activity ->
+        fun find(text: String) = views(activity.window.decorView).filterIsInstance<TextView>()
+            .firstOrNull { it.isShown && it.text == tr(text) }
+        test.runOnMainSync {
+            val details = views(activity.window.decorView).first {
+                it.isClickable && (it.contentDescription?.startsWith(tr("Диагностика и проверки")) == true ||
+                    (it as? TextView)?.text == tr("Диагностика и проверки"))
+            }
+            details.performClick()
+        }
+        await("Troubleshooter missing") { find("Что-то не работает?") != null }
+        test.runOnMainSync { assertTrue(find("Что-то не работает?")!!.requestFocus()) }
+        test.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        await("No problem selection") { find("Видео зависает") != null }
+        await("Idle counters should not imply a failed sample") {
+            find("Не подключён") != null && find("Нет свежих данных от приложения") == null
+        }
+        test.runOnMainSync { assertTrue(find("Видео зависает")!!.requestFocus()) }
+        test.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+        await("Missing first server guidance") {
+            find("Добавьте сервер") != null && find("Открыть серверы") != null && find("Запустить проверку") == null
+        }
+        test.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await("Back must allow changing the problem") { find("Видео зависает") != null }
+        test.runOnMainSync { find("Не работают звонки")!!.performClick() }
+        await("No server shortcut") { find("Открыть серверы") != null }
+        test.runOnMainSync { find("Открыть серверы")!!.performClick() }
+        await("Server shortcut went to the wrong page") { find("Мои устройства") != null }
+        assertFalse(TunnelVpnService.active)
+    }
+
     @Test fun rebuiltControlsAndGuidedSetup() = runScreen { activity ->
         fun controls() = views(activity.window.decorView)
         test.runOnMainSync {

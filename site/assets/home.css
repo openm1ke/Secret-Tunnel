@@ -159,3 +159,34 @@
   .tour-image img.changed { animation: reveal .25s ease-out; }
   .tour-feature[aria-pressed="true"] small { animation: reveal .18s ease-out; }
 }
+
+.route-demo:not([hidden]), .trust > div { display: grid; align-items: start; gap: clamp(24px, 5vw, 72px); }
+.route-demo, .trust { padding-block: clamp(40px, 6vw, 80px); }
+.route-demo { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); border-top: 1px solid var(--soft); }
+.route-demo h2 { max-width: 15ch; }
+.route-demo p, .trust p { margin: 14px 0; color: var(--copy); }
+.demo-board { background: var(--mist); border-radius: 22px; padding: clamp(16px, 3vw, 32px); }
+.demo-board fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.demo-board legend, .trust h3 { font-weight: 600; font-size: 20px; }
+.demo-board label, .demo-connection, .demo-connection strong { display: flex; align-items: center; gap: 12px; }
+.demo-board label { min-height: 52px; cursor: pointer; font-size: 16px; }
+.demo-board input { flex: none; width: 20px; height: 20px; accent-color: var(--action); margin: 0; }
+.demo-board fieldset label { border-bottom: 1px solid var(--line); }
+.demo-board label span { margin-left: auto; text-align: right; font-size: 15px; color: var(--muted); }
+.demo-board input:checked + span { color: var(--action); font-weight: 500; }
+.demo-board .interrupted input:checked + span { color: var(--amber-ink); }
+.demo-guard { padding-block: 12px; }
+.demo-connection { justify-content: space-between; flex-wrap: wrap; margin-top: 10px; }
+.demo-connection strong { font-weight: 550; }
+.demo-connection button { background: var(--action); color: var(--on-action); }
+.demo-board button { cursor: pointer; font-size: 15px; min-height: 44px; }
+.route-demo .demo-note, .demo-board p, .trust > p { font-size: 16px; color: var(--muted); }
+.demo-board p { margin-bottom: 0; }
+.trust { border-bottom: 1px solid var(--soft); }
+.trust > div { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-block: 34px; gap: 32px; }
+.trust .text-link { font-size: 16px; }
+@media (max-width: 850px) {
+  .route-demo, .trust > div { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .route-demo h2 { max-width: none; }
+  .trust p { margin-block: 8px; }
+}

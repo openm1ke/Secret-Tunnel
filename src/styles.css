@@ -1302,3 +1302,14 @@ button.appInfoButton:hover { background: var(--accent-wash); color: var(--accent
 .setupProgress { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-radius: var(--radius-small); padding: 12px 16px; background: var(--accent-wash); }
 .setupProgress span { flex: 1 1 220px; overflow-wrap: anywhere; }
 .appsPanel > .setupProgress { margin: 16px 20px 0; }
+
+.troubleshoot summary { display: flex; gap: 9px; align-items: center; cursor: pointer; font-weight: 600; }
+.troubleshoot summary::-webkit-details-marker { display: none; }
+.troubleshoot summary svg { color: var(--accent); }
+.troubleshoot summary svg:last-child { margin-left: auto; }
+.troubleshoot[open] summary svg:last-child { transform: rotate(180deg); }
+.symptoms, .helpActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.symptoms button, .helpActions button { white-space: normal; height: auto; min-height: 36px; }
+.symptoms [aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
+.advice { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.advice [role=status] p { color: var(--ink); font-size: 14px; line-height: 1.5; }

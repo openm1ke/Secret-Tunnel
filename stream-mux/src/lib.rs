@@ -649,7 +649,8 @@ impl Endpoint {
             slots: Arc::new(Semaphore::new(4096)),
             control_slots: Arc::new(Semaphore::new(receive_slot_budget + limit * 4 + 64)),
             heartbeat: Mutex::new(heartbeat::Heartbeat::new(config.heartbeat_initiator)),
-            tcp_flight: tcp_flight::TcpFlight::new(
+            tcp_flight: tcp_flight::TcpFlight::for_role(
+                role,
                 config.outbound_bytes,
                 config.tcp_interactive_bytes,
             ),
@@ -1618,6 +1619,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
     let mut scheduled = scheduler::Scheduler::default();
     let mut controls = 0usize;
     let mut buffer = Vec::with_capacity(65536);
+    let mut batch = Vec::new();
     // Short writes also bound what ChannelStream can enqueue per message.
     // flush() alone does not confirm network delivery in russh.
     const BATCH_TARGET: usize = TCP_CHUNK + wire::HEADER;
@@ -1642,7 +1644,6 @@ async fn write_loop<W: AsyncWrite + Unpin>(
             }
         };
         buffer.clear();
-        let mut batch = Vec::new();
         let mut next = Some(first);
         while let Some(frame) = next {
             let id = frame.frame.id;
@@ -1776,7 +1777,9 @@ async fn write_loop<W: AsyncWrite + Unpin>(
                 count.fetch_add(1, Ordering::Relaxed);
             }
         }
-        drop(batch);
+        // Return permits before yielding, retaining only the bounded vector
+        // allocation for the next write.
+        batch.clear();
         tokio::task::yield_now().await;
     }
 }

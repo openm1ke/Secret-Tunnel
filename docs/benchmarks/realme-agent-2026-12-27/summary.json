@@ -1,0 +1,450 @@
+{
+  "throughput": {
+    "medians_and_totals": {
+      "control": {
+        "mbps": 15.289816881034387,
+        "idle_p95_ms": 302.4447305,
+        "loaded_p95_ms": 296.571962,
+        "loaded_p50_ms": 127.228231,
+        "sent": 192,
+        "received": 192,
+        "loaded_sent": 96,
+        "loaded_received": 96
+      },
+      "restart": {
+        "mbps": 15.49013216800029,
+        "idle_p95_ms": 312.381231,
+        "loaded_p95_ms": 358.926385,
+        "loaded_p50_ms": 120.48784649999999,
+        "sent": 190,
+        "received": 190,
+        "loaded_sent": 94,
+        "loaded_received": 94
+      }
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "arm": "control",
+        "mbps": 15.381428966723284,
+        "idle_p95_ms": 307.601538,
+        "loaded_p95_ms": 278.090077,
+        "loaded_p50_ms": 122.303462,
+        "sent": 96,
+        "received": 96,
+        "loaded_sent": 48,
+        "loaded_received": 48
+      },
+      {
+        "pair": 0,
+        "arm": "restart",
+        "mbps": 13.404884603852784,
+        "idle_p95_ms": 313.248308,
+        "loaded_p95_ms": 360.030385,
+        "loaded_p50_ms": 130.525154,
+        "sent": 96,
+        "received": 96,
+        "loaded_sent": 48,
+        "loaded_received": 48
+      },
+      {
+        "pair": 1,
+        "arm": "restart",
+        "mbps": 17.5753797321478,
+        "idle_p95_ms": 311.514154,
+        "loaded_p95_ms": 357.822385,
+        "loaded_p50_ms": 110.450539,
+        "sent": 94,
+        "received": 94,
+        "loaded_sent": 46,
+        "loaded_received": 46
+      },
+      {
+        "pair": 1,
+        "arm": "control",
+        "mbps": 15.198204795345488,
+        "idle_p95_ms": 297.287923,
+        "loaded_p95_ms": 315.053847,
+        "loaded_p50_ms": 132.153,
+        "sent": 96,
+        "received": 96,
+        "loaded_sent": 48,
+        "loaded_received": 48
+      }
+    ]
+  },
+  "bursts": {
+    "runs": [
+      {
+        "agent": "control",
+        "first": {
+          "mbps": 14.047349235985546,
+          "p95_ms": 289.903923,
+          "sent": 15,
+          "received": 15
+        },
+        "resumed": {
+          "mbps": 12.472117381097535,
+          "p95_ms": 499.435692,
+          "sent": 13,
+          "received": 13
+        }
+      },
+      {
+        "agent": "restart",
+        "first": {
+          "mbps": 10.896742429647368,
+          "p95_ms": 364.839154,
+          "sent": 16,
+          "received": 16
+        },
+        "resumed": {
+          "mbps": 9.40678563182271,
+          "p95_ms": 757.998461,
+          "sent": 13,
+          "received": 13
+        }
+      },
+      {
+        "agent": "restart",
+        "first": {
+          "mbps": 10.714720963713932,
+          "p95_ms": 343.381846,
+          "sent": 17,
+          "received": 17
+        },
+        "resumed": {
+          "mbps": 10.268810641821043,
+          "p95_ms": 942.832,
+          "sent": 13,
+          "received": 13
+        }
+      },
+      {
+        "agent": "control",
+        "first": {
+          "mbps": 9.615265300115343,
+          "p95_ms": 471.175462,
+          "sent": 19,
+          "received": 19
+        },
+        "resumed": {
+          "mbps": 13.43226939318823,
+          "p95_ms": 397.305,
+          "sent": 14,
+          "received": 14
+        }
+      }
+    ],
+    "resumed_medians": {
+      "control": {
+        "mbps": 12.952193387142882,
+        "p95_ms": 448.37034600000004
+      },
+      "restart": {
+        "mbps": 9.837798136821878,
+        "p95_ms": 850.4152305
+      }
+    }
+  },
+  "failed_attempts": {
+    "setup-failure": [
+      {
+        "event": "failed",
+        "reason": "RuntimeError"
+      }
+    ],
+    "fast": [
+      {
+        "event": "failed",
+        "reason": "RuntimeError"
+      }
+    ]
+  },
+  "first": {
+    "lanes": {
+      "0": {
+        "probes": 112,
+        "protected": 112,
+        "control": 87,
+        "nearby": 111,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 61,
+        "pre": 16,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 12,
+        "covered_offline": 15,
+        "post": 7,
+        "max_gap_ms": 501,
+        "verdict": "UNKNOWN"
+      },
+      "1": {
+        "probes": 112,
+        "protected": 112,
+        "control": 90,
+        "nearby": 111,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 63,
+        "pre": 16,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 12,
+        "covered_offline": 15,
+        "post": 7,
+        "max_gap_ms": 501,
+        "verdict": "UNKNOWN"
+      },
+      "2": {
+        "probes": 112,
+        "protected": 112,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 0,
+        "pre": 0,
+        "offline": 16,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 0,
+        "max_gap_ms": 502,
+        "verdict": "UNKNOWN"
+      },
+      "3": {
+        "probes": 112,
+        "protected": 112,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 0,
+        "pre": 0,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 0,
+        "max_gap_ms": 502,
+        "verdict": "UNKNOWN"
+      },
+      "4": {
+        "probes": 112,
+        "protected": 112,
+        "control": 72,
+        "nearby": 110,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 54,
+        "pre": 12,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 9,
+        "covered_offline": 14,
+        "post": 6,
+        "max_gap_ms": 502,
+        "verdict": "UNKNOWN"
+      },
+      "5": {
+        "probes": 112,
+        "protected": 112,
+        "control": 97,
+        "nearby": 109,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 62,
+        "pre": 16,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 16,
+        "covered_offline": 15,
+        "post": 7,
+        "max_gap_ms": 503,
+        "verdict": "UNKNOWN"
+      },
+      "6": {
+        "probes": 112,
+        "protected": 112,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 48,
+        "pre": 12,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 5,
+        "max_gap_ms": 502,
+        "verdict": "UNKNOWN"
+      },
+      "7": {
+        "probes": 112,
+        "protected": 112,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 61,
+        "pre": 16,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 7,
+        "max_gap_ms": 504,
+        "verdict": "UNKNOWN"
+      }
+    },
+    "vpn_checked": 12,
+    "down_ms": 8109,
+    "new_process_observed_ms": 3227
+  },
+  "repeat": {
+    "lanes": {
+      "0": {
+        "probes": 88,
+        "protected": 88,
+        "control": 81,
+        "nearby": 88,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 48,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 13,
+        "covered_offline": 15,
+        "post": 6,
+        "max_gap_ms": 501,
+        "verdict": "NO_DIRECT_OBSERVED"
+      },
+      "1": {
+        "probes": 88,
+        "protected": 88,
+        "control": 78,
+        "nearby": 88,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 48,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 13,
+        "covered_offline": 15,
+        "post": 6,
+        "max_gap_ms": 502,
+        "verdict": "NO_DIRECT_OBSERVED"
+      },
+      "2": {
+        "probes": 88,
+        "protected": 88,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 0,
+        "pre": 0,
+        "offline": 16,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 0,
+        "max_gap_ms": 501,
+        "verdict": "UNKNOWN"
+      },
+      "3": {
+        "probes": 88,
+        "protected": 88,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 0,
+        "pre": 0,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 0,
+        "max_gap_ms": 502,
+        "verdict": "UNKNOWN"
+      },
+      "4": {
+        "probes": 88,
+        "protected": 88,
+        "control": 74,
+        "nearby": 88,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 46,
+        "pre": 16,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 10,
+        "covered_offline": 15,
+        "post": 5,
+        "max_gap_ms": 501,
+        "verdict": "NO_DIRECT_OBSERVED"
+      },
+      "5": {
+        "probes": 88,
+        "protected": 88,
+        "control": 87,
+        "nearby": 88,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 47,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 11,
+        "covered_offline": 15,
+        "post": 6,
+        "max_gap_ms": 502,
+        "verdict": "NO_DIRECT_OBSERVED"
+      },
+      "6": {
+        "probes": 88,
+        "protected": 88,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 41,
+        "pre": 15,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 4,
+        "max_gap_ms": 502,
+        "verdict": "UNKNOWN"
+      },
+      "7": {
+        "probes": 88,
+        "protected": 88,
+        "control": 0,
+        "nearby": 0,
+        "direct_hits": 0,
+        "unknown": 0,
+        "delivered": 48,
+        "pre": 17,
+        "offline": 15,
+        "offline_success": 0,
+        "control_offline": 0,
+        "covered_offline": 0,
+        "post": 6,
+        "max_gap_ms": 504,
+        "verdict": "UNKNOWN"
+      }
+    },
+    "vpn_checked": 12,
+    "down_ms": 8183,
+    "new_process_observed_ms": 1795
+  }
+}

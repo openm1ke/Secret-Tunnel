@@ -3105,10 +3105,19 @@ async fn relay_udp_association(
                 };
                 endpoint = Some(source);
                 dns_only &= port == 53;
-                let (packet,dns_ticket) = match dns_datagrams.outgoing(&packet, std::time::Instant::now()) {
-                    Ok(Some(request)) => (request.packet,request.ticket),
-                    Ok(None) => (packet,None),
-                    Err(error) => {sender.note_udp_failure(secret_tunnel_mux::UdpFailure::Dns,error);continue;}
+                // Use the validated port of this datagram, never the association's
+                // past traffic. A mixed socket still needs every DNS request rewritten.
+                let (packet, dns_ticket) = if port == 53 {
+                    match dns_datagrams.outgoing(&packet, std::time::Instant::now()) {
+                        Ok(Some(request)) => (request.packet, request.ticket),
+                        Ok(None) => continue,
+                        Err(error) => {
+                            sender.note_udp_failure(secret_tunnel_mux::UdpFailure::Dns, error);
+                            continue;
+                        }
+                    }
+                } else {
+                    (packet, None)
                 };
                 sent = true;
                 last_activity = tokio::time::Instant::now();
@@ -3120,10 +3129,16 @@ async fn relay_udp_association(
             }
             received = flow.recv() => {
                 let Some(packet) = received? else { return Ok(()); };
-                let restored = match dns_datagrams.incoming(&packet, std::time::Instant::now()) {
-                    DnsReply::Pass => None,
-                    DnsReply::Restored(restored) => Some(restored),
-                    DnsReply::Drop => continue,
+                // Reuse the validated payload for accounting. DNS restoration
+                // changes only the SOCKS source header, never the payload.
+                let Ok(parsed) = udp_protocol::parse_packet(&packet) else { continue };
+                let restored = if parsed.address.port() == 53 {
+                    match dns_datagrams.incoming(&packet, std::time::Instant::now()) {
+                        DnsReply::Restored(data) if data.len() <= udp_protocol::MAX_FRAME => Some(data),
+                        _ => continue,
+                    }
+                } else {
+                    None
                 };
                 let datagram: &[u8] = restored.as_deref().unwrap_or(&packet);
                 if let Some(endpoint) = endpoint {
@@ -3134,8 +3149,7 @@ async fn relay_udp_association(
                             }
                             error.to_string()
                         })?;
-                    let parsed = udp_protocol::parse_packet(datagram).map_err(|e| e.to_string())?;
-                    if parsed.address.port() == 53 {
+                    if restored.is_some() {
                         if let Some(scope) = &observations { scope.learn_dns(parsed.payload); }
                     }
                     counters.add_rx(parsed.payload.len() as u64);
@@ -3338,6 +3352,22 @@ mod udp_association_tests {
         replies.sort();let mut expected=vec![first,second];expected.sort();assert_eq!(replies,expected);
         assert_eq!(*association.targets.lock().unwrap(),vec![dns.endpoint(),dns.endpoint()]);
         drop(association.app_control);association.task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn mixed_udp_still_redirects_dns_and_rejects_malformed_queries() {
+        let dns = DnsPolicy { resolver: "9.9.9.9".parse().unwrap(), ..Default::default() };
+        let association = association_using_dns(FAST, true, None, dns.clone()).await;
+        exchange(&association, 443).await;
+        let bad = udp_protocol::encode_packet(([1, 1, 1, 1], 53).into(), b"invalid").unwrap();
+        association.app_udp.send_to(&bad, association.relay).await.unwrap();
+        exchange(&association, 53).await;
+        exchange(&association, 123).await;
+        assert_eq!(*association.targets.lock().unwrap(), vec![
+            ([1, 1, 1, 1], 443).into(), dns.endpoint(), ([1, 1, 1, 1], 123).into(),
+        ]);
+        drop(association.app_control);
+        association.task.await.unwrap().unwrap();
     }
 
     #[tokio::test]

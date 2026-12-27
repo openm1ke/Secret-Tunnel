@@ -1,0 +1,525 @@
+{
+  "sync1": {
+    "fr": {
+      "sent": 1700,
+      "received": 1700,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 10.680471972623087,
+      "speeds": [
+        10.710198912287684,
+        16.755555255833414,
+        10.512871157317665,
+        8.114643107248186,
+        10.65074503295849,
+        12.973104879725195
+      ],
+      "loaded_received": 227,
+      "p95_loaded_ms": 100.60879198135808,
+      "p95_outside_ms": 80.77404199866578
+    },
+    "de": {
+      "sent": 1700,
+      "received": 1700,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 8.759443281963602,
+      "speeds": [
+        10.205604472005154,
+        9.787602176539586,
+        7.8179151787248236,
+        9.07613874281139,
+        8.442747821115816,
+        8.164925449887882
+      ],
+      "loaded_received": 283,
+      "p95_loaded_ms": 109.94674998801202,
+      "p95_outside_ms": 94.03387497877702
+    }
+  },
+  "chain1": {
+    "fr": {
+      "sent": 1700,
+      "received": 1700,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 7.246937704449376,
+      "speeds": [
+        9.37116618068405,
+        7.635073923123461,
+        6.858801485775292,
+        5.705397563695357,
+        9.557317388748446,
+        5.809728555840033
+      ],
+      "loaded_received": 350,
+      "p95_loaded_ms": 311.3979999907315,
+      "p95_outside_ms": 96.64687502663583
+    },
+    "de": {
+      "sent": 1700,
+      "received": 1700,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 29.8788164678858,
+      "speeds": [
+        14.508115336735072,
+        25.955360072812272,
+        28.18526173804479,
+        31.572371197726813,
+        31.725494309139457,
+        31.81147588948266
+      ],
+      "loaded_received": 101,
+      "p95_loaded_ms": 70.05512504838407,
+      "p95_outside_ms": 51.008959009777755
+    }
+  },
+  "chain2": {
+    "fr": {
+      "sent": 272,
+      "received": 272,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 11.128068395185107,
+      "speeds": [
+        18.66869905288522,
+        26.881082346316646,
+        11.686843037531842,
+        10.569293752838371,
+        9.413490395213408,
+        5.218747234211053
+      ],
+      "loaded_received": 37,
+      "p95_loaded_ms": 289.5967500517145,
+      "p95_outside_ms": 73.8445830065757
+    },
+    "de": {
+      "sent": 272,
+      "received": 272,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 29.508929154547857,
+      "speeds": [
+        16.567035519292563,
+        24.2192480204117,
+        29.36278652402953,
+        29.9856142366426,
+        29.79073501177895,
+        29.65507178506618
+      ],
+      "loaded_received": 16,
+      "p95_loaded_ms": 165.38637498160824,
+      "p95_outside_ms": 57.08825000328943
+    }
+  },
+  "chain3": {
+    "fr": {
+      "sent": 1700,
+      "received": 1700,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 7.834260139383669,
+      "speeds": [
+        8.535924901018992,
+        5.27100271997576,
+        7.701665932486453,
+        7.383327103823356,
+        13.669641679327482,
+        7.9668543462808845
+      ],
+      "loaded_received": 322,
+      "p95_loaded_ms": 278.1787080457434,
+      "p95_outside_ms": 82.47966703493148
+    },
+    "de": {
+      "sent": 1700,
+      "received": 1700,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 21.828671988423523,
+      "speeds": [
+        14.364396071582332,
+        25.76044263581197,
+        27.47416184099272,
+        16.022199246540694,
+        17.896901341035075,
+        26.86071135504254
+      ],
+      "loaded_received": 124,
+      "p95_loaded_ms": 201.8537080148235,
+      "p95_outside_ms": 51.18529201718047
+    }
+  },
+  "legs2": {
+    "fr": {
+      "sent": 1700,
+      "received": 1700,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 19.822975372427184,
+      "speeds": [
+        11.014700845621054,
+        19.850654856230538,
+        19.79529588862383,
+        24.056399968223104,
+        24.024243023596792,
+        14.403904973995468
+      ],
+      "loaded_received": 145,
+      "p95_loaded_ms": 115.54604099364951,
+      "p95_outside_ms": 73.56687501305714
+    },
+    "de": {
+      "sent": 1700,
+      "received": 1700,
+      "tcp_bytes": 6291456,
+      "tcp_mbps": 29.42247802853275,
+      "speeds": [
+        14.534288267686152,
+        25.695540785670232,
+        27.62631327452899,
+        31.218642782536513,
+        31.431574866582768,
+        31.347055953765587
+      ],
+      "loaded_received": 101,
+      "p95_loaded_ms": 70.37279097130522,
+      "p95_outside_ms": 51.06937495293096
+    }
+  },
+  "legs": {
+    "fr": {
+      "bytes_sent": 6852120.0,
+      "bytes_retrans": 66812.0,
+      "reord_seen": 657.0
+    },
+    "de": {
+      "bytes_sent": 6789248.0,
+      "bytes_retrans": 0,
+      "reord_seen": 0
+    },
+    "ru": {
+      "bytes_sent": 6932632.0,
+      "bytes_retrans": 0,
+      "reord_seen": 0
+    }
+  },
+  "trial": {
+    "stock": {
+      "mbps": 7.739,
+      "p95": 267.497,
+      "control": 77.26,
+      "cpu": 1.817,
+      "rss": 3.125
+    },
+    "agent": {
+      "mbps": 8.377,
+      "p95": 271.097,
+      "control": 73.662,
+      "cpu": 1.697,
+      "rss": 2.875
+    },
+    "paced": {
+      "mbps": 7.587,
+      "p95": 266.487,
+      "control": 78.036,
+      "cpu": 1.768,
+      "rss": 3.0
+    }
+  },
+  "trial_runs": [
+    {
+      "stock": {
+        "mbps": 7.399,
+        "p95": 282.265,
+        "control": 76.183,
+        "cpu": 1.816,
+        "rss": 3.125
+      },
+      "agent": {
+        "mbps": 6.01,
+        "p95": 272.207,
+        "control": 73.477,
+        "cpu": 1.697,
+        "rss": 2.738
+      },
+      "paced": {
+        "mbps": 8.673,
+        "p95": 245.501,
+        "control": 77.894,
+        "cpu": 1.768,
+        "rss": 2.75
+      }
+    },
+    {
+      "paced": {
+        "mbps": 7.587,
+        "p95": 308.679,
+        "control": 82.131,
+        "cpu": 1.768,
+        "rss": 3.0
+      },
+      "stock": {
+        "mbps": 10.187,
+        "p95": 157.515,
+        "control": 88.032,
+        "cpu": 1.956,
+        "rss": 2.875
+      },
+      "agent": {
+        "mbps": 9.233,
+        "p95": 245.184,
+        "control": 80.912,
+        "cpu": 1.695,
+        "rss": 2.875
+      }
+    },
+    {
+      "agent": {
+        "mbps": 8.195,
+        "p95": 287.123,
+        "control": 73.552,
+        "cpu": 1.745,
+        "rss": 2.875
+      },
+      "paced": {
+        "mbps": 4.782,
+        "p95": 296.883,
+        "control": 76.978,
+        "cpu": 1.817,
+        "rss": 3.0
+      },
+      "stock": {
+        "mbps": 7.917,
+        "p95": 274.442,
+        "control": 75.031,
+        "cpu": 1.817,
+        "rss": 3.125
+      }
+    }
+  ],
+  "trial_limited_bytes": [
+    4169464,
+    4183713,
+    4163072
+  ],
+  "gated": {
+    "stock": {
+      "mbps": 8.177,
+      "p95": 227.715,
+      "control": 77.144,
+      "cpu": 1.863,
+      "rss": 3.25
+    },
+    "agent": {
+      "mbps": 8.525,
+      "p95": 243.26,
+      "control": 77.973,
+      "cpu": 1.693,
+      "rss": 2.859
+    },
+    "paced": {
+      "mbps": 8.256,
+      "p95": 262.185,
+      "control": 76.659,
+      "cpu": 1.717,
+      "rss": 2.844
+    }
+  },
+  "gated_runs": [
+    {
+      "stock": {
+        "mbps": 7.737,
+        "p95": 260.782,
+        "control": 85.857,
+        "cpu": 1.883,
+        "rss": 3.25
+      },
+      "agent": {
+        "mbps": 8.017,
+        "p95": 312.299,
+        "control": 81.355,
+        "cpu": 1.766,
+        "rss": 2.852
+      },
+      "paced": {
+        "mbps": 7.505,
+        "p95": 249.745,
+        "control": 86.796,
+        "cpu": 1.717,
+        "rss": 2.75
+      }
+    },
+    {
+      "paced": {
+        "mbps": 8.285,
+        "p95": 297.192,
+        "control": 73.61,
+        "cpu": 1.554,
+        "rss": 2.875
+      },
+      "stock": {
+        "mbps": 8.834,
+        "p95": 237.97,
+        "control": 72.891,
+        "cpu": 1.792,
+        "rss": 3.125
+      },
+      "agent": {
+        "mbps": 8.631,
+        "p95": 243.26,
+        "control": 73.598,
+        "cpu": 1.674,
+        "rss": 2.875
+      }
+    },
+    {
+      "agent": {
+        "mbps": 11.19,
+        "p95": 159.824,
+        "control": 79.259,
+        "cpu": 1.693,
+        "rss": 2.859
+      },
+      "paced": {
+        "mbps": 8.421,
+        "p95": 232.479,
+        "control": 77.955,
+        "cpu": 1.763,
+        "rss": 2.844
+      },
+      "stock": {
+        "mbps": 8.233,
+        "p95": 176.656,
+        "control": 78.354,
+        "cpu": 1.863,
+        "rss": 3.25
+      }
+    }
+  ],
+  "gated_limited_bytes": [
+    0,
+    0,
+    0
+  ],
+  "android": [
+    {
+      "region": "de",
+      "event": "workload",
+      "capture": [
+        true,
+        true
+      ],
+      "vpn": true,
+      "metered": false,
+      "ipv6_route": true,
+      "dns": true,
+      "https_status": 200,
+      "https_bytes": 577,
+      "udp_dns_replies": 8,
+      "passed": true,
+      "udp_idle": {
+        "sent": 48,
+        "received": 48,
+        "loss_percent": 0,
+        "mean_rtt_delta_ms": 40.64041072340426,
+        "p50_ms": 66.706462,
+        "p95_ms": 175.836308,
+        "p99_ms": 212.168
+      },
+      "udp_bulk": {
+        "sent": 48,
+        "received": 48,
+        "loss_percent": 0,
+        "mean_rtt_delta_ms": 124.3858003829787,
+        "p50_ms": 129.420615,
+        "p95_ms": 476.334154,
+        "p99_ms": 675.812923
+      },
+      "tcp_complete": 4,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 11.150972001,
+      "tcp_mbps": 12.036415120400589,
+      "benchmark_passed": true,
+      "expected_egress": true
+    },
+    {
+      "region": "fr",
+      "event": "workload",
+      "capture": [
+        true,
+        true
+      ],
+      "vpn": true,
+      "metered": false,
+      "ipv6_route": true,
+      "dns": true,
+      "https_status": 200,
+      "https_bytes": 577,
+      "udp_dns_replies": 8,
+      "passed": true,
+      "udp_idle": {
+        "sent": 48,
+        "received": 48,
+        "loss_percent": 0,
+        "mean_rtt_delta_ms": 23.821140744680847,
+        "p50_ms": 63.748923,
+        "p95_ms": 137.209,
+        "p99_ms": 158.450231
+      },
+      "udp_bulk": {
+        "sent": 48,
+        "received": 48,
+        "loss_percent": 0,
+        "mean_rtt_delta_ms": 82.5321095319149,
+        "p50_ms": 221.418539,
+        "p95_ms": 410.785,
+        "p99_ms": 482.670154
+      },
+      "tcp_complete": 4,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 16.472786463,
+      "tcp_mbps": 8.147846043015875,
+      "benchmark_passed": true,
+      "expected_egress": true
+    },
+    {
+      "region": "fr",
+      "event": "workload",
+      "capture": [
+        true,
+        true
+      ],
+      "vpn": true,
+      "metered": false,
+      "ipv6_route": true,
+      "dns": true,
+      "https_status": 200,
+      "https_bytes": 577,
+      "udp_dns_replies": 8,
+      "passed": true,
+      "udp_idle": {
+        "sent": 48,
+        "received": 48,
+        "loss_percent": 0,
+        "mean_rtt_delta_ms": 26.893181744680852,
+        "p50_ms": 129.391923,
+        "p95_ms": 208.870154,
+        "p99_ms": 249.045231
+      },
+      "udp_bulk": {
+        "sent": 47,
+        "received": 47,
+        "loss_percent": 0,
+        "mean_rtt_delta_ms": 43.02657510869565,
+        "p50_ms": 106.149539,
+        "p95_ms": 239.177461,
+        "p99_ms": 287.092538
+      },
+      "tcp_complete": 4,
+      "tcp_bytes": 16777216,
+      "tcp_seconds": 6.687790462,
+      "tcp_mbps": 20.06906896420045,
+      "benchmark_passed": true,
+      "expected_egress": true
+    }
+  ],
+  "totals": {
+    "mac_udp": 51944,
+    "mac_tcp": 138412032,
+    "phone_tcp": 50331648,
+    "phone_udp": 287
+  }
+}

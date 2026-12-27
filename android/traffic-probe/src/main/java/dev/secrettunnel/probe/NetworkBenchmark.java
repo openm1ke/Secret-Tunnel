@@ -20,6 +20,7 @@ final class NetworkBenchmark {
 
     private static JSONObject udp(BooleanSupplier continueSending) throws Exception {
         List<Double> rtts = new ArrayList<>();
+        org.json.JSONArray samples = new org.json.JSONArray();
         int sent = 0;
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.connect(InetAddress.getByName("1.1.1.1"), 53);
@@ -29,8 +30,10 @@ final class NetworkBenchmark {
             for (int i = 0; i < SAMPLES && continueSending.getAsBoolean(); i++) {
                 int id = 0x4100 + i;
                 query[0] = (byte)(id >> 8); query[1] = (byte)id;
+                long startedMs = System.currentTimeMillis();
                 long start = System.nanoTime();
                 socket.send(new DatagramPacket(query, query.length));
+                int previous = rtts.size();
                 sent++;
                 try {
                     DatagramPacket packet = new DatagramPacket(data, data.length);
@@ -40,10 +43,12 @@ final class NetworkBenchmark {
                         rtts.add((System.nanoTime() - start) / 1e6);
                     }
                 } catch (SocketTimeoutException ignored) { }
+                samples.put(new JSONObject().put("sent_ms", startedMs)
+                    .put("rtt_ms", rtts.size() > previous ? rtts.get(rtts.size() - 1) : JSONObject.NULL));
                 Thread.sleep(20);
             }
         }
-        JSONObject result = new JSONObject().put("sent", sent).put("received", rtts.size());
+        JSONObject result = new JSONObject().put("samples", samples).put("sent", sent).put("received", rtts.size());
         if (sent > 0) result.put("loss_percent", 100.0 * (sent - rtts.size()) / sent);
         if (!rtts.isEmpty()) {
             double variation = 0;
@@ -56,8 +61,9 @@ final class NetworkBenchmark {
         return result;
     }
 
-    private static long download() throws Exception {
-        HttpURLConnection connection = (HttpURLConnection)new URL("https://speed.cloudflare.com/__down?bytes=" + BYTES).openConnection();
+    private static long download(int size) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection)new URL("https://speed.cloudflare.com/__down?bytes=" + size).openConnection();
+        connection.setUseCaches(false);
         connection.setConnectTimeout(12000); connection.setReadTimeout(15000);
         try {
             if (connection.getResponseCode() != 200) throw new IOException("Download HTTP status");
@@ -66,24 +72,63 @@ final class NetworkBenchmark {
             try (java.io.InputStream input = connection.getInputStream()) {
                 for (int count; (count = input.read(buffer)) >= 0;) {
                     received += count;
-                    if (received > BYTES) throw new IOException("Oversized download");
+                    if (received > size) throw new IOException("Oversized download");
                 }
             }
-            if (received != BYTES) throw new IOException("Incomplete download");
+            if (received != size) throw new IOException("Incomplete download");
             return received;
         } finally { connection.disconnect(); }
     }
 
     static void run(JSONObject result) throws Exception {
         result.put("udp_idle", udp(() -> true));
+        burst(result, BYTES, false);
+    }
+
+    // A diagnostic agent serves this TEST-NET address in memory after egress checks.
+    private static long fixedDownload(int size) throws IOException {
+        try (Socket socket = new Socket(Proxy.NO_PROXY)) {
+            socket.connect(new InetSocketAddress("192.0.2.1", 32011), 5000);
+            socket.setSoTimeout(10000);
+            java.io.InputStream input = socket.getInputStream();
+            byte[] data = new byte[32768];
+            int total = 0;
+            for (int n; (n = input.read(data)) >= 0;) {
+                if (n > size - total) throw new IOException("Oversized fixture");
+                for (int i = 0; i < n; i++) {
+                    if (data[i] != 0x5a) throw new IOException("Invalid fixture");
+                }
+                total += n;
+            }
+            if (total != size) throw new IOException("Incomplete fixture");
+            return total;
+        }
+    }
+
+    /** Exercise the server's idle restart in one continuously captured VPN session. */
+    static void afterIdle(JSONObject result, boolean fixed) throws Exception {
+        for (String phase : new String[]{"first", "resumed"}) {
+            JSONObject window = new JSONObject();
+            result.put(phase, window);
+            burst(window, 1024 * 1024, fixed);
+            if (!window.getBoolean("benchmark_passed")) {
+                result.put("passed", false);
+                return;
+            }
+            if (phase.equals("first")) Thread.sleep(2000);
+        }
+    }
+
+    private static void burst(JSONObject result, int size, boolean fixed) throws Exception {
         ExecutorService workers = Executors.newFixedThreadPool(4);
         AtomicInteger remaining = new AtomicInteger(4);
         AtomicLong finished = new AtomicLong();
         List<Future<Long>> downloads = new ArrayList<>();
+        result.put("start_ms", System.currentTimeMillis());
         long start = System.nanoTime();
         try {
             for (int i = 0; i < 4; i++) downloads.add(workers.submit(() -> {
-                try { return download(); }
+                try { return fixed ? fixedDownload(size) : download(size); }
                 finally {
                     finished.accumulateAndGet(System.nanoTime(), Math::max);
                     remaining.decrementAndGet();
@@ -99,7 +144,8 @@ final class NetworkBenchmark {
             double seconds = (finished.get() - start) / 1e9;
             result.put("tcp_complete", complete).put("tcp_bytes", bytes);
             if (seconds > 0) result.put("tcp_seconds", seconds).put("tcp_mbps", bytes * 8 / seconds / 1e6);
-            result.put("benchmark_passed", complete == 4 && result.getJSONObject("udp_idle").getInt("received") > 0);
+            String required = result.has("udp_idle") ? "udp_idle" : "udp_bulk";
+            result.put("benchmark_passed", complete == 4 && result.getJSONObject(required).getInt("received") > 0);
         } finally { workers.shutdownNow(); }
     }
 }

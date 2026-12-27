@@ -45,7 +45,7 @@
 //! capped every download at 96 KiB per round trip (14.8 Mbit/s at 53 ms) and
 //! held small TCP messages, such as an app's own pings, behind it; apps that
 //! merely look like a call (reconnect bursts, latency probes) triggered that.
-use crate::Result;
+use crate::{Result, Role};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -251,6 +251,10 @@ impl Round {
 #[derive(Default)]
 struct Bulk {
     round_start: Option<Instant>,
+    /// Light-only preflight traffic has no bulk history to restart.
+    used: bool,
+    /// Last peer receipt that drained the entire TCP session.
+    empty_since: Option<Instant>,
     /// Delay of the budget's bytes acknowledged in the current round, as a sum
     /// of nanoseconds times bytes, and those bytes.
     delay_bytes: u128,
@@ -299,6 +303,7 @@ pub(super) struct TcpFlight {
     state: Mutex<State>,
     normal: usize,
     target: Option<usize>,
+    restart_after_idle: bool,
 }
 pub(super) struct Reservation {
     budget: Arc<TcpFlight>,
@@ -306,10 +311,14 @@ pub(super) struct Reservation {
     payload: usize,
 }
 impl TcpFlight {
-    pub(super) fn new(normal: usize, target: Option<usize>) -> Arc<Self> {
-        Self::with_reserve(normal, target, LIGHT_RESERVE)
+    pub(super) fn for_role(role: Role, normal: usize, target: Option<usize>) -> Arc<Self> {
+        Self::with_reserve(role, normal, target, LIGHT_RESERVE)
     }
-    fn with_reserve(normal: usize, target: Option<usize>, light: usize) -> Arc<Self> {
+    #[cfg(test)]
+    fn new(normal: usize, target: Option<usize>) -> Arc<Self> {
+        Self::for_role(Role::Server, normal, target)
+    }
+    fn with_reserve(role: Role, normal: usize, target: Option<usize>, light: usize) -> Arc<Self> {
         let normal = normal.min(MAX);
         // Without a negotiated budget TCP is not charged here at all.
         let limit = if target.is_some() { BULK_START.min(normal) } else { normal };
@@ -318,6 +327,7 @@ impl TcpFlight {
             light: Arc::new(Semaphore::new(light)),
             normal,
             target,
+            restart_after_idle: matches!(role, Role::Server) && target.is_some(),
             state: Mutex::new(State {
                 limit,
                 debt: 0,
@@ -466,13 +476,37 @@ impl TcpFlight {
             state.bulk = Bulk::default();
         }
     }
+    /// On a multi-hop download, reusing a full window from a previous burst
+    /// can park hundreds of ms of data ahead of UDP in the SSH stream. Wait
+    /// for a real idle interval, then earn the bulk window back gradually.
+    fn restart_bulk(&self, state: &mut State, now: Instant) {
+        let Some(since) = state.bulk.empty_since.take() else { return };
+        // At the floor a restart cannot reduce the next burst. Keep the
+        // measured feedback unless a pending drain could reopen the window.
+        if state.limit <= BULK_FLOOR && state.bulk.drain_until.is_none() {
+            return;
+        }
+        let rtt = state.recent.current.unwrap_or_default();
+        let idle = rtt.saturating_mul(4).max(Duration::from_secs(1));
+        if now.saturating_duration_since(since) < idle {
+            return;
+        }
+        // Discard the unfinished round and any pending drain restore. Neither
+        // should grow a fresh window using measurements from the old burst.
+        state.bulk = Bulk::default();
+        state.slow_start = false;
+        self.resize(state, state.limit.min(BULK_FLOOR));
+    }
     /// Charge `payload` bytes of flow `id`.
     pub(super) async fn reserve(self: &Arc<Self>, id: u32, payload: usize) -> Result<Reservation> {
         // Bound metadata too: a one-byte TCP frame still occupies one KiB of
         // the session budget until acknowledged or cancelled.
         let charge = payload.div_ceil(1024) * 1024;
         let light = {
-            let state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap();
+            if state.bulk.empty_since.is_some() && state.active_until.is_none() && state.held.is_empty() {
+                self.restart_bulk(&mut state, Instant::now());
+            }
             let in_flight: usize = state.held.get(&id).map_or(0, |packets| packets.iter().map(|p| p.permit.bytes()).sum());
             in_flight + charge <= LIGHT_FLOW
         };
@@ -538,6 +572,13 @@ impl TcpFlight {
         if let Some(sent_at) = sent_at {
             let now = Instant::now();
             self.follow_delay(&mut state, now.duration_since(sent_at), charged, now);
+            if self.restart_after_idle && state.active_until.is_none() {
+                // A light receipt may be the last one after a charged packet.
+                state.bulk.used |= charged > 0;
+                if state.bulk.used && state.held.is_empty() {
+                    state.bulk.empty_since = Some(now);
+                }
+            }
         }
         Ok(())
     }
@@ -827,6 +868,104 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn light_only_preflight_must_not_restart_the_first_bulk_download() {
+        let budget = TcpFlight::new(MAX, Some(65536));
+        let closed = AtomicBool::new(false);
+        for id in 1..=4 {
+            budget.reserve(id, 1024).await.unwrap().commit(id, &closed, || Ok(())).unwrap();
+            budget.acknowledge(id, 1024, 1).unwrap();
+        }
+        let mut state = budget.state.lock().unwrap();
+        budget.restart_bulk(&mut state, Instant::now() + Duration::from_secs(3));
+        assert_eq!(state.limit, BULK_START);
+        assert!(state.slow_start);
+    }
+    #[test]
+    fn idle_at_the_floor_preserves_feedback_unless_a_drain_would_restore_a_larger_window() {
+        let budget = TcpFlight::new(MAX, Some(65536));
+        let now = Instant::now();
+        let mut state = budget.state.lock().unwrap();
+        budget.resize(&mut state, BULK_FLOOR);
+        state.slow_start = false;
+        state.bulk.empty_since = Some(now);
+        state.bulk.bytes = 16384;
+        state.bulk.delay_bytes = 16384 * 50_000_000;
+        budget.restart_bulk(&mut state, now + Duration::from_secs(2));
+        assert_eq!(state.bulk.bytes, 16384);
+        assert_eq!(state.bulk.delay_bytes, 16384 * 50_000_000);
+        assert!(state.bulk.empty_since.is_none());
+        state.bulk.empty_since = Some(now);
+        state.bulk.restore = BULK_START;
+        state.bulk.drain_until = Some(now + Duration::from_millis(100));
+        budget.restart_bulk(&mut state, now + Duration::from_secs(2));
+        assert!(state.bulk.drain_until.is_none());
+        assert_eq!(state.bulk.restore, 0);
+        assert_eq!(state.limit, BULK_FLOOR);
+    }
+    #[tokio::test]
+    async fn idle_restart_is_server_only_and_requires_final_peer_receipt() {
+        let closed = AtomicBool::new(false);
+        for (role, target, enabled) in [
+            (Role::Client, Some(65536), false),
+            (Role::Server, None, false),
+            (Role::Server, Some(65536), true),
+        ] {
+            let budget = TcpFlight::for_role(role, MAX, target);
+            for _ in 0..3 {
+                budget.reserve(1, crate::TCP_CHUNK).await.unwrap().commit(1, &closed, || Ok(())).unwrap();
+            }
+            budget.reserve(2, 1024).await.unwrap().commit(2, &closed, || Ok(())).unwrap();
+            budget.acknowledge(1, 3 * crate::TCP_CHUNK, 3).unwrap();
+            assert!(budget.state.lock().unwrap().bulk.empty_since.is_none());
+            budget.acknowledge(2, 1024, 1).unwrap();
+            assert_eq!(budget.state.lock().unwrap().bulk.empty_since.is_some(), enabled);
+            drop(budget.reserve(3, 1024).await.unwrap());
+            assert!(budget.state.lock().unwrap().bulk.empty_since.is_none());
+            assert_eq!(budget.snapshot().effective_bytes, if target.is_some() { BULK_START } else { MAX });
+        }
+    }
+    #[test]
+    fn idle_restart_waits_four_rtts_and_discards_stale_growth() {
+        let budget = TcpFlight::new(MAX, Some(65536));
+        let now = Instant::now();
+        let mut state = budget.state.lock().unwrap();
+        state.recent.current = Some(Duration::from_millis(400));
+        state.bulk.empty_since = Some(now);
+        budget.restart_bulk(&mut state, now + Duration::from_millis(1599));
+        assert_eq!(state.limit, BULK_START);
+        state.bulk.empty_since = Some(now);
+        state.bulk.restore = MAX;
+        state.bulk.bytes = BULK_START as u128;
+        budget.restart_bulk(&mut state, now + Duration::from_millis(1600));
+        assert_eq!(state.limit, BULK_FLOOR);
+        assert_eq!(budget.available.available_permits(), BULK_FLOOR);
+        assert_eq!((state.bulk.restore, state.bulk.bytes), (0, 0));
+        assert!(!state.slow_start);
+        assert!(state.bulk.empty_since.is_none());
+    }
+    #[tokio::test]
+    async fn idle_restart_respects_voice_and_outstanding_reservations() {
+        let budget = TcpFlight::with_reserve(Role::Server, MAX, Some(65536), 0);
+        let mut pending = Vec::new();
+        for _ in 0..20 {
+            pending.push(budget.reserve(1, crate::TCP_CHUNK).await.unwrap());
+        }
+        let now = Instant::now();
+        {
+            let mut state = budget.state.lock().unwrap();
+            state.bulk.empty_since = Some(now);
+            budget.restart_bulk(&mut state, now + Duration::from_secs(1));
+            assert_eq!(state.debt, 20 * crate::TCP_CHUNK - BULK_FLOOR);
+        }
+        drop(pending);
+        assert_eq!(budget.available.available_permits(), BULK_FLOOR);
+        budget.activate(now);
+        budget.state.lock().unwrap().bulk.empty_since = Some(now);
+        drop(budget.reserve(2, 1024).await.unwrap());
+        assert_eq!(budget.snapshot().effective_bytes, 65536);
+        assert!(budget.state.lock().unwrap().bulk.empty_since.is_some());
+    }
+    #[tokio::test]
     async fn without_a_call_the_budget_follows_the_mean_delay_of_each_round() {
         let normal = 4 * 1024 * 1024;
         let budget = TcpFlight::new(normal, Some(96 * 1024));
@@ -983,7 +1122,7 @@ mod tests {
     }
     #[tokio::test]
     async fn shrink_waits_for_peer_credit_and_graceful_retirement_does_not_refund_early() {
-        let budget = TcpFlight::with_reserve(MAX, Some(65536), 0);
+        let budget = TcpFlight::with_reserve(Role::Server, MAX, Some(65536), 0);
         let closed = AtomicBool::new(false);
         for id in 0..16 {
             budget
@@ -1052,7 +1191,7 @@ mod tests {
     }
     #[tokio::test]
     async fn closing_budget_wakes_waiters_without_a_peer_ack() {
-        let budget = TcpFlight::with_reserve(65536, Some(65536), 0);
+        let budget = TcpFlight::with_reserve(Role::Server, 65536, Some(65536), 0);
         let held = budget.reserve(1, 65536).await.unwrap();
         let waiting = {
             let budget = budget.clone();

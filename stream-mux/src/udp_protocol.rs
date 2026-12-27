@@ -89,7 +89,13 @@ pub fn decode_packet(packet: &[u8]) -> io::Result<(String, u16, &[u8])> {
 }
 
 pub fn encode_packet(address: SocketAddr, payload: &[u8]) -> io::Result<Vec<u8>> {
-    let mut packet = vec![0, 0, 0];
+    // Reserve the entire SOCKS datagram once, including RSV, FRAG, ATYP and port.
+    let header = if address.is_ipv4() { 10 } else { 22 };
+    if payload.len() > MAX_FRAME - header {
+        return Err(invalid());
+    }
+    let mut packet = Vec::with_capacity(header + payload.len());
+    packet.extend_from_slice(&[0, 0, 0]);
     match address.ip() {
         IpAddr::V4(ip) => {
             packet.push(1);
@@ -102,9 +108,6 @@ pub fn encode_packet(address: SocketAddr, payload: &[u8]) -> io::Result<Vec<u8>>
     }
     packet.extend_from_slice(&address.port().to_be_bytes());
     packet.extend_from_slice(payload);
-    if packet.len() > MAX_FRAME {
-        return Err(invalid());
-    }
     Ok(packet)
 }
 
@@ -154,6 +157,21 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn exact_frame_limit_includes_the_address_header() {
+        for (host, header) in [("192.0.2.1:53", 10), ("[2001:db8::1]:53", 22)] {
+            let addr = host.parse().unwrap();
+            let mut payload = vec![0x5a; MAX_FRAME - header];
+            let encoded = encode_packet(addr, &payload).unwrap();
+            assert_eq!(encoded.len(), MAX_FRAME);
+            let parsed = parse_packet(&encoded).unwrap();
+            assert_eq!(parsed.address, PacketAddress::Socket(addr));
+            assert_eq!(parsed.payload, payload);
+            payload.push(0);
+            assert!(encode_packet(addr, &payload).is_err());
+        }
+    }
+
     #[test]
     fn rejects_fragmentation_and_truncation() {
         let packet = encode_packet("127.0.0.1:1234".parse().unwrap(), b"x").unwrap();

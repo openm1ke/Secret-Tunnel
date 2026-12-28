@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.19 — 2026-12-28
+
+- Pair a new device to a direct, pinned SSH profile using a single-use invitation and a separate code. Generate the permanent key on the recipient and revoke it independently, including live agent sessions.
+- Enforce separate tunnel and file permissions in the agent. Keep shell, forwarding, and device administration unavailable to invited keys. Store each guest's sealed Drive binding separately from the account owner's key.
+- Guide first connections and help diagnose problems using current session evidence. Explain traffic capture and disconnect protection per app.
+- Improve remote-control focus on Android and Android TV. Verify two QR image enrollments, file integrity and independent revocation on a physical realme with an isolated Linux account.
+
 ## 0.4.18 — 2026-12-27
 
 - Close STMUX before disconnecting SSH hops on normal Stop. Retire a stale Linux agent earlier only with a flushed heartbeat and corroborating TCP retransmission and ACK evidence.

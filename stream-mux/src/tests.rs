@@ -1108,3 +1108,38 @@ async fn cancelled_relays_close_real_tcp_sockets_in_both_roles() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn udp_probe_errors_do_not_mask_real_drops_or_replace_the_last_error() {
+    let (client, server) = pair(Config { receive_slots: 4, ..Default::default() }).await;
+    for probe in [false, true] {
+        let c = client.clone();
+        let opening = tokio::spawn(async move {
+            if probe { c.probe_udp().await } else { c.open(FlowKind::Udp, vec![]).await }
+        });
+        let incoming = server.accept().await.unwrap().flow;
+        incoming.accept().unwrap();
+        let flow = opening.await.unwrap().unwrap();
+        incoming.sender().note_udp_failure(UdpFailure::Send, if probe { "probe" } else { "traffic" });
+        for _ in 0..4 {
+            assert!(flow.sender().try_send_datagram(vec![1]).unwrap());
+        }
+        assert!(!flow.sender().try_send_datagram(vec![1]).unwrap());
+        assert_eq!(server.snapshot().udp_drops, 1);
+        assert_eq!(server.snapshot().diagnostics.udp_send, 1);
+        assert_eq!(client.snapshot().udp_drops, 1);
+        assert_eq!(client.snapshot().diagnostics.udp_flow_credit, 1);
+        assert_eq!(client.snapshot().diagnostics.udp_credit_slots, 1);
+        assert_eq!(client.snapshot().diagnostics.udp_tx_attempts, 5);
+        assert_eq!(server.snapshot().diagnostics.udp_probe_errors, Some(u64::from(probe)));
+        assert_eq!(client.snapshot().diagnostics.udp_probe_errors, Some(u64::from(probe)));
+        assert_eq!(&*server.inner.udp_error.lock().unwrap(), "traffic");
+    }
+}
+
+#[test]
+fn legacy_diagnostics_do_not_claim_zero_probe_errors() {
+    let report: Diagnostics = serde_json::from_str("{}").unwrap();
+    assert!(report.udp_probe_errors.is_none());
+    assert!(serde_json::to_value(report).unwrap().get("udp_probe_errors").is_none());
+}

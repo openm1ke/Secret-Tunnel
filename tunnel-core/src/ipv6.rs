@@ -86,7 +86,7 @@ async fn probe_tcp(transport: &Endpoint, target: SocketAddr, limit: Duration) ->
 
 async fn probe_udp(transport: &Endpoint, target: SocketAddr, limit: Duration, ntp: bool) -> bool {
     tokio::time::timeout(limit, async {
-        let mut flow = transport.open(FlowKind::Udp, vec![]).await.ok()?;
+        let mut flow = transport.probe_udp().await.ok()?;
         let query = if ntp { ntp_probe_query(rand::random()) } else { dns_probe_query(rand::random::<u16>().to_be_bytes()) };
         flow.sender()
             .send(udp_protocol::encode_packet(target, &query).ok()?)
@@ -176,6 +176,9 @@ mod tests {
                                     .unwrap();
                                 reply[0] ^= 1;
                             }
+                            if !udp {
+                                flow.sender().note_udp_failure(secret_tunnel_mux::UdpFailure::Send, "fixture: IPv6 unreachable");
+                            }
                             if udp && target.port() != 5353 {
                                 flow.sender()
                                     .send(udp_protocol::encode_packet(target, &reply).unwrap())
@@ -214,6 +217,13 @@ mod tests {
                 (result.tcp, result.udp, result.enabled()),
                 (tcp, udp, tcp && udp)
             );
+            if !udp {
+                let snapshot = server.snapshot();
+                assert_eq!(snapshot.udp_drops, 0);
+                assert_eq!(snapshot.diagnostics.udp_send, 0);
+                assert_eq!(snapshot.diagnostics.udp_received, 0);
+                assert_eq!(snapshot.diagnostics.udp_probe_errors, Some(2));
+            }
             assert!(result.checked_at_ms > 0);
             assert_eq!(client.snapshot().active, 0);
             client.shutdown();

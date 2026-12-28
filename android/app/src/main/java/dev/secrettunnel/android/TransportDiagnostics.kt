@@ -48,6 +48,9 @@ internal object TransportDiagnostics {
             append(tr("UDP: попыток отправки {0} · принято {1}\n", attempts, metrics.optLong("udp_received")))
             append(tr("В окне UDP не хватило: байтов {0} · слотов {1} · обоих {2}\n", metrics.optLong("udp_credit_bytes"), metrics.optLong("udp_credit_slots"), metrics.optLong("udp_credit_both")))
         }
+        if (metrics.has("udp_probe_errors")) {
+            append(tr("Ошибки проверок UDP: {0}. В потери трафика приложений не входят.", metrics.optLong("udp_probe_errors"))).append('\n')
+        }
         append(tr("UDP: ошибки DNS {0} · отправка {1} · приём {2}\n", metrics.optLong("udp_dns"), metrics.optLong("udp_send"), metrics.optLong("udp_receive")))
         for ((key, label) in listOf(
             "tx_queue" to tr("Ожидание отправки"),
@@ -77,7 +80,7 @@ internal object TransportDiagnostics {
             append(tr("{0} · поток #{1} · следующий кредит через {2} мс · {3} Б / {4} сл.\n", timestamp(it.optLong("at_ms")), it.optLong("flow"), it.optLong("elapsed_ms"), it.optLong("credit_bytes"), it.optLong("credit_slots")))
         }
         append(tr("TCP: ошибок {0} · медленных открытий / этапов {1}\n", metrics.optLong("tcp_errors"), metrics.optLong("tcp_slow")))
-        append(tr("TCP: отмен {0} · проверок IPv6 {1} · недоступно {2}\n", metrics.optLong("tcp_cancelled"), metrics.optLong("tcp_probes"), metrics.optLong("tcp_probe_errors")))
+        append(tr("TCP: отмен {0} · проверок {1} · недоступно {2}\n", metrics.optLong("tcp_cancelled"), metrics.optLong("tcp_probes"), metrics.optLong("tcp_probe_errors")))
         metrics.optJSONObject("last_tcp")?.let { event ->
             val stage = when (event.optString("stage")) {
                 "open" -> tr("открытие потока")
@@ -138,5 +141,19 @@ internal object TransportDiagnostics {
             }
             return signature
         }
+    }
+}
+
+// A TCP-only check cannot establish that the VPN can forward both protocols.
+internal fun ipv6CheckLabel(result: JSONObject?, support: JSONObject?): String {
+    val status = result?.optString("status")
+    val blocked = support != null && (!support.optBoolean("tcp") || !support.optBoolean("udp"))
+    return when {
+        blocked -> tr("Недоступен на этом маршруте") + ". " + tr("IPv6 выбранных приложений заблокирован внутри VPN.")
+        status == "unsupported" -> tr("Недоступен на этом маршруте")
+        status == "passed" -> tr("{0} мс", result.optLong("ms"))
+        status == "failed" -> result.optString("detail").ifBlank { tr("Нет ответа") }
+        status == "unverified" -> tr("Не подтверждено")
+        else -> tr("Нет проверки")
     }
 }

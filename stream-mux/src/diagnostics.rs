@@ -76,6 +76,10 @@ pub struct Diagnostics {
     pub udp_byte_budget: u64,
     pub udp_slots: u64,
     pub udp_dns: u64,
+    // Older reports include diagnostic drops in the aggregate. Missing is
+    // different from a measured zero, especially during rolling upgrades.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub udp_probe_errors: Option<u64>,
     pub udp_send: u64,
     pub udp_receive: u64,
     pub tx_queue: Delay,
@@ -152,6 +156,7 @@ pub(crate) struct Metrics {
     pub(crate) udp_byte_budget: AtomicU64,
     pub(crate) udp_slots: AtomicU64,
     pub(crate) udp_dns: AtomicU64,
+    pub(crate) udp_probe_errors: AtomicU64,
     pub(crate) udp_send: AtomicU64,
     pub(crate) udp_receive: AtomicU64,
     pub(crate) tx_queue: Timing,
@@ -252,6 +257,7 @@ impl Metrics {
             udp_byte_budget: self.udp_byte_budget.load(Relaxed),
             udp_slots: self.udp_slots.load(Relaxed),
             udp_dns: self.udp_dns.load(Relaxed),
+            udp_probe_errors: Some(self.udp_probe_errors.load(Relaxed)),
             udp_send: self.udp_send.load(Relaxed),
             udp_receive: self.udp_receive.load(Relaxed),
             tx_queue: self.tx_queue.snapshot(),

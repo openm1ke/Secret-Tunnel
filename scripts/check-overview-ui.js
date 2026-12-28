@@ -37,6 +37,7 @@ async page => {
           (f.deviceOps ??= []).push(request);
           const device = {id:"1".repeat(32),access:{name:"Телевизор",tunnel:true,files:false},expires:null};
           if (request.op === "invite") return { device:{...device,expires:Date.now()/1000+600},link:"demo-link",code:"demo-code",qr_svg:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"></svg>' };
+          if (f.limited && request.op === "list") return {owner:true, devices:[device], invitation_block:{hop:1,reason:f.limited}};
           if (f.pending && request.op === "list") return {owner:true, devices:[{...device,expires:Date.now()/1000+500}]};
           if (request.op === "revoke") f.revoked = true;
           return {last_started:{[device.id]:1700000000}, owner:!f.guest, devices:f.revoked && !f.guest ? [] : [device]};
@@ -251,6 +252,10 @@ async page => {
   await help.locator("summary").click();
   await help.getByText("Приложение не открывается",{exact:true}).click();
   await help.getByText("Нужна свежая проверка",{exact:true}).waitFor();
+  await update({status:{checks:{running:false,report:{...report,ipv6:{status:"unsupported"}}}}});
+  const ipv6 = page.locator(".privacyProbes > div").filter({hasText:"IPv6"});
+  await ipv6.getByText("Недоступен на этом маршруте",{exact:true}).waitFor();
+  assert(!await ipv6.locator(".privacyCaution").count(), "Unsupported IPv6 reported as a route failure");
   await button("Серверы").click();
   await update({config:{servers:await page.evaluate(() => {
     const s = window.__overview.config.servers.find(s=>s.id==="s");
@@ -290,7 +295,13 @@ async page => {
   await dialog.getByText("Доступ отозван").waitFor();
   const ops = await page.evaluate(() => window.__overview.deviceOps);
   assert(ops[1].access.tunnel && !ops[1].access.files && ops[4].id === "1".repeat(32) && ops[4].pending === false,"Incorrect grants");
-  await page.evaluate(() => window.__overview.guest = true);
+  for (const [reason, message] of [["management", /Ключ только для пересылки/], ["unreachable", /Не удалось проверить сервер/]]) {
+    await page.evaluate(reason => window.__overview.limited = reason, reason);
+    await button("Обновить список").click();
+    await dialog.getByText(message).waitFor();
+    assert(!await button("Создать приглашение").count() && await button("Отозвать доступ").count() === 1, "Relay restriction must preserve revocation");
+  }
+  await page.evaluate(() => { window.__overview.limited = null; window.__overview.guest = true; });
   await button("Обновить список").click();
   await dialog.getByText(/Вам доступен только/).waitFor();
   assert(!await button("Создать приглашение").count() && !await button("Отозвать доступ").count(),"Guest can manage devices");

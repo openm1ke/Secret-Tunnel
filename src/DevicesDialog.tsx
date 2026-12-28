@@ -6,7 +6,7 @@ import type { AppConfig } from "./appModel";
 
 type Rights = { tunnel: boolean; files: boolean };
 type Device = { setup_until?: number; relay?: {host:string; port:number}; id: string; access: Rights & { name: string }; expires: number | null };
-type Registry = { owner: boolean; devices: Device[]; last_started?: Record<string, number> };
+type Registry = { owner: boolean; invitation_block?: { hop: number; reason: "management" | "unreachable" }; devices: Device[]; last_started?: Record<string, number> };
 type Invitation = { device: Device; link: string; code: string; qr_svg: string | null };
 type Props = { config: AppConfig; close: () => void; accept: () => void; setup: () => void };
 
@@ -132,7 +132,10 @@ export default function DevicesDialog({ config, close, accept, setup }: Props) {
               {!!list.last_started?.[d.id] && <small className="fieldNote"><br/>{t("Последний запуск · {0}", new Date(list.last_started[d.id] * 1000).toLocaleString())}</small>}</span>
             {list.owner && <button onClick={() => setConfirm(d)}>{d.expires !== null ? t("Отменить приглашение") : t("Отозвать доступ")}</button>}
           </article>)}
-          {list.owner && <>
+          {list.owner && list.invitation_block && <p role="status">{list.invitation_block.reason === "management"
+            ? t("Сервер №{0} в цепочке не разрешил создать приглашение. Ключ только для пересылки подходит для туннеля. Для приглашения выберите профиль владельца и проверьте версию агента.", list.invitation_block.hop)
+            : t("Не удалось проверить сервер №{0} в цепочке. Проверьте соединение и обновите список.", list.invitation_block.hop)}</p>}
+          {list.owner && !list.invitation_block && <>
             <p>{t("Выберите тип устройства или введите своё название.")}</p>
             <div className="deviceKinds">{[t("Телефон"), t("Телевизор"), t("Компьютер")].map(kind =>
               <button key={kind} onClick={() => setName(kind)}>{kind}</button>)}</div>

@@ -106,6 +106,14 @@ impl server::Handler for Handler {
             session.channel_failure(id)?;
             return Ok(());
         }
+        // Model a key that may forward SSH but cannot execute the agent.
+        if self.home.join("forward-only").exists() {
+            session.channel_success(id)?;
+            session.exit_status_request(id, 1)?;
+            session.eof(id)?;
+            session.close(id)?;
+            return Ok(());
+        }
         let mut process = agent_process(&self.home);
         process
             .args(&self.role)
@@ -327,6 +335,32 @@ fn pair_approve_use_and_revoke() {
     };
     let manage =
         |op: Value| devices::manage(server.clone(), route(&relay.key_path), &op.to_string());
+    assert!(manage(list.clone()).unwrap().get("invitation_block").is_none());
+    let restricted = relay_home.path().join("forward-only");
+    fs::write(&restricted, []).unwrap();
+    let limited = manage(list.clone()).unwrap();
+    assert_eq!(limited["owner"], true);
+    assert_eq!(limited["invitation_block"], json!({"hop":1,"reason":"management"}));
+    assert!(manage(invite.clone()).is_err());
+    assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
+    if let Ok(serial) = std::env::var("ST_ROUTE_TEST_ANDROID") {
+        assert!(!serial.is_empty());
+        let mut bridge = Command::new("bash")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/test-device-route-android.sh"))
+            .arg(relay.port.to_string())
+            .arg(home.join("owner"))
+            .env("ANDROID_SERIAL", serial)
+            .stdin(Stdio::piped())
+            .spawn().unwrap();
+        let config = json!({
+            "name":"Exit","user":"fixture","host":"127.0.0.1","port":server.port,"host_key_sha256":pin,
+            "ssh_jumps":[{"name":"Relay","user":"fixture","host":"127.0.0.1","port":relay.port,"host_key_sha256":relay_pin}]
+        });
+        bridge.stdin.take().unwrap().write_all(config.to_string().as_bytes()).unwrap();
+        assert!(bridge.wait().unwrap().success());
+        assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
+    }
+    fs::remove_file(restricted).unwrap();
     // A bad exit pin must leave only a time-limited relay. The owner
     // cancels the still-pending exit and cleans up the partial activation.
     let partial = manage(invite.clone()).unwrap();

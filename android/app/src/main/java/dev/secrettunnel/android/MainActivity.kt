@@ -1057,7 +1057,9 @@ class MainActivity:LocalizedActivity() {
         val labels=listOf("tcp" to "TCP","udp" to "UDP","dns" to "DNS","ipv6" to "IPv6")
         val summary=labels.joinToString("\n") { (key,label) ->
             val result=report?.optJSONObject(key)
-            val value=if(running)tr("Проверяем…") else if (expired) tr("Результат устарел") else when(result?.optString("status")) {
+            val value=if(running)tr("Проверяем…") else if (expired) tr("Результат устарел")
+                else if (key == "ipv6") ipv6CheckLabel(result, if (usable) lastStatus.optJSONObject("ipv6") else null)
+                else when(result?.optString("status")) {
                 "passed" -> tr("{0} мс", result.optLong("ms"))
                 "failed" -> result.optString("detail").ifBlank{tr("Нет ответа")}
                 "unverified" -> tr("Не подтверждено")
@@ -2527,6 +2529,9 @@ class MainActivity:LocalizedActivity() {
             t.optJSONObject("server")?.let { server->
                 append(tr("Отчёт сервера: соединений {0} / {1} · пик {2}\n", server.optInt("active"), server.optInt("limit"), server.optInt("peak")))
                 append(tr("Сервер: UDP отброшено {0} · отказов по лимиту {1}\n", server.optLong("udp_drops"), server.optLong("rejected")))
+                if (server.optLong("udp_drops") > 0 && server.optJSONObject("diagnostics")?.has("udp_probe_errors") != true) {
+                    append(tr("Агент не разделяет ошибки проверок и потери UDP приложений. Обновите агент для раздельного учёта.")).append('\n')
+                }
                 if(server.optString("last_udp_error").isNotBlank())append(tr("UDP сервера: {0}\n", server.optString("last_udp_error")))
                 server.optJSONObject("diagnostics")?.let { append(TransportDiagnostics.describe(it)) }
                 append("\n")

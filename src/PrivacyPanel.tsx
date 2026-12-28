@@ -81,7 +81,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, latest, onCh
         const confirmed = currentReport && outcome?.status === "passed" && !checking;
         return <div key={key}><h4>{key === "ipv6" ? "IPv6" : key.toUpperCase()}</h4><strong className={confirmed ? "privacyConfirmed" : currentReport && outcome?.status === "failed" ? "privacyCaution" : ""}>
           {checking ? t("Проверяем…") : !outcome ? t("Нет проверки") : !currentReport ? t("Результат устарел") : outcome.status === "passed" ? t("{0} мс", outcome.ms)
-            : outcome.status === "unverified" ? t("Не подтверждено") : outcome.status === "failed" ? t("Ошибка проверки") : t("Не поддерживается")}</strong>
+            : outcome.status === "unverified" ? t("Не подтверждено") : outcome.status === "failed" ? t("Ошибка проверки") : key === "ipv6" ? t("Недоступен на этом маршруте") : t("Не поддерживается")}</strong>
           {!checking && currentReport && (outcome?.status === "failed" || outcome?.status === "unverified") && <p>{translateMessage(outcome.detail)}</p>}</div>;
       })}</div>}
       <p>{!connected ? t("Подключите туннель, чтобы запустить проверку.") : t("Пробы идут через SOCKS. Успешный ответ не доказывает отсутствие DNS/IP-утечек или захват выбранного приложения.")}</p>

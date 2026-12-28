@@ -246,6 +246,32 @@ fn read_exact(stream: &mut TcpStream, mut data: &mut [u8], deadline: Instant) ->
     Ok(())
 }
 
+// Identify only our own in-flight SOCKS handshakes. A destination address,
+// request payload or time window could also match a real application flow.
+type SocketPair = (SocketAddr, SocketAddr);
+static CHECKS: std::sync::LazyLock<Mutex<std::collections::HashSet<SocketPair>>> =
+    std::sync::LazyLock::new(Default::default);
+
+struct ProbeSocket(SocketPair);
+
+impl ProbeSocket {
+    fn register(stream: &TcpStream) -> io::Result<Self> {
+        let pair = (stream.local_addr()?, stream.peer_addr()?);
+        CHECKS.lock().unwrap().insert(pair);
+        Ok(Self(pair))
+    }
+}
+
+impl Drop for ProbeSocket {
+    fn drop(&mut self) {
+        CHECKS.lock().unwrap().remove(&self.0);
+    }
+}
+
+pub(crate) fn is_probe(client: SocketAddr, proxy: SocketAddr) -> bool {
+    CHECKS.lock().unwrap().contains(&(client, proxy))
+}
+
 fn socks_request(
     proxy: SocketAddr,
     command: u8,
@@ -253,6 +279,7 @@ fn socks_request(
     deadline: Instant,
 ) -> io::Result<(TcpStream, SocketAddr)> {
     let mut stream = TcpStream::connect_timeout(&proxy, remaining(deadline)?)?;
+    let _probe = ProbeSocket::register(&stream)?;
     stream.set_write_timeout(Some(remaining(deadline)?))?;
     stream.write_all(&[5, 1, 0])?;
     let mut method = [0; 2];
@@ -268,6 +295,9 @@ fn socks_request(
     read_exact(&mut stream, &mut head, deadline)?;
     if head[0] != 5 || head[2] != 0 {
         return Err(invalid("Некорректный ответ SOCKS5"));
+    }
+    if head[1] == 8 && command == 1 && target.is_ipv6() {
+        return Err(io::Error::from(io::ErrorKind::Unsupported));
     }
     if head[1] != 0 {
         return Err(io::Error::other(format!(
@@ -321,10 +351,10 @@ fn check_tcp_any(proxy: SocketAddr, targets: &[SocketAddr]) -> Outcome {
 
 fn check_tcp(proxy: SocketAddr, target: SocketAddr) -> Outcome {
     let started = Instant::now();
-    Outcome::from_result(
-        started,
-        socks_request(proxy, 1, target, started + TIMEOUT).map(drop),
-    )
+    match socks_request(proxy, 1, target, started + TIMEOUT) {
+        Err(err) if target.is_ipv6() && err.kind() == io::ErrorKind::Unsupported => Outcome::Unsupported,
+        result => Outcome::from_result(started, result.map(drop)),
+    }
 }
 
 // A DNS reply in DoT mode tests TLS/TCP at the exit, never UDP egress.
@@ -572,5 +602,33 @@ mod ntp_tests {
         reply[1]=0; assert!(!ntp_probe_succeeded(&reply,&query)); reply[1]=2;
         reply[0]=0xe4; assert!(!ntp_probe_succeeded(&reply,&query));
         assert!(!ntp_probe_succeeded(&query,&query));
+    }
+}
+
+#[cfg(test)]
+mod probe_identity_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn only_ipv6_address_type_rejection_means_unsupported() {
+        for (target, code, unsupported) in [(TCP6, 8, true), (TCP6, 1, false), (TCP4, 8, false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let proxy = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, client) = listener.accept().unwrap();
+                stream.read_exact(&mut [0; 3]).unwrap();
+                assert!(is_probe(client, proxy));
+                assert!(!is_probe(proxy, client));
+                stream.write_all(&[5, 0]).unwrap();
+                stream.read_exact(&mut vec![0; if target.is_ipv6() { 22 } else { 10 }]).unwrap();
+                stream.write_all(&[5, code, 0, 1]).unwrap();
+                client
+            });
+            let result = check_tcp(proxy, target);
+            assert!(!is_probe(server.join().unwrap(), proxy));
+            assert_eq!(matches!(result, Outcome::Unsupported), unsupported);
+            assert_eq!(matches!(result, Outcome::Failed { .. }), !unsupported);
+        }
     }
 }

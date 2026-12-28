@@ -397,6 +397,10 @@ open class ProfileTransferActivity:LocalizedActivity(){
             }
         }
         if (!owner) return
+        list.optJSONObject("invitation_block")?.let {
+            text(invitationRestriction(it))
+            return
+        }
         if (SettingsStore(this).server(state.serverId)?.jumpServerId != null) {
             text(tr("Для цепочки нужны обновлённые агенты и права владельца на каждом сервере. Устройство получит отдельные ключи."))
         }

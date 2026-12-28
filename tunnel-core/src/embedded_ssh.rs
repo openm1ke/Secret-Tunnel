@@ -1961,7 +1961,7 @@ pub fn diagnose_server_with_options(
 /// A policy-aware data check: a capability alone cannot prove TLS reachability.
 async fn probe_agent_dns(transport:&Endpoint, dns:&DnsPolicy)->Result<(),String> {
     tokio::time::timeout(Duration::from_secs(3),async {
-        let mut flow=transport.open(FlowKind::Udp,vec![]).await?;
+        let mut flow=transport.probe_udp().await?;
         let query=crate::connection_checks::dns_probe_query(rand::random());
         flow.sender().send(udp_protocol::encode_packet(dns.endpoint(),&query).map_err(|e|e.to_string())?).await?;
         while let Some(packet)=flow.recv().await? {
@@ -2840,7 +2840,12 @@ async fn handle_socks_client(
     }
     let target =
         udp_protocol::encode_target(&destination, request.port).map_err(|e| e.to_string())?;
-    let mut flow = match transport.open(FlowKind::Tcp, target).await {
+    let opening = if stream.local_addr().is_ok_and(|addr| crate::connection_checks::is_probe(originator_addr, addr)) {
+        transport.probe_tcp(target).await
+    } else {
+        transport.open(FlowKind::Tcp, target).await
+    };
+    let mut flow = match opening {
         Ok(flow) => flow,
         Err(error) => {
             if !fake_ip {
@@ -3054,7 +3059,12 @@ async fn relay_udp_association(
     observations: Option<crate::connection_observations::Scope>,
     dns: DnsPolicy,
 ) -> Result<(), String> {
-    let mut flow = match transport.open(FlowKind::Udp, Vec::new()).await {
+    let opening = if control.local_addr().is_ok_and(|addr| crate::connection_checks::is_probe(peer, addr)) {
+        transport.probe_udp().await
+    } else {
+        transport.open(FlowKind::Udp, Vec::new()).await
+    };
+    let mut flow = match opening {
         Ok(flow) => flow,
         Err(error) => {
             let _ = write_socks5_reply(&mut control, 0x01).await;

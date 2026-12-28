@@ -51,3 +51,10 @@ internal fun validDeviceName(raw:String):Boolean {
     return value.codePointCount(0,value.length) in 1..40 &&
         value.matches(Regex("""[\p{L}\p{N} ._()\-]+"""))
 }
+
+internal fun invitationRestriction(block: JSONObject): String {
+    val hop = block.getInt("hop")
+    return if (block.optString("reason") == "management")
+        tr("Сервер №{0} в цепочке не разрешил создать приглашение. Ключ только для пересылки подходит для туннеля. Для приглашения выберите профиль владельца и проверьте версию агента.", hop)
+    else tr("Не удалось проверить сервер №{0} в цепочке. Проверьте соединение и обновите список.", hop)
+}

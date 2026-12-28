@@ -204,7 +204,7 @@ async fn serve(mode: Mode, elastic_tcp: bool, syslog: bool, dns_config: bool, po
                 let signature = (s.active, s.peak, s.bytes_tx, s.bytes_rx, s.udp_drops, s.rejected,
                     d.tcp_errors, d.tcp_slow, d.tx_queue.over_100_ms, d.rx_hold.over_100_ms,
                     d.write_batch.over_100_ms,
-                    (d.tcp_cancelled, d.tcp_probes, d.udp_tx_attempts, d.udp_received,
+                    (d.tcp_cancelled, d.tcp_probes, d.udp_tx_attempts, d.udp_received, d.udp_probe_errors,
                      d.udp_credit_return.samples, d.heartbeat.probes, d.heartbeat.acknowledged,
                      d.heartbeat.timeouts, d.heartbeat.pending_ms.map(|ms|ms/5000)));
                 if reported != Some(signature) {
@@ -696,6 +696,56 @@ mod dns_tests {
         });
         result.unwrap();
         assert!(opened.err().unwrap().contains("blocked by agent egress policy"));
+    }
+
+    #[tokio::test]
+    async fn blocked_ipv6_probes_and_ordinary_datagrams_follow_the_same_policy() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (a, b) = tokio::io::duplex(65536);
+            let (client, server) = tokio::join!(
+                Endpoint::start(a, Role::Client, Config::default()),
+                Endpoint::start(b, Role::Server, Config::default())
+            );
+            let (client, server) = (client.unwrap(), server.unwrap());
+            for (probe, expected) in [(true, 0), (false, 1)] {
+                let receiver = server.clone();
+                let worker = tokio::spawn(async move {
+                    let flow = receiver.accept().await.unwrap().flow;
+                    let policy = serde_json::from_str(r#"{"public_only":true}"#).unwrap();
+                    udp_with_cache(flow, DatagramBuffers::default(), system_resolver(),
+                        true, None, Arc::new(policy)).await
+                });
+                let flow = if probe {
+                    client.probe_udp().await
+                } else {
+                    client.open(FlowKind::Udp, vec![]).await
+                }.unwrap();
+                // Use the very same destination for both flows. A special
+                // address or port must never suppress real application losses.
+                let data = udp_protocol::encode_packet("[::1]:53".parse().unwrap(), b"test").unwrap();
+                flow.sender().send(data).await.unwrap();
+                loop {
+                    let s = server.snapshot();
+                    if s.diagnostics.udp_probe_errors == Some(1) && s.udp_drops == expected { break; }
+                    tokio::task::yield_now().await;
+                }
+                assert!(server.publish_stats(true));
+                loop {
+                    if let Some(peer) = client.snapshot().peer {
+                        if peer.udp_drops == expected {
+                            let metrics = peer.diagnostics.unwrap();
+                            assert_eq!(metrics.udp_probe_errors, Some(1));
+                            assert_eq!(metrics.udp_send, expected);
+                            assert_eq!(peer.last_udp_error.is_empty(), probe);
+                            break;
+                        }
+                    }
+                    tokio::task::yield_now().await;
+                }
+                drop(flow);
+                worker.await.unwrap().unwrap();
+            }
+        }).await.expect("missing diagnostic or unexpected delivery");
     }
 
     #[tokio::test]

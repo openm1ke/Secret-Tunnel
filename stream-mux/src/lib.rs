@@ -591,6 +591,8 @@ impl std::fmt::Display for StartError {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {match self {Self::InvalidConfig(message)=>message.fmt(f),Self::Timeout=>f.write_str("Multiplex negotiation timed out"),Self::Handshake(error)=>error.fmt(f)}}
 }
 impl std::error::Error for StartError {fn source(&self)->Option<&(dyn std::error::Error+'static)>{match self{Self::Handshake(error)=>Some(error),_=>None}}}
+const UDP_PROBE: &[u8] = b"st-udp-probe-v1";
+
 impl Endpoint {
     pub async fn closed(&self) {
         let mut closed = self.inner.closed.subscribe();
@@ -811,6 +813,12 @@ impl Endpoint {
     }
     pub async fn open(&self, kind: FlowKind, target: Vec<u8>) -> Result<Flow> {
         self.open_flow(kind, target, false).await
+    }
+
+    // Older agents ignore OpenUdp metadata. The marker changes accounting only,
+    // never flow limits, destination validation, scheduling or egress policy.
+    pub async fn probe_udp(&self) -> Result<Flow> {
+        self.open_flow(FlowKind::Udp, UDP_PROBE.to_vec(), true).await
     }
 
     pub async fn probe_tcp(&self, target: Vec<u8>) -> Result<Flow> {
@@ -1107,10 +1115,16 @@ impl Sender {
         }
         let metrics = &inner.counters.diagnostics;
         inner.note_datagram(&self.state, &data, true);
-        metrics.udp_tx_attempts.fetch_add(1, Ordering::Relaxed);
+        if !self.state.probe {
+            metrics.udp_tx_attempts.fetch_add(1, Ordering::Relaxed);
+        }
         let mut credit = match self.state.window.reserve(data.len()) {
             Ok(credit) => credit,
             Err(shortage) => {
+                if self.state.probe {
+                    metrics.udp_probe_errors.fetch_add(1, Ordering::Relaxed);
+                    return Ok(false);
+                }
                 if shortage.first_rejection {
                     metrics.udp_credit_stall_events.fetch_add(1, Ordering::Relaxed);
                 }
@@ -1120,7 +1134,7 @@ impl Sender {
                     CreditShortage::Both => &metrics.udp_credit_both,
                 };
                 cause.fetch_add(1, Ordering::Relaxed);
-                Self::note_udp_drop(&inner, &metrics.udp_flow_credit);
+                self.note_udp_drop(&inner, &metrics.udp_flow_credit);
                 return Ok(false);
             }
         };
@@ -1129,11 +1143,11 @@ impl Sender {
             .clone()
             .try_acquire_many_owned(data.len() as u32)
         else {
-            Self::note_udp_drop(&inner, &inner.counters.diagnostics.udp_byte_budget);
+            self.note_udp_drop(&inner, &inner.counters.diagnostics.udp_byte_budget);
             return Ok(false);
         };
         let Ok(slot) = inner.slots.clone().try_acquire_owned() else {
-            Self::note_udp_drop(&inner, &inner.counters.diagnostics.udp_slots);
+            self.note_udp_drop(&inner, &inner.counters.diagnostics.udp_slots);
             return Ok(false);
         };
         peak(
@@ -1172,19 +1186,27 @@ impl Sender {
         }
         self.enqueue(Kind::Eof, vec![], false).await
     }
-    fn note_udp_drop(inner: &Inner, cause: &AtomicU64) {
+    fn note_udp_drop(&self, inner: &Inner, cause: &AtomicU64) {
+        if self.state.probe {
+            inner.counters.diagnostics.udp_probe_errors.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         cause.fetch_add(1, Ordering::Relaxed);
         inner.counters.udp_drops.fetch_add(1, Ordering::Relaxed);
     }
     pub fn note_udp_failure(&self, failure: UdpFailure, reason: &str) {
         if let Some(inner) = self.state.inner.upgrade() {
             let metrics = &inner.counters.diagnostics;
+            if self.state.probe {
+                metrics.udp_probe_errors.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
             match failure {
                 // A receive task failure does not tell us how many datagrams
                 // were lost; count the failure without inventing packet drops.
                 UdpFailure::Receive => { metrics.udp_receive.fetch_add(1, Ordering::Relaxed); }
-                UdpFailure::Dns => Self::note_udp_drop(&inner, &metrics.udp_dns),
-                UdpFailure::Send => Self::note_udp_drop(&inner, &metrics.udp_send),
+                UdpFailure::Dns => self.note_udp_drop(&inner, &metrics.udp_dns),
+                UdpFailure::Send => self.note_udp_drop(&inner, &metrics.udp_send),
             }
             *inner.udp_error.lock().unwrap() = reason.chars().take(256).collect();
         }
@@ -1395,7 +1417,8 @@ fn dispatch(frame: Frame, inner: &Arc<Inner>) -> Result<()> {
             Kind::OpenUdp => FlowKind::Udp,
             _ => FlowKind::Tcp,
         };
-        match inner.state(id, flow_kind, kind == Kind::ProbeTcp, None) {
+        let probe = kind == Kind::ProbeTcp || (kind == Kind::OpenUdp && data == UDP_PROBE);
+        match inner.state(id, flow_kind, probe, None) {
             Ok((state, receiver)) => {
                 let incoming = Incoming {
                     kind: flow_kind,
@@ -1558,11 +1581,9 @@ fn dispatch(frame: Frame, inner: &Arc<Inner>) -> Result<()> {
                 .fetch_add(data.len() as u64, Ordering::Relaxed);
             if state.kind == FlowKind::Udp {
                 inner.note_datagram(&state, &data, false);
-                inner
-                    .counters
-                    .diagnostics
-                    .udp_received
-                    .fetch_add(1, Ordering::Relaxed);
+                if !state.probe {
+                    inner.counters.diagnostics.udp_received.fetch_add(1, Ordering::Relaxed);
+                }
             }
             peak(
                 &inner.counters.rx_queue,

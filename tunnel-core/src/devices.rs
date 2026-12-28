@@ -56,7 +56,21 @@ fn decode(data: &str) -> Result<Reply, String> {
 const PARTIAL:&str="Проверьте доступ на каждом сервере цепочки. Отзовите оставшиеся записи с тем же идентификатором.";
 const NEED_OWNER: &str =
     "Для приглашения нужны обновлённый агент и права владельца на каждом сервере цепочки.";
-fn relay_call(options: &EmbeddedOptions, index: usize, op: &Request) -> Result<Reply, String> {
+enum RelayError {
+    Unreachable(String),
+    Management,
+}
+
+impl From<RelayError> for String {
+    fn from(error: RelayError) -> Self {
+        match error {
+            RelayError::Unreachable(message) => message,
+            RelayError::Management => NEED_OWNER.into(),
+        }
+    }
+}
+
+fn relay_call(options: &EmbeddedOptions, index: usize, op: &Request) -> Result<Reply, RelayError> {
     let jump = &options.jumps[index];
     let mut route = options.clone();
     route.host_key_sha256 = jump.host_key_sha256.clone();
@@ -65,17 +79,32 @@ fn relay_call(options: &EmbeddedOptions, index: usize, op: &Request) -> Result<R
         jump.server.clone(),
         route,
         MANAGE,
-        serde_json::to_vec(op).map_err(|_| BAD)?,
+        serde_json::to_vec(op).map_err(|_| RelayError::Management)?,
         Duration::from_secs(12),
-    )?;
+    ).map_err(RelayError::Unreachable)?;
     if rc != 0 {
-        return Err(NEED_OWNER.into());
+        return Err(RelayError::Management);
     }
-    let reply = decode(&out)?;
+    let reply = decode(&out).map_err(|_| RelayError::Management)?;
     if !reply.owner {
-        return Err(NEED_OWNER.into());
+        return Err(RelayError::Management);
     }
     Ok(reply)
+}
+
+// A failed capability check must not hide existing grants or block revocation.
+// Never expose remote stderr, endpoints or key paths in the list response.
+fn invitation_block(options: &EmbeddedOptions) -> Option<Value> {
+    for index in 0..options.jumps.len() {
+        if let Err(error) = relay_call(options, index, &Request::CheckRelay) {
+            let reason = match error {
+                RelayError::Management => "management",
+                RelayError::Unreachable(_) => "unreachable",
+            };
+            return Some(json!({"hop": index + 1, "reason": reason}));
+        }
+    }
+    None
 }
 
 fn next_target(server: &EmbeddedServer, options: &EmbeddedOptions, index: usize) -> Target {
@@ -265,7 +294,13 @@ pub fn manage(
                     return Err(PARTIAL.into());
                 }
             }
-            Ok(json!(reply))
+            let mut list = json!(reply);
+            if reply.owner && matches!(request, Request::ListWithActivity) {
+                if let Some(block) = invitation_block(&options) {
+                    list["invitation_block"] = block;
+                }
+            }
+            Ok(list)
         }
     }
 }

@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const PREFIX: &str = "secrettunnel://pair#stp1.";
+#[path = "device_hardware.rs"]
+mod hardware;
 const MARK: &str = "st-device-v1-";
 const BAD: &str = "Приглашение повреждено. Попросите владельца создать новое.";
 const REJECTED:&str="Не удалось активировать приглашение. Проверьте сеть и срок действия. Если устройство уже появилось у владельца, отзовите его и создайте новое приглашение.";
@@ -19,8 +21,31 @@ const UNSUPPORTED:&str="Управление недоступно. Провер�
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     List,
-    Invite { access: Access },
-    Revoke { id: String, pending: bool },
+    Invite {
+        access: Access,
+        #[serde(default)]
+        role: Option<Role>,
+    },
+    Limit {
+        id: String,
+        tunnel: bool,
+        revision: u64,
+    },
+    Change {
+        id: String,
+        paused: bool,
+        revision: u64,
+        affected: usize,
+    },
+    Remove {
+        id: String,
+        revision: u64,
+        affected: usize,
+    },
+    Revoke {
+        id: String,
+        pending: bool,
+    },
 }
 
 fn public(key: &PrivateKey) -> Result<String, String> {
@@ -81,7 +106,8 @@ fn relay_call(options: &EmbeddedOptions, index: usize, op: &Request) -> Result<R
         MANAGE,
         serde_json::to_vec(op).map_err(|_| RelayError::Management)?,
         Duration::from_secs(12),
-    ).map_err(RelayError::Unreachable)?;
+    )
+    .map_err(RelayError::Unreachable)?;
     if rc != 0 {
         return Err(RelayError::Management);
     }
@@ -183,7 +209,13 @@ fn package(
         )?;
     }
     let mask = usize::from(d.access.tunnel) + 2 * usize::from(d.access.files);
-    let id = format!("{MARK}{mask}-{}", d.id);
+    let kind = match d.policy.as_ref().map(|p| p.role) {
+        None => "",
+        Some(Role::Guest) => "g",
+        Some(Role::Manager) => "m",
+        Some(Role::Master) => "a",
+    };
+    let id = format!("{MARK}{kind}{mask}-{}", d.id);
     append(server, pin, key, id.clone())?;
     let doc = transfer::Document {
         version: 1,
@@ -227,15 +259,51 @@ pub fn manage(
     server.strict_host_key_checking = "yes".into();
     let mut credentials = None;
     let request = match action {
-        Action::List => Request::ListWithActivity,
-        Action::Invite { access } => {
+        Action::List => Request::Registry,
+        Action::Limit {
+            id,
+            tunnel,
+            revision,
+        } if valid_id(&id) => Request::Limit {
+            id,
+            tunnel,
+            revision,
+        },
+        Action::Change {
+            id,
+            paused,
+            revision,
+            affected,
+        } if valid_id(&id) => Request::Change {
+            id,
+            paused,
+            revision,
+            affected,
+        },
+        Action::Remove {
+            id,
+            revision,
+            affected,
+        } if valid_id(&id) => Request::Remove {
+            id,
+            revision,
+            affected,
+        },
+        Action::Invite { access, role } => {
             if !access.valid() {
                 return Err("Укажите имя до 40 символов и выберите права доступа.".into());
             }
             let key = fresh()?;
             let public = public(&key)?;
-            credentials = Some((key, access.clone()));
-            Request::Invite { access, public }
+            credentials = Some((key, access.clone(), role));
+            match role {
+                Some(role) => Request::Grant {
+                    access,
+                    public,
+                    role,
+                },
+                None => Request::Invite { access, public },
+            }
         }
         Action::Revoke { id, pending } if valid_id(&id) => Request::Revoke { id, pending },
         _ => return Err(BAD.into()),
@@ -251,7 +319,10 @@ pub fn manage(
     };
     let (mut exit, mut out, _) = run(&request)?;
     // Older agents reject the new read. Never retry a mutation.
-    if exit != 0 && matches!(request, Request::ListWithActivity) {
+    if exit != 0 && matches!(request, Request::Registry) {
+        (exit, out, _) = run(&Request::ListWithActivity)?;
+    }
+    if exit != 0 && matches!(request, Request::Registry) {
         (exit, out, _) = run(&Request::List)?;
     }
     if exit != 0 {
@@ -259,13 +330,14 @@ pub fn manage(
     }
     let reply = decode(&out)?;
     match credentials {
-        Some((key, access)) => {
+        Some((key, access, role)) => {
             let [device] = reply.devices.as_slice() else {
                 return Err(UNSUPPORTED.into());
             };
             if !reply.owner
                 || device.relay.is_some()
                 || device.setup_until.is_some()
+                || device.policy.as_ref().map(|p| p.role) != role
                 || device.access != access
                 || device.expires.is_none()
             {
@@ -289,13 +361,13 @@ pub fn manage(
             }
         }
         None => {
-            if let Request::Revoke { id, .. } = &request {
+            if let Request::Revoke { id, .. } | Request::Remove { id, .. } = &request {
                 if !reply.owner || !remove_relays(&server, &options, id) {
                     return Err(PARTIAL.into());
                 }
             }
             let mut list = json!(reply);
-            if reply.owner && matches!(request, Request::ListWithActivity) {
+            if reply.owner && matches!(request, Request::Registry) {
                 if let Some(block) = invitation_block(&options) {
                     list["invitation_block"] = block;
                 }
@@ -323,7 +395,9 @@ pub fn decrypt(payload: &str, code: &str) -> Result<transfer::Document, String> 
     }
     Ok(doc)
 }
-fn invitation(doc: &transfer::Document) -> Result<Option<(&str, bool, bool)>, String> {
+fn invitation(
+    doc: &transfer::Document,
+) -> Result<Option<(&str, bool, bool, Option<Role>)>, String> {
     let Some(s) = doc.servers.last() else {
         return Ok(None);
     };
@@ -344,6 +418,12 @@ fn invitation(doc: &transfer::Document) -> Result<Option<(&str, bool, bool)>, St
             return Err(BAD.into());
         }
     }
+    let (mask, role) = match mask.as_bytes().first() {
+        Some(b'g') => (&mask[1..], Some(Role::Guest)),
+        Some(b'm') => (&mask[1..], Some(Role::Manager)),
+        Some(b'a') => (&mask[1..], Some(Role::Master)),
+        _ => (mask, None),
+    };
     if !valid_id(id) || !matches!(mask, "1" | "2" | "3") {
         return Err(BAD.into());
     }
@@ -351,11 +431,17 @@ fn invitation(doc: &transfer::Document) -> Result<Option<(&str, bool, bool)>, St
         id,
         matches!(mask, "1" | "3"),
         matches!(mask, "2" | "3"),
+        role,
     )))
 }
 pub fn preview(doc: &transfer::Document, value: &mut Value) -> Result<(), String> {
-    if let Some((_, tunnel, files)) = invitation(doc)? {
+    if let Some((_, tunnel, files, role)) = invitation(doc)? {
         value["invitation"] = json!({"tunnel":tunnel,"files":files});
+        if let Some(role) = role {
+            value["invitation"]["metadata"] = json!(true);
+            value["invitation"]["master"] = json!(role == Role::Master);
+            value["invitation"]["manager"] = json!(role == Role::Manager);
+        }
     }
     Ok(())
 }
@@ -428,7 +514,7 @@ async fn device_command(
 
 /// Call only after explicit confirmation of the decrypted preview.
 pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
-    let Some((id, tunnel, files)) = invitation(doc)? else {
+    let Some((id, tunnel, files, role)) = invitation(doc)? else {
         return Ok(());
     };
     let id = id.to_owned();
@@ -458,9 +544,18 @@ pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
                     host: next.host.clone(),
                     port: next.port,
                 });
-                let request = Request::Claim {
-                    id: id.clone(),
-                    public: public(&key)?,
+                let extended = role.filter(|_| expected.is_none());
+                let request = match extended {
+                    Some(role) => Request::ClaimRole {
+                        id: id.clone(),
+                        public: public(&key)?,
+                        role,
+                        hardware: hardware::summary(),
+                    },
+                    None => Request::Claim {
+                        id: id.clone(),
+                        public: public(&key)?,
+                    },
                 };
                 let (d, claim) = exchange(
                     sessions.last(),
@@ -473,6 +568,7 @@ pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
                 .await?;
                 drop(claim);
                 if d.id != id
+                    || d.policy.as_ref().map(|p| p.role) != extended
                     || d.relay != expected
                     || (expected.is_none()
                         && (d.access.tunnel != tunnel || d.access.files != files))
@@ -485,7 +581,11 @@ pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
                     &s.host_key_sha256,
                     key.clone(),
                     WHO,
-                    Request::Who,
+                    if extended.is_some() {
+                        Request::Inspect
+                    } else {
+                        Request::Who
+                    },
                 )
                 .await?;
                 if verified != d {

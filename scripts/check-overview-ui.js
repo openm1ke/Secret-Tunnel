@@ -35,8 +35,16 @@ async page => {
           const {serverId, request} = args;
           if (serverId !== "s" && serverId !== "chain") throw Error("Unexpected server");
           (f.deviceOps ??= []).push(request);
-          const device = {id:"1".repeat(32),access:{name:"Телевизор",tunnel:true,files:false},expires:null};
+          const device = {id:"1".repeat(32),access:{name:f.dashboard?"Телефон Анны":"Телевизор",tunnel:true,files:false},expires:null};
           if (request.op === "invite") return { device:{...device,expires:Date.now()/1000+600},link:"demo-link",code:"demo-code",qr_svg:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"></svg>' };
+          if (f.dashboard) {
+            if(request.op==="change") {
+              if(request.revision!==f.rev || request.affected!==1) throw Error("missing revision");
+              f.paused=request.paused;f.rev++;
+            }
+            const policy={role:"manager",issuer:"owner",created:1700000000,claimed:1700000120,paused:f.paused,revision:f.rev,hardware:"Android 14 realme RMX3630 · RAM 8 GiB · FS 112 GB"};
+            return {owner:true,devices:[{...device,policy}],dashboard:{role:f.dashboard,me:"owner",events:[],states:{[device.id]:{manageable:true,online:!f.paused,affected:1}}}};
+          }
           if (f.limited && request.op === "list") return {owner:true, devices:[device], invitation_block:{hop:1,reason:f.limited}};
           if (f.pending && request.op === "list") return {owner:true, devices:[{...device,expires:Date.now()/1000+500}]};
           if (request.op === "revoke") f.revoked = true;
@@ -267,9 +275,11 @@ async page => {
   assert((await dialog.innerText()).includes("Отзыв общего ключа"),"Missing key sharing warning");
   assert(!await page.evaluate(() => window.__overview.deviceOps),"Network called before consent");
   await button("Показать устройства").click();
+  await dialog.locator(".grantToggle").click();
   await dialog.getByText(/Последний запуск/).waitFor();
-  await button("Телевизор").click();
-  assert(await dialog.getByRole("textbox").inputValue() === "Телевизор","Missing suggested name");
+  await button("Добавить устройство").click();
+  assert(!await button("Телевизор").count(),"The device type is not a permission");
+  await dialog.getByPlaceholder("Например, ТВ в гостиной").waitFor();
   await dialog.getByRole("textbox").fill("bad/name");
   assert(await button("Создать приглашение").isDisabled(),"Invalid device name accepted");
   await dialog.getByRole("textbox").fill("Планшет");
@@ -299,12 +309,38 @@ async page => {
     await page.evaluate(reason => window.__overview.limited = reason, reason);
     await button("Обновить список").click();
     await dialog.getByText(message).waitFor();
-    assert(!await button("Создать приглашение").count() && await button("Отозвать доступ").count() === 1, "Relay restriction must preserve revocation");
+    assert(!await button("Добавить устройство").count() && await button("Отозвать доступ").count() === 1, "Relay restriction must preserve revocation");
   }
+  await page.evaluate(()=>Object.assign(window.__overview,{dashboard:"owner",paused:false,rev:0}));
+  await button("Обновить список").click();
+  await dialog.getByText(/realme/).waitFor();
+  await dialog.screenshot({path:"output/playwright/device-roles.png"});
+  await button("Добавить устройство").click();
+  assert(await dialog.getByText("Мастер",{exact:true}).count()===1, "Owner cannot issue a master grant");
+  await dialog.getByRole("textbox").fill("ТВ в гостиной");
+  await dialog.screenshot({path:"output/playwright/device-invite.png"});
+  await button("Назад").click();
+  await button("Приостановить").click();
+  await dialog.getByText(/перейдут владельцу: 1/).waitFor();
+  await button("Назад").click();
+  assert(!await page.evaluate(()=>window.__overview.paused),"Paused before confirmation");
+  await button("Приостановить").click();
+  await button("Подтвердить").click();
+  await button("Возобновить").click();
+  await button("Подтвердить").click();
+  await button("Приостановить").waitFor();
+  assert(await page.evaluate(()=>window.__overview.rev===2 && !window.__overview.paused),"Pause/resume round trip failed");
+  await page.evaluate(()=>window.__overview.dashboard="master");
+  await button("Обновить список").click();
+  await dialog.getByText(/Мастер · Этот профиль/).waitFor();
+  await button("Добавить устройство").click();
+  assert(!await dialog.locator('option[value="master"]').count(),"Master may grant another master");
+  await button("Назад").click();
+  await page.evaluate(()=>window.__overview.dashboard=null);
   await page.evaluate(() => { window.__overview.limited = null; window.__overview.guest = true; });
   await button("Обновить список").click();
   await dialog.getByText(/Вам доступен только/).waitFor();
-  assert(!await button("Создать приглашение").count() && !await button("Отозвать доступ").count(),"Guest can manage devices");
+  assert(!await button("Добавить устройство").count() && !await button("Отозвать доступ").count(),"Guest can manage devices");
   await button("Принять приглашение").click();
   await page.locator(".transferPayload").fill("demo-profile");
   await page.locator(".transferCodeInput").fill("demo-code");

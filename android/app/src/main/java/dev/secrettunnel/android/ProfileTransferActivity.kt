@@ -39,18 +39,25 @@ internal class ProfileTransferSession(private val context: Context) {
     fun manage(op: String) = work {
         val state = requireNotNull(devices)
         val awaiting = state.invitation?.getJSONObject("device")?.getString("id")
-        state.registry = null
         try {
             val result = state.request(context, op)
+            if(op=="list" && awaiting==null){
+                val added=state.newActivations(result)
+                if(added.isNotEmpty()) notice=tr("Новые устройства · {0}",added.joinToString(", "))
+            }
+            state.adding=false
+            state.registry = null
             if (op == "invite") {
                 state.invitation = result
-                state.name = ""; state.files = false; state.tunnel = true
+                state.role="guest"; state.name = ""; state.files = false; state.tunnel = true
                 qr = runCatching { BarcodeEncoder().encodeBitmap(result.getString("link"),BarcodeFormat.QR_CODE,800,800,
                     mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,EncodeHintType.MARGIN to 4)) }.getOrNull()
-            } else if (op == "revoke") {
+            } else if (op != "list") {
                 state.invitation = null
                 qr = null
-                notice = if (state.confirmation?.isNull("expires")==true) tr("Доступ отозван") else tr("Приглашение отменено")
+                notice = if(op=="limit") tr("Права ограничены") else if(op=="change") {
+                    if(state.confirmation?.optJSONObject("policy")?.optBoolean("paused")==true) tr("Доступ возобновлён") else tr("Доступ приостановлен")
+                } else if (state.confirmation?.isNull("expires")==true) tr("Доступ отозван") else tr("Приглашение отменено")
                 state.registry = state.request(context, "list")
             } else {
                 if (awaiting != null) {
@@ -72,7 +79,12 @@ internal class ProfileTransferSession(private val context: Context) {
                 }
                 state.registry = result
             }
-        } finally { state.confirmation = null }
+            state.role="guest"
+        } catch(e:Exception) {
+            state.adding=false
+            state.registry=null
+            throw e
+        } finally { state.confirmation = null; state.operation="revoke" }
     }
 
     var receivedFromTvPairing=false
@@ -224,6 +236,8 @@ open class ProfileTransferActivity:LocalizedActivity(){
                     .show()
                 return
             }
+            state?.adding == true -> state.adding=false
+            state?.expanded?.isNotEmpty()==true -> state.expanded=""
             state != null && state.serverId.isNotEmpty() -> session.devices = DeviceAccessSession()
             else -> { finish(); return }
         }
@@ -257,13 +271,13 @@ open class ProfileTransferActivity:LocalizedActivity(){
             if (session.error.isNotEmpty()) text(tr(session.error),14,false,palette.error)
             if (session.notice.isNotEmpty()) text(tr(session.notice),14,false,palette.muted)
         }
-        text(if(session.devices!=null)tr("Мои устройства") else if(session.invitationOnly)tr("Принять приглашение") else if(session.exportIds==null)tr("Импортировать серверы") else tr("Поделиться серверами"),24,true)
+        text(if(session.devices?.adding==true)tr("Добавить устройство") else if(session.devices!=null)tr("Мои устройства") else if(session.invitationOnly)tr("Принять приглашение") else if(session.exportIds==null)tr("Импортировать серверы") else tr("Поделиться серверами"),24,true)
         val devices=session.devices
         if(devices!=null) devicesUi(devices) else if(session.exportIds!=null)exportUi()else importUi()
         if(session.busy){body.addView(ProgressBar(this));text(tr("Обрабатываем настройки…"))}
         if(session.devices==null && session.error.isNotEmpty())text(tr(session.error),14,false,palette.error)
         if(session.devices==null && session.notice.isNotEmpty())text(tr(session.notice),14,false,palette.muted)
-        button(tr("Закрыть")){finish()}
+        if(devices?.adding!=true) button(tr("Закрыть")){finish()}
         previousPage = scroll
         if (!scroll.isInTouchMode) focusMemory.restore("transfer", scroll, scroll)
     }
@@ -307,7 +321,7 @@ open class ProfileTransferActivity:LocalizedActivity(){
             text(tr("Импорт профиля копирует ключ. Отзыв общего ключа затронет все его копии."),14,false,palette.muted)
             return
         }
-        text(SettingsStore(this).server(state.serverId)?.name.orEmpty(),18,true)
+        SettingsStore(this).server(state.serverId)?.name?.let { text(it,16,true,palette.accent) }
         state.invitation?.let { invite ->
             val device = invite.getJSONObject("device")
             val access = device.getJSONObject("access")
@@ -323,6 +337,7 @@ open class ProfileTransferActivity:LocalizedActivity(){
             }
             text(tr("Действует до {0}", android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(device.getLong("expires") * 1000))))
             text(access.getString("name") + " · " + deviceRights(access),16,true)
+            device.optJSONObject("policy")?.let { text(deviceRole(it.getString("role")),16,true) }
             text(tr("Одно приглашение на 10 минут. На новом устройстве откройте «Мои устройства» → «Принять приглашение». Код передайте отдельно."))
             if (showCode) {
                 text(invite.getString("code"),20,true).apply { typeface=Typeface.MONOSPACE; isSaveEnabled=false }
@@ -360,40 +375,129 @@ open class ProfileTransferActivity:LocalizedActivity(){
         }
         state.confirmation?.let { row ->
             text(row.getJSONObject("access").getString("name")+" · "+row.getString("id").take(8),16,true)
-            text(if (row.isNull("expires")) tr("Отозвать доступ? Сеансы этого ключа завершатся. Для повторного подключения понадобится новое приглашение.")
-                else tr("Отменить приглашение? Использовать его больше не получится."))
-            if (row.isNull("expires") && row.getJSONObject("access").getBoolean("files")) {
-                text(tr("Перед отзывом проверьте резервную копию ключа файлов. Если этот ключ был единственным, зашифрованные файлы станут недоступны."))
+            val affected=state.registry?.optJSONObject("dashboard")?.optJSONObject("states")?.optJSONObject(row.getString("id"))?.optInt("affected") ?: 0
+            if (affected>0) text(tr("Устройства, которые перейдут владельцу: {0}. Их доступ сохранится.",affected))
+            if(state.operation=="limit") {
+                text(if(state.keepTunnel)tr("Оставить только туннель? Проверьте резервную копию ключа файлов.") else tr("Оставить только файлы?"))
+                text(tr("Текущие сеансы завершатся. Для расширения прав понадобится новое приглашение."))
+            } else if(state.operation=="change") {
+                text(if(row.optJSONObject("policy")?.optBoolean("paused")==true) tr("Возобновить доступ с прежним ключом?")
+                    else tr("Приостановить доступ? Сеансы завершатся. Ключ можно будет включить снова."))
+            } else {
+                text(if(row.isNull("expires")) tr("Отозвать доступ? Сеансы этого ключа завершатся. Для повторного подключения понадобится новое приглашение.")
+                    else tr("Отменить приглашение? Использовать его больше не получится."))
+                if(row.isNull("expires") && row.getJSONObject("access").getBoolean("files")) {
+                    text(tr("Перед отзывом проверьте резервную копию ключа файлов. Если этот ключ был единственным, зашифрованные файлы станут недоступны."))
+                }
             }
             button(tr("Назад")) { state.confirmation=null; render() }
-            button(tr("Подтвердить")) { session.manage("revoke") }
+            button(tr("Подтвердить")) { session.manage(state.operation) }
             return
         }
-        button(tr("Обновить список")) { session.manage("list") }
-        button(tr("Назад")) { session.devices=DeviceAccessSession(); session.notice="";session.error="";render() }
+        if(!state.adding){
+            if(state.registry?.optBoolean("owner")==true && state.registry?.has("invitation_block")==false){
+                button(tr("Добавить устройство"),true){ state.beginInvitation();session.notice="";session.error="";render() }
+            }
+            button(tr("Обновить список")) { session.manage("list") }
+            button(tr("Назад")) { session.devices=DeviceAccessSession(); session.notice="";session.error="";render() }
+        }
         val list = state.registry ?: return
         val owner = list.getBoolean("owner")
-        text(if (owner) tr("Здесь показаны только приглашённые устройства. Терминал доступен владельцу.")
-            else tr("Вам доступен только собственный профиль. Изменить права может владелец."))
+        val dash=list.optJSONObject("dashboard")
+        val role=dash?.optString("role")
         val rows = list.getJSONArray("devices")
-        if (rows.length() == 0) text(tr("Приглашённых устройств пока нет."))
-        for (i in 0 until rows.length()) {
-            val row=rows.getJSONObject(i)
-            val access=row.getJSONObject("access")
-            val pending=!row.isNull("expires")
-            val status=when {
-                !row.isNull("setup_until") -> if (row.getLong("setup_until")*1000 > System.currentTimeMillis()) tr("Ожидает подключения") else tr("Срок истёк")
-                !pending -> tr("Доступ выдан")
-                row.getLong("expires") * 1000 > System.currentTimeMillis() -> tr("Ожидает подключения")
-                else -> tr("Срок истёк")
+        if (!state.adding) {
+            if(dash!=null){
+                text(deviceRole(role.orEmpty())+" · "+tr("Этот профиль"),16,true)
+                text(tr("Статус на момент обновления. Копии одного ключа отображаются как одно устройство."),14,false,palette.muted)
+            } else text(if (owner) tr("Здесь показаны только приглашённые устройства. Терминал доступен владельцу.")
+                else tr("Вам доступен только собственный профиль. Изменить права может владелец."))
+            fun date(at:Long)=java.text.DateFormat.getDateTimeInstance().format(java.util.Date(at*1000))
+            if (rows.length() == 0) text(tr("Приглашённых устройств пока нет."))
+            for (i in 0 until rows.length()) {
+                val row=rows.getJSONObject(i)
+                val access=row.getJSONObject("access")
+                val pending=!row.isNull("expires")
+                val id=row.getString("id")
+                val policy=row.optJSONObject("policy")
+                val view=dash?.getJSONObject("states")?.optJSONObject(id)
+                val mine=dash?.optString("me")==id
+                val paused=policy?.optBoolean("paused")==true
+                val status=when {
+                    paused -> tr("Доступ приостановлен")
+                    view?.optBoolean("online")==true -> tr("Подключено")
+                    !pending && row.isNull("setup_until") && view?.isNull("online")==false -> tr("Нет активных сеансов")
+                    !row.isNull("setup_until") -> if (row.getLong("setup_until")*1000 > System.currentTimeMillis()) tr("Ожидает подключения") else tr("Срок истёк")
+                    !pending -> tr("Доступ выдан")
+                    row.getLong("expires") * 1000 > System.currentTimeMillis() -> tr("Ожидает подключения")
+                    else -> tr("Срок истёк")
+                }
+                val rights=if(row.isNull("relay"))deviceRights(access) else tr("Только пересылка до следующего сервера")
+                val title=access.getString("name")+(if(mine)" · "+tr("Это устройство") else "")
+                val hw=policy?.optString("hardware").orEmpty().replace("FS ",tr("Раздел")+" ")
+                val detail=listOfNotNull(if(policy!=null && row.isNull("relay"))deviceRole(policy.getString("role")) else null,rights).joinToString(" · ")
+                val opened=state.expanded==id
+                val label=android.text.SpannableStringBuilder()
+                fun line(value:String,color:Int,size:Int){
+                    if(label.isNotEmpty())label.append("\n")
+                    val start=label.length
+                    label.append(value)
+                    label.setSpan(android.text.style.ForegroundColorSpan(color),start,label.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    label.setSpan(android.text.style.AbsoluteSizeSpan(size,true),start,label.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                line(title,palette.text,17)
+                line(status,palette.accent,14)
+                line(detail,palette.text,14)
+                if(hw.isNotBlank())line(hw,palette.muted,13)
+                line(if(opened)tr("Свернуть") else tr("Подробнее"),palette.accent,13)
+                body.addView(Button(this).apply{
+                    text=label; isAllCaps=false;gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                    setPadding(dp(16),dp(14),dp(16),dp(14));setLineSpacing(dp(2).toFloat(),1.1f)
+                    background=palette.panel(palette.surface,dp(16).toFloat())
+                    setOnClickListener{state.expanded=if(opened)"" else id;render()}
+                },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+                if(!opened)continue
+                text(tr("Идентификатор")+" · "+id.take(8),14,false,palette.muted)
+                if(policy!=null) {
+                    val issuer=policy.optString("issuer")
+                    if(issuer.isNotEmpty()) text(tr("Пригласил · {0}",if(issuer=="owner")deviceRole("owner") else policy.optString("issuer_name")+" · "+issuer.take(8)))
+                    if(policy.optLong("created")>0) text(tr("Приглашение · {0}",date(policy.getLong("created"))),14,false,palette.muted)
+                    if(policy.optLong("claimed")>0) text(tr("Активация · {0}",date(policy.getLong("claimed"))),14,false,palette.muted)
+                    if(policy.optBoolean("detached")) text(tr("Управляет главный владелец"))
+                }
+                val started = list.optJSONObject("last_started")?.optLong(row.getString("id")) ?: 0L
+                if (started > 0) text(tr("Последний запуск · {0}",
+                    java.text.DateFormat.getDateTimeInstance().format(java.util.Date(started * 1000))),14,false,palette.muted)
+                if(if(dash==null)owner else view?.optBoolean("manageable")==true) {
+                    if(dash!=null && !pending && row.isNull("setup_until")) {
+                        if(access.getBoolean("tunnel") && access.getBoolean("files") && (policy==null || policy.optString("role")=="guest")) {
+                            for(keep in listOf(true,false)) button(if(keep)tr("Только туннель") else tr("Только файлы")){
+                                state.keepTunnel=keep;state.operation="limit";state.confirmation=row;render()
+                            }
+                        }
+                        button(if(paused)tr("Возобновить") else tr("Приостановить")){
+                            state.operation="change";state.confirmation=row;render()
+                        }
+                    }
+                    button(if(pending)tr("Отменить приглашение") else tr("Отозвать доступ")) {
+                        state.operation=if(!pending && dash!=null)"remove" else "revoke"
+                        state.confirmation=row; render()
+                    }
+                }
             }
-            text(access.getString("name")+" · "+row.getString("id").take(8),16,true)
-            text((if(row.isNull("relay")) deviceRights(access) else tr("Только пересылка до следующего сервера"))+" · "+status)
-            val started = list.optJSONObject("last_started")?.optLong(row.getString("id")) ?: 0L
-            if (started > 0) text(tr("Последний запуск · {0}",
-                java.text.DateFormat.getDateTimeInstance().format(java.util.Date(started * 1000))),14,false,palette.muted)
-            if (owner) button(if(pending)tr("Отменить приглашение") else tr("Отозвать доступ")) {
-                state.confirmation=row; render()
+            val events=dash?.optJSONArray("events")
+            if(events!=null && events.length()>0) {
+                button(tr("История доступа")) {state.history=!state.history;render()}
+                if(state.history) for(i in 0 until events.length()){
+                    val e=events.getJSONObject(i)
+                    val actor=e.getString("actor")
+                    val author=(0 until rows.length()).map {rows.getJSONObject(it)}.find {it.getString("id")==actor}
+                    val by=if(actor=="owner")deviceRole("owner") else listOfNotNull(
+                        author?.getJSONObject("access")?.getString("name"),actor.take(8)
+                    ).joinToString(" · ")
+                    text(deviceEvent(e.getString("action"))+" · "+e.getString("name")+" · "+e.getString("id").take(8),14,true)
+                    text(date(e.getLong("at"))+" · "+by,14,false,palette.muted)
+                }
             }
         }
         if (!owner) return
@@ -401,43 +505,63 @@ open class ProfileTransferActivity:LocalizedActivity(){
             text(invitationRestriction(it))
             return
         }
-        if (SettingsStore(this).server(state.serverId)?.jumpServerId != null) {
-            text(tr("Для цепочки нужны обновлённые агенты и права владельца на каждом сервере. Устройство получит отдельные ключи."))
-        }
-        text(tr("Выберите тип устройства или введите своё название."),14,false,palette.muted)
-        val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        body.addView(presets)
-        listOf(tr("Телефон"),tr("Телевизор"),tr("Компьютер")).forEach { kind ->
-            presets.addView(Button(this).apply {
-                text = kind
-                isAllCaps = false
-                setTextColor(palette.accent)
-                background = palette.panel(palette.raised,dp(12).toFloat())
-                setOnClickListener {
-                    val input = body.findViewById<EditText>(R.id.invited_device_name)
-                    input.setText(kind)
-                    input.setSelection(kind.length)
-                }
-            },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = dp(4); topMargin = dp(10) })
-        }
+        if(!state.adding)return
+        val scope=if(role=="manager") (0 until rows.length()).map {rows.getJSONObject(it)}
+            .first {it.getString("id")==dash?.getString("me")}.getJSONObject("access") else null
         field(tr("Название устройства"),state.name,R.id.invited_device_name,true) { state.name=it }
-        fun check(title:String,value:Boolean,change:(Boolean)->Unit) {
-            body.addView(CheckBox(this).apply {
-                text=title; setTextColor(palette.text); minHeight=dp(48); isChecked=value
-                setOnCheckedChangeListener { _, checked -> change(checked) }
-            })
+        body.findViewById<EditText>(R.id.invited_device_name).apply {
+            typeface=Typeface.DEFAULT
+            hint=tr("Например, ТВ в гостиной")
+            setHintTextColor(palette.muted)
         }
-        check(tr("Туннель"),state.tunnel) { state.tunnel=it }
-        lateinit var warning: TextView
-        check(tr("Файлы"),state.files) { state.files=it;warning.visibility=if(it) View.VISIBLE else View.GONE }
-        warning=text(tr("Устройство получит доступ к хранилищу в пределах правил сервера, включая изменение и удаление файлов."),14,false,palette.muted)
-        warning.visibility=if(state.files) View.VISIBLE else View.GONE
+        fun permission(title:String,detail:String,value:Boolean,change:(Boolean)->Unit) {
+            val label=android.text.SpannableString("$title\n$detail").apply {
+                setSpan(android.text.style.StyleSpan(Typeface.BOLD),0,title.length,0)
+                setSpan(android.text.style.ForegroundColorSpan(palette.muted),title.length,length,0)
+                setSpan(android.text.style.RelativeSizeSpan(0.91f),title.length,length,0)
+            }
+            body.addView(CheckBox(this).apply {
+                text=label
+                textSize=15f
+                setTextColor(palette.text)
+                setPadding(dp(10),dp(10),dp(10),dp(10))
+                setLineSpacing(dp(2).toFloat(),1.08f)
+                minimumHeight=dp(56)
+                fun paint(selected:Boolean){
+                    background=palette.panel(if(selected)palette.sky else palette.surface,dp(14).toFloat())
+                }
+                isChecked=value
+                paint(value)
+                setOnCheckedChangeListener { _, checked -> paint(checked);change(checked) }
+            },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        }
+        if(role=="master" || role=="owner") {
+            val roles=if(role=="owner")listOf("guest","manager","master") else listOf("guest","manager")
+            button(tr("Роль")+" · "+deviceRole(state.role)) {
+                android.app.AlertDialog.Builder(this).setTitle(tr("Роль"))
+                    .setSingleChoiceItems(roles.map(::deviceRole).toTypedArray(),roles.indexOf(state.role)){ dialog,index ->
+                        state.role=roles[index];dialog.dismiss();render()
+                    }.create().showWithRemoteFocus()
+            }
+            text(when(state.role){
+                "master"->tr("Мастер управляет всеми участниками и организаторами. Может выдавать доступ к туннелю и файлам. Терминал недоступен.")
+                "manager"->tr("Организатор приглашает участников в пределах своих прав и управляет только ими.")
+                else->tr("Участник пользуется выбранными функциями и не может приглашать других.")
+            },14,false,palette.muted)
+        }
+        if(scope?.optBoolean("tunnel")!=false){
+            permission(tr("Туннель"),tr("Подключать приложения через сервер"),state.tunnel){ state.tunnel=it }
+        }
+        if(scope?.optBoolean("files")!=false){
+            permission(tr("Файлы"),tr("Открывать, менять и удалять файлы"),state.files){ state.files=it }
+        }
         button(tr("Создать приглашение"),true) {
             require(state.tunnel || state.files) { tr("Выберите хотя бы одно разрешение.") }
             require(validDeviceName(state.name)) { tr("Введите до 40 символов. Используйте буквы, цифры, пробелы и знаки . _ ( ) -") }
             showCode=false
             session.manage("invite")
         }
+        button(tr("Назад")){ state.adding=false;session.error="";render() }
     }
 
     private fun importUi(){
@@ -452,6 +576,10 @@ open class ProfileTransferActivity:LocalizedActivity(){
             val invitation=preview.optJSONObject("invitation")
             if(invitation!=null) {
                 text(deviceRights(invitation),20,true)
+                if(invitation.optBoolean("metadata")){
+                    text(deviceRole(when{invitation.optBoolean("master")->"master";invitation.optBoolean("manager")->"manager";else->"guest"}),16,true)
+                    text(tr("При активации сервер получит модель, систему и объёмы памяти и раздела, если они доступны."))
+                }
                 text(tr("Сверьте отпечаток с владельцем. После подтверждения устройство создаст свой ключ и использует приглашение."))
             } else text(tr("Будут добавлены серверы"),20,true)
             val servers=preview.getJSONArray("servers")

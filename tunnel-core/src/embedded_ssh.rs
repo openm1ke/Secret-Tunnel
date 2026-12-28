@@ -2238,7 +2238,7 @@ pub async fn run_on_server_typed(
     input: Vec<u8>,
     limit: Duration,
 ) -> Result<(u32, String, String), CommandError> {
-    const OUTPUT_LIMIT: usize = 64 * 1024;
+    let output_limit=if command==agent::devices::MANAGE { 192*1024 } else {64*1024};
     let timeout = route_connect_timeout(&options) + limit;
     tokio::time::timeout(timeout, async {
         let route = connect_route_typed(&server, options, None).await?;
@@ -2269,12 +2269,12 @@ pub async fn run_on_server_typed(
                 match message {
                     russh::ChannelMsg::Data { data } => {
                         stdout.extend_from_slice(
-                            &data[..data.len().min(OUTPUT_LIMIT - stdout.len())],
+                            &data[..data.len().min(output_limit - stdout.len())],
                         );
                     }
                     russh::ChannelMsg::ExtendedData { data, .. } => {
                         stderr.extend_from_slice(
-                            &data[..data.len().min(OUTPUT_LIMIT - stderr.len())],
+                            &data[..data.len().min(output_limit - stderr.len())],
                         );
                     }
                     russh::ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),

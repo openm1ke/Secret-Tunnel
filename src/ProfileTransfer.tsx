@@ -6,7 +6,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { Check, Copy, Download, LoaderCircle, X } from "lucide-react";
 
 type Exported = { link: string; code: string; qr_svg: string | null; server_count: number; encrypted_keys?: number; skipped: string[] };
-type Preview = { invitation?: {tunnel: boolean; files: boolean}; roots: string[]; servers: { id: string; name: string; host: string; port: number; user: string; host_key_sha256: string; jump_id: string | null; key_encrypted?: boolean }[] };
+type Preview = { invitation?: {tunnel: boolean; files: boolean; metadata?:boolean}; roots: string[]; servers: { id: string; name: string; host: string; port: number; user: string; host_key_sha256: string; jump_id: string | null; key_encrypted?: boolean }[] };
 type Props = { invitationOnly?: boolean; serverId: string | null; servers: { id: string; name: string }[]; onClose: () => void; onImported: (ids: string[]) => void };
 
 export default function ProfileTransfer({ invitationOnly, serverId, servers, onClose, onImported }: Props) {
@@ -91,6 +91,7 @@ export default function ProfileTransfer({ invitationOnly, serverId, servers, onC
         })}>{t("Расшифровать и проверить")}</button>
       </> : <>
         <h3>{preview.invitation ? t("Принять приглашение") : t("Будут добавлены серверы")}</h3>
+        {preview.invitation?.metadata && <p>{t("При активации сервер получит модель, систему и объёмы памяти и раздела, если они доступны.")}</p>}
         {preview.invitation && <p>{rights(preview.invitation)}. {t("Сверьте отпечаток с владельцем. После подтверждения устройство создаст свой ключ и использует приглашение.")}</p>}
         {preview.invitation && preview.servers.length > 1 && <p>{t("Сверьте все серверы цепочки. Промежуточные ключи разрешают только пересылку к следующему серверу.")}</p>}
         <div className="transferPreview">{preview.servers.map(server => <div key={server.id}><strong>{server.name}</strong><p>{server.user}@{server.host}:{server.port}{server.jump_id && t(" · через {0}", preview.servers.find(hop => hop.id === server.jump_id)?.name)}</p>{server.key_encrypted && <p className="setupNote">{t("SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа».")}</p>}<details open={!!preview.invitation}><summary>{t("Отпечаток сервера")}</summary><code>{server.host_key_sha256}</code></details></div>)}</div>

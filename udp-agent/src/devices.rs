@@ -11,6 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod control;
 const MAX_KEYS: u64 = 1024 * 1024;
 const RELAY_MARK: &str = " st-relay-v1:";
 const MARK: &str = " st-device-v1:";
@@ -236,12 +237,60 @@ fn registry_lock(dir: &Path) -> io::Result<File> {
     Ok(lock)
 }
 fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<Vec<Device>> {
+    transact_as(dir, request, claimant, None)
+}
+fn transact_as(
+    dir: &Path,
+    request: Request,
+    claimant: Option<&str>,
+    who: Option<&str>,
+) -> io::Result<Vec<Device>> {
     let _guard = registry_lock(dir)?;
     let mut revoked_activity = None;
-    let mut revoked_binding = None;
+
     let original = read(dir)?;
     let rows = entries(&original)?;
     let time = now()?;
+    let actor = control::actor(&rows, who)?;
+    if who.is_some() {
+        require(matches!(
+            request,
+            Request::Grant { .. }
+                | Request::Limit { .. }
+                | Request::Change { .. }
+                | Request::Remove { .. }
+                | Request::Revoke { .. }
+        ))?;
+    }
+    let mut role = Role::Guest;
+    let mut hardware = String::new();
+    let request = match request {
+        Request::Grant {
+            role: r,
+            access,
+            public,
+        } => {
+            role = r;
+            Request::Invite { access, public }
+        }
+        Request::ClaimRole {
+            id,
+            public,
+            role: r,
+            hardware: info,
+        } => {
+            require(
+                info.len() <= 160
+                    && info
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || " ._()-·/+".contains(c)),
+            )?;
+            hardware = info;
+            role = r;
+            Request::Claim { id, public }
+        }
+        other => other,
+    };
     let mut remove = None;
     let mut add = None;
     match (request, claimant) {
@@ -250,6 +299,7 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
             require(rows.len() < LIMIT && access.valid())?;
             let device = Device {
                 id: id()?,
+                policy: Some(control::policy(actor, role, &access, time)?),
                 relay: None,
                 setup_until: None,
                 access,
@@ -280,6 +330,7 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
             add = Some((
                 Device {
                     id,
+                    policy: Some(control::policy(None, Role::Guest, &access, time)?),
                     access,
                     expires: Some(time + TTL),
                     relay: Some(target),
@@ -296,17 +347,14 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
             revoked_activity = Some(activity_path(dir, &row.device.id));
             remove = Some(row.raw);
         }
-        (Request::Revoke { id, pending }, None) => {
-            let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
-            // A stale cancel button must never revoke an already enrolled device.
-            require(pending == row.device.expires.is_some())?;
-            if !pending {
-                revoked_activity = Some(activity_path(dir, &row.device.id));
-            }
-            if !pending && row.device.access.files {
-                revoked_binding = Some(binding_path(dir, &row.device.id));
-            }
-            remove = Some(row.raw);
+        (
+            op @ (Request::Revoke { .. }
+            | Request::Limit { .. }
+            | Request::Change { .. }
+            | Request::Remove { .. }),
+            None,
+        ) => {
+            return control::change(dir, &original, &rows, actor, op);
         }
         (Request::ConfirmRelay, Some(id)) => {
             let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
@@ -330,11 +378,18 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
         }
         (Request::Claim { id, public }, Some(expected)) if id == expected => {
             let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
-            require(row.device.expires.is_some_and(|until| time < until))?;
+            require(
+                row.device.expires.is_some_and(|until| time < until)
+                    && control::role(&row.device) == role,
+            )?;
+            let mut policy = row.device.policy.clone().unwrap_or_default();
+            policy.claimed = Some(time);
+            policy.hardware = hardware;
             remove = Some(row.raw);
             add = Some((
                 Device {
                     id,
+                    policy: Some(policy),
                     setup_until: row.device.relay.as_ref().and(row.device.expires),
                     access: row.device.access.clone(),
                     relay: row.device.relay.clone(),
@@ -364,9 +419,13 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
     if let Some(path) = revoked_activity {
         let _ = fs::remove_file(path);
     }
-    if let Some(path) = revoked_binding {
-        // Removing the grant is authoritative even if cleanup fails.
-        let _ = fs::remove_file(path);
+    if let Some(d) = reply.first() {
+        let (by, action) = if d.expires.is_some() {
+            (who.unwrap_or("owner"), "invite")
+        } else {
+            (d.id.as_str(), "activate")
+        };
+        control::record(dir, by, action, d);
     }
     Ok(reply)
 }
@@ -377,10 +436,14 @@ fn activity_path(dir: &Path, id: &str) -> std::path::PathBuf {
 
 // Only the timestamp of the most recent service launch is kept. Never
 // recreate a revoked marker from a session racing with removal.
+#[cfg(test)]
 fn record_start(dir: &Path, id: &str) -> io::Result<()> {
     require(valid_id(id))?;
     let _guard = registry_lock(dir)?;
     active(dir, id)?;
+    marker(dir, id)?.set_modified(SystemTime::now())
+}
+fn marker(dir: &Path, id: &str) -> io::Result<File> {
     let file = OpenOptions::new()
         .append(true)
         .create(true)
@@ -390,7 +453,7 @@ fn record_start(dir: &Path, id: &str) -> io::Result<()> {
     let meta = file.metadata()?;
     check_meta(&meta)?;
     require(meta.is_file() && meta.nlink() == 1 && meta.len() == 0)?;
-    file.set_modified(SystemTime::now())
+    Ok(file)
 }
 
 fn last_start(dir: &Path, d: &Device) -> Option<(String, u64)> {
@@ -416,7 +479,13 @@ fn send(owner: bool, devices: Vec<Device>) -> io::Result<()> {
     send_list(owner, devices, None)
 }
 
-fn send_list(owner: bool, devices: Vec<Device>, activity: Option<&Path>) -> io::Result<()> {
+fn send_list(owner: bool, mut devices: Vec<Device>, activity: Option<&Path>) -> io::Result<()> {
+    for d in &mut devices {
+        d.policy = None;
+    }
+    respond(owner, devices, activity)
+}
+fn respond(owner: bool, devices: Vec<Device>, activity: Option<&Path>) -> io::Result<()> {
     let last_started = activity
         .into_iter()
         .flat_map(|dir| devices.iter().filter_map(move |d| last_start(dir, d)))
@@ -426,6 +495,7 @@ fn send_list(owner: bool, devices: Vec<Device>, activity: Option<&Path>) -> io::
         serde_json::to_string(&Reply {
             version: 1,
             owner,
+            dashboard: None,
             last_started,
             devices
         })?
@@ -444,7 +514,12 @@ fn active(dir: &Path, id: &str) -> io::Result<Device> {
     entries(&data)?
         .into_iter()
         .map(|e| e.device)
-        .find(|d| d.id == id && d.expires.is_none() && d.setup_until.is_none_or(|t| time < t))
+        .find(|d| {
+            d.id == id
+                && !control::paused(d)
+                && d.expires.is_none()
+                && d.setup_until.is_none_or(|t| time < t)
+        })
         .ok_or_else(deny)
 }
 fn allowed(access: &Access, original: &str) -> io::Result<Vec<String>> {
@@ -479,7 +554,14 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     let dir = std::path::PathBuf::from(std::env::var_os("HOME").ok_or_else(deny)?).join(".ssh");
     if args == ["--devices-v1"] {
         let request = request()?;
-        if matches!(request, Request::CheckRelay) {
+        if matches!(request, Request::Registry) {
+            println!(
+                "{}",
+                serde_json::to_string(&control::registry(&dir, None)?)?
+            );
+        } else if matches!(request, Request::Grant { .. }) {
+            respond(true, transact(&dir, request, None)?, None)?;
+        } else if matches!(request, Request::CheckRelay) {
             // Capability check before any invitations are issued.
             require(transact(&dir, Request::List, None)?.len() < LIMIT)?;
             send(true, Vec::new())?;
@@ -501,13 +583,43 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     require(valid_id(id))?;
     let original = std::env::var("SSH_ORIGINAL_COMMAND").map_err(|_| deny())?;
     if kind == "invite" && original == CLAIM {
-        send(false, transact(&dir, request()?, Some(id))?)?;
+        let op = request()?;
+        let extended = matches!(op, Request::ClaimRole { .. });
+        require(matches!(
+            op,
+            Request::ClaimRole { .. } | Request::Claim { .. }
+        ))?;
+        let rows = transact(&dir, op, Some(id))?;
+        if extended {
+            respond(false, rows, None)?
+        } else {
+            send(false, rows)?
+        }
         return Ok(None);
     }
     require(kind == "active")?;
     let device = active(&dir, id)?;
     if original == WHO || original == MANAGE {
         match (original.as_str(), request()?) {
+            (WHO, Request::Inspect) => return respond(false, vec![device], None).map(|_| None),
+            (MANAGE, Request::Registry) => {
+                println!(
+                    "{}",
+                    serde_json::to_string(&control::registry(&dir, Some(id))?)?
+                );
+                return Ok(None);
+            }
+            (
+                MANAGE,
+                op @ (Request::Grant { .. }
+                | Request::Limit { .. }
+                | Request::Change { .. }
+                | Request::Remove { .. }
+                | Request::Revoke { .. }),
+            ) => {
+                respond(true, transact_as(&dir, op, None, Some(id))?, None)?;
+                return Ok(None);
+            }
             (WHO, Request::ConfirmRelay) if device.relay.is_some() => {
                 send(false, transact(&dir, Request::ConfirmRelay, Some(id))?)?;
                 return Ok(None);
@@ -525,7 +637,6 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     if let Some(target) = device.relay.clone() {
         require(original == RELAY)?;
         watch(dir.clone(), device)?;
-        let _ = record_start(&dir, id);
         forward(target)?;
         return Ok(None);
     }
@@ -537,9 +648,8 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     let flags = allowed(&device.access, &original)?;
     // Capability checks and listing devices are not service launches.
     if original != agent::QUERY_COMMAND {
-        let _ = record_start(&dir, id);
+        watch(dir, device)?;
     }
-    watch(dir, device)?;
     Ok(Some(flags))
 }
 
@@ -572,12 +682,20 @@ fn forward(target: Target) -> io::Result<()> {
     }
 }
 fn watch(dir: std::path::PathBuf, device: Device) -> io::Result<()> {
+    let lease = control::serving(&dir, &device)?;
     // A long-lived STMUX or Drive channel must also lose access after revocation.
     std::thread::Builder::new()
         .name("device-access".into())
         .spawn(move || loop {
+            let _keep_alive = &lease;
             std::thread::sleep(Duration::from_secs(2));
-            if active(&dir, &device.id).ok().as_ref() != Some(&device) {
+            // Transferring custody must not interrupt an unrelated service.
+            if !active(&dir, &device.id).is_ok_and(|current| {
+                current.access == device.access
+                    && current.relay == device.relay
+                    && current.policy.as_ref().map_or(0, |p| p.session)
+                        == device.policy.as_ref().map_or(0, |p| p.session)
+            }) {
                 std::process::exit(77);
             }
         })?;
@@ -629,6 +747,66 @@ mod tests {
             Some(&d.id),
         )
     }
+    #[test]
+    fn restrict_both_permissions_but_never_restore_by_editing() {
+        let home = fixture();
+        let dir = home.path();
+        for (index, tunnel) in [true, false].into_iter().enumerate() {
+            let n = (index * 2 + 10) as u8;
+            let issued = transact(
+                dir,
+                Request::Grant {
+                    access: Access {
+                        name: "Family".into(),
+                        tunnel: true,
+                        files: true,
+                    },
+                    public: key(n),
+                    role: Role::Guest,
+                },
+                None,
+            )
+            .unwrap()
+            .remove(0);
+            let d = claim(dir, &issued, n + 1).unwrap().remove(0);
+            let grant = |keep, revision| Request::Limit {
+                id: d.id.clone(),
+                tunnel: keep,
+                revision,
+            };
+            assert!(transact_as(dir, grant(tunnel, 0), None, Some(&d.id)).is_err());
+            transact(dir, grant(tunnel, 0), None).unwrap();
+            let rights = active(dir, &d.id).unwrap().access;
+            assert_eq!((rights.tunnel, rights.files), (tunnel, !tunnel));
+            assert!(transact(dir, grant(!tunnel, 1), None).is_err());
+            assert!(transact(dir, grant(tunnel, 0), None).is_err());
+        }
+    }
+
+    #[test]
+    fn leases_track_parallel_channels_and_survive_single_disconnect() {
+        let home = fixture();
+        let dir = home.path();
+        let pending = invite(dir, 2);
+        let d = claim(dir, &pending, 3).unwrap().remove(0);
+        let online = || {
+            control::registry(dir, None)
+                .unwrap()
+                .dashboard
+                .unwrap()
+                .states[&d.id]
+                .online
+        };
+        assert_eq!(online(), Some(false));
+        let a = control::serving(dir, &d).unwrap();
+        let b = control::serving(dir, &d).unwrap();
+        assert_eq!(online(), Some(true));
+        drop(a);
+        assert_eq!(online(), Some(true));
+        drop(b);
+        assert_eq!(online(), Some(false));
+    }
+
     #[test]
     fn activity_belongs_to_one_grant_and_expires_on_revoke() {
         let home = fixture();

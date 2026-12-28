@@ -139,6 +139,10 @@ struct ProfileTransferView: View {
             Text(tr("Сначала остановите туннель, чтобы добавить серверы."))
         } else if let servers = model.preview {
             if let access = model.invitation {
+                if access["metadata"] == true {
+                    Text(access["master"] == true ? tr("Мастер") : access["manager"] == true ? tr("Организатор") : tr("Участник"))
+                    Text(tr("При активации сервер получит модель, систему и объёмы памяти и раздела, если они доступны."))
+                }
                 Text([access["tunnel"] == true ? tr("Туннель") : nil, access["files"] == true ? tr("Файлы") : nil].compactMap { $0 }.joined(separator: " · ")).font(.title3.weight(.semibold))
                 Text(tr("Сверьте отпечаток с владельцем. После подтверждения устройство создаст свой ключ и использует приглашение."))
                 Text(servers.first?["host_key_sha256"] as? String ?? "").font(.footnote.monospaced())

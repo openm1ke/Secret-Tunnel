@@ -96,7 +96,23 @@ class DeviceAccessTest {
             assertEquals(before.map { it.id },store.proxies().map { it.id })
             val access = DeviceAccessSession().apply { serverId=guest.id }
             val list = access.request(context,"list")
-            assertFalse(list.getBoolean("owner"))
+            assertEquals(!chained,list.getBoolean("owner"))
+            if (!chained) {
+                val dashboard=list.getJSONObject("dashboard")
+                assertEquals("master",dashboard.getString("role"))
+                val create=DeviceAccessSession().apply {
+                    serverId=guest.id
+                    registry=list
+                    name="Family"
+                    role="manager"
+                }
+                val pending=create.request(context,"invite").getJSONObject("device")
+                assertEquals(dashboard.getString("me"),pending.getJSONObject("policy").getString("issuer"))
+                create.confirmation=pending
+                create.request(context,"revoke")
+                create.role="master"
+                assertTrue(runCatching { create.request(context,"invite") }.isFailure)
+            }
             assertTrue(list.getJSONArray("devices").getJSONObject(0).getJSONObject("access").getBoolean("files"))
             assertTrue(JSONObject(NativeBridge.transferUnlock(link,code,false)).has("error"))
         } finally {

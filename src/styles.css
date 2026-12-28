@@ -1314,9 +1314,7 @@ button.appInfoButton:hover { background: var(--accent-wash); color: var(--accent
 .advice { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .advice [role=status] p { color: var(--ink); font-size: 14px; line-height: 1.5; }
 
-.devicesDialog { width: min(490px, 94vw); max-height: 90vh; }
-.deviceKinds { display: flex; flex-wrap: wrap; gap: 6px; }
-.deviceKinds button { flex: 1; }
+.devicesDialog { width: min(536px, 94vw); max-height: 90vh; }
 .devicesDialog fieldset { display: grid; gap: 10px; min-width: 0; border: 0; padding: 0; margin: 0; }
 .devicesDialog label { display: flex; align-items: center; gap: 10px; }
 .devicesDialog label :is(select, input:not([type="checkbox"])) { min-width: 0; flex: 1; }
@@ -1324,3 +1322,36 @@ button.appInfoButton:hover { background: var(--accent-wash); color: var(--accent
 .devicesDialog article { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .devicesDialog img { width: min(320px,100%); background: white; justify-self: center; }
 .devicesDialog code { font-size: 19px; text-align: center; padding: 18px; user-select: all; }
+
+.devicesDialog article { flex-wrap: wrap; }
+.devicesDialog .grantSummary { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; flex: 1 1 220px; }
+.devicesDialog .grantSummary small { color: var(--muted); }
+
+.devicesDialog .grantActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.devicesDialog summary { cursor: pointer; padding: 8px 0; }
+
+.devicesDialog .grantTarget { display: flex; align-items: center; gap: 10px; color: var(--accent-strong); font-weight: 600; }
+.devicesDialog .grantField { display: grid; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 600; }
+.devicesDialog .grantField :is(input, select) { height: 42px; width: 100%; font-weight: 400; }
+.devicesDialog .grantOptions, .devicesDialog .grantCard { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.devicesDialog .grantOptions label { padding: 12px 14px; cursor: pointer; }
+.devicesDialog .grantOptions label + label { border-top: 1px solid var(--line); }
+.devicesDialog .grantOptions input { width: 18px; height: 18px; accent-color: var(--accent); }
+.devicesDialog .grantOptions label:has(:checked) { background: var(--selection); }
+.devicesDialog .grantOptions small, .devicesDialog .grantIdentity small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.devicesDialog .grantCard { padding: 0; gap: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.devicesDialog .grantToggle { display: flex; width: 100%; height: auto; padding: 14px; gap: 10px; text-align: left; white-space: normal; border: 0; background: var(--panel); color: var(--ink); }
+.devicesDialog .grantToggle:focus-visible { outline-offset: -3px; }
+.devicesDialog .grantToggle:hover, .devicesDialog .grantToggle[aria-expanded=true] { background: var(--panel-sunk); }
+.devicesDialog .grantToggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.devicesDialog .grantIdentity { text-align: left; flex: 1; min-width: 0; font-weight: 400; overflow-wrap: anywhere; }
+.devicesDialog .grantIdentity strong { display: block; margin-bottom: 5px; font-size: 15px; }
+.devicesDialog .grantCard :is(.grantSummary,.grantActions) { padding: 10px 14px; }
+.devicesDialog .grantActions button:last-child { color: var(--red); }
+.devicesDialog :is(.activeGrant,.pausedGrant,.quietGrant) { font-size: 12px; max-width: 32%; font-weight: 600; }
+.devicesDialog .activeGrant { color: var(--positive); }
+.devicesDialog .pausedGrant { color: var(--amber); }
+.devicesDialog .quietGrant { color: var(--muted); }
+.devicesDialog .grantFooter { display: flex; gap: 8px; flex-wrap: wrap; }
+.devicesDialog .grantFooter button { flex: 1 1 auto; min-height: 40px; }
+.devicesDialog .grantFooter .primary { flex-grow: 2; }

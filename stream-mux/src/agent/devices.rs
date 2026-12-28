@@ -49,6 +49,55 @@ pub fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    #[default]
+    Guest,
+    Manager,
+    Master,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub role: Role,
+    pub issuer: String,
+    pub created: u64,
+    pub claimed: Option<u64>,
+    pub paused: bool,
+    pub session: u64,
+    pub revision: u64,
+    pub detached: bool,
+    pub issuer_name: String,
+    pub hardware: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct State {
+    pub online: Option<bool>,
+
+    pub manageable: bool,
+    pub affected: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Event {
+    pub at: u64,
+    pub actor: String,
+    pub action: String,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Dashboard {
+    pub me: String,
+    pub role: String,
+    pub states: std::collections::BTreeMap<String, State>,
+    pub events: Vec<Event>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Device {
@@ -59,10 +108,41 @@ pub struct Device {
     pub relay: Option<Target>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_until: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<Policy>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    Registry,
+    Grant {
+        access: Access,
+        public: String,
+        role: Role,
+    },
+    Limit {
+        id: String,
+        tunnel: bool,
+        revision: u64,
+    },
+    Change {
+        id: String,
+        paused: bool,
+        revision: u64,
+        affected: usize,
+    },
+    Remove {
+        id: String,
+        revision: u64,
+        affected: usize,
+    },
+    ClaimRole {
+        id: String,
+        public: String,
+        role: Role,
+        hardware: String,
+    },
+    Inspect,
     List,
     ListWithActivity,
     CheckRelay,
@@ -96,6 +176,8 @@ pub enum Request {
 pub struct Reply {
     pub version: u8,
     pub owner: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboard: Option<Dashboard>,
     pub devices: Vec<Device>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub last_started: std::collections::BTreeMap<String, u64>,

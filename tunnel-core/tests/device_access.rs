@@ -335,28 +335,43 @@ fn pair_approve_use_and_revoke() {
     };
     let manage =
         |op: Value| devices::manage(server.clone(), route(&relay.key_path), &op.to_string());
-    assert!(manage(list.clone()).unwrap().get("invitation_block").is_none());
+    assert!(manage(list.clone())
+        .unwrap()
+        .get("invitation_block")
+        .is_none());
     let restricted = relay_home.path().join("forward-only");
     fs::write(&restricted, []).unwrap();
     let limited = manage(list.clone()).unwrap();
     assert_eq!(limited["owner"], true);
-    assert_eq!(limited["invitation_block"], json!({"hop":1,"reason":"management"}));
+    assert_eq!(
+        limited["invitation_block"],
+        json!({"hop":1,"reason":"management"})
+    );
     assert!(manage(invite.clone()).is_err());
     assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
     if let Ok(serial) = std::env::var("ST_ROUTE_TEST_ANDROID") {
         assert!(!serial.is_empty());
         let mut bridge = Command::new("bash")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/test-device-route-android.sh"))
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../scripts/test-device-route-android.sh"
+            ))
             .arg(relay.port.to_string())
             .arg(home.join("owner"))
             .env("ANDROID_SERIAL", serial)
             .stdin(Stdio::piped())
-            .spawn().unwrap();
+            .spawn()
+            .unwrap();
         let config = json!({
             "name":"Exit","user":"fixture","host":"127.0.0.1","port":server.port,"host_key_sha256":pin,
             "ssh_jumps":[{"name":"Relay","user":"fixture","host":"127.0.0.1","port":relay.port,"host_key_sha256":relay_pin}]
         });
-        bridge.stdin.take().unwrap().write_all(config.to_string().as_bytes()).unwrap();
+        bridge
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(config.to_string().as_bytes())
+            .unwrap();
         assert!(bridge.wait().unwrap().success());
         assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
     }
@@ -485,6 +500,88 @@ fn pair_approve_use_and_revoke() {
     )
     .is_err());
     assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
+    // Delegation runs over actual restricted SSH sessions, including role
+    // confirmation, transfer of custody and rotation of the master key.
+    let enroll = |issuer: &EmbeddedServer, kind: &str| {
+        let q =
+            json!({"op":"invite","role":kind,"access":{"name":kind,"tunnel":true,"files":false}});
+        let issued = send(issuer, q).unwrap();
+        let link = issued["link"].as_str().unwrap();
+        let code = issued["code"].as_str().unwrap();
+        let preview: Value =
+            serde_json::from_str(&profile_exchange::open(link, code, true).unwrap()).unwrap();
+        assert_eq!(preview["invitation"]["metadata"], true);
+        if kind != "guest" {
+            assert_eq!(preview["invitation"][kind], true);
+        }
+        let doc: Value =
+            serde_json::from_str(&profile_exchange::open(link, code, false).unwrap()).unwrap();
+        let path = home.join(format!("grant-{kind}"));
+        fs::write(&path, doc["servers"][0]["private_key"].as_str().unwrap()).unwrap();
+        (
+            EmbeddedServer {
+                key_path: path.display().to_string(),
+                ..server.clone()
+            },
+            issued["device"]["id"].as_str().unwrap().to_string(),
+        )
+    };
+    let (master, mid) = enroll(&server, "master");
+    let (manager, pid) = enroll(&master, "manager");
+    let (child, cid) = enroll(&manager, "guest");
+    let root = send(&server, list.clone()).unwrap();
+    assert_eq!(root["dashboard"]["role"], "owner");
+    assert_eq!(root["devices"][2]["policy"]["issuer"], pid);
+    assert!(!root["devices"][2]["policy"]["hardware"]
+        .as_str()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        send(&manager, list.clone()).unwrap()["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        send(&child, list.clone()).unwrap()["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let elevate = json!({"op":"invite","role":"master","access":{"name":"extra","tunnel":true,"files":false}});
+    for profile in [&master, &manager, &child] {
+        assert!(send(profile, elevate.clone()).is_err());
+    }
+    assert!(send(
+        &manager,
+        json!({"op":"invite","role":"guest","access":{"name":"extra","tunnel":false,"files":true}})
+    )
+    .is_err());
+    let pause = |id: &str, paused: bool, revision: u64, affected: usize| json!({"op":"change","id":id,"paused":paused,"revision":revision,"affected":affected});
+    assert!(send(&master, pause(&mid, true, 0, 1)).is_err());
+    assert!(send(&master, pause(&pid, true, 0, 0)).is_err());
+    send(&master, pause(&pid, true, 0, 1)).unwrap();
+    assert!(send(&manager, list.clone()).is_err());
+    assert_eq!(send(&child, list.clone()).unwrap()["owner"], false);
+    assert_eq!(
+        send(&server, list.clone()).unwrap()["devices"][2]["policy"]["detached"],
+        true
+    );
+    send(&master, pause(&pid, false, 1, 0)).unwrap();
+    assert!(send(&manager, pause(&cid, true, 1, 0)).is_err());
+    assert!(send(&master, pause(&pid, true, 0, 1)).is_err());
+    let remove = |id: &str, revision: u64, affected: usize| json!({"op":"remove","id":id,"revision":revision,"affected":affected});
+    send(&server, remove(&mid, 0, 1)).unwrap();
+    assert!(send(&master, list.clone()).is_err());
+    assert_eq!(
+        send(&manager, list.clone()).unwrap()["dashboard"]["role"],
+        "manager"
+    );
+    send(&server, remove(&pid, 3, 0)).unwrap();
+    send(&server, remove(&cid, 1, 0)).unwrap();
+    assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
     let issued = send(&server, invite.clone()).unwrap();
     let id = issued["device"]["id"].as_str().unwrap();
     let link = issued["link"].as_str().unwrap();
@@ -592,11 +689,18 @@ fn pair_approve_use_and_revoke() {
     };
     let registry = via(list.clone()).unwrap();
     assert!(registry["last_started"][id].is_u64());
+    assert_eq!(registry["dashboard"]["states"][id]["online"], true);
     assert!(registry["last_started"][files_id].is_u64());
     let own = send(&guest, list.clone()).unwrap();
     assert!(own["last_started"][id].is_u64());
     assert!(own["last_started"].get(files_id).is_none());
-    via(revoke).unwrap();
+    // Even a quick resume must invalidate the old, still-running session.
+    send(&server, pause(id, true, 0, 0)).unwrap();
+    assert!(send(&guest, list.clone()).is_err());
+    send(&server, pause(id, false, 1, 0)).unwrap();
+    assert!(!send(&guest, list.clone()).unwrap()["owner"]
+        .as_bool()
+        .unwrap());
     let limit = std::time::Instant::now() + Duration::from_secs(6);
     while running.try_wait().unwrap().is_none() && std::time::Instant::now() < limit {
         std::thread::sleep(Duration::from_millis(100));
@@ -607,6 +711,11 @@ fn pair_approve_use_and_revoke() {
         let _ = running.wait();
     }
     assert_eq!(status.and_then(|s| s.code()), Some(77));
+    assert_eq!(
+        via(list.clone()).unwrap()["dashboard"]["states"][id]["online"],
+        false
+    );
+    via(revoke).unwrap();
     assert!(send(&guest, list.clone()).is_err());
     let data = b"private fixture payload";
     let object = secret_tunnel_files::ObjectId::new_v4();
@@ -630,11 +739,14 @@ fn pair_approve_use_and_revoke() {
         .unwrap()
         .status
         .success());
-    assert_eq!(send(&server, list).unwrap()["devices"], json!([]));
+    assert_eq!(send(&server, list.clone()).unwrap()["devices"], json!([]));
     if let Ok(serial) = std::env::var("ST_DEVICE_TEST_EMULATOR") {
         for chained in [false, true] {
-            let issue =
+            let mut issue =
                 json!({"op":"invite","access":{"name":"Android","tunnel":false,"files":true}});
+            if !chained {
+                issue["role"] = json!("master");
+            }
             let issued = if chained {
                 manage(issue)
             } else {
@@ -664,7 +776,16 @@ fn pair_approve_use_and_revoke() {
                 send(&server, json!({"op":"list"})).unwrap()["devices"][0]["expires"],
                 Value::Null
             );
-            let revoke = json!({"op":"revoke","id":id,"pending":false});
+            let revoke = if chained {
+                json!({"op":"revoke","id":id,"pending":false})
+            } else {
+                let snapshot = send(&server, list.clone()).unwrap();
+                assert!(snapshot["devices"][0]["policy"]["hardware"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("Android"));
+                json!({"op":"remove","id":id,"revision":0,"affected":0})
+            };
             if chained {
                 manage(revoke)
             } else {

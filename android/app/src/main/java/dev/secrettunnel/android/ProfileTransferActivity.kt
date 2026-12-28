@@ -35,6 +35,26 @@ import java.io.File
 
 internal const val MAX_TRANSFER_BYTES = 1_048_576
 internal class ProfileTransferSession(private val context: Context) {
+    var devices: DeviceAccessSession? = null
+    fun manage(op: String) = work {
+        val state = requireNotNull(devices)
+        state.invitation = null
+        qr = null
+        state.registry = null
+        try {
+            val result = state.request(context, op)
+            if (op == "invite") {
+                state.invitation = result
+                state.name = ""; state.files = false; state.tunnel = true
+                qr = runCatching { BarcodeEncoder().encodeBitmap(result.getString("link"),BarcodeFormat.QR_CODE,800,800,
+                    mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,EncodeHintType.MARGIN to 4)) }.getOrNull()
+            } else if (op == "revoke") {
+                notice = if (state.confirmation?.isNull("expires")==true) tr("Доступ отозван") else tr("Приглашение отменено")
+                state.registry = state.request(context, "list")
+            } else state.registry = result
+        } finally { state.confirmation = null }
+    }
+
     var exportIds:List<String>?=null
     var payload=""
     var code=""
@@ -42,6 +62,7 @@ internal class ProfileTransferSession(private val context: Context) {
     var exported:JSONObject?=null
     var qr:Bitmap?=null
     var done=false
+    var filesOnly=false
     var needsPassphrase=false
     var error=""
     var notice=""
@@ -70,15 +91,18 @@ internal class ProfileTransferSession(private val context: Context) {
     fun unlock()=work{preview=response(NativeBridge.transferUnlock(payload,code,true))}
     fun importProfiles()=work{
         require(!TunnelVpnService.active){tr("Сначала остановите туннель")}
+        val confirmed = requireNotNull(preview)
         val document=response(NativeBridge.transferUnlock(payload,code,false))
-        SettingsStore(context).importTransferred(document)
+        val tunnel = confirmed.optJSONObject("invitation")?.getBoolean("tunnel") ?: true
+        SettingsStore(context).importTransferred(document,createProxy=tunnel)
+        filesOnly = !tunnel
         needsPassphrase=preview?.optJSONArray("servers")?.let { servers -> (0 until servers.length()).any { servers.getJSONObject(it).optBoolean("key_encrypted") } }==true
         payload="";code="";preview=null;done=true
     }
-    fun clear(){payload="";code="";exported=null;preview=null;qr=null}
+    fun clear(){devices=null;payload="";code="";exported=null;preview=null;qr=null}
 }
 
-class ProfileTransferActivity:LocalizedActivity(){
+open class ProfileTransferActivity:LocalizedActivity(){
     private lateinit var session:ProfileTransferSession
     private lateinit var palette:Palette
     private lateinit var body:LinearLayout
@@ -95,42 +119,168 @@ class ProfileTransferActivity:LocalizedActivity(){
         window.statusBarColor=palette.background;window.navigationBarColor=palette.background
         WindowCompat.getInsetsController(window,window.decorView).apply{isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark}
         session=lastNonConfigurationInstance as? ProfileTransferSession ?: ProfileTransferSession(applicationContext).also{model->
-            if(intent.action==Intent.ACTION_VIEW){model.payload=intent.dataString.orEmpty().take(MAX_TRANSFER_BYTES+1)}
+            if(this is DeviceAccessActivity) model.devices=DeviceAccessSession()
+            else if(intent.action==Intent.ACTION_VIEW){model.payload=intent.dataString.orEmpty().take(MAX_TRANSFER_BYTES+1)}
             else model.exportIds=intent.getStringArrayListExtra("server_ids")?.toList()
         }
         session.changed={if(!isFinishing&&!isDestroyed)render()};render()
     }
     @Deprecated("Retained transfer session") override fun onRetainNonConfigurationInstance():Any=session
-    override fun onDestroy(){session.changed=null;if(isFinishing)session.clear();super.onDestroy()}
+    override fun onDestroy(){timer.removeCallbacks(expireInvitation);session.changed=null;if(isFinishing)session.clear();super.onDestroy()}
     @Deprecated("Platform back") override fun onBackPressed(){if(!session.busy)finish()}
 
+    private val focusMemory = FocusMemory()
+    private var previousPage: ScrollView? = null
     private fun render(){
+        previousPage?.let { focusMemory.remember("transfer", it, it) }
         val scroll=ScrollView(this).apply{isFillViewport=true;setBackgroundColor(palette.background)}
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(24),dp(20),dp(24))}
         val frame=FrameLayout(this);frame.addView(body,FrameLayout.LayoutParams(if(tv)dp(minOf(640,resources.configuration.screenWidthDp))else -1,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL));scroll.addView(frame)
         setContentView(scroll)
-        text(if(session.exportIds==null)tr("Импортировать серверы") else tr("Поделиться серверами"),24,true)
-        if(session.exportIds!=null)exportUi()else importUi()
+        timer.removeCallbacks(expireInvitation)
+        text(if(session.devices!=null)tr("Мои устройства") else if(session.exportIds==null)tr("Импортировать серверы") else tr("Поделиться серверами"),24,true)
+        val devices=session.devices
+        if(devices!=null) devicesUi(devices) else if(session.exportIds!=null)exportUi()else importUi()
         if(session.busy){body.addView(ProgressBar(this));text(tr("Обрабатываем настройки…"))}
         if(session.error.isNotEmpty())text(tr(session.error),14,false,palette.error)
         if(session.notice.isNotEmpty())text(tr(session.notice),14,false,palette.muted)
         button(tr("Закрыть")){finish()}
+        previousPage = scroll
+        if (!scroll.isInTouchMode) focusMemory.restore("transfer", scroll, scroll)
     }
+    private val expireInvitation = Runnable {
+        session.devices?.invitation = null
+        session.qr = null
+        showCode = false
+        session.notice = tr("Срок приглашения истёк. Обновите список устройств.")
+        render()
+    }
+    private val timer = Handler(Looper.getMainLooper())
+
+    private fun devicesUi(state: DeviceAccessSession) {
+        if (session.busy) return
+        if (DeviceKeyVault(this).locked) {
+            text(tr("Сначала подтвердите доступ к SSH-ключам отпечатком или кодом устройства."))
+            button(tr("Подтвердить доступ к сохранённым фразам"),true) {
+                startActivityForResult(Intent(this,AppUnlockActivity::class.java).putExtra("mode","keys"),205)
+            }
+            return
+        }
+        if (state.serverId.isEmpty()) {
+            text(tr("Выдайте каждому устройству отдельный ключ. Потеряли устройство? Отзовите его доступ и пригласите новое."))
+            button(tr("Принять приглашение"),true) { session.devices = null; render() }
+            val profiles = SettingsStore(this).servers().filter { it.host.isNotBlank() && it.jumpServerId == null }
+            if (profiles.isEmpty()) text(tr("Для управления устройствами выберите прямой профиль сервера."))
+            else text(tr("Показать устройства"),18,true)
+            for (profile in profiles) {
+                val scoped = SettingsStore(this,profile.id)
+                val hint = when {
+                    !scoped.hasKey() -> tr("Добавьте SSH-ключ")
+                    !isTrustedSshPin(scoped.fingerprint) -> tr("Сервер ещё не проверен")
+                    else -> tr("Ключ и отпечаток сохранены")
+                }
+                button(profile.name + " · " + hint) { state.serverId = profile.id; session.manage("list") }
+            }
+            text(tr("Импорт профиля копирует ключ. Отзыв общего ключа затронет все его копии."),14,false,palette.muted)
+            return
+        }
+        text(SettingsStore(this).server(state.serverId)?.name.orEmpty(),18,true)
+        state.invitation?.let { invite ->
+            val device = invite.getJSONObject("device")
+            val access = device.getJSONObject("access")
+            val time = device.getLong("expires") * 1000 - System.currentTimeMillis()
+            timer.postDelayed(expireInvitation,time.coerceIn(0L,600000L))
+            if (time <= 0L) return
+            text(access.getString("name") + " · " + deviceRights(access),16,true)
+            text(tr("Одно приглашение на 10 минут. На новом устройстве откройте «Мои устройства» → «Принять приглашение». Код передайте отдельно."))
+            if (showCode) {
+                text(invite.getString("code"),20,true).apply { typeface=Typeface.MONOSPACE; isSaveEnabled=false }
+            } else {
+                session.qr?.let { bitmap ->
+                    body.addView(ImageView(this).apply {
+                        setImageBitmap(bitmap); contentDescription=tr("Сканировать QR-код")
+                    },LinearLayout.LayoutParams(-1,dp(300)).apply { topMargin=dp(12) })
+                }
+                button(tr("Скопировать ссылку")) { copy(invite.getString("link"),tr("Ссылка переноса")) }
+                button(tr("Сохранить файл")) {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
+                        .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"SecretTunnel-device.stprofile"),203)
+                }
+            }
+            button(if(showCode)tr("Скрыть код") else tr("Показать код")) { showCode=!showCode;render() }
+            button(tr("Обновить список"),true) { showCode=false;session.manage("list") }
+            return
+        }
+        state.confirmation?.let { row ->
+            text(row.getJSONObject("access").getString("name")+" · "+row.getString("id").take(8),16,true)
+            text(if (row.isNull("expires")) tr("Отозвать доступ? Сеансы этого ключа завершатся. Для повторного подключения понадобится новое приглашение.")
+                else tr("Отменить приглашение? Использовать его больше не получится."))
+            if (row.isNull("expires") && row.getJSONObject("access").getBoolean("files")) {
+                text(tr("Перед отзывом проверьте резервную копию ключа файлов. Если этот ключ был единственным, зашифрованные файлы станут недоступны."))
+            }
+            button(tr("Назад")) { state.confirmation=null; render() }
+            button(tr("Подтвердить")) { session.manage("revoke") }
+            return
+        }
+        button(tr("Обновить список")) { session.manage("list") }
+        button(tr("Назад")) { session.devices=DeviceAccessSession(); session.notice="";session.error="";render() }
+        val list = state.registry ?: return
+        val owner = list.getBoolean("owner")
+        text(if (owner) tr("Здесь показаны только приглашённые устройства. Терминал доступен владельцу.")
+            else tr("Вам доступен только собственный профиль. Изменить права может владелец."))
+        val rows = list.getJSONArray("devices")
+        if (rows.length() == 0) text(tr("Приглашённых устройств пока нет."))
+        for (i in 0 until rows.length()) {
+            val row=rows.getJSONObject(i)
+            val access=row.getJSONObject("access")
+            val pending=!row.isNull("expires")
+            val status=when {
+                !pending -> tr("Доступ выдан")
+                row.getLong("expires") * 1000 > System.currentTimeMillis() -> tr("Ожидает подключения")
+                else -> tr("Срок истёк")
+            }
+            text(access.getString("name")+" · "+row.getString("id").take(8),16,true)
+            text(deviceRights(access)+" · "+status)
+            if (owner) button(if(pending)tr("Отменить приглашение") else tr("Отозвать доступ")) {
+                state.confirmation=row; render()
+            }
+        }
+        if (!owner) return
+        field(tr("Название устройства"),state.name,2103,true) { state.name=it }
+        fun check(title:String,value:Boolean,change:(Boolean)->Unit) {
+            body.addView(CheckBox(this).apply {
+                text=title; setTextColor(palette.text); minHeight=dp(48); isChecked=value
+                setOnCheckedChangeListener { _, checked -> change(checked) }
+            })
+        }
+        check(tr("Туннель"),state.tunnel) { state.tunnel=it }
+        lateinit var warning: TextView
+        check(tr("Файлы"),state.files) { state.files=it;warning.visibility=if(it) View.VISIBLE else View.GONE }
+        warning=text(tr("Устройство получит доступ к хранилищу в пределах правил сервера, включая изменение и удаление файлов."),14,false,palette.muted)
+        warning.visibility=if(state.files) View.VISIBLE else View.GONE
+        button(tr("Создать приглашение"),true) { showCode=false;session.manage("invite") }
+    }
+
     private fun importUi(){
         if(session.done){
             setResult(RESULT_OK)
-            text(tr("Серверы добавлены"),20,true);text(tr("Существующие подключения сохранены. Выберите сервер и проверьте соединение."))
+            text(tr("Серверы добавлены"),20,true);text(if(session.filesOnly)tr("Откройте «Файлы» и выберите добавленный сервер. Доступ к туннелю не выдан.") else tr("Существующие подключения сохранены. Выберите сервер и проверьте соединение."))
             if(session.needsPassphrase)text(tr("SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа»."))
             button(tr("Готово"),true){setResult(RESULT_OK);finish()};return
         }
         val preview=session.preview
         if(preview!=null){
-            text(tr("Будут добавлены серверы"),20,true)
+            val invitation=preview.optJSONObject("invitation")
+            if(invitation!=null) {
+                text(deviceRights(invitation),20,true)
+                text(tr("Сверьте отпечаток с владельцем. После подтверждения устройство создаст свой ключ и использует приглашение."))
+            } else text(tr("Будут добавлены серверы"),20,true)
             val servers=preview.getJSONArray("servers")
             for(index in 0 until servers.length()){
                 val server=servers.getJSONObject(index)
                 text(server.getString("name"),18,true)
                 text("${server.getString("user")}@${server.getString("host")}:${server.getInt("port")}")
+                if(invitation!=null) text(server.getString("host_key_sha256"))
                 if(server.optBoolean("key_encrypted"))text(tr("SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа»."))
                 if(!server.isNull("jump_id")){
                     val parent=(0 until servers.length()).map{servers.getJSONObject(it)}.first{it.getString("id")==server.getString("jump_id")}
@@ -138,9 +288,10 @@ class ProfileTransferActivity:LocalizedActivity(){
                 }
             }
             text(tr("Добавляйте только настройки от доверенного отправителя. Существующие серверы не будут заменены."))
-            button(tr("Добавить серверы"),true){session.importProfiles()}
+            button(if(invitation!=null)tr("Принять приглашение") else tr("Добавить серверы"),true){session.importProfiles()}
             button(tr("Назад")){session.preview=null;render()};return
         }
+        text(tr("Приглашение создаст отдельный ключ. При обычном переносе профиля копируется существующий ключ."))
         text(tr("Вставьте ссылку или откройте файл .stprofile. Код переноса получите у отправителя отдельно."))
         if(!tv&&packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))button(tr("Сканировать QR-код"),true){
             IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt(tr("Наведите камеру на QR-код Secret Tunnel"))
@@ -239,8 +390,9 @@ class ProfileTransferActivity:LocalizedActivity(){
             require(bytes.size<=MAX_TRANSFER_BYTES){tr("Файл больше 1 МБ")}
             session.payload=bytes.toString(Charsets.UTF_8);session.preview=null
         }
-        if(requestCode==202)session.work{
-            val encrypted=requireNotNull(session.exported).getString("link")
+        if(requestCode==202 || requestCode==203)session.work{
+            val transfer=if(requestCode==203) session.devices?.invitation else session.exported
+            val encrypted=requireNotNull(transfer){tr("Срок приглашения истёк. Обновите список устройств.")}.getString("link")
             contentResolver.openOutputStream(uri,"wt")?.use{it.write(encrypted.toByteArray(Charsets.UTF_8))}?:error(tr("Не удалось сохранить файл"))
             session.notice=tr("Зашифрованный файл сохранён")
         }

@@ -8,7 +8,7 @@ import HostingCatalog from "./HostingCatalog";
 
 type Step = "server" | "access" | "details" | "trust" | "finish";
 
-export default function SetupWizard({ onClose, onSaved, serverPurchased = false }: { onClose: () => void; onSaved: (id: string) => void; serverPurchased?: boolean }) {
+export default function SetupWizard({ onClose, onSaved, onContinue, serverPurchased = false }: { onContinue: (id: string) => void; onClose: () => void; onSaved: (id: string) => void; serverPurchased?: boolean }) {
   const [step, setStep] = useState<Step>(serverPurchased ? "access" : "server");
   const [hosting, setHosting] = useState(false);
   const [hasKey, setHasKey] = useState(false);
@@ -123,9 +123,9 @@ export default function SetupWizard({ onClose, onSaved, serverPurchased = false 
         <button className="primary" onClick={() => void finish()}>{t("Доверять и настроить")}</button>
       </>}
       {step === "finish" && <>
-        <h3>{done ? t("Подключение готово") : busy ? t("Настраиваем подключение") : t("Настройка не завершена")}</h3>
-        {done && <p>{t("Ключ и сервер проверены. Можно выбрать сервер для подключения, затем приложения для туннеля.")}</p>}
-        {done ? <button className="primary" onClick={onClose}><Check size={16}/>{t("Готово")}</button> : !busy && saved ? <>
+        <h3>{done ? t("Сервер готов") : busy ? t("Настраиваем подключение") : t("Настройка не завершена")}</h3>
+        {done && <p>{t("Ключ и сервер проверены. Выберите приложения, затем подключите туннель.")}</p>}
+        {done ? <button className="primary" onClick={() => onContinue(saved)}><Check size={16}/>{t("Выбрать приложения")}</button> : !busy && saved ? <>
           <p>{t("Доступ по SSH сохранён. Агент передаёт TCP и UDP через туннель. Установка добавит его в домашнюю папку пользователя.")}</p>
           <div className="actions"><button className="primary" onClick={() => void finish(true)}>{t("Установить агент и проверить")}</button><button onClick={() => void finish(false)}>{t("Повторить проверку")}</button></div>
         </> : null}

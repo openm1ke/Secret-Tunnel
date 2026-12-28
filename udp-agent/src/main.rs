@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod devices;
 mod diagnostic_log;
 mod dns;
 #[cfg(all(unix, feature = "download"))]
@@ -32,6 +34,13 @@ const BACKGROUND_KIB_S: u32 = 2048;
 
 fn main() -> std::io::Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(unix)]
+    if args.first().is_some_and(|s| matches!(s.as_str(), "--devices-v1" | "--device-v1")) {
+        match devices::dispatch(&args)? {
+            Some(permitted) => args = permitted,
+            None => return Ok(()),
+        }
+    }
     #[cfg(target_os = "linux")]
     if args == ["--pace-ssh-socket"] {
         return ssh_pacing::observe();

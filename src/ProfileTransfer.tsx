@@ -1,3 +1,4 @@
+import { rights } from "./DevicesDialog";
 import { t, translateMessage } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -5,7 +6,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { Check, Copy, Download, LoaderCircle, X } from "lucide-react";
 
 type Exported = { link: string; code: string; qr_svg: string | null; server_count: number; encrypted_keys?: number; skipped: string[] };
-type Preview = { roots: string[]; servers: { id: string; name: string; host: string; port: number; user: string; host_key_sha256: string; jump_id: string | null; key_encrypted?: boolean }[] };
+type Preview = { invitation?: {tunnel: boolean; files: boolean}; roots: string[]; servers: { id: string; name: string; host: string; port: number; user: string; host_key_sha256: string; jump_id: string | null; key_encrypted?: boolean }[] };
 type Props = { serverId: string | null; servers: { id: string; name: string }[]; onClose: () => void; onImported: (ids: string[]) => void };
 
 export default function ProfileTransfer({ serverId, servers, onClose, onImported }: Props) {
@@ -16,6 +17,7 @@ export default function ProfileTransfer({ serverId, servers, onClose, onImported
   const [payload, setPayload] = useState("");
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [filesOnly, setFilesOnly] = useState(false);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -72,8 +74,9 @@ export default function ProfileTransfer({ serverId, servers, onClose, onImported
           <div className="actions"><button onClick={() => setShowCode(!showCode)}>{showCode ? t("Скрыть код") : t("Показать код")}</button><button onClick={() => void action(() => copy(exported.code, t("Код переноса скопирован")))}><Copy size={16}/>{t("Скопировать код")}</button></div>
         </div>
       </>}
-    </> : done ? <><h3>{t("Серверы добавлены")}</h3><p>{t("Существующие подключения сохранены. Выберите нужный сервер и проверьте соединение.")}</p><button className="primary" onClick={onClose}><Check size={16}/>{t("Готово")}</button></> : <>
+    </> : done ? <><h3>{t("Серверы добавлены")}</h3><p>{filesOnly ? t("Откройте «Файлы» и выберите добавленный сервер. Доступ к туннелю не выдан.") : t("Существующие подключения сохранены. Выберите нужный сервер и проверьте соединение.")}</p><button className="primary" onClick={onClose}><Check size={16}/>{t("Готово")}</button></> : <>
       {!preview ? <>
+        <p className="setupNote">{t("Приглашение создаст отдельный ключ. При обычном переносе профиля копируется существующий ключ.")}</p>
         <p>{t("Вставьте ссылку или откройте зашифрованный файл .stprofile. Код переноса получите у отправителя отдельно.")}</p>
         <button disabled={busy} onClick={() => void action(async () => {
           const path = await open({ multiple: false, filters: [{ name: t("Серверы Secret Tunnel"), extensions: ["stprofile"] }] });
@@ -83,13 +86,15 @@ export default function ProfileTransfer({ serverId, servers, onClose, onImported
         <label><span>{t("Код переноса")}</span><input className="transferCodeInput" autoComplete="off" spellCheck={false} maxLength={128} value={code} disabled={busy} onChange={event => setCode(event.target.value)} placeholder="ABCD-EFGH-JKLM-NPQR-STUV"/></label>
         <button className="primary" disabled={busy || !payload.trim() || !code.trim()} onClick={() => void action(async () => setPreview(await invoke<Preview>("transfer_preview", { payload, code })))}>{t("Расшифровать и проверить")}</button>
       </> : <>
-        <h3>{t("Будут добавлены серверы")}</h3>
-        <div className="transferPreview">{preview.servers.map(server => <div key={server.id}><strong>{server.name}</strong><p>{server.user}@{server.host}:{server.port}{server.jump_id && t(" · через {0}", preview.servers.find(hop => hop.id === server.jump_id)?.name)}</p>{server.key_encrypted && <p className="setupNote">{t("SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа».")}</p>}<details><summary>{t("Отпечаток сервера")}</summary><code>{server.host_key_sha256}</code></details></div>)}</div>
+        <h3>{preview.invitation ? t("Принять приглашение") : t("Будут добавлены серверы")}</h3>
+        {preview.invitation && <p>{rights(preview.invitation)}. {t("Сверьте отпечаток с владельцем. После подтверждения устройство создаст свой ключ и использует приглашение.")}</p>}
+        <div className="transferPreview">{preview.servers.map(server => <div key={server.id}><strong>{server.name}</strong><p>{server.user}@{server.host}:{server.port}{server.jump_id && t(" · через {0}", preview.servers.find(hop => hop.id === server.jump_id)?.name)}</p>{server.key_encrypted && <p className="setupNote">{t("SSH-ключ защищён парольной фразой. После импорта откройте сервер → «Парольная фраза ключа».")}</p>}<details open={!!preview.invitation}><summary>{t("Отпечаток сервера")}</summary><code>{server.host_key_sha256}</code></details></div>)}</div>
         <p>{t("Добавляйте только настройки от доверенного отправителя. Существующие серверы не будут заменены.")}</p>
         <button className="primary" disabled={busy} onClick={() => void action(async () => {
           const ids = await invoke<string[]>("transfer_import", { payload, code });
+          setFilesOnly(preview.invitation?.tunnel === false);
           setPayload(""); setCode(""); setPreview(null); setDone(true); onImported(ids);
-        })}>{t("Добавить серверы")}</button>
+        })}>{preview.invitation ? t("Принять приглашение") : t("Добавить серверы")}</button>
         <button disabled={busy} onClick={() => setPreview(null)}>{t("Назад")}</button>
       </>}
     </>}

@@ -22,14 +22,17 @@ export default function OverviewSummary({ status, redirect, fresh, hideAddresses
       : t("Правила запрошены, состояние расширения пока не подтверждено")
     : guard.ready ? t("Служба блокировки активна") : t("Служба удерживает блокировку");
   const interception = !fresh ? t("Нет свежих данных") : redirect.starting ? t("Запускается")
+    : redirect.last_error ? t("Проверьте перехват")
     : redirect.running ? connected ? t("Работает") : t("Без SSH") : t("Выключен");
   return <section className="overviewSummary" aria-label={t("Состояние защиты")}>
     <div className="protectionRow">
       <button className="rowLink" onClick={onApplications} title={t("Настроить")}>
         <LayoutGrid size={18}/>{t("Перехват приложений")}<ChevronRight size={15}/>
       </button>
-      <span className={fresh && redirect.running && connected ? "confirmed" : ""}>{interception}</span>
+      <span className={fresh && redirect.running && !redirect.starting && !redirect.last_error && connected ? "confirmed" : ""}>{interception}</span>
       {children}
+      {connected && !redirect.running && !redirect.starting && !redirect.last_error &&
+        <p className="overviewWarning">{t("Сервер подключён. Перехват приложений выключен.")}</p>}
       {fresh && redirect.last_error && <p className="overviewWarning" role="alert">{errorText(redirect.last_error)}</p>}
     </div>
     <div className="protectionRow">

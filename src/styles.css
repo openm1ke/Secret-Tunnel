@@ -1286,3 +1286,39 @@ details.serverServices dl { margin-top: 14px; }
   .app button:active, .app button:hover > svg { transform: none !important; }
   .tunnelScene .lane { display: none; }
 }
+
+/* Application details are separate from the rule switch in each list layout. */
+.appGrid .appTile { grid-template-columns: 34px minmax(0, 1fr) 30px 34px; gap: 8px; }
+.appGrid.large .appTile { grid-template-columns: 48px minmax(0, 1fr) 30px auto; }
+button.appInfoButton { min-width: 30px; min-height: 32px; padding: 4px; background: transparent; color: var(--muted); border: none; flex: none; }
+button.appInfoButton:hover { background: var(--accent-wash); color: var(--accent-strong); }
+.appDetails { overflow-wrap: anywhere; }
+.appDetails h2 { margin: 0 0 16px; }
+.appDetails p { margin: 8px 0; }
+.appDetails dl { margin: 16px 0; border-top: 1px solid var(--line); }
+.appDetails dt { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.appDetails dd { margin: 3px 0; }
+.appDetails > div { flex-wrap: wrap; }
+.setupProgress { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; border-radius: var(--radius-small); padding: 12px 16px; background: var(--accent-wash); }
+.setupProgress span { flex: 1 1 220px; overflow-wrap: anywhere; }
+.appsPanel > .setupProgress { margin: 16px 20px 0; }
+
+.troubleshoot summary { display: flex; gap: 9px; align-items: center; cursor: pointer; font-weight: 600; }
+.troubleshoot summary::-webkit-details-marker { display: none; }
+.troubleshoot summary svg { color: var(--accent); }
+.troubleshoot summary svg:last-child { margin-left: auto; }
+.troubleshoot[open] summary svg:last-child { transform: rotate(180deg); }
+.symptoms, .helpActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.symptoms button, .helpActions button { white-space: normal; height: auto; min-height: 36px; }
+.symptoms [aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
+.advice { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.advice [role=status] p { color: var(--ink); font-size: 14px; line-height: 1.5; }
+
+.devicesDialog { width: min(490px, 94vw); max-height: 90vh; }
+.devicesDialog fieldset { display: grid; gap: 10px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.devicesDialog label { display: flex; align-items: center; gap: 10px; }
+.devicesDialog label :is(select, input:not([type="checkbox"])) { min-width: 0; flex: 1; }
+.devicesDialog p { margin: 0; }
+.devicesDialog article { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.devicesDialog img { width: min(320px,100%); background: white; justify-self: center; }
+.devicesDialog code { font-size: 19px; text-align: center; padding: 18px; user-select: all; }

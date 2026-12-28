@@ -35,6 +35,13 @@ pub mod ssh_security;
 pub mod identity;
 #[path = "ssh_setup.rs"]
 pub mod setup;
+#[path = "devices.rs"]
+pub mod devices;
+
+fn is_local_ssh_endpoint(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
 #[path = "ipv6.rs"]
 mod ipv6;
 #[path = "transport_health.rs"]
@@ -2199,7 +2206,7 @@ pub fn register_device_key(
         tokio::time::timeout(timeout, async {
             let route = connect_route(&server, options).await?;
             let mut channel = route.destination.channel_open_session().await.map_err(|e| e.to_string())?;
-            let command = format!("set -eu; umask 077; mkdir -p \"$HOME/.ssh\"; touch \"$HOME/.ssh/authorized_keys\"; grep -qxF '{}' \"$HOME/.ssh/authorized_keys\" || printf '\\n%s\\n' '{}' >> \"$HOME/.ssh/authorized_keys\"", public_key, public_key);
+            let command = setup::key_command(&public_key)?;
             channel.exec(true, command).await.map_err(|e| e.to_string())?;
             let mut success = false;
             while let Some(message) = channel.wait().await {
@@ -2387,12 +2394,7 @@ where
     options.terminal_session = true;
     let first = options.jumps.first().map_or(&server, |hop| &hop.server);
     // A loopback SSH endpoint belongs to this machine, never a physical NIC.
-    if first.host.eq_ignore_ascii_case("localhost")
-        || first
-            .host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
-    {
+    if is_local_ssh_endpoint(&first.host) {
         options.bind_physical_interface = false;
     }
     if *cancel.borrow() {

@@ -72,6 +72,7 @@ export type AppConfig = {
 };
 
 export type TunnelStatus = {
+  diagnostics?: { phase: string; error?: string | null } | null;
   ssh_security?: SshSecurity | null;
   priority_udp_security?: SshSecurity | null;
   dns?: DnsPolicy | null;

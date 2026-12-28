@@ -115,6 +115,7 @@ internal class PhoneUi(val context: Context, val palette: Palette) {
                 minimumHeight = dp(56)
                 contentDescription = name
                 isSelected = active
+                tag = "tab:$id"
                 isFocusable = true
                 background = palette.feedback(context, if (active) palette.raised else Color.TRANSPARENT, 17)
                 addView(NavigationIcon(context, id, ink), LinearLayout.LayoutParams(dp(23),dp(23)))

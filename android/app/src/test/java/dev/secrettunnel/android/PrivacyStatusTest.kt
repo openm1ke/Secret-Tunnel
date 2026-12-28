@@ -7,7 +7,7 @@ import org.junit.Test
 class PrivacyStatusTest {
     private val now=1_800_000_000_000L
     private fun status()=JSONObject("""{"running":true,"dns":{"resolver":"9.9.9.9","domains":"selected"},"checks":{"running":false,"report":{"checked_at":1800000000,"tcp":{"status":"passed","ms":21},"udp":{"status":"failed","detail":"fixture UDP timeout"}}},"ssh_security":{"bootstrap_dns":true,"hops":[{"name":"Running exit","trust":"unverified","algorithms":{"cipher":"chacha20-poly1305@openssh.com","kex":"curve25519-sha256","host_key":"ssh-ed25519"}}]},"health":{"heartbeat":"confirmed"}}""")
-    private fun model(s:JSONObject=status(),age:Long=0,phase:String="Работает",time:Long=now)=PrivacyStatus.snapshot(s,age,phase,true,1,time,TrafficMeter.Rate(100.0,50.0))
+    private fun model(s:JSONObject=status(),age:Long=0,phase:String="Работает",time:Long=now)=PrivacyStatus.snapshot(s,age,phase,true,1,time,TrafficMeter.Rate(100.0,50.0),300_000)
     @Test fun an_ipc_gap_removes_all_old_success_and_session_metadata() {
         val result=model(age=10_001)
         assertFalse(result.fresh);assertFalse(result.connected)

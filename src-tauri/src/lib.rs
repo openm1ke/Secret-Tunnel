@@ -2976,6 +2976,7 @@ pub fn run() {
             desktop_files::drive_save,
             #[cfg(all(feature = "desktop-files", any(target_os = "macos", windows)))]
             desktop_files::drive_remove,
+            profile_transfer::device_access,
             profile_transfer::transfer_export,
             profile_transfer::transfer_preview,
             profile_transfer::transfer_import,

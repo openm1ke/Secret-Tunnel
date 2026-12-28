@@ -46,6 +46,20 @@ for offer in json.loads((ROOT / "site/catalog/hosting-v1.json").read_text(encodi
         if value and re.search("[А-Яа-яЁё]", value) and value not in catalog:
             errors.append(f"Catalog {offer['id']}.{field}: missing translation")
 
+# These messages are selected at runtime by both Android and desktop.
+guide = json.loads((ROOT / "locales/troubleshooting.json").read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+topics = guide["topics"]
+rules = guide["rules"]
+for message in [*topics.values(), *(rule[key] for rule in rules for key in ("title", "step"))]:
+    if message not in catalog:
+        errors.append(f"Troubleshooting: missing translation for {message!r}")
+for topic in topics:
+    if not any(rule["when"] == [topic] for rule in rules):
+        errors.append(f"Troubleshooting: no fallback for {topic}")
+for rule in rules:
+    if not rule["when"] or rule["action"] not in {"", "home", "servers", "apps", "files", "settings", "speed"}:
+        errors.append(f"Troubleshooting: invalid rule for {rule['title']!r}")
+
 resources = ROOT / "android/app/src/main/res"
 native = {item.attrib["name"]: item for item in ET.parse(resources / "values/strings.xml").getroot()}
 native_english = {item.attrib["name"]: item for item in ET.parse(resources / "values-en/strings.xml").getroot()}

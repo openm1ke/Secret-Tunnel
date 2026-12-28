@@ -176,6 +176,30 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_hosting(mut en
 }
 
 #[no_mangle]
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_deviceAccess(
+    mut env: JNIEnv, _: JObject, config: JString, request: JString,
+) -> jstring {
+    let result = (|| -> Result<serde_json::Value, String> {
+        let raw: String = env.get_string(&config).map_err(|e| e.to_string())?.into();
+        let request: String = env.get_string(&request).map_err(|e| e.to_string())?.into();
+        let cfg = Config::parse(&raw, "Android").map_err(|e| e.message)?;
+        cfg.validate(false).map_err(|e| e.message)?;
+        let server = EmbeddedServer {
+            name: cfg.name, host: cfg.host, port: cfg.port, user: cfg.user,
+            key_path: cfg.key_path, strict_host_key_checking: "yes".into(),
+        };
+        let options = EmbeddedOptions {
+            host_key_sha256: Some(cfg.host_key_sha256),
+            jumps: ssh_jumps(cfg.ssh_jumps)?, ..Default::default()
+        };
+        let mut reply = embedded_ssh::devices::manage(server, options, &request)?;
+        if let Some(fields) = reply.as_object_mut() { fields.remove("qr_svg"); }
+        Ok(reply)
+    })();
+    output(&mut env, result.unwrap_or_else(|error| json!({"error":error})).to_string())
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_transferExport(mut env: JNIEnv, _: JObject, document: JString) -> jstring {
     let result = (|| -> Result<String, String> {
         let raw: String = env.get_string(&document).map_err(|e| e.to_string())?.into();

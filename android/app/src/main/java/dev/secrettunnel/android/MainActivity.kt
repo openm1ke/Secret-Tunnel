@@ -139,12 +139,14 @@ class MainActivity:LocalizedActivity() {
     private var privacyView:PrivacyStatusView?=null
     private var coreEvents:CoreSessionEvents?=null
     private var corePhase:CorePhase?=null
+    private var coreFailure: CoreErrorCode? = null
     private var coreGeneration = -1L
     private fun observeCoreSession(){
         if(coreEvents!=null)return
         coreEvents=runCatching{CoreSessionEvents {snapshot->
             val changed=corePhase!=snapshot.phase||coreGeneration!=snapshot.generation
             corePhase=snapshot.phase;coreGeneration=snapshot.generation
+            coreFailure = snapshot.error.takeIf { snapshot.phase == CorePhase.FAILED }
             lastStatus.put("running",snapshot.phase==CorePhase.CONNECTED)
                 .put("starting",snapshot.phase==CorePhase.CONNECTING||snapshot.phase==CorePhase.RECONNECTING)
                 .put("rx",snapshot.rx).put("tx",snapshot.tx)
@@ -171,12 +173,12 @@ class MainActivity:LocalizedActivity() {
     private val selected=mutableSetOf<String>()
     private val protectedApps = mutableSetOf<String>()
     private val iconCache=android.util.LruCache<AppEntry,Drawable>(32)
-    private data class AppEntry(val pkg:String,val label:String,val sourceDir:String)
+    private data class AppEntry(val pkg:String,val label:String,val sourceDir:String,val uid:Int)
     private val poll=object:Runnable {
         override fun run(){
             try{
                 if (TunnelVpnService.nativeStatusAvailable) {
-                    lastStatus=TunnelApi.status().details;lastStatusSampleAt=SystemClock.elapsedRealtime()
+                    sampleStatus()
                 }
                 val rx=lastStatus.optLong("rx");val tx=lastStatus.optLong("tx")
                 val session = TunnelVpnService.sessionBeganAt
@@ -185,8 +187,9 @@ class MainActivity:LocalizedActivity() {
                 val phase=TunnelVpnService.phase
                 refreshHeader(phase)
                 if (isTv) {
-                    update(heroTitle,when{checking->tr("Проверяем сервер");pendingTrust->tr("Подтвердите ключ сервера");phase=="Работает"->tr("Туннель работает");TunnelVpnService.active->tr(phase);phase.contains("Ошибка")->tr("Не удалось подключиться");store.activeProxy==null->tr("Добавьте подключение");else->if(readinessAction()==tr("Подключить"))tr("Готов к подключению") else tr("Настройте подключение")})
-                    update(heroDetail,when{checking->checkingDetail;pendingTrust->tr("Сверьте отпечаток в открытом диалоге");phase=="Работает"->activeTunnelDetails();TunnelVpnService.active->TunnelVpnService.detail;phase.contains("Ошибка")->friendlyError(TunnelVpnService.detail);else->tr("Выберите профиль и приложения. Остальной трафик идёт напрямую.")})
+                    val confirmed = forwardingConfirmed()
+                    update(heroTitle,when{checking->tr("Проверяем сервер");pendingTrust->tr("Подтвердите ключ сервера");confirmed->tr("Туннель работает");phase=="Работает"->tr("Проверяем соединение");TunnelVpnService.active->tr(phase);phase.contains("Ошибка")->tr("Не удалось подключиться");store.activeProxy==null->tr("Добавьте подключение");else->if(readinessAction()==tr("Подключить"))tr("Готов к подключению") else tr("Настройте подключение")})
+                    update(heroDetail,when{checking->checkingDetail;pendingTrust->tr("Сверьте отпечаток в открытом диалоге");confirmed->activeTunnelDetails();phase=="Работает"->tr("Правила применены. Ожидаем соединения.");TunnelVpnService.active->TunnelVpnService.detail;phase.contains("Ошибка")->friendlyError(TunnelVpnService.detail);else->tr("Выберите профиль и приложения. Остальной трафик идёт напрямую.")})
                 } else refreshPhoneOverview(rate)
                 listOf(nameField,hostField,portField,userField,serverSpinner).forEach{it?.isEnabled=!checking&&!pendingTrust&&!TunnelVpnService.active}
                 refreshServerCheck()
@@ -205,7 +208,13 @@ class MainActivity:LocalizedActivity() {
                     notice.visibility = if (version == null) View.GONE else View.VISIBLE
                     if (version != null) update(notice, tr("Доступна версия {0}", version))
                 }
-            }catch(e:Exception){update(heroDetail,e.message.orEmpty())}
+            }catch(e:Exception){
+                sampledRules = null
+                update(heroDetail,e.message.orEmpty())
+                if (!isTv) refreshPhoneOverview(TrafficMeter.Rate(0.0,0.0))
+            }
+            refreshAppDialog?.invoke()
+            refreshGuide?.invoke()
             main.postDelayed(this,1000)
         }
     }
@@ -225,6 +234,8 @@ class MainActivity:LocalizedActivity() {
         store=SettingsStore(this);selected.addAll(store.packages);protectedApps.addAll(store.protectedPackages)
         applyAppearance(store.appearance.isDark(resources.configuration))
         page=savedInstanceState?.getString("page")?.takeUnless{isTv&&it=="more"}?:"home"
+        helpTopic = savedInstanceState?.getString("helpTopic")?.takeIf { it.isEmpty() || it in troubleshooter.options }
+        setupGuide = savedInstanceState?.getBoolean("setupGuide") ?: false
         phoneParent = savedInstanceState?.getString("phoneParent") ?: "more"
         appFilterSelected = savedInstanceState?.getBoolean("selectedOnly") ?: false
         editingId=savedInstanceState?.getString("editingId").orEmpty()
@@ -296,6 +307,8 @@ class MainActivity:LocalizedActivity() {
         }
         coreEvents?.close();coreEvents=null;main.removeCallbacks(poll);main.removeCallbacks(speedTick);super.onPause()}
     override fun onSaveInstanceState(out:Bundle){
+        out.putString("helpTopic", helpTopic)
+        out.putBoolean("setupGuide", setupGuide)
         out.putString("phoneParent", phoneParent)
         out.putBoolean("selectedOnly", appFilterSelected)
         if(!::store.isInitialized){super.onSaveInstanceState(out);return}
@@ -342,9 +355,14 @@ class MainActivity:LocalizedActivity() {
     override fun onBackPressed(){if(::store.isInitialized)handleBack() else finish()}
     private fun handleBack(){when{
         startupFailed->finish()
+        page=="privacy" && helpTopic!=null->{
+            helpTopic = if (helpTopic.isNullOrEmpty()) null else ""
+            refreshAdvice?.invoke()
+            if (!content.isInTouchMode) content.findViewWithTag<View>("advice:toggle")?.requestFocus()
+        }
         page.endsWith("Editor")->go(if(page=="serverEditor")"servers" else "proxies")
         page=="help"->go("about")
-        !isTv && page in moreSections->go(phoneParent)
+        page in moreSections->go(phoneParent)
         page!="home"->go("home")
         else->finish()
     }}
@@ -372,14 +390,15 @@ class MainActivity:LocalizedActivity() {
             }
         }
         if (destination == "catalog") { startActivity(Intent(this, HostingCatalogActivity::class.java)); return }
-        if (!isTv && destination in moreSections && page !in moreSections && !page.endsWith("Editor")) {
+        if (destination in moreSections && page !in moreSections && !page.endsWith("Editor")) {
             phoneParent = page
         }
         val enteringApps = destination == "apps" && page != destination
         val changed = page != destination
-        if (changed) revealIp = false
+        if (changed) { revealIp = false; helpTopic = null }
+        if (isTv && destination == "privacy" && !content.hasFocus()) phoneParent = "home"
         page=destination;formDraft=null;render()
-        if (!isTv && changed) content.enterPhonePage()
+        if (!isTv && changed && content.isInTouchMode) content.enterPhonePage()
         if (enteringApps) scanApps()
     }
 
@@ -388,7 +407,7 @@ class MainActivity:LocalizedActivity() {
         val state = when {
             checking -> tr("Проверка")
             pendingTrust -> tr("Подтверждение")
-            phase == "Работает" -> tr("Подключено")
+            phase == "Работает" -> if (forwardingConfirmed()) tr("Подключено") else tr("Проверка")
             active -> phase
             phase.contains("Ошибка") -> "Ошибка"
             else -> "Остановлен"
@@ -401,24 +420,37 @@ class MainActivity:LocalizedActivity() {
             else -> palette.muted
         })
         tunnelLogo.show(if (!isTv && page == "home") TunnelLogo.State.OFF else when (phase) {
-            "Работает" -> TunnelLogo.State.ON
+            "Работает" -> if (forwardingConfirmed()) TunnelLogo.State.ON else TunnelLogo.State.CONNECTING
             "Подключение", "Переподключение", "Смена сети", "Восстановление", "Ожидание сети" -> TunnelLogo.State.CONNECTING
             else -> TunnelLogo.State.OFF
         })
     }
 
+    private val focusMemory = FocusMemory()
+    private var renderedPage = ""
+    private var lastAppControl: String? = null
+
     private fun render(keepTvPosition: Boolean = false){
-        val oldScroll = pageScroll?.takeIf { isTv && keepTvPosition }
-        val oldOffset = oldScroll?.scrollY
-        val oldFocus = oldScroll?.findFocus()
-        val focusId = oldFocus?.id ?: View.NO_ID
-        val focusTag = oldFocus?.tag as? String
+        val fromContent = ::content.isInitialized && content.hasFocus()
+        if (fromContent) {
+            focusMemory.remember(renderedPage, content, pageScroll)
+            if (renderedPage == "apps") {
+                val key = content.findFocus()?.tag as? String
+                lastAppControl = key?.takeIf { it.substringBefore(':') in setOf("toggle","details","guard","priority") }
+            }
+        }
+        val restore = keepTvPosition || renderedPage != page
+        renderedPage = page
         pageScroll = null
         searchInsets = null
         phoneOverview = null; healthPanel = null; trafficPanel = null; sessionTechnical = null
         heroTitle=null;heroDetail=null;connectButton=null;downSpeed=null;upSpeed=null;downTotal=null;upTotal=null;chart=null;logView=null
         observationSerial++;observationBusy=false;observationText=null;observationCapture=null;observationState=null
+        refreshAdvice=null
         privacyView=null
+        setupNext = null
+        appAdapter = null
+        refreshGuide = null
         connectionLayers=null;connectionProbes=null;connectionRecovery=null;checkConnectionButton=null
         connectionTransport=null;transportDetailsButton=null
         chartPeaks=null;appTrafficList=null;appTrafficEmpty=null;appTrafficTitle=null;appTrafficRows.clear()
@@ -429,7 +461,7 @@ class MainActivity:LocalizedActivity() {
         proxyUdpReceive=null;proxyUdpAgentReceive=null
         val root=column().apply{
             setBackgroundColor(palette.background)
-            isFocusableInTouchMode=!isTv
+            isFocusable = false
             if(isTv)setPadding(dp(32),dp(18),dp(32),dp(18))
         }
         val header = row().apply {
@@ -476,7 +508,7 @@ class MainActivity:LocalizedActivity() {
         if (isTv) {
             val nav = column().apply { setPadding(dp(8),dp(8),dp(8),dp(9)) }
             for ((id, title) in tvDestinations) {
-                val active = activePage == id || (id == "more" && activePage in moreSections)
+                val active = activePage == id || (id == "more" && activePage in moreSections && activePage != "privacy")
                 val ink = if (active) palette.accent else palette.muted
                 val destination = row().apply {
                     gravity = Gravity.CENTER_VERTICAL
@@ -548,30 +580,146 @@ class MainActivity:LocalizedActivity() {
                 "privacy"->privacyPage();"speed"->speedPage();"stats"->statsPage();"more"->morePage();"settings"->settingsPage()
                 "about"->aboutPage();"help"->helpPage();else->{page="home";homePage()}}
         }
-        if(isTv){
-            val scroll = pageScroll
-            val target = scroll?.let {
-                (if (focusId == View.NO_ID) null else it.findViewById<View>(focusId))
-                    ?: focusTag?.let { tag -> it.findViewWithTag<View>(tag) }
-            }
-            if(target?.requestFocus()!=true)activeNavigation?.requestFocus()
-            if(scroll!=null && oldOffset!=null){
-                scroll.whenLaidOut {
-                    scroll.scrollTo(0,oldOffset)
-                    if(target?.isFocused==true && target!==scroll){
-                        target.requestRectangleOnScreen(Rect(0,0,target.width,target.height),true)
-                    }
+        if (isTv || !root.isInTouchMode) {
+            if (!restore || !focusMemory.restore(page, content, pageScroll)) {
+                val controls = ArrayList<View>()
+                if (fromContent) content.addFocusables(controls, View.FOCUS_FORWARD, View.FOCUSABLES_ALL)
+                val first = controls.firstOrNull { it.isAction() && it.isEnabled && it.isShown && it !is EditText }
+                if (first?.requestFocus() != true) {
+                    if (activeNavigation != null) activeNavigation.requestFocus()
+                    else root.findViewWithTag<View>("tab:$activePage")?.requestFocus()
                 }
             }
-        }else root.requestFocus()
+        }
     }
+
+    private var setupGuide = false
+    private var setupNext: Button? = null
+    private var refreshGuide: (() -> Unit)? = null
+    private var refreshAppDialog: (() -> Unit)? = null
+    private var appDialog: AlertDialog? = null
+    private var sampledRules: AppliedApps? = null
+
+    private fun sampleStatus() {
+        val rules = TunnelVpnService.appliedApps
+        lastStatus = TunnelApi.status().details
+        sampledRules = rules
+        lastStatusSampleAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun sessionAge() = TunnelVpnService.sessionBeganAt?.let { SystemClock.elapsedRealtime() - it }
+
+    private fun forwardingConfirmed(): Boolean {
+        val age = lastStatusSampleAt?.let { SystemClock.elapsedRealtime() - it } ?: return false
+        return TunnelVpnService.active && TunnelVpnService.phase == "Работает" &&
+            TunnelVpnService.interceptionActive && TunnelVpnService.nativeStatusAvailable &&
+            sampledRules != null && sampledRules === TunnelVpnService.appliedApps &&
+            age in 0..10_000 && lastStatus.optBoolean("running")
+    }
+
+    private fun firstConnectionGuide() {
+        val panel = card()
+        val title = label("", 16, true)
+        val detail = label("", 13, false, palette.muted)
+        val check = button(tr("Проверить соединение")) {
+            if (forwardingConfirmed()) {
+                val error = NativeBridge.checkConnection()
+                if (error.isNotBlank()) toast(error)
+                sampleStatus()
+                refreshGuide?.invoke()
+            }
+        }
+        panel.addView(title)
+        panel.addView(detail, spaced(6))
+        panel.addView(check, spaced(10))
+        panel.addView(button(tr("Закрыть подсказку")) {
+            setupGuide = false
+            refreshGuide = null
+            panel.visibility = View.GONE
+        }, spaced(8))
+        body.addView(panel, spaced(12))
+        refreshGuide = {
+            val confirmed = forwardingConfirmed()
+            val checks = if (confirmed) lastStatus.optJSONObject("checks") else null
+            val running = checks?.optBoolean("running") == true
+            val result = probeSummary(checks, System.currentTimeMillis(), sessionAge())
+            update(title, when {
+                !confirmed && TunnelVpnService.active -> tr("Проверяем соединение")
+                !confirmed -> tr("Подключите туннель для проверки")
+                running -> tr("Проверяем соединение")
+                else -> result ?: tr("Проверьте соединение")
+            })
+            val observed = confirmed && TunnelVpnService.appTraffic?.entries.orEmpty().any {
+                it.uid >= 0 && (it.up > 0 || it.down > 0)
+            }
+            update(detail, when {
+                !confirmed -> tr("После подключения здесь можно проверить TCP, UDP и DNS.")
+                observed -> tr("Замечен трафик выбранных приложений. Подробности доступны в разделе «Приложения».")
+                Build.VERSION.SDK_INT < 29 -> tr("Разбивка по приложениям доступна с Android 10.")
+                else -> tr("Откройте выбранное приложение и загрузите страницу. Проверка туннеля сама по себе не проверяет приложение.")
+            })
+            check.visibility = if (confirmed) View.VISIBLE else View.GONE
+            check.setActionAvailable(!running)
+            update(check, if (result != null && !running) tr("Повторить проверку") else tr("Проверить соединение"))
+        }
+        refreshGuide?.invoke()
+    }
+
+    private fun showAppStatus(item: AppEntry) {
+        val panel = column().apply { setPadding(dp(24), dp(12), dp(24), dp(8)) }
+        val state = label("", 16, true)
+        val route = label("", 14, false, palette.muted)
+        val usage = label("", 14)
+        val protection = label("", 13, false, palette.muted)
+        val pending = label(tr("Изменения вступят в силу при следующем ручном запуске туннеля."), 13, false, palette.warning)
+        for (line in listOf(state, route, usage, protection, pending)) panel.addView(line, spaced(10))
+        val dialog = AlertDialog.Builder(uiContext).setTitle(item.label)
+            .setView(ScrollView(uiContext).apply { addView(panel) })
+            .setNegativeButton(tr("Закрыть"), null)
+            .setPositiveButton(tr("Диагностика")) { _, _ -> go("privacy") }
+            .create()
+        appDialog = dialog
+        refreshAppDialog = {
+            val confirmed = forwardingConfirmed()
+            val entry = if (confirmed) TunnelVpnService.appTraffic?.entries?.find { it.uid == item.uid } else null
+            val model = applicationStatus(item.pkg, item.pkg in selected, item.pkg in protectedApps,
+                TunnelVpnService.active, confirmed, TunnelVpnService.appliedApps,
+                TunnelVpnService.connectedRoute.joinToString(" → "), entry != null && (entry.down > 0 || entry.up > 0))
+            update(state, model.title)
+            update(route, model.detail)
+            update(protection, model.guard)
+            protection.visibility = if (model.guard.isBlank()) View.GONE else View.VISIBLE
+            pending.visibility = if (model.pending) View.VISIBLE else View.GONE
+            usage.visibility = if (model.showTraffic) View.VISIBLE else View.GONE
+            update(usage, when {
+                !model.showTraffic -> ""
+                Build.VERSION.SDK_INT < 29 -> tr("Разбивка по приложениям доступна с Android 10.")
+                entry == null -> tr("Данных пока нет. Откройте приложение и загрузите страницу.")
+                else -> tr("За сеанс · ↓ {0} · ↑ {1}", TrafficMeter.bytes(entry.down.toDouble()), TrafficMeter.bytes(entry.up.toDouble())) +
+                    "\n" + tr("Трафик учитывается по идентификатору Android. Он может быть общим для нескольких приложений.")
+            })
+        }
+        dialog.setOnDismissListener { if (appDialog === dialog) { appDialog = null; refreshAppDialog = null } }
+        refreshAppDialog?.invoke()
+        dialog.showWithRemoteFocus()
+    }
+
     private fun homePage() {
         if (isTv) tvOverview() else phoneOverview()
+        if (setupGuide) firstConnectionGuide()
         updateNotice = button(tr("Обновления")) { go("about") }.apply {
             visibility = View.GONE
             body.addView(this, spaced(12))
         }
         val health=card()
+        health.addView(button(tr("Что-то не работает?")) {
+            go("privacy")
+            if (page == "privacy") {
+                helpTopic = ""
+                refreshAdvice?.invoke()
+                if (!content.isInTouchMode) content.findViewWithTag<View>("advice:toggle")?.requestFocus()
+            }
+        }, spaced(8))
         connectionLayers=label("",14,true).also{health.addView(it)}
         if (!isTv) {
             health.background = null
@@ -678,8 +826,7 @@ class MainActivity:LocalizedActivity() {
     private fun refreshPhoneOverview(rate: TrafficMeter.Rate) {
         val overview = phoneOverview ?: return
         val phase = TunnelVpnService.phase
-        val age = lastStatusSampleAt?.let { SystemClock.elapsedRealtime() - it } ?: Long.MAX_VALUE
-        val confirmed = TunnelVpnService.active && phase == "Работает" && age in 0..10_000 && lastStatus.optBoolean("running")
+        val confirmed = forwardingConfirmed()
         val message = when {
             checking -> checkingDetail
             pendingTrust -> ""
@@ -757,17 +904,114 @@ class MainActivity:LocalizedActivity() {
 
     }
 
+    private val troubleshooter by lazy {
+        Troubleshooter(JSONObject(assets.open("troubleshooting.json").bufferedReader().use { it.readText() }))
+    }
+    private var helpTopic: String? = null
+    private var refreshAdvice: (() -> Unit)? = null
+
+    private fun troubleshootingPanel() {
+        val guide = troubleshooter
+        val panel = card()
+        val choices = column()
+        val result = column()
+        val title = label("", 17, true)
+        val step = label("", 15)
+        val evidence = label("", 13, false, palette.muted)
+        var destination = ""
+        val open = button("", true) {
+            if (destination == "speed") speedDirect = false
+            if (destination.isNotEmpty()) go(destination)
+        }.apply { tag = "advice:open" }
+        val check = button(tr("Запустить проверку")) {
+            if (forwardingConfirmed() && lastStatus.optJSONObject("checks")?.optBoolean("running") != true) {
+                val error = NativeBridge.checkConnection()
+                if (error.isNotBlank()) toast(tr("Проверка не запустилась. Попробуйте ещё раз."))
+                sampleStatus()
+                refreshAdvice?.invoke()
+            }
+        }.apply { tag = "advice:probe" }
+        val change = button(tr("Другая проблема")) {
+            helpTopic = ""
+            refreshAdvice?.invoke()
+            if (!panel.isInTouchMode) choices.getChildAt(1).requestFocus()
+        }
+        val toggle = button(tr("Что-то не работает?")) {
+            helpTopic = if (helpTopic == null) "" else null
+            refreshAdvice?.invoke()
+            if (helpTopic != null && !panel.isInTouchMode) choices.getChildAt(1).requestFocus()
+        }
+        toggle.tag = "advice:toggle"
+        body.addView(toggle)
+        body.addView(panel, spaced(8))
+        choices.addView(label(tr("Выберите, что случилось"), 16, true))
+        for ((key, name) in guide.options) {
+            choices.addView(button(tr(name)) {
+                helpTopic = key
+                refreshAdvice?.invoke()
+                if (!panel.isInTouchMode) when {
+                    open.isShown -> open.requestFocus()
+                    check.isShown -> check.requestFocus()
+                    else -> change.requestFocus()
+                }
+                panel.post { if (panel.isShown) pageScroll?.scrollTo(0, 0) }
+            }, spaced(8))
+        }
+        panel.addView(choices)
+        panel.addView(result)
+        result.addView(title)
+        for (line in listOf(step, evidence, open, check, change)) result.addView(line, spaced(10))
+        val configured = store.servers().any { it.host.isNotBlank() }
+        val actions = mapOf("servers" to tr("Открыть серверы"), "home" to tr("Перейти к подключению"),
+            "apps" to tr("Открыть приложения"), "files" to tr("Открыть файлы"),
+            "settings" to tr("Открыть настройки"), "speed" to tr("Перейти к замеру скорости"))
+        refreshAdvice = refresh@{
+            val topic = helpTopic
+            panel.visibility = if (topic == null) View.GONE else View.VISIBLE
+            choices.visibility = if (topic.isNullOrEmpty()) View.VISIBLE else View.GONE
+            result.visibility = if (topic.isNullOrEmpty()) View.GONE else View.VISIBLE
+            if (topic.isNullOrEmpty()) return@refresh
+            val pending = TunnelVpnService.appliedApps?.let {
+                it.packages != selected || it.guarded != protectedApps
+            } ?: false
+            val advice = guide.diagnose(topic, configured, TunnelVpnService.active, TunnelVpnService.phase,
+                forwardingConfirmed(), pending, lastStatus, System.currentTimeMillis(),
+                sessionAge(), coreFailure)
+            update(title, advice.title)
+            update(step, advice.step)
+            destination = advice.action
+            open.visibility = if (destination in actions) View.VISIBLE else View.GONE
+            update(open, actions[destination].orEmpty())
+            evidence.visibility = if (advice.canCheck && !advice.checking) View.VISIBLE else View.GONE
+            update(evidence, (advice.age?.let {
+                tr("Проверено {0} с назад", it) + " · " + tr("Ответы через туннель не подтверждают работу конкретного приложения.")
+            } ?: tr("Проверка отправит тестовые запросы через туннель. Настройки останутся прежними.")) +
+                (advice.rtt?.let { "\n" + tr("Задержка до агента · {0} мс", it) } ?: ""))
+            check.visibility = if (advice.canCheck) View.VISIBLE else View.GONE
+            check.setActionAvailable(!advice.checking)
+            update(check, when {
+                advice.checking -> tr("Проверяем TCP, UDP и DNS…")
+                advice.age == null -> tr("Запустить проверку")
+                else -> tr("Проверить ещё раз")
+            })
+        }
+    }
+
     private fun privacyPage() {
+        troubleshootingPanel()
         privacyView=PrivacyStatusView(uiContext,palette,{
             attempt { val error=NativeBridge.checkConnection();if(error.isNotBlank())toast(error) }
-        },{go("connections")},{go("settings")}).also{body.addView(it)}
+        },{go("connections")},{go("settings")}).also{body.addView(it,spaced(16))}
         refreshPrivacy(TrafficMeter.Rate(0.0,0.0))
     }
     private fun refreshPrivacy(rate:TrafficMeter.Rate) {
-        // A service that has never started is an observed idle state, not failed IPC.
-        val age=if(lastStatus.length()==0&&!TunnelVpnService.active)0L else lastStatusSampleAt?.let{SystemClock.elapsedRealtime()-it}?:Long.MAX_VALUE
-        privacyView?.show(PrivacyStatus.snapshot(lastStatus,age,TunnelVpnService.phase,TunnelVpnService.interceptionActive,
-            TunnelVpnService.protectedCount,System.currentTimeMillis(),rate),age)
+        refreshAdvice?.invoke()
+        // Core events populate counters even while idle. Never reuse an earlier VPN's report.
+        val active = TunnelVpnService.active
+        val age = if (!active) 0L else lastStatusSampleAt?.let { SystemClock.elapsedRealtime() - it } ?: Long.MAX_VALUE
+        privacyView?.show(PrivacyStatus.snapshot(if (active) lastStatus else JSONObject(), age,
+            TunnelVpnService.phase, active && TunnelVpnService.interceptionActive,
+            if (active) TunnelVpnService.protectedCount else 0, System.currentTimeMillis(), rate, sessionAge()), age)
     }
 
     private fun refreshConnectionHealth() {
@@ -802,17 +1046,18 @@ class MainActivity:LocalizedActivity() {
         }
         update(connectionLayers, tr("SSH · {0}\nПерехват VPN · {1}{2}", ssh, interception, priorityRoute)+routeInfo+retryInfo+systemVpn)
         val checks=lastStatus.optJSONObject("checks")
-        val usable=connected && phase=="Работает"
+        val usable=forwardingConfirmed()
         val hasTransport=usable && lastStatus.optJSONObject("health")!=null
         transportDetailsButton?.visibility=if(hasTransport)View.VISIBLE else View.GONE
         connectionTransport?.visibility=if(hasTransport && transportExpanded)View.VISIBLE else View.GONE
         if(hasTransport && transportExpanded) update(connectionTransport,ConnectionTransport.describeSession(lastStatus,TunnelVpnService.connectedRoute))
         val running=usable && checks?.optBoolean("running")==true
         val report=if(usable)checks?.optJSONObject("report") else null
+        val expired = report != null && currentProbeAge(report, System.currentTimeMillis(), sessionAge()) == null
         val labels=listOf("tcp" to "TCP","udp" to "UDP","dns" to "DNS","ipv6" to "IPv6")
         val summary=labels.joinToString("\n") { (key,label) ->
             val result=report?.optJSONObject(key)
-            val value=if(running)tr("Проверяем…") else when(result?.optString("status")) {
+            val value=if(running)tr("Проверяем…") else if (expired) tr("Результат устарел") else when(result?.optString("status")) {
                 "passed" -> tr("{0} мс", result.optLong("ms"))
                 "failed" -> result.optString("detail").ifBlank{tr("Нет ответа")}
                 "unverified" -> tr("Не подтверждено")
@@ -871,8 +1116,13 @@ class MainActivity:LocalizedActivity() {
         }
     }
 
+    private fun showDevices() {
+        startActivityForResult(Intent(this,DeviceAccessActivity::class.java),107)
+    }
+
     private fun serversPage(){
         heading(tr("Серверы"), if (isTv) tr("SSH-серверы, ключи доступа и доверие") else "")
+        body.addView(button(tr("Мои устройства")) { showDevices() }, spaced(12))
         if (isTv) {
             body.addView(button(tr("Каталог серверов")){go("catalog")},spaced(12))
             body.addView(button(tr("Мастер настройки"),true){startActivityForResult(Intent(this,SetupActivity::class.java),105)},spaced(16))
@@ -1285,7 +1535,7 @@ class MainActivity:LocalizedActivity() {
                         dialog.dismiss(); store.accent=choices[index]
                         applyAppearance(store.appearance.isDark(resources.configuration)); render(keepTvPosition=true)
                     }.setNegativeButton(tr("Отмена"),null).show()
-            },spaced(10))
+            }.apply { tag = "accent" },spaced(10))
             val themes = Appearance.entries
             val current = store.appearance
             appearance.addView(button(tr("Тема · {0}", current.label)) {
@@ -1873,7 +2123,7 @@ class MainActivity:LocalizedActivity() {
 
     private fun appsPage(){
         val layout=column().apply{setPadding(dp(pageInset),dp(8),dp(pageInset),0)};content.addView(layout)
-        val compact = !isTv && resources.configuration.run { screenHeightDp < 520 || screenHeightDp / fontScale < 420 }
+        val compact = resources.configuration.run { screenHeightDp < 520 || screenHeightDp / fontScale < 420 }
         val heading = column()
         if (!compact) {
             heading.addView(if (isTv) label(tr("Приложения"),26,true) else phone.title(tr("Приложения"),28))
@@ -1909,7 +2159,10 @@ class MainActivity:LocalizedActivity() {
                 val option = actions.getChildAt(i) as Button
                 val current = (i == 0) == appFilterSelected
                 option.isSelected = current
-                if (!isTv) {
+                if (isTv) {
+                    option.background = focusPanel(if (current) palette.accent else palette.raised, 14)
+                    option.setTextColor(if (current) palette.onAccent else palette.accent)
+                } else {
                     option.background = palette.feedback(this, if (current) palette.surface else Color.TRANSPARENT, 12)
                     option.setTextColor(if (current) palette.accent else palette.muted)
                 }
@@ -1943,6 +2196,13 @@ class MainActivity:LocalizedActivity() {
             }
         }
         val notices = column()
+        val pinNext = resources.configuration.run { screenHeightDp / fontScale >= 480 }
+        if (setupGuide) {
+            notices.addView(label(tr("Выберите приложения. Чтобы при обрыве они ждали восстановления, включите блокировку под каждым из них."), 13, false, palette.muted), spaced(6))
+            setupNext = button(tr("Далее к подключению"), true) { if (selected.isNotEmpty()) go("home") }.also {
+                (if (pinNext) filters else notices).addView(it, spaced(8))
+            }
+        }
         if(TunnelVpnService.active)notices.addView(label(tr("Изменения вступят в силу при следующем ручном запуске туннеля."),12,false,palette.warning),spaced(8))
         val priorityAvailable = Build.VERSION.SDK_INT >= 29 &&
             store.tuning.ssh.let { it.qos == "voice" && it.priorityUdpSsh }
@@ -1956,19 +2216,30 @@ class MainActivity:LocalizedActivity() {
                 dividerHeight = 1
                 setPadding(0,0,0,dp(8))
             }
-            if(isTv){itemsCanFocus=true;descendantFocusability=ViewGroup.FOCUS_AFTER_DESCENDANTS}
+            itemsCanFocus=true
+            descendantFocusability=ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
         if (notices.childCount > 0) {
-            if (isTv) layout.addView(notices)
-            else {
-                notices.setPadding(dp(12),0,dp(12),dp(10))
-                list.addHeaderView(notices,null,false)
-            }
+            notices.setPadding(dp(12),0,dp(12),dp(10))
+            list.addHeaderView(notices,null,setupGuide && !pinNext)
         }
         appAdapter=ApplicationAdapter(priorityAvailable).apply { showSelected = appFilterSelected };list.adapter=appAdapter
         val listArea=FrameLayout(this);listArea.addView(list,FrameLayout.LayoutParams(-1,-1))
         appEmpty=label(tr("Ищем приложения…"),14,false,palette.muted).apply{gravity=Gravity.CENTER;setPadding(dp(12),dp(24),dp(12),dp(24))}.also{listArea.addView(it,FrameLayout.LayoutParams(-1,-1));list.emptyView=it}
         layout.addView(listArea,LinearLayout.LayoutParams(-1,0,1f).apply { topMargin = dp(10) });refreshApps()
+        // ListView children do not exist yet during restore. Resolve by package after
+        // layout, so a reordered or removed row never redirects focus to another app.
+        lastAppControl?.takeIf { !list.isInTouchMode }?.let { tag ->
+            val position = appAdapter?.indexOfPackage(tag.substringAfter(':')) ?: -1
+            if (position >= 0) {
+                list.setSelection(position + list.headerViewsCount)
+                list.post {
+                    if (list.isAttachedToWindow && !list.isInTouchMode) {
+                        list.findViewWithTag<View>(tag)?.takeIf { it.isShown }?.requestFocus()
+                    }
+                }
+            }
+        }
         search.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){searchQuery=s.toString();refreshApps()}
@@ -1977,7 +2248,8 @@ class MainActivity:LocalizedActivity() {
     }
     private fun refreshApps(){if(page!="apps")return;appAdapter?.refresh();update(appEmpty,catalogError ?: if(!catalogLoaded)tr("Ищем приложения…") else tr("Ничего не найдено.\nИзмените поиск или откройте все приложения."));updateAppCount()}
     private fun updateAppCount() {
-        update(appCount, if (catalogLoaded) tr("Через туннель: {0}  ·  С защитой: {1}", selected.size, selected.count(protectedApps::contains))
+        setupNext?.setActionAvailable(selected.isNotEmpty())
+        update(appCount, if (catalogLoaded) tr("Выбрано: {0} · С блокировкой при обрыве: {1}", selected.size, selected.count(protectedApps::contains))
             else tr("Ищем установленные приложения…"))
     }
     private fun scanApps() {
@@ -2000,7 +2272,7 @@ class MainActivity:LocalizedActivity() {
                         val pkg = it.activityInfo.packageName
                         pkg != packageName && packageManager.checkPermission("android.permission.INTERNET", pkg) == PackageManager.PERMISSION_GRANTED
                     }.map {
-                        AppEntry(it.activityInfo.packageName, it.loadLabel(packageManager).toString(), it.activityInfo.applicationInfo.sourceDir)
+                        AppEntry(it.activityInfo.packageName, it.loadLabel(packageManager).toString(), it.activityInfo.applicationInfo.sourceDir, it.activityInfo.applicationInfo.uid)
                     }.sortedWith(compareBy({ it.label.lowercase() }, { it.pkg }))
             } catch (error: Exception) {
                 android.util.Log.e("SecretTunnelApps", tr("Не удалось прочитать список приложений"), error)
@@ -2025,11 +2297,12 @@ class MainActivity:LocalizedActivity() {
         packageManager.getApplicationIcon(entry.pkg).also { iconCache.put(entry, it) }
     }.getOrNull()
 
-    private class AppHolder(val icon:ImageView,val name:TextView,val pkg:TextView,val toggle:Switch,val guard:CheckBox,val priority:CheckBox)
+    private class AppHolder(val icon:ImageView,val name:TextView,val pkg:TextView,val toggle:Switch,val guard:CheckBox,val priority:CheckBox,val info:Button)
     private inner class ApplicationAdapter(private val priorityAvailable: Boolean):BaseAdapter(){
         private val priorityPackages = store.priorityUdpPackages.toMutableSet()
         private var visible=listOf<AppEntry>();var showSelected=false
         fun refresh(){visible=catalog.filter{(!showSelected||it.pkg in selected)&&(it.label.contains(searchQuery,true)||it.pkg.contains(searchQuery,true))};notifyDataSetChanged()}
+        fun indexOfPackage(pkg: String) = visible.indexOfFirst { it.pkg == pkg }
         override fun getCount()=visible.size
         override fun getItem(position:Int)=visible[position]
         override fun getItemId(position:Int)=visible[position].pkg.hashCode().toLong()
@@ -2043,9 +2316,18 @@ class MainActivity:LocalizedActivity() {
                 header.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
                 val texts=column();val name=label("",15,true);val pkg=label("",12,false,palette.muted).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END};texts.addView(name);texts.addView(pkg,spaced(4));header.addView(texts,LinearLayout.LayoutParams(0,-2,1f))
                 val toggle=tunnelSwitch().apply{minimumWidth=dp(if(isTv)64 else 52);minimumHeight=dp(48)}
+                val info = button("ⓘ") {}.apply {
+                    minWidth = 0
+                    minimumWidth = 0
+                    textSize = 19f
+                    setPadding(0,0,0,0)
+                    if (!isTv) background = palette.feedback(context,Color.TRANSPARENT,12)
+                }
+                header.addView(info, LinearLayout.LayoutParams(dp(48),dp(48)))
                 header.addView(toggle)
                 addView(header)
                 if (!isTv) {
+                    header.isFocusable = false
                     header.background = palette.feedback(context,Color.TRANSPARENT,12)
                     header.setOnClickListener { toggle.isChecked = !toggle.isChecked }
                 }
@@ -2062,10 +2344,16 @@ class MainActivity:LocalizedActivity() {
                 for (checkBox in listOf(guard, priority)) {
                     addView(checkBox, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(48) })
                 }
-                tag = AppHolder(icon, name, pkg, toggle, guard, priority)
+                tag = AppHolder(icon, name, pkg, toggle, guard, priority, info)
             }
             val item=visible[position];val holder=container.tag as AppHolder;holder.name.text=item.label;holder.pkg.text=item.pkg
             holder.icon.setImageDrawable(applicationIcon(item))
+            holder.info.tag = "details:" + item.pkg
+            holder.toggle.tag = "toggle:" + item.pkg
+            holder.guard.tag = "guard:" + item.pkg
+            holder.priority.tag = "priority:" + item.pkg
+            holder.info.contentDescription = tr("Как работает {0}", item.label)
+            holder.info.setOnClickListener { showAppStatus(item) }
             holder.toggle.setOnCheckedChangeListener(null);holder.toggle.isChecked=item.pkg in selected;holder.toggle.contentDescription=tr("Через туннель: {0}", item.label)
             holder.priority.setOnCheckedChangeListener(null)
             holder.priority.visibility = if (priorityAvailable && item.pkg in selected) View.VISIBLE else View.GONE
@@ -2148,6 +2436,7 @@ class MainActivity:LocalizedActivity() {
         }
     }
     override fun onDestroy(){
+        appDialog?.dismiss()
         observationSerial++;if(observationWorker.isInitialized())observationWorker.value.shutdownNow()
         if(isFinishing&&!TunnelVpnService.active){TunnelStartAuthorization.revoke();DeviceKeyVault(this).forgetSession()}
         super.onDestroy()
@@ -2508,7 +2797,15 @@ class MainActivity:LocalizedActivity() {
             else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             render(keepTvPosition=true);return
         }
-        if(requestCode==105){if(resultCode==RESULT_OK)navigate("home") else if (!isTv && page == "home") render();return}
+        if (requestCode == 105) {
+            if (resultCode == RESULT_OK) {
+                setupGuide = !TunnelVpnService.active
+                searchQuery = ""
+                appFilterSelected = false
+                navigate(if (setupGuide) "apps" else "servers")
+            } else if (!isTv && page == "home") render()
+            return
+        }
         if(requestCode==107){if(resultCode==RESULT_OK)navigate("servers");return}
         if (requestCode == UPDATE_INSTALL_REQUEST) {
             if (resultCode == RESULT_FIRST_USER) message(tr("Android не смог установить обновление. Можно повторить установку из «О программе»."))

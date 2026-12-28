@@ -17,6 +17,7 @@ struct EncryptedProfileFile: FileDocument {
 @MainActor final class ProfileTransferModel: ObservableObject {
     @Published var payload = ""
     @Published var code = ""
+    @Published private(set) var invitation: [String: Bool]?
     @Published private(set) var preview: [[String: Any]]?
     @Published private(set) var exported: [String: Any]?
     @Published private(set) var busy = false
@@ -44,7 +45,9 @@ struct EncryptedProfileFile: FileDocument {
         defer { busy = false }
         do {
             let input = payload, secret = code
-            preview = try result(await Task.detached { RustCore.transferUnlock(input, code: secret, preview: true) }.value)["servers"] as? [[String: Any]]
+            let decoded = try result(await Task.detached { RustCore.transferUnlock(input, code: secret, preview: true) }.value)
+            invitation = decoded["invitation"] as? [String: Bool]
+            preview = decoded["servers"] as? [[String: Any]]
         } catch { self.error = error.localizedDescription }
     }
     func importProfiles() async {
@@ -73,7 +76,7 @@ struct EncryptedProfileFile: FileDocument {
             }.value
         } catch { self.error = error.localizedDescription }
     }
-    func back() { preview = nil; error = "" }
+    func back() { invitation = nil; preview = nil; error = "" }
     func clear() { payload = ""; code = ""; preview = nil; exported = nil }
 }
 
@@ -135,7 +138,13 @@ struct ProfileTransferView: View {
         } else if !canChange {
             Text(tr("Сначала остановите туннель, чтобы добавить серверы."))
         } else if let servers = model.preview {
-            Text(tr("Будут добавлены серверы")).font(.title3.weight(.semibold))
+            if let access = model.invitation {
+                Text([access["tunnel"] == true ? tr("Туннель") : nil, access["files"] == true ? tr("Файлы") : nil].compactMap { $0 }.joined(separator: " · ")).font(.title3.weight(.semibold))
+                Text(tr("Сверьте отпечаток с владельцем. После подтверждения устройство создаст свой ключ и использует приглашение."))
+                Text(servers.first?["host_key_sha256"] as? String ?? "").font(.footnote.monospaced())
+            } else {
+                Text(tr("Будут добавлены серверы")).font(.title3.weight(.semibold))
+            }
             ForEach(Array(servers.enumerated()), id: \.offset) { _, server in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(server["name"] as? String ?? tr("Сервер")).font(.headline)
@@ -146,7 +155,7 @@ struct ProfileTransferView: View {
                 }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 14).fill(palette.surface))
             }
             Text(tr("Добавляйте только настройки от доверенного отправителя. Существующие серверы не будут заменены.")).font(.footnote).foregroundColor(palette.muted)
-            button(tr("Добавить серверы"), primary: true) { Task { await model.importProfiles() } }
+            button(model.invitation == nil ? tr("Добавить серверы") : tr("Принять приглашение"), primary: true) { Task { await model.importProfiles() } }
             button(tr("Назад")) { model.back() }
         } else {
             Text(tr("Вставьте ссылку или откройте файл .stprofile. Код переноса получите у отправителя отдельно."))

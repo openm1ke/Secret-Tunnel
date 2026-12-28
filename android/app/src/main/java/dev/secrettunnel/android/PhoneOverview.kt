@@ -164,9 +164,11 @@ internal class PhoneOverview(
         rates.visibility = if (confirmed) View.VISIBLE else View.GONE
         status.visibility = if (setup) View.GONE else View.VISIBLE
         apps.describe(when {
-            !active -> tr("Через туннель: {0}  ·  С защитой: {1}", selectedCount, guardedCount)
-            TunnelVpnService.interceptionActive -> tr("Перехват работает · С защитой: {0}", TunnelVpnService.protectedCount)
-            else -> tr("Перехват выключен")
+            !active -> tr("Выбрано: {0} · С блокировкой при обрыве: {1}", selectedCount, guardedCount)
+            confirmed && TunnelVpnService.interceptionActive -> TunnelVpnService.appliedApps?.summary()
+                ?: tr("Применение правил пока не подтверждено.")
+            TunnelVpnService.appliedApps != null -> tr("Правила применены. Ожидаем соединения.")
+            else -> tr("Применение правил пока не подтверждено.")
         })
         exit.visibility = if (confirmed) View.VISIBLE else View.GONE
         divider.visibility = exit.visibility

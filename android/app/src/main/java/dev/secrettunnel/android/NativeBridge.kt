@@ -39,6 +39,7 @@ object NativeBridge:CoreNativeTransport {
     external fun manageAgent(config: String, version: String, archivePath: String): String
     external fun verifyRelease(sums: String, signature: String, version: String): String
     external fun verifyReleaseFile(path: String, version: String, name: String): String
+    external fun deviceAccess(config: String, request: String): String
     external fun generateKey(): String
     external fun keyState(path: String): String
     external fun keyUnlock(path: String, phrase: CharArray): String

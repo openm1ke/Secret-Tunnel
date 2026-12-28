@@ -29,6 +29,7 @@
         <activity android:name=".TerminalActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize" />
         <activity android:name=".ServerMonitorActivity" android:exported="false" />
         <activity android:name=".HostingCatalogActivity" android:exported="false" />
+        <activity android:name=".DeviceAccessActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ProfileTransferActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

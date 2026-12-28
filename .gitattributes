@@ -4,3 +4,5 @@ android/gradlew text eol=lf
 *.jar binary
 # Signatures cover exact fixture bytes, including line endings on Windows.
 release-trust/fixtures/* -text
+# Restricted Drive sessions validate the exact embedded request header.
+scripts/drive-key.py text eol=lf

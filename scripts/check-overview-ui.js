@@ -30,6 +30,37 @@ async page => {
       metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}}, transformCallback:()=>0, unregisterCallback:()=>{},
       invoke: async (method, args) => {
         if (f.offline && method === "tunnel_status") throw Error("IPC unavailable");
+        if (method === "device_access") {
+          const {serverId, request} = args;
+          if (serverId !== "s") throw Error("Unexpected server");
+          (f.deviceOps ??= []).push(request);
+          const device = {id:"1".repeat(32),access:{name:"Телевизор",tunnel:true,files:false},expires:null};
+          if (request.op === "invite") return { device:{...device,expires:Date.now()/1000+600},link:"demo-link",code:"demo-code",qr_svg:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"></svg>' };
+          if (request.op === "revoke") f.revoked = true;
+          return {owner:!f.guest, devices:f.revoked && !f.guest ? [] : [device]};
+        }
+        if (method === "wizard_probe") return "fixture";
+        if (method === "wizard_access") {
+          f.config.servers = [profile("s", "Demo")];
+          f.config.selected_server_id = "s";
+          f.config.settings.redirect_processes = [];
+          f.demo = true;
+          return "s";
+        }
+        if (method === "save_application_settings" || method === "save_settings") {
+          Object.assign(f.config.settings, args.patch ?? args.settings);
+          return structuredClone(f.config);
+        }
+        if (method === "start_redirect") {
+          if (f.status.state !== "running" || !f.config.settings.macos_app_guard ||
+            !f.config.settings.redirect_processes.includes("demo.exe")) throw Error("Missing required first-run choices");
+          f.redirect.running = true;
+          f.redirect.application_guard = {active:true,ready:true,error:""};
+          return "accepted";
+        }
+        if (method === "wizard_finish") return "ok";
+        if (method === "scan_installed_applications" && f.demo)
+          return [{id:"demo", name:"Demo", executable:"demo.exe", patterns:["demo.exe"], source:"manual"}];
         if (method === "get_config") return structuredClone(f.config);
         if (method === "select_server") {
           f.config.selected_server_id=args.id;
@@ -44,7 +75,8 @@ async page => {
         if (method === "tunnel_status") return structuredClone(f.status);
         if (method === "redirect_status") return structuredClone(f.redirect);
         if (method === "traffic_history") return [{ts:Math.floor(Date.now()/1000)-f.delay, rx_bps:f.rx, tx_bps:f.tx, latency_ms:20}];
-        if (["get_logs","session_history","scan_installed_applications","speedtest_history"].includes(method)) return [];
+        if (method === "session_history") return structuredClone(f.sessions || []);
+        if (["get_logs","scan_installed_applications","speedtest_history"].includes(method)) return [];
         if (method === "application_icons") return {};
         if (method === "update_status") return {ready:false, running:false, error:""};
         if (method === "ssh_key_state") return {encrypted:false,unlocked:true};
@@ -170,6 +202,78 @@ async page => {
   await update({config:{servers:[{id:"x",name:"Тест"}],selected_server_id:"x",proxies:[]}});
   await page.getByText("Для запуска добавьте локальный прокси.").waitFor();
   assert(await button("Старт").isDisabled(),"Started without local proxy");
+  await update({config:{servers:[], selected_server_id:"", proxies:[{id:"local",name:"Local",host:"127.0.0.1",port:1080}]}});
+  await button("Мастер настройки").click();
+  await button("Да, сервер уже куплен").click();
+  await button("Продолжить").click();
+  await page.locator(".setupForm input").first().fill("example.test");
+  await page.locator(".setupForm input[type=password]").fill("test-only");
+  await button("Проверить адрес").click();
+  await button("Доверять и настроить").click();
+  await button("Выбрать приложения").click();
+  await button("Далее к подключению").waitFor();
+  await button("Как работает Demo").waitFor();
+  assert(await button("Далее к подключению").isDisabled(),"Skipped empty application selection");
+  await page.locator(".appsPanel input.switch").first().check();
+  await page.locator('.appApplyState[data-state="saved"]').waitFor();
+  await page.locator(".appGuardSettings input").check();
+  await page.locator('.appApplyState[data-state="saved"]').waitFor();
+  await button("Как работает Demo").click();
+  const dialog = page.locator("dialog.appDetails[open]");
+  assert((await dialog.innerText()).includes("Подключите туннель"),"Saved rule must not claim capture");
+  await page.keyboard.press("Escape");
+  await button("Далее к подключению").click();
+  await button("Старт").click();
+  await phase("starting");
+  await update({status:{state:"running",server_name:"Demo",server_id:"s",ssh_route:["Demo"]},redirect:{running:false,starting:false,last_error:""}});
+  await page.getByText("Сервер подключён. Перехват приложений выключен.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:/^Включить перехват/}).click();
+  await page.waitForFunction(()=>window.__overview.redirect.running);
+  const now = await page.evaluate(() => Math.floor(Date.now()/1000));
+  const ok = {status:"passed"};
+  const report = {checked_at:now+1,tcp:ok,udp:ok,dns:ok};
+  const session = {server:"Demo",active:true,started_at:now-10,apps:[{name:"Demo",rx:1024,tx:64}]};
+  const guide = page.locator(".setupProgress");
+  await update({status:{started_at:now,checks:{running:false,report}},sessions:[session]},3600);
+  await guide.getByText("TCP, UDP и DNS отвечают").waitFor();
+  assert(!(await guide.innerText()).includes("Замечен трафик"),"Earlier session counted as app traffic");
+  await update({sessions:[{...session,started_at:now}]},4000);
+  await guide.getByText(/Замечен трафик/).waitFor();
+  await update({status:{checks:{running:false,report:{...report,dns:{status:"failed"}}}}});
+  await guide.getByText("Есть ошибки. Откройте диагностику.").waitFor();
+  await update({status:{checks:{running:false,report:{...report,checked_at:now-180}}}});
+  assert(!(await guide.innerText()).includes("DNS отвечают"),"Stale probe treated as current");
+  await page.locator(".setupProgress button").first().click();
+  await page.locator(".privacyPanel").waitFor();
+  const help = page.locator(".troubleshoot");
+  await help.locator("summary").click();
+  await help.getByText("Приложение не открывается",{exact:true}).click();
+  await help.getByText("Нужна свежая проверка",{exact:true}).waitFor();
+  await button("Серверы").click();
+  await button("Мои устройства").click();
+  assert((await dialog.innerText()).includes("Отзыв общего ключа"),"Missing key sharing warning");
+  assert(!await page.evaluate(() => window.__overview.deviceOps),"Network called before consent");
+  await button("Показать устройства").click();
+  await dialog.getByRole("textbox").fill("Планшет");
+  await dialog.screenshot({path:"output/playwright/p2-devices.png"});
+  await button("Создать приглашение").click();
+  await dialog.locator("img").evaluate(img => img.decode());
+  await button("Показать код").click();
+  assert((await dialog.innerText()).includes("demo-code") && !await dialog.locator("input").count(),"Link shown alongside code");
+  await button("Обновить список").click();
+  await button("Отозвать доступ").click();
+  await button("Назад").click();
+  assert(!await page.evaluate(() => window.__overview.revoked),"Revoked without confirmation");
+  await button("Отозвать доступ").click();
+  await button("Подтвердить").click();
+  await dialog.getByText("Доступ отозван").waitFor();
+  const ops = await page.evaluate(() => window.__overview.deviceOps);
+  assert(ops[1].access.tunnel && !ops[1].access.files && ops[3].id === "1".repeat(32) && ops[3].pending === false,"Incorrect grants");
+  await page.evaluate(() => window.__overview.guest = true);
+  await button("Обновить список").click();
+  await dialog.getByText(/Вам доступен только/).waitFor();
+  assert(!await button("Создать приглашение").count() && !await button("Отозвать доступ").count(),"Guest can manage devices");
+  await page.keyboard.press("Escape");
   if (errors.length) throw Error(errors.join("\n"));
   return "PASS: home controls, keyboard, measured lanes, idle, reduced/hidden, recovery, real route, stale IPC, masked errors, first run and missing proxy; mocked IPC.";
 }

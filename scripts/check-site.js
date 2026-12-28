@@ -61,6 +61,28 @@ async page => {
   await goto("");
   await page.locator("#appearance").selectOption("dark");
   check(await page.locator("html").getAttribute("data-theme") === "dark", "Theme");
+  const demo = page.locator("#demo");
+  const demoToggle = demo.locator(".demo-connection button");
+  const guard = demo.locator(".demo-guard input");
+  const routes = () => demo.locator("fieldset span").allTextContents();
+  await demo.waitFor();
+  check((await routes()).join("/") === "Через сервер/Напрямую/Через сервер", "Initial routes");
+  await demoToggle.click();
+  check((await routes()).join("/") === "Заблокировано/Напрямую/Заблокировано", "Blocked demo traffic");
+  await guard.uncheck();
+  await resize(320);
+  await fit("Demo connection loss");
+  check((await routes())[0] === "Возможен прямой выход", "Missing direct traffic warning");
+  await demo.locator("fieldset input").nth(1).check();
+  await guard.check();
+  check((await routes()).every(value => value === "Заблокировано"), "Demo selection ignored");
+  await demoToggle.click();
+  check((await routes()).every(value => value === "Через сервер"), "Demo recovery");
+  await demo.locator(".demo-reset").click();
+  check((await routes())[1] === "Напрямую" && await guard.isChecked(), "Demo reset");
+  await resize(1280);
+  await page.locator("#trust").waitFor();
+  await demo.screenshot({path:"output/playwright/route-demo.png"});
   let screens = 0;
   for (const device of await page.locator("[data-device]").all()) {
     await device.click();

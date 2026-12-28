@@ -16,7 +16,7 @@
   <script src="assets/appearance.js?v=5"></script>
   <link rel="stylesheet" href="assets/fonts.css">
   <link rel="stylesheet" href="assets/site.css?v=5">
-  <link rel="stylesheet" href="assets/home.css?v=5">
+  <link rel="stylesheet" href="assets/home.css?v=6">
 </head>
 <body class="index-page">
   <a class="skip" href="#main">К содержанию</a>
@@ -90,6 +90,29 @@
       </div>
     </section>
 
+    <section class="wrap route-demo" id="demo" aria-labelledby="demo-title" hidden>
+      <div>
+        <h2 id="demo-title">Куда пойдёт трафик?</h2>
+        <p>Выберите приложения для туннеля, затем попробуйте прервать связь с сервером.</p>
+        <p class="demo-note">Учебный пример для компьютера. Всё происходит на этой странице, без подключения к серверу и изменения настроек.</p>
+      </div>
+      <div class="demo-board">
+        <fieldset>
+          <legend>Через мой сервер</legend>
+          <label><input type="checkbox" checked value="Браузер">Браузер <span></span></label>
+          <label><input type="checkbox" value="Почта">Почта <span></span></label>
+          <label><input type="checkbox" checked value="Чат">Чат <span></span></label>
+        </fieldset>
+        <label class="demo-guard"><input type="checkbox" checked>Блокировать выбранные при обрыве</label>
+        <div class="demo-connection">
+          <strong><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg><span></span></strong>
+          <button class="button" type="button">Имитировать обрыв</button>
+        </div>
+        <p role="status"></p>
+        <button class="text-link demo-reset" type="button">Начать заново</button>
+      </div>
+    </section>
+
     <section id="start" class="start">
       <div class="wrap">
         <h2>Первое подключение</h2>
@@ -99,6 +122,28 @@
           <li><h3>Выберите приложения</h3><p>Отметьте нужные программы и включите перехват. На телефоне подтвердите запрос Android на VPN.</p><a class="text-link" href="guide.html#apps">Настроить перехват <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#right"/></svg></a></li>
         </ol>
       </div>
+    </section>
+
+    <section class="wrap trust" id="trust" aria-labelledby="trust-title">
+      <h2 id="trust-title">Доверие и безопасность</h2>
+      <div>
+        <article>
+          <h3>Кому вы доверяете</h3>
+          <p>SSH шифрует путь до вашего сервера. На выходе сервер устанавливает соединения с сайтами. Его администратор может видеть адреса назначения и незашифрованные данные. Используйте HTTPS.</p>
+          <a class="text-link" href="knowledge.html#keys">Как проверить ключи</a>
+        </article>
+        <article>
+          <h3>Что попадает в туннель</h3>
+          <p>В режиме выбора программ важны и правило, и работающий перехват. Проверка DNS через туннель не проверяет все запросы системы. Например, на macOS системный DNS может идти отдельно.</p>
+          <a class="text-link" href="knowledge.html#diagnostics">Как проверить приложение</a>
+        </article>
+        <article>
+          <h3>Что произойдёт при обрыве</h3>
+          <p>Проверьте, что блокировка включена и действует. На Android защита при восстановлении зависит от работающего VPN. Для блокировки после его остановки нужны системные настройки Always-on и блокировки без VPN.</p>
+          <a class="text-link" href="guide.html#apps">Как настроить перехват</a>
+        </article>
+      </div>
+      <p>Передавайте профиль только доверенному устройству. Импорт может скопировать закрытый ключ. Для независимого отзыва доступа создайте отдельный ключ на каждом устройстве. <a class="text-link" href="knowledge.html#profile-transfer">Перенос профиля</a></p>
     </section>
 
     <section class="wrap faq" aria-labelledby="faq-title">
@@ -129,12 +174,13 @@
       <nav aria-label="Ссылки в подвале">
         <a href="guide.html">Установка</a>
         <a href="knowledge.html">База знаний</a>
+        <a href="#trust">Безопасность</a>
         <a href="releases.html">Все релизы</a>
         <a href="https://github.com/openm1ke/Secret-Tunnel">Исходный код <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
       </nav>
     </div>
   </footer>
   <script src="assets/site.js?v=5"></script>
-  <script src="assets/home.js?v=5"></script>
+  <script src="assets/home.js?v=6"></script>
 </body>
 </html>

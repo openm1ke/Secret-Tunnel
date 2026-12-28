@@ -83,9 +83,11 @@ class DriveActivity : LocalizedActivity() {
         setPadding(dp(12),dp(8),dp(12),dp(8));if(showTabs)phone.style(this);alpha=if(enabled)1f else .45f;setOnClickListener{action()}
     }
     private fun add(view:View){body.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})}
+    private val focusMemory = FocusMemory()
     private fun render(){
         val entering = !::scroll.isInitialized
         val position = if (entering) 0 else scroll.scrollY
+        if (!entering) focusMemory.remember("drive", scroll, scroll)
         val inset = if (showTabs) maxOf(16, (resources.configuration.screenWidthDp - 580) / 2) else 20
         body = column().apply { setPadding(dp(inset),dp(12),dp(inset),dp(28)); setBackgroundColor(palette.background) }
         scroll=ScrollView(this).apply{isFillViewport=true;addView(body)}
@@ -236,7 +238,7 @@ class DriveActivity : LocalizedActivity() {
             row.addView(button(tr("Действия")){fileActions(file,versions,files!!)})
             add(row)
         }
-        scroll.post{scroll.scrollTo(0,position)}
+        if (scroll.isInTouchMode || !focusMemory.restore("drive", scroll, scroll)) scroll.post{scroll.scrollTo(0,position)}
     }
     private fun unlock(){
         val endpoints=runCatching{session.store.route(session.server)}.getOrElse{session.message=it.message.orEmpty();render();return}

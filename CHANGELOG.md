@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.22 — 2026-12-28
+
+- Manage access in My Devices. Only the owner can appoint or remove masters. Masters manage other devices, and organizers can invite participants within their own permissions.
+- See who invited a device, its reported hardware, recent events and active sessions. Pause and resume access without pairing again. Existing invitees stay connected under the owner when their organizer loses access.
+- Simplify invitations on desktop and Android. Update agents on every hop before using the new controls. Keep the owner’s SSH access available for recovery.
+
 ## 0.4.21 — 2026-12-28
 
 - Explain when an SSH key cannot forward a connection or issue device invitations. Keep existing devices and revocation available when issuing invitations is unavailable.

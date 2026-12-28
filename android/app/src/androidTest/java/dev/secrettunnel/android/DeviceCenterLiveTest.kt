@@ -19,19 +19,20 @@ class DeviceCenterLiveTest {
         val store = SettingsStore(ctx)
         check(!TunnelVpnService.active)
         val stage = args.getString("stage")
+        val extended = args.getString("extraNode") == "true"
         val claim = File(ctx.cacheDir,"center-input.json")
         val output = File(ctx.cacheDir,"center-output.json")
         if (stage == "activate") {
             check(store.servers().none { it.host.isNotBlank() })
             val data = try { JSONObject(claim.readText()) } finally { claim.delete() }
-            for (name in listOf("direct","chain")) {
+            for (name in if (extended) listOf("direct","chain","extra") else listOf("direct","chain")) {
                 val item = data.getJSONObject(name)
                 fun open(preview: Boolean) = JSONObject(NativeBridge.transferUnlock(
-                    item.getString("link"),item.getString("code"),preview))
+                    item.getString("link"),item.getString("code"),preview,ctx.noBackupFilesDir.absolutePath))
                 val preview = open(true)
                 check(preview.getJSONObject("invitation").getBoolean("master"))
                 val nodes = preview.getJSONArray("servers")
-                check(nodes.length() == if (name == "direct") 1 else 2)
+                check(nodes.length() == if (name == "chain") 2 else 1)
                 repeat(nodes.length()) {
                     check(nodes.getJSONObject(it).getString("user").matches(Regex("stp2qa[a-f0-9]{8}")))
                 }
@@ -39,9 +40,9 @@ class DeviceCenterLiveTest {
             }
         }
         val servers = store.servers().filter { it.host.isNotBlank() }
-        check(servers.size == 3 && servers.all { it.user.matches(Regex("stp2qa[a-f0-9]{8}")) })
+        check(servers.size == (if (extended) 4 else 3) && servers.all { it.user.matches(Regex("stp2qa[a-f0-9]{8}")) })
         val exit = servers.single { it.jumpServerId != null }
-        val direct = servers.single { it.id != exit.id && it.id != exit.jumpServerId }
+        val direct = servers.single { it.id != exit.id && it.id != exit.jumpServerId && (!extended || it.host != "127.0.0.1") }
         val session = DeviceAccessSession().apply { serverId=exit.id }
         if (stage == "activate") {
             check(session.request(ctx,"list").has("invitation_block"))
@@ -69,6 +70,18 @@ class DeviceCenterLiveTest {
         val id = args.getString("grant")!!
         check(id.matches(Regex("[a-f0-9]{32}")))
         val center = DeviceCenter.load(ctx)
+        if (extended) {
+            // Three master grants on the phone and two independent guest grants
+            // on a second installation. A local alias must not split either.
+            val cards = center.cards { "local-$it" }
+            check(center.unavailable.isEmpty() && cards.size == 2)
+            check(cards.keys.all { it.startsWith("installation:") })
+            val own = registry.getJSONObject("dashboard").getString("me")
+            val phone = cards.values.single { group -> group.any { it.id == own } }
+            check(phone.distinctBy { it.id }.size == 3 && phone.none { it.id == id })
+            val guest = cards.values.single { group -> group.none { it.id == own } }
+            check(guest.distinctBy { it.id }.size == if (stage == "removed") 1 else 2)
+        }
         val entries = center.accesses.filter { it.id==id }
         if(stage=="removed") {
             check(entries.isEmpty() && center.unavailable.isEmpty())

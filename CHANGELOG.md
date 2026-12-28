@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.24 — 2026-12-28
+
+- My Devices on desktop and Android automatically groups grants from the same app installation for owners and masters. Each route keeps its own SSH keys, permissions, pause and revoke controls.
+- Update the agents and apps, then refresh All Devices on the invited device to link existing grants. Refresh the list on each managing device. Older grants without a verified link still support manual grouping.
+- A separate signing key proves each association. Its public identifier lets servers recognize the same installation across routes. The private key stays out of invitations and profile exports.
+
 ## 0.4.23 — 2026-12-28
 
 - See managed devices across servers in My Devices on desktop and Android. Expand a card to review routes, permissions and session status. Unreachable profiles are shown separately.

@@ -1,4 +1,5 @@
 {
+  "Перед отзывом проверьте резервную копию ключа файлов. Если этот ключ был единственным, зашифрованные файлы станут недоступны.": "Verify your file key backup before revoking access. If this was the only key, you will lose access to encrypted files.",
   "Откройте «Файлы» и выберите добавленный сервер. Доступ к туннелю не выдан.": "Open Files and choose the new server. Tunnel access was not granted.",
   "Вам доступен только собственный профиль. Изменить права может владелец.": "You can only see your own profile. The owner can change permissions.",
   "Выдайте каждому устройству отдельный ключ. Потеряли устройство? Отзовите его доступ и пригласите новое.": "Give each device a separate key. Lost a device? Revoke its access and invite a new one.",

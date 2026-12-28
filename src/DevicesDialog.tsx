@@ -100,6 +100,7 @@ export default function DevicesDialog({ config, close, accept, setup }: Props) {
         <strong>{confirm.access.name} · {confirm.id.slice(0, 8)}</strong>
         <p>{confirm.expires !== null ? t("Отменить приглашение? Использовать его больше не получится.") :
           t("Отозвать доступ? Сеансы этого ключа завершатся. Для повторного подключения понадобится новое приглашение.")}</p>
+        {confirm.expires === null && confirm.access.files && <p>{t("Перед отзывом проверьте резервную копию ключа файлов. Если этот ключ был единственным, зашифрованные файлы станут недоступны.")}</p>}
         <button autoFocus onClick={() => setConfirm(undefined)}>{t("Назад")}</button>
         <button onClick={() => void send("revoke")}>{t("Подтвердить")}</button>
       </> : <>

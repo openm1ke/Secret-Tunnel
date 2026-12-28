@@ -215,6 +215,9 @@ open class ProfileTransferActivity:LocalizedActivity(){
             text(row.getJSONObject("access").getString("name")+" · "+row.getString("id").take(8),16,true)
             text(if (row.isNull("expires")) tr("Отозвать доступ? Сеансы этого ключа завершатся. Для повторного подключения понадобится новое приглашение.")
                 else tr("Отменить приглашение? Использовать его больше не получится."))
+            if (row.isNull("expires") && row.getJSONObject("access").getBoolean("files")) {
+                text(tr("Перед отзывом проверьте резервную копию ключа файлов. Если этот ключ был единственным, зашифрованные файлы станут недоступны."))
+            }
             button(tr("Назад")) { state.confirmation=null; render() }
             button(tr("Подтвердить")) { session.manage("revoke") }
             return

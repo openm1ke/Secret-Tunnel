@@ -131,7 +131,80 @@ fn replace(dir: &Path, original: &str, data: &str) -> io::Result<()> {
     }
     result
 }
-fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<Vec<Device>> {
+// Current Drive clients send this fixed script followed by an optional sealed
+// envelope. Treat its bytes as a protocol header. Never start an interpreter
+// or let a guest access the account owner's drive-key-v1.json.
+const DRIVE_HEADER: &[u8] = include_bytes!("../../scripts/drive-key.py");
+const ENVELOPE_LIMIT: usize = 2048;
+
+fn drive_command() -> String {
+    format!(
+        r#"python3 -I -c 'import sys; exec(compile(sys.stdin.buffer.read({}),"drive-key","exec"))'"#,
+        DRIVE_HEADER.len()
+    )
+}
+
+fn binding_path(dir: &Path, id: &str) -> std::path::PathBuf {
+    dir.join(format!(".st-drive-{id}.json"))
+}
+
+fn drive_binding(dir: &Path, id: &str, input: impl Read) -> io::Result<Vec<u8>> {
+    // Read before taking the registry lock. A stalled client must never hold
+    // up revocation. Check the current grant again under that same lock.
+    let mut request = Vec::new();
+    input
+        .take((DRIVE_HEADER.len() + ENVELOPE_LIMIT + 1) as u64)
+        .read_to_end(&mut request)?;
+    let blob = request.strip_prefix(DRIVE_HEADER).ok_or_else(deny)?;
+    require(blob.len() <= ENVELOPE_LIMIT && blob != b"none")?;
+    let _guard = registry_lock(dir)?;
+    require(active(dir, id)?.access.files)?;
+    let path = binding_path(dir, id);
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && blob.is_empty() => {
+            return Ok(b"none".to_vec())
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let tmp = dir.join(format!(".st-{}.tmp", self::id()?));
+            let mut f = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            let result = (|| {
+                f.write_all(blob)?;
+                f.sync_all()?;
+                fs::hard_link(&tmp, &path)
+            })();
+            fs::remove_file(tmp)?;
+            result?;
+            File::open(dir)?.sync_all()?;
+            return Ok(blob.to_vec());
+        }
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    check_meta(&meta)?;
+    require(
+        meta.is_file()
+            && meta.nlink() == 1
+            && meta.mode() & 0o077 == 0
+            && (1..=ENVELOPE_LIMIT as u64).contains(&meta.len()),
+    )?;
+    let mut data = Vec::new();
+    (&mut file)
+        .take((ENVELOPE_LIMIT + 1) as u64)
+        .read_to_end(&mut data)?;
+    require(data.len() as u64 == meta.len() && data != b"none")?;
+    Ok(data)
+}
+
+fn registry_lock(dir: &Path) -> io::Result<File> {
     let parent = dir.symlink_metadata()?;
     check_meta(&parent)?;
     require(parent.is_dir())?;
@@ -145,6 +218,11 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
     check_meta(&meta)?;
     require(meta.is_file() && meta.nlink() == 1)?;
     lock.lock()?;
+    Ok(lock)
+}
+fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<Vec<Device>> {
+    let _guard = registry_lock(dir)?;
+    let mut revoked_binding = None;
     let original = read(dir)?;
     let rows = entries(&original)?;
     let time = now()?;
@@ -165,6 +243,9 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
             let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
             // A stale cancel button must never revoke an already enrolled device.
             require(pending == row.device.expires.is_some())?;
+            if !pending && row.device.access.files {
+                revoked_binding = Some(binding_path(dir, &row.device.id));
+            }
             remove = Some(row.raw);
         }
         (Request::Claim { id, public }, Some(expected)) if id == expected => {
@@ -198,6 +279,10 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
     }
     entries(&next)?;
     replace(dir, &original, &next)?;
+    if let Some(path) = revoked_binding {
+        // Removing the grant is authoritative even if cleanup fails.
+        let _ = fs::remove_file(path);
+    }
     Ok(reply)
 }
 
@@ -277,6 +362,11 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
             _ => return Err(deny()),
         }
         send(false, vec![device])?;
+        return Ok(None);
+    }
+    if device.access.files && original == drive_command() {
+        let data = drive_binding(&dir, id, io::stdin().lock())?;
+        io::stdout().write_all(&data)?;
         return Ok(None);
     }
     let flags = allowed(&device.access, &original)?;
@@ -439,6 +529,65 @@ mod tests {
         std::os::unix::fs::symlink("owner", keys).unwrap();
         assert!(read(dir).is_err());
     }
+    #[test]
+    fn drive_binding_is_private_immutable_and_requires_a_current_file_grant() {
+        let home = fixture();
+        let dir = home.path();
+        let owner = dir.join("drive-key-v1.json");
+        fs::write(&owner, b"owner binding").unwrap();
+        let first = invite(dir, 2);
+        claim(dir, &first, 3).unwrap();
+        assert!(drive_binding(dir, &first.id, DRIVE_HEADER).is_err());
+        let grant = |n| {
+            let d = transact(
+                dir,
+                Request::Invite {
+                    access: Access {
+                        name: format!("Drive {n}"),
+                        tunnel: false,
+                        files: true,
+                    },
+                    public: key(n),
+                },
+                None,
+            )
+            .unwrap()
+            .remove(0);
+            claim(dir, &d, n + 1).unwrap();
+            d.id
+        };
+        let a = grant(4);
+        let b = grant(6);
+        for id in [&a, &b] {
+            assert_eq!(drive_binding(dir, id, DRIVE_HEADER).unwrap(), b"none");
+            let mut changed = DRIVE_HEADER.to_vec();
+            changed[0] ^= 1;
+            assert!(drive_binding(dir, id, &changed[..]).is_err());
+            let large = [DRIVE_HEADER, &[1; ENVELOPE_LIMIT + 1]].concat();
+            assert!(drive_binding(dir, id, &large[..]).is_err());
+            let write = [DRIVE_HEADER, id.as_bytes()].concat();
+            assert_eq!(drive_binding(dir, id, &write[..]).unwrap(), id.as_bytes());
+            let replace = [DRIVE_HEADER, b"replacement"].concat();
+            assert_eq!(drive_binding(dir, id, &replace[..]).unwrap(), id.as_bytes());
+        }
+        transact(
+            dir,
+            Request::Revoke {
+                id: a.clone(),
+                pending: false,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(!binding_path(dir, &a).exists());
+        assert!(drive_binding(dir, &a, DRIVE_HEADER).is_err());
+        assert_eq!(drive_binding(dir, &b, DRIVE_HEADER).unwrap(), b.as_bytes());
+        fs::remove_file(binding_path(dir, &b)).unwrap();
+        std::os::unix::fs::symlink(&owner, binding_path(dir, &b)).unwrap();
+        assert!(drive_binding(dir, &b, DRIVE_HEADER).is_err());
+        assert_eq!(fs::read(owner).unwrap(), b"owner binding");
+    }
+
     #[test]
     fn only_exact_granted_services_are_allowed() {
         let mut a = Access {

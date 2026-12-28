@@ -96,7 +96,7 @@ internal class DeviceAccessSession {
             if (matchesControl(hop,candidate)) selected[index]=candidate
         }
         val result = store.withSshConfig(route, controls=selected) { config ->
-            JSONObject(NativeBridge.deviceAccess(config.toString(),request.toString())).also {
+            JSONObject(NativeBridge.deviceAccess(config.toString(),request.toString(),context.noBackupFilesDir.absolutePath)).also {
                 require(!it.has("error")) { it.getString("error") }
             }
         }

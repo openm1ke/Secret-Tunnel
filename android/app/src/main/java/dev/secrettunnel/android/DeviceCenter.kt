@@ -13,7 +13,8 @@ internal fun matchesControl(hop: SshEndpoint, candidate: SshEndpoint): Boolean {
 internal data class CenterAccess(
     val profile: String, val route: String, val id: String, val name: String,
     val rights: String, val status: String, val hardware: String, val relay: Boolean,
-    val path: List<SshEndpoint>, val target: Pair<String,Int>?, val manageable: Boolean
+    val path: List<SshEndpoint>, val target: Pair<String,Int>?, val manageable: Boolean,
+    val installation: String = ""
 )
 
 // The same account can be listed through several routes. Prefer a path
@@ -33,6 +34,17 @@ internal fun preferredRoutes(rows: List<CenterAccess>): List<CenterAccess> {
 }
 
 internal class DeviceCenter(val accesses: List<CenterAccess>, val unavailable: List<String>) {
+    // Fixed relays inherit their exit's card, never its permissions.
+    fun cards(alias: (String) -> String): Map<String,List<CenterAccess>> {
+        val keyPattern = Regex("[A-Za-z0-9+/]{43}=")
+        val links = accesses.filter { !it.relay && keyPattern.matches(it.installation) }
+            .groupBy { it.id }.mapValues { (_, rows) -> rows.map { it.installation }.distinct().singleOrNull() }
+        return accesses.groupBy { row ->
+            links[row.id]?.let { "installation:$it" }
+                ?: alias(row.id).let { if(it.isEmpty()) "id:"+row.id else "alias:$it" }
+        }
+    }
+
     companion object {
         fun load(context: Context): DeviceCenter {
             val store = SettingsStore(context)
@@ -73,7 +85,8 @@ internal class DeviceCenter(val accesses: List<CenterAccess>, val unavailable: L
                     accesses.add(CenterAccess(profile.id,route,id,access.getString("name"),rights,
                         status,policy?.optString("hardware").orEmpty(),relay,path,
                         row.optJSONObject("relay")?.let { it.getString("host") to it.getInt("port") },
-                        states?.optJSONObject(id)?.optBoolean("manageable")==true))
+                        states?.optJSONObject(id)?.optBoolean("manageable")==true,
+                        states?.optJSONObject(id)?.optString("installation").orEmpty()))
                 }
             }
             return DeviceCenter(preferredRoutes(accesses),unavailable)

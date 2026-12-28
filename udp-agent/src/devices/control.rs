@@ -188,6 +188,7 @@ pub(super) fn change(
     if paused_to.is_none() {
         let _ = fs::remove_file(activity_path(dir, &id));
         let _ = fs::remove_file(binding_path(dir, &id));
+        let _ = fs::remove_file(installation::path(dir, &id));
     }
     let action = match paused_to {
         Some(true) => "pause",
@@ -313,9 +314,14 @@ pub(super) fn registry(dir: &Path, who: Option<&str>) -> io::Result<Reply> {
         if !all && !manageable && who != Some(&d.id) {
             continue;
         }
+        let installation = installation::read_key(dir, row);
+        let link_challenge = (who == Some(&d.id) && d.relay.is_none() && installation.is_none())
+            .then(|| installation::challenge(row)).transpose()?.map(str::to_owned);
         dash.states.insert(
             d.id.clone(),
             State {
+                installation: installation.filter(|_| all || who == Some(&d.id)),
+                link_challenge,
                 online: online(dir, d),
                 manageable,
                 affected: if manageable { count(&rows, &d.id) } else { 0 },

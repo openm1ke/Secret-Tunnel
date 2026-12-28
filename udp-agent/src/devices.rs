@@ -13,6 +13,7 @@ use std::{
 
 mod control;
 mod delegation;
+mod installation;
 const MAX_KEYS: u64 = 1024 * 1024;
 const RELAY_MARK: &str = " st-relay-v1:";
 const MARK: &str = " st-device-v1:";
@@ -651,6 +652,10 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
                 println!("{}", serde_json::json!({"source": id, "proof": proof}));
                 return Ok(None);
             }
+            (WHO | MANAGE, Request::LinkInstallation { key, signature }) => {
+                installation::link(&dir, id, &key, &signature)?;
+                return respond(false, vec![device], None).map(|_| None);
+            }
             (WHO, Request::Inspect) => return respond(false, vec![device], None).map(|_| None),
             (MANAGE, Request::Registry) => {
                 println!(
@@ -1031,6 +1036,43 @@ mod tests {
         assert!(transact(dir, Request::ConfirmRelay, Some(&id)).is_err());
         transact(dir, Request::RemoveRelay { id, target }, None).unwrap();
     }
+    #[test]
+    fn installation_requires_its_own_signature_for_each_active_grant() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let folder = fixture();
+        let dir = folder.path();
+        let a = invite(dir, 2);
+        let b = invite(dir, 3);
+        let sign = |seed, id: &str, ssh| {
+            let pair = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+            let message = installation_message(id, blob(&key(ssh)).unwrap());
+            (
+                STANDARD.encode(pair.public_key()),
+                STANDARD.encode(pair.sign(message.as_bytes())),
+            )
+        };
+        let (card, sig) = sign(1, &a.id, 4);
+        assert!(installation::link(dir, &a.id, &card, &sig).is_err());
+        claim(dir, &a, 4).unwrap();
+        claim(dir, &b, 5).unwrap();
+        let before = read(dir).unwrap();
+        let (other, other_sig) = sign(2, &a.id, 4);
+        assert!(installation::link(dir, &a.id, &card, &other_sig).is_err());
+        assert!(installation::link(dir, &a.id, &card, &sign(1, &a.id, 5).1).is_err());
+        installation::link(dir, &a.id, &card, &sig).unwrap();
+        installation::link(dir, &a.id, &card, &sig).unwrap();
+        assert!(installation::link(dir, &a.id, &other, &other_sig).is_err());
+        assert!(installation::link(dir, &b.id, &card, &sig).is_err());
+        assert_eq!(read(dir).unwrap(), before);
+        let state = control::registry(dir, None)
+            .unwrap()
+            .dashboard
+            .unwrap()
+            .states;
+        assert_eq!(state[&a.id].installation.as_ref(), Some(&card));
+        assert!(state[&b.id].installation.is_none());
+    }
+
     #[test]
     fn one_use_and_independent_revocation() {
         let folder = fixture();

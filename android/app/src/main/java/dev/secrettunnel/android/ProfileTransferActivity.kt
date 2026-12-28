@@ -138,7 +138,7 @@ internal class ProfileTransferSession(private val context: Context) {
     fun importProfiles()=work{
         require(!TunnelVpnService.active){tr("Сначала остановите туннель")}
         val confirmed = requireNotNull(preview)
-        val document=response(NativeBridge.transferUnlock(payload,code,false))
+        val document=response(NativeBridge.transferUnlock(payload,code,false,context.noBackupFilesDir.absolutePath))
         val tunnel = confirmed.optJSONObject("invitation")?.getBoolean("tunnel") ?: true
         SettingsStore(context).importTransferred(document,createProxy=tunnel)
         filesOnly = !tunnel
@@ -297,6 +297,7 @@ open class ProfileTransferActivity:LocalizedActivity(){
     private fun deviceCenter(state: DeviceAccessSession, center: DeviceCenter) {
         val prefs = SettingsStore(this).prefs
         fun alias(id:String) = prefs.getString("device-card.$id","").orEmpty()
+        val groups=center.cards(::alias)
         if (state.editingGroup.isNotEmpty()) {
             val id=state.editingGroup
             text(tr("Объединить доступы"),18,true)
@@ -310,7 +311,7 @@ open class ProfileTransferActivity:LocalizedActivity(){
                 state.expandedGroup=if(value.isEmpty()) "id:$id" else "alias:$value"
                 render()
             }
-            for(existing in center.accesses.map { alias(it.id) }.distinct().filter { it.isNotBlank() && it!=alias(id) }) {
+            for(existing in groups.keys.filter { it.startsWith("alias:") }.map { it.removePrefix("alias:") }.filter { it!=alias(id) }) {
                 button(tr("В карточку · {0}",existing)) { finish(existing) }
             }
             button(tr("Сохранить"),true) {
@@ -325,7 +326,6 @@ open class ProfileTransferActivity:LocalizedActivity(){
         text(tr("Показаны управляемые доступы. Статус на момент обновления."),14,false,palette.muted)
         center.unavailable.forEach { text(tr("Не удалось проверить · {0}",it)) }
         if(center.accesses.isEmpty() && center.unavailable.isEmpty()) text(tr("Приглашённых устройств пока нет."))
-        val groups=center.accesses.groupBy { row -> alias(row.id).let { if(it.isEmpty()) "id:"+row.id else "alias:$it" } }
         for((group,rows) in groups) {
             val main=rows.firstOrNull { !it.relay } ?: rows.first()
             val title=alias(main.id).ifEmpty { main.name }
@@ -350,7 +350,7 @@ open class ProfileTransferActivity:LocalizedActivity(){
                         session.manage("list")
                     }
                 }
-                button(tr("Объединить доступы")) {
+                if (!group.startsWith("installation:")) button(tr("Объединить доступы")) {
                     state.editingGroup=id
                     state.groupName=alias(id)
                     render()

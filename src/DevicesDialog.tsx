@@ -7,7 +7,7 @@ import type { AppConfig } from "./appModel";
 
 type Role = "guest" | "manager" | "master" | "owner";
 type Policy = { role: Role; issuer: string; issuer_name:string; created:number; claimed?:number; paused:boolean; revision:number; detached:boolean; hardware:string };
-type Dashboard = {me:string; role:Role; states:Record<string,{manageable:boolean;online:boolean|null;affected:number}>; events:{actor:string;action:string;id:string;name:string;at:number}[]};
+type Dashboard = {me:string; role:Role; states:Record<string,{installation?:string;manageable:boolean;online:boolean|null;affected:number}>; events:{actor:string;action:string;id:string;name:string;at:number}[]};
 function roleLabel(r?:Role) {
   return r === "master" ? t("Мастер") : r === "manager" ? t("Организатор") : r === "owner" ? t("Главный владелец") : t("Участник");
 }

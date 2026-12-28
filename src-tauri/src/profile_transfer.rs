@@ -7,7 +7,7 @@ pub async fn device_access(server_id: String, request: Value) -> Result<Value, S
     tauri::async_runtime::spawn_blocking(move || {
         let config = load_config()?;
         let profile = server_by_id(&config, &server_id)?;
-        devices::manage(embedded_server(&profile), embedded_route(&config, &profile)?, &request.to_string())
+        devices::manage_installed(&[], embedded_server(&profile), embedded_route(&config, &profile)?, &request.to_string(), Some(&app_config_dir("secret-tunnel")?))
     }).await.map_err(|_| "Не удалось получить список устройств".to_owned())?
 }
 
@@ -93,7 +93,7 @@ pub async fn transfer_import(payload: String, code: String) -> Result<Vec<String
         let mut permissions = serde_json::json!({});
         devices::preview(&document, &mut permissions)?;
         let allow_tunnel = permissions["invitation"]["tunnel"].as_bool().unwrap_or(true);
-        devices::accept(&mut document)?;
+        devices::accept_installed(&mut document, Some(&app_config_dir("secret-tunnel")?))?;
         import_document(document, allow_tunnel)
     })
         .await.map_err(|_| "Не удалось сохранить серверы".to_string())?;

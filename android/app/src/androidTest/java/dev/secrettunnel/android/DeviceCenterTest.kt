@@ -33,17 +33,35 @@ class DeviceCenterTest {
         session.registry=registry
         session.beginInvitation()
         session.name="TV"
-        val grant=session.request(ctx,"invite").getJSONObject("device")
+        val invite=session.request(ctx,"invite")
+        val grant=invite.getJSONObject("device")
+        val id=grant.getString("id")
         try {
             val center=DeviceCenter.load(ctx)
             val rows=center.accesses.filter { it.id==grant.getString("id") }
             check(rows.any { it.relay } && rows.any { !it.relay && it.route=="forward → exit" })
+            // The two old grants migrate on refresh. A fresh third grant is
+            // linked during claim, before its profile has ever loaded a list.
+            val old=center.cards { "" }.values.single { group -> group.none { it.id==id } }
+            check(old.distinctBy { it.id }.size==2)
+            val claimed=JSONObject(NativeBridge.transferUnlock(invite.getString("link"),
+                invite.getString("code"),false,ctx.noBackupFilesDir.absolutePath))
+            check(!claimed.has("error"))
+            val cards=DeviceCenter.load(ctx).cards { "legacy-"+it }
+            check(cards.keys.single().startsWith("installation:"))
+            check(cards.values.single().distinctBy { it.id }.size==3)
+            check(cards.values.single().count { it.id==id }==2)
         } finally {
             val reopened=DeviceAccessSession().apply { serverId=roots.first() }
-            check(!reopened.request(ctx,"list").has("invitation_block"))
-            reopened.confirmation=grant
-            reopened.request(ctx,"revoke")
+            val current=reopened.request(ctx,"list")
+            check(!current.has("invitation_block"))
+            reopened.registry=current
+            val devices=current.getJSONArray("devices")
+            val target=(0 until devices.length()).map { devices.getJSONObject(it) }.single { it.getString("id")==id }
+            reopened.confirmation=target
+            reopened.request(ctx,if(target.isNull("expires")) "remove" else "revoke")
         }
-        check(DeviceCenter.load(ctx).accesses.none { it.id==grant.getString("id") })
+        val retained=DeviceCenter.load(ctx).cards { "" }.values.single()
+        check(retained.none { it.id==id } && retained.distinctBy { it.id }.size==2)
     }
 }

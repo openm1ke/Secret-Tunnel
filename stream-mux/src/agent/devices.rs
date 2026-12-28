@@ -76,6 +76,11 @@ pub struct Policy {
 #[derive(Serialize, Deserialize, Default)]
 pub struct State {
     pub online: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installation: Option<String>,
+    // Only the authenticated holder receives its own challenge for migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_challenge: Option<String>,
 
     pub manageable: bool,
     pub affected: usize,
@@ -115,6 +120,10 @@ pub struct Device {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Registry,
+    LinkInstallation {
+        key: String,
+        signature: String,
+    },
     Grant {
         access: Access,
         public: String,
@@ -195,4 +204,8 @@ pub struct Reply {
     pub devices: Vec<Device>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub last_started: std::collections::BTreeMap<String, u64>,
+}
+
+pub fn installation_message(id: &str, ssh_blob: &str) -> String {
+    format!("secret-tunnel/card/v1/{id}/{ssh_blob}")
 }

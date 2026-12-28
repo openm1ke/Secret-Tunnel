@@ -533,6 +533,32 @@ fn pair_approve_use_and_revoke() {
             .unwrap();
         assert!(bridge.wait().unwrap().success());
     }
+    let phone_id = phone["device"]["id"].as_str().unwrap();
+    let direct_id = direct["device"]["id"].as_str().unwrap();
+    if std::env::var("ST_ROUTE_TEST_ANDROID").is_err() {
+        // A pre-upgrade master signs only its own grant when opening the center.
+        let dir = tempfile::tempdir().unwrap();
+        for (profile, options) in [
+            (phone_server.clone(), route(&phone_keys[0])),
+            (
+                control.server.clone(),
+                EmbeddedOptions {
+                    host_key_sha256: Some(relay_pin.clone()),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            devices::manage_installed(&[], profile, options, &list.to_string(), Some(dir.path()))
+                .unwrap();
+        }
+    }
+    let linked =
+        manage(list.clone()).unwrap()["dashboard"]["states"][phone_id]["installation"].clone();
+    assert!(linked.is_string());
+    assert_eq!(
+        jump_owner(list.clone())["dashboard"]["states"][direct_id]["installation"],
+        linked
+    );
     let tv = issue(child).unwrap();
     let tv_keys = activate(&tv, "tv");
     let tv_server = EmbeddedServer {
@@ -544,6 +570,10 @@ fn pair_approve_use_and_revoke() {
     issue(json!({"op":"remove","id":tv["device"]["id"],"revision":0,"affected":0})).unwrap();
     assert!(tv_list().is_err());
     manage(json!({"op":"remove","id":phone["device"]["id"],"revision":0,"affected":0})).unwrap();
+    assert_eq!(
+        jump_owner(list.clone())["dashboard"]["states"][direct_id]["installation"],
+        linked
+    );
     jump_owner(json!({"op":"remove","id":direct["device"]["id"],"revision":0,"affected":0}));
     assert_eq!(
         fs::read_to_string(relay_home.path().join(".ssh/authorized_keys")).unwrap(),
@@ -609,6 +639,7 @@ fn pair_approve_use_and_revoke() {
     assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
     // Delegation runs over actual restricted SSH sessions, including role
     // confirmation, transfer of custody and rotation of the master key.
+    let installation = tempfile::tempdir().unwrap();
     let enroll = |issuer: &EmbeddedServer, kind: &str| {
         let q =
             json!({"op":"invite","role":kind,"access":{"name":kind,"tunnel":true,"files":false}});
@@ -621,8 +652,11 @@ fn pair_approve_use_and_revoke() {
         if kind != "guest" {
             assert_eq!(preview["invitation"][kind], true);
         }
-        let doc: Value =
-            serde_json::from_str(&profile_exchange::open(link, code, false).unwrap()).unwrap();
+        let doc: Value = serde_json::from_str(
+            &profile_exchange::open_installed(link, code, false, Some(installation.path()))
+                .unwrap(),
+        )
+        .unwrap();
         let path = home.join(format!("grant-{kind}"));
         fs::write(&path, doc["servers"][0]["private_key"].as_str().unwrap()).unwrap();
         (
@@ -638,6 +672,15 @@ fn pair_approve_use_and_revoke() {
     let (child, cid) = enroll(&manager, "guest");
     let root = send(&server, list.clone()).unwrap();
     assert_eq!(root["dashboard"]["role"], "owner");
+    let card = &root["dashboard"]["states"][&mid]["installation"];
+    assert_eq!(card.as_str().unwrap().len(), 44);
+    for id in [&mid, &pid, &cid] {
+        assert_eq!(&root["dashboard"]["states"][id]["installation"], card);
+        assert_eq!(
+            &send(&master, list.clone()).unwrap()["dashboard"]["states"][id]["installation"],
+            card
+        );
+    }
     assert_eq!(root["devices"][2]["policy"]["issuer"], pid);
     assert!(!root["devices"][2]["policy"]["hardware"]
         .as_str()
@@ -682,6 +725,13 @@ fn pair_approve_use_and_revoke() {
     let remove = |id: &str, revision: u64, affected: usize| json!({"op":"remove","id":id,"revision":revision,"affected":affected});
     send(&server, remove(&mid, 0, 1)).unwrap();
     assert!(send(&master, list.clone()).is_err());
+    let remaining = send(&server, list.clone()).unwrap();
+    assert!(remaining["dashboard"]["states"].get(&mid).is_none());
+    assert_eq!(
+        &remaining["dashboard"]["states"][&pid]["installation"],
+        card
+    );
+    assert!(!home.join(".ssh").join(format!(".st-card-{mid}")).exists());
     assert_eq!(
         send(&manager, list.clone()).unwrap()["dashboard"]["role"],
         "manager"
@@ -701,8 +751,10 @@ fn pair_approve_use_and_revoke() {
     assert_eq!(preview["invitation"], json!({"tunnel":true,"files":false}));
     assert!(preview["servers"][0].get("private_key").is_none());
     assert!(send(&server, list.clone()).unwrap()["devices"][0]["expires"].is_number());
-    let doc: Value =
-        serde_json::from_str(&profile_exchange::open(link, code, false).unwrap()).unwrap();
+    let doc: Value = serde_json::from_str(
+        &profile_exchange::open_installed(link, code, false, Some(installation.path())).unwrap(),
+    )
+    .unwrap();
     assert!(profile_exchange::open(link, code, false).is_err());
     let key = doc["servers"][0]["private_key"].as_str().unwrap();
     assert_ne!(

@@ -11,6 +11,7 @@ type Entry = {
   grant: Registry["devices"][number];
   online?: boolean | null;
   manageable: boolean;
+  installation?: string;
 };
 
 const aliasKey = (id: string) => "device-card." + id;
@@ -51,7 +52,7 @@ export default function DeviceCenter({ servers, open }: {
           const registry = await invoke<Registry>("device_access", {serverId:profile.id,request:{op:"list"}});
           for (const grant of registry.devices) {
             const state = registry.dashboard?.states[grant.id];
-            rows.push({profile, route, grant, online:state?.online,manageable:!!state?.manageable});
+            rows.push({profile, route, grant, online:state?.online,installation:state?.installation,manageable:!!state?.manageable});
           }
         } catch { failed.push(route); }
       }
@@ -101,12 +102,16 @@ export default function DeviceCenter({ servers, open }: {
     } catch { fail(true); }
   }
   if (!snapshot) return <p role="status">{t("Проверяем доступы на серверах…")}</p>;
-  // A grant and its fixed relays share an ID. Different grants are linked
-  // only by an explicit local choice, never by model or display name.
+  // Only an exit contributes an installation key. Relays follow their grant ID.
+  const links = new Map<string, string | null>();
+  for (const {grant, installation} of snapshot.rows) {
+    if (grant.relay || !installation || !/^[A-Za-z0-9+/]{43}=$/.test(installation)) continue;
+    links.set(grant.id, links.has(grant.id) && links.get(grant.id) !== installation ? null : installation);
+  }
   const cards = new Map<string,Map<string,Entry[]>>();
   for (const entry of snapshot.rows) {
     const id = entry.grant.id;
-    const key = aliases.get(id) ? "alias:"+aliases.get(id) : "id:"+id;
+    const key = links.get(id) ? "installation:"+links.get(id) : aliases.get(id) ? "alias:"+aliases.get(id) : "id:"+id;
     const card = cards.get(key) ?? new Map<string,Entry[]>();
     card.set(id,[...(card.get(id) ?? []),entry]);
     cards.set(key,card);
@@ -135,11 +140,11 @@ export default function DeviceCenter({ servers, open }: {
               <small>{permissions(entry)}</small><span>{status(entry)}</span></span>
             <button onClick={() => open(entry.profile.id,id)}>{t("Управлять доступом")}</button>
           </article>)}
-          {editing === id ? <>
+          {links.get(id) ? null : editing === id ? <>
             <p className="fieldNote">{t("Задайте одинаковое имя карточки для доступов одного устройства. Группировка хранится только здесь и не меняет права.")}</p>
             <label>{t("Имя карточки")}<input autoFocus value={draft} maxLength={40} onChange={e=>change(e.target.value)}/></label>
             <div className="grantFooter">
-              {[...new Set(aliases.values())].filter(a=>a && a!==aliases.get(id)).map(a=>
+              {[...new Set([...aliases].filter(([grant])=>!links.get(grant)).map(([,name])=>name))].filter(a=>a && a!==aliases.get(id)).map(a=>
                 <button key={a} onClick={()=>save(a)}>{t("В карточку · {0}",a)}</button>)}
               <button onClick={()=>edit("")}>{t("Назад")}</button>
               {aliases.get(id) && <button onClick={()=>save("")}>{t("Отделить доступ")}</button>}

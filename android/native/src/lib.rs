@@ -177,7 +177,7 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_hosting(mut en
 
 #[no_mangle]
 pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_deviceAccess(
-    mut env: JNIEnv, _: JObject, config: JString, request: JString,
+    mut env: JNIEnv, _: JObject, config: JString, request: JString, installation: JString,
 ) -> jstring {
     let result = (|| -> Result<serde_json::Value, String> {
         let raw: String = env.get_string(&config).map_err(|e| e.to_string())?.into();
@@ -204,7 +204,8 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_deviceAccess(
             host_key_sha256: Some(cfg.host_key_sha256),
             jumps: ssh_jumps(cfg.ssh_jumps)?, ..Default::default()
         };
-        let mut reply = embedded_ssh::devices::manage_with_controls(&relay_controls,server, options, &request)?;
+        let dir: String = env.get_string(&installation).map_err(|e| e.to_string())?.into();
+        let mut reply = embedded_ssh::devices::manage_installed(&relay_controls,server, options, &request, (!dir.is_empty()).then(|| std::path::Path::new(&dir)))?;
         if let Some(fields) = reply.as_object_mut() { fields.remove("qr_svg"); }
         Ok(reply)
     })();
@@ -221,11 +222,12 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_transferExport
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_transferUnlock(mut env: JNIEnv, _: JObject, payload: JString, code: JString, preview: jni::sys::jboolean) -> jstring {
+pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_transferUnlock(mut env: JNIEnv, _: JObject, payload: JString, code: JString, preview: jni::sys::jboolean, installation: JString) -> jstring {
     let result = (|| -> Result<String, String> {
         let payload: String = env.get_string(&payload).map_err(|e| e.to_string())?.into();
         let code: String = env.get_string(&code).map_err(|e| e.to_string())?.into();
-        profile_exchange::open(&payload, &code, preview != 0)
+        let dir: String = env.get_string(&installation).map_err(|e| e.to_string())?.into();
+        profile_exchange::open_installed(&payload, &code, preview != 0, (!dir.is_empty()).then(|| std::path::Path::new(&dir)))
     })();
     output(&mut env, result.unwrap_or_else(|error| json!({"error":error}).to_string()))
 }

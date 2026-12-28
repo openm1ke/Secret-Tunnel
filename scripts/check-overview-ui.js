@@ -47,7 +47,7 @@ async page => {
               f.paused=request.paused;f.rev++;
             }
             const policy={role:"manager",issuer:"owner",created:1700000000,claimed:1700000120,paused:f.paused,revision:f.rev,hardware:"Android 14 realme RMX3630 · RAM 8 GiB · FS 112 GB"};
-            return {owner:true,devices:[{...device,policy}],dashboard:{role:f.dashboard,me:"owner",events:[],states:{[device.id]:{manageable:true,online:!f.paused,affected:1}}}};
+            return {owner:true,devices:[{...device,policy}],dashboard:{role:f.dashboard,me:"owner",events:[],states:{[device.id]:{installation:f.center==="linked"?"A".repeat(43)+"=":undefined,manageable:true,online:!f.paused,affected:1}}}};
           }
           if (f.limited && request.op === "list") return {owner:true, devices:[device], invitation_block:{hop:1,reason:f.limited}};
           if (f.pending && request.op === "list") return {owner:true, devices:[{...device,expires:Date.now()/1000+500}]};
@@ -318,9 +318,15 @@ async page => {
   await page.evaluate(()=>Object.assign(window.__overview,{dashboard:"owner",paused:false,rev:0}));
   await button("Обновить список").click();
   await dialog.getByText(/realme/).waitFor();
-  await page.evaluate(()=>window.__overview.center=true);
+  await page.evaluate(()=>window.__overview.center="linked");
   await button("Все устройства").click();
   const cards=dialog.locator(".deviceCard");
+  await cards.locator("summary").getByText(/Доступов · 2/).waitFor();
+  assert(await cards.count()===1,"One installation should share a card");
+  await cards.locator("summary").click();
+  assert(await cards.getByText("Управлять доступом").count()===2,"Grant controls must remain independent");
+  await page.evaluate(()=>window.__overview.center=true);
+  await button("Обновить список").click();
   await cards.nth(1).waitFor();
   assert(await cards.count()===2,"Matching hardware/name must not merge independent grants");
   for(let i=0;i<2;i++) {

@@ -39,7 +39,7 @@ object NativeBridge:CoreNativeTransport {
     external fun manageAgent(config: String, version: String, archivePath: String): String
     external fun verifyRelease(sums: String, signature: String, version: String): String
     external fun verifyReleaseFile(path: String, version: String, name: String): String
-    external fun deviceAccess(config: String, request: String): String
+    external fun deviceAccess(config: String, request: String, installationDir: String = ""): String
     external fun generateKey(): String
     external fun keyState(path: String): String
     external fun keyUnlock(path: String, phrase: CharArray): String
@@ -47,7 +47,7 @@ object NativeBridge:CoreNativeTransport {
     external fun registerKey(config: String, publicKey: String): String
     external fun enrollPassword(config: String, password: String): String
     external fun transferExport(document: String): String
-    external fun transferUnlock(payload: String, code: String, preview: Boolean): String
+    external fun transferUnlock(payload: String, code: String, preview: Boolean, installationDir: String = ""): String
     external fun cancel()
     fun stop(){TunnelApi.stop()}
     fun status():String=TunnelApi.status().details.toString()

@@ -2101,6 +2101,7 @@ dependencies = [
  "percent-encoding",
  "rcgen",
  "reqwest",
+ "ring",
  "rustls",
  "secret-tunnel-files",
  "secret-tunnel-mux",

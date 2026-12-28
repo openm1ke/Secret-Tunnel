@@ -12,6 +12,8 @@ use std::time::Duration;
 pub const PREFIX: &str = "secrettunnel://pair#stp1.";
 #[path = "device_hardware.rs"]
 mod hardware;
+#[path = "installation.rs"]
+mod installation;
 const MARK: &str = "st-device-v1-";
 const BAD: &str = "Приглашение повреждено. Попросите владельца создать новое.";
 const REJECTED:&str="Не удалось активировать приглашение. Проверьте сеть и срок действия. Если устройство уже появилось у владельца, отзовите его и создайте новое приглашение.";
@@ -326,9 +328,19 @@ pub fn manage(
 /// Separate management credentials are never passed to the forwarding path.
 pub fn manage_with_controls(
     controls: Controls<'_>,
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    raw: &str,
+) -> Result<Value, String> {
+    manage_installed(controls, server, options, raw, None)
+}
+
+pub fn manage_installed(
+    controls: Controls<'_>,
     mut server: EmbeddedServer,
     mut options: EmbeddedOptions,
     raw: &str,
+    dir: Option<&std::path::Path>,
 ) -> Result<Value, String> {
     if raw.len() > 1024 {
         return Err(BAD.into());
@@ -427,7 +439,12 @@ pub fn manage_with_controls(
     if exit != 0 {
         return Err("Для управления нужен ключ владельца. Ключ только для пересылки не подходит. Проверьте также версию агента.".into());
     }
-    let reply = decode(&out)?;
+    let mut reply = decode(&out)?;
+    // Backfill only our own grant on updated agents. The server chooses the
+    // grant from the authenticated SSH key, never from a caller-supplied ID.
+    if let (Request::Registry, Some(dir), Some(dash)) = (&request, dir, &mut reply.dashboard) {
+        let _ = installation::migrate(dash, dir, run);
+    }
     match credentials {
         Some((key, access, role)) => {
             let [device] = reply.devices.as_slice() else {
@@ -613,6 +630,13 @@ async fn device_command(
 
 /// Call only after explicit confirmation of the decrypted preview.
 pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
+    accept_installed(doc, None)
+}
+
+pub fn accept_installed(
+    doc: &mut transfer::Document,
+    dir: Option<&std::path::Path>,
+) -> Result<(), String> {
     let Some((id, tunnel, files, role)) = invitation(doc)? else {
         return Ok(());
     };
@@ -621,9 +645,10 @@ pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|_| REJECTED)?;
-    let keys = runtime.block_on(async {
+    let (keys, sessions, exit_public) = runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(45), async {
             let mut sessions = Vec::new();
+            let mut exit_public = None;
             let mut keys = Vec::new();
             for (i, s) in doc.servers.iter().enumerate() {
                 let server = EmbeddedServer {
@@ -693,6 +718,8 @@ pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
                 sessions.push(live);
                 if expected.is_some() {
                     key.set_comment(RELAY);
+                } else {
+                    exit_public = public(&key).ok();
                 }
                 keys.push(key.to_openssh(LineEnding::LF).map_err(|_| BAD)?);
             }
@@ -704,12 +731,21 @@ pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
                     return Err(REJECTED.into());
                 }
             }
-            Ok(keys)
+            Ok((keys, sessions, exit_public))
         })
         .await
         .map_err(|_| REJECTED)?
         .map_err(|_| REJECTED)
     })?;
+    // A legacy agent or lost reply must never invalidate a completed pairing.
+    let proof = dir
+        .and_then(|dir| installation::proof(dir, &id, exit_public?.strip_prefix("ssh-ed25519 ")?));
+    if let (Some(exit), Some(proof)) = (sessions.last(), proof) {
+        runtime.block_on(async {
+            let _ = tokio::time::timeout(Duration::from_secs(3), device_command(exit, WHO, proof))
+                .await;
+        });
+    }
     for (server, key) in doc.servers.iter_mut().zip(keys) {
         server.replace_key(key.to_string());
     }

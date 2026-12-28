@@ -410,13 +410,13 @@ open class ProfileTransferActivity:LocalizedActivity(){
                 setTextColor(palette.accent)
                 background = palette.panel(palette.raised,dp(12).toFloat())
                 setOnClickListener {
-                    val input = body.findViewById<EditText>(2103)
+                    val input = body.findViewById<EditText>(R.id.invited_device_name)
                     input.setText(kind)
                     input.setSelection(kind.length)
                 }
             },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = dp(4); topMargin = dp(10) })
         }
-        field(tr("Название устройства"),state.name,2103,true) { state.name=it }
+        field(tr("Название устройства"),state.name,R.id.invited_device_name,true) { state.name=it }
         fun check(title:String,value:Boolean,change:(Boolean)->Unit) {
             body.addView(CheckBox(this).apply {
                 text=title; setTextColor(palette.text); minHeight=dp(48); isChecked=value

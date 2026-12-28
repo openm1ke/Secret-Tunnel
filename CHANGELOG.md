@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.23 — 2026-12-28
+
+- See managed devices across servers in My Devices on desktop and Android. Expand a card to review routes, permissions and session status. Unreachable profiles are shown separately.
+- Group independent grants under a local card name without changing access. Grouping is local to each installation.
+- Invite devices through a multi-hop route from Android with a separate master profile on each relay. The agent checks the fixed destination and requires a one-time approval for the new key. Update agents on every hop before using delegated invitations.
+
 ## 0.4.22 — 2026-12-28
 
 - Manage access in My Devices. Only the owner can appoint or remove masters. Masters manage other devices, and organizers can invite participants within their own permissions.

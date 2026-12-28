@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.20 — 2026-12-28
+
+- Pair Android TV from a phone on the same local network using a one-time QR code. Review the invitation on the TV before accepting.
+- Invite devices through pinned SSH chains with separate guest keys per hop and fixed relay destinations. Owner keys stay on the owner's device. Update the clients and agents on every hop together.
+- Show the last service start, preserve invitations during refresh and confirm cancellation. Warn about incomplete relay removal when a connection breaks during revocation.
+
 ## 0.4.19 — 2026-12-28
 
 - Pair a new device to a direct, pinned SSH profile using a single-use invitation and a separate code. Generate the permanent key on the recipient and revoke it independently, including live agent sessions.

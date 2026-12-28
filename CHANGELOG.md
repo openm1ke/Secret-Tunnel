@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.21 — 2026-12-28
+
+- Explain when an SSH key cannot forward a connection or issue device invitations. Keep existing devices and revocation available when issuing invitations is unavailable.
+- Distinguish an unavailable IPv6 route from a timeout on Android. Keep IPv6 blocked for selected apps until both TCP and UDP checks succeed.
+- Count UDP diagnostic failures separately from application traffic drops. Update the client and agent together for accurate counters.
+
 ## 0.4.20 — 2026-12-28
 
 - Pair Android TV from a phone on the same local network using a one-time QR code. Review the invitation on the TV before accepting.

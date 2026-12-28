@@ -7,9 +7,9 @@ import { Check, Copy, Download, LoaderCircle, X } from "lucide-react";
 
 type Exported = { link: string; code: string; qr_svg: string | null; server_count: number; encrypted_keys?: number; skipped: string[] };
 type Preview = { invitation?: {tunnel: boolean; files: boolean}; roots: string[]; servers: { id: string; name: string; host: string; port: number; user: string; host_key_sha256: string; jump_id: string | null; key_encrypted?: boolean }[] };
-type Props = { serverId: string | null; servers: { id: string; name: string }[]; onClose: () => void; onImported: (ids: string[]) => void };
+type Props = { invitationOnly?: boolean; serverId: string | null; servers: { id: string; name: string }[]; onClose: () => void; onImported: (ids: string[]) => void };
 
-export default function ProfileTransfer({ serverId, servers, onClose, onImported }: Props) {
+export default function ProfileTransfer({ invitationOnly, serverId, servers, onClose, onImported }: Props) {
   const [all, setAll] = useState(false);
   const [exported, setExported] = useState<Exported | null>(null);
   const [tab, setTab] = useState<"qr" | "link" | "file">("qr");
@@ -45,7 +45,7 @@ export default function ProfileTransfer({ serverId, servers, onClose, onImported
         else if (!event.shiftKey && document.activeElement === nodes[nodes.length - 1]) { event.preventDefault(); nodes[0]?.focus(); }
       }
     }}>
-    <header className="panelHead"><h2 id="transfer-title">{serverId ? t("Поделиться серверами") : t("Импортировать серверы")}</h2><button className="iconButton" aria-label={t("Закрыть перенос")} disabled={busy} onClick={onClose}><X size={18}/></button></header>
+    <header className="panelHead"><h2 id="transfer-title">{serverId ? t("Поделиться серверами") : invitationOnly ? t("Принять приглашение") : t("Импортировать серверы")}</h2><button className="iconButton" aria-label={t("Закрыть перенос")} disabled={busy} onClick={onClose}><X size={18}/></button></header>
     {serverId ? <>
       {!exported ? <>
         <p>{t("Передайте сохранённое подключение на телефон, компьютер или Android TV. Оно включает ключ доступа: получатель сможет войти на ваш сервер.")}</p>
@@ -84,7 +84,11 @@ export default function ProfileTransfer({ serverId, servers, onClose, onImported
         })}>{t("Открыть файл")}</button>
         <label><span>{t("Ссылка переноса")}</span><textarea className="transferPayload" autoComplete="off" spellCheck={false} rows={3} maxLength={1048576} value={payload} disabled={busy} onChange={event => setPayload(event.target.value)}/></label>
         <label><span>{t("Код переноса")}</span><input className="transferCodeInput" autoComplete="off" spellCheck={false} maxLength={128} value={code} disabled={busy} onChange={event => setCode(event.target.value)} placeholder="ABCD-EFGH-JKLM-NPQR-STUV"/></label>
-        <button className="primary" disabled={busy || !payload.trim() || !code.trim()} onClick={() => void action(async () => setPreview(await invoke<Preview>("transfer_preview", { payload, code })))}>{t("Расшифровать и проверить")}</button>
+        <button className="primary" disabled={busy || !payload.trim() || !code.trim()} onClick={() => void action(async () => {
+          const value = await invoke<Preview>("transfer_preview", { payload, code });
+          if (invitationOnly && !value.invitation) { setError(t("Откройте приглашение из «Мои устройства». Обычный профиль содержит копию ключа владельца.")); return; }
+          setPreview(value);
+        })}>{t("Расшифровать и проверить")}</button>
       </> : <>
         <h3>{preview.invitation ? t("Принять приглашение") : t("Будут добавлены серверы")}</h3>
         {preview.invitation && <p>{rights(preview.invitation)}. {t("Сверьте отпечаток с владельцем. После подтверждения устройство создаст свой ключ и использует приглашение.")}</p>}

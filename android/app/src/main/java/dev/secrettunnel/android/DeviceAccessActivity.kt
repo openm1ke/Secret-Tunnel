@@ -20,7 +20,7 @@ internal class DeviceAccessSession {
         require(!DeviceKeyVault(context).locked) { tr("Сначала разблокируйте приложение") }
         val store = SettingsStore(context)
         val route = store.route(serverId)
-        require(route.size == 1) { tr("Для управления устройствами выберите прямой профиль сервера.") }
+        require(op != "invite" || route.size == 1) { tr("Для управления устройствами выберите прямой профиль сервера.") }
         val request = JSONObject().put("op",op)
         when (op) {
             "invite" -> {
@@ -46,3 +46,9 @@ internal fun deviceRights(access: JSONObject): String = listOfNotNull(
     tr("Туннель").takeIf { access.getBoolean("tunnel") },
     tr("Файлы").takeIf { access.getBoolean("files") }
 ).joinToString(" · ")
+
+internal fun validDeviceName(raw:String):Boolean {
+    val value = raw.trim()
+    return value.codePointCount(0,value.length) in 1..40 &&
+        value.matches(Regex("""[\p{L}\p{N} ._()\-]+"""))
+}

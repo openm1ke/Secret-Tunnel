@@ -35,6 +35,14 @@ fn decode(data: &str) -> Result<Reply, String> {
     let reply: Reply = serde_json::from_str(data).map_err(|_| UNSUPPORTED)?;
     if reply.version != 1
         || reply.devices.len() > LIMIT
+        || reply.last_started.len() > reply.devices.len()
+        || reply.last_started.iter().any(|(id, time)| {
+            *time > 253402300799
+                || !reply
+                    .devices
+                    .iter()
+                    .any(|d| d.id == *id && d.expires.is_none())
+        })
         || reply
             .devices
             .iter()
@@ -86,7 +94,16 @@ pub fn manage(
         .clone()
         .filter(|s| transfer::valid_pin(s))
         .ok_or("Сначала проверьте и сохраните отпечаток сервера")?;
-    if !options.jumps.is_empty() {
+    // Never turn a chained route into a direct invitation or transfer relay keys.
+    // Listing and revocation run over the owner's original, pinned route.
+    if !options.jumps.is_empty()
+        && (matches!(action, Action::Invite { .. })
+            || options.jumps.iter().any(|hop| {
+                !hop.host_key_sha256
+                    .as_deref()
+                    .is_some_and(transfer::valid_pin)
+            }))
+    {
         return Err("Для управления устройствами выберите прямой профиль сервера.".into());
     }
     if super::is_local_ssh_endpoint(&server.host) {
@@ -95,7 +112,7 @@ pub fn manage(
     server.strict_host_key_checking = "yes".into();
     let mut credentials = None;
     let request = match action {
-        Action::List => Request::List,
+        Action::List => Request::ListWithActivity,
         Action::Invite { access } => {
             if !access.valid() {
                 return Err("Укажите имя до 40 символов и выберите права доступа.".into());
@@ -108,15 +125,22 @@ pub fn manage(
         Action::Revoke { id, pending } if valid_id(&id) => Request::Revoke { id, pending },
         _ => return Err(BAD.into()),
     };
-    let (exit, out, _) = super::run_on_server_blocking(
-        server.clone(),
-        options,
-        MANAGE,
-        serde_json::to_vec(&request).map_err(|_| BAD)?,
-        Duration::from_secs(12),
-    )?;
+    let run = |op: &Request| {
+        super::run_on_server_blocking(
+            server.clone(),
+            options.clone(),
+            MANAGE,
+            serde_json::to_vec(op).map_err(|_| BAD)?,
+            Duration::from_secs(12),
+        )
+    };
+    let (mut exit, mut out, _) = run(&request)?;
+    // Older agents reject the new read. Never retry a mutation.
+    if exit != 0 && matches!(request, Request::ListWithActivity) {
+        (exit, out, _) = run(&Request::List)?;
+    }
     if exit != 0 {
-        return Err(UNSUPPORTED.into());
+        return Err("Для управления нужен ключ владельца. Ключ только для пересылки не подходит. Проверьте также версию агента.".into());
     }
     let reply = decode(&out)?;
     match credentials {

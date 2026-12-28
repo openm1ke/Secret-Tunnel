@@ -7,7 +7,7 @@ use russh::{
     Channel, ChannelId,
 };
 use secret_tunnel_core::{
-    embedded_ssh::{devices, EmbeddedOptions, EmbeddedServer},
+    embedded_ssh::{devices, EmbeddedJump, EmbeddedOptions, EmbeddedServer},
     profile_exchange,
 };
 use secret_tunnel_mux::agent::{self, devices::MANAGE};
@@ -26,6 +26,7 @@ struct Handler {
     home: PathBuf,
     role: Vec<String>,
     channel: Option<Channel<Msg>>,
+    target: u16,
 }
 impl server::Handler for Handler {
     type Error = russh::Error;
@@ -67,6 +68,27 @@ impl server::Handler for Handler {
     ) -> Result<(), Self::Error> {
         reply.accept().await;
         self.channel = Some(channel);
+        Ok(())
+    }
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: server::ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if self.role.len() != 1 || host != "exit.invalid" || port != u32::from(self.target) {
+            return Ok(());
+        }
+        let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", self.target)).await?;
+        reply.accept().await;
+        let mut stream = channel.into_stream();
+        tokio::spawn(async move {
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut socket).await;
+        });
         Ok(())
     }
     async fn exec_request(
@@ -172,6 +194,7 @@ fn pair_approve_use_and_revoke() {
                 home: root.clone(),
                 role: vec![],
                 channel: None,
+                target: listener.local_addr().unwrap().port(),
             };
             let cfg = cfg.clone();
             tokio::spawn(async move {
@@ -193,6 +216,28 @@ fn pair_approve_use_and_revoke() {
     };
     let list = json!({"op":"list"});
     let invite = json!({"op":"invite","access":{"name":"Телефон","tunnel":true,"files":false}});
+    // Never package a relay key or silently invite via a direct connection.
+    for relay_pin in [None, Some(pin.clone())] {
+        let options = EmbeddedOptions {
+            host_key_sha256: Some(pin.clone()),
+            jumps: vec![EmbeddedJump {
+                server: server.clone(),
+                host_key_sha256: relay_pin.clone(),
+            }],
+            ..Default::default()
+        };
+        let rejected = |op: &Value| {
+            assert!(
+                devices::manage(server.clone(), options.clone(), &op.to_string())
+                    .unwrap_err()
+                    .contains("прямой профиль")
+            );
+        };
+        rejected(&invite);
+        if relay_pin.is_none() {
+            rejected(&list);
+        }
+    }
     let wrong = fresh()
         .public_key()
         .fingerprint(HashAlg::Sha256)
@@ -294,7 +339,31 @@ fn pair_approve_use_and_revoke() {
     let mut running = process(id, agent::START_COMMAND);
     std::thread::sleep(Duration::from_millis(250));
     assert!(running.try_wait().unwrap().is_none());
-    send(&server, revoke).unwrap();
+    // Only the relay knows how to reach exit.invalid. Direct fallback cannot pass.
+    let via = |op: Value| {
+        devices::manage(
+            EmbeddedServer {
+                host: "exit.invalid".into(),
+                ..server.clone()
+            },
+            EmbeddedOptions {
+                host_key_sha256: Some(pin.clone()),
+                jumps: vec![EmbeddedJump {
+                    server: server.clone(),
+                    host_key_sha256: Some(pin.clone()),
+                }],
+                ..Default::default()
+            },
+            &op.to_string(),
+        )
+    };
+    let registry = via(list.clone()).unwrap();
+    assert!(registry["last_started"][id].is_u64());
+    assert!(registry["last_started"][files_id].is_u64());
+    let own = send(&guest, list.clone()).unwrap();
+    assert!(own["last_started"][id].is_u64());
+    assert!(own["last_started"].get(files_id).is_none());
+    via(revoke).unwrap();
     let limit = std::time::Instant::now() + Duration::from_secs(6);
     while running.try_wait().unwrap().is_none() && std::time::Instant::now() < limit {
         std::thread::sleep(Duration::from_millis(100));

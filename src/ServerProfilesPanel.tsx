@@ -11,7 +11,7 @@ import SSHKeyUnlock from "./SSHKeyUnlock";
 
 type Props = { config: AppConfig; editor: ProfileEditors; busy: BusyAction; sessionActive: boolean;
   showSensitive: boolean; copiedField: string | null; onCopy: (value: string) => Promise<void>;
-  onSetup: () => void; onTransfer: (id: string | null) => void };
+  onSetup: () => void; onTransfer: (id: string | null, invitationOnly?: boolean) => void };
 
 export default function ServerProfilesPanel({ config, editor, busy, sessionActive, showSensitive, copiedField, onCopy, onSetup, onTransfer }: Props) {
   const [devices, setDevices] = useState(false);
@@ -40,7 +40,7 @@ export default function ServerProfilesPanel({ config, editor, busy, sessionActiv
           }}
         </ProfileList>
         {!config.servers.length && <p className="emptyHint">{t("Серверов пока нет. Нажмите «Добавить» и укажите адрес, пользователя и ключ SSH.")}</p>}
-        {devices && <DevicesDialog config={config} close={() => setDevices(false)} accept={() => onTransfer(null)} setup={onSetup} />}
+        {devices && <DevicesDialog config={config} close={() => setDevices(false)} accept={() => onTransfer(null, true)} setup={onSetup} />}
         <div className="profileTools">
           <button className="ghost" onClick={() => setDevices(true)}><MonitorSmartphone size={16}/>{t("Мои устройства")}</button>
           <button className="ghost" onClick={onSetup}><WandSparkles size={16}/>{t("Мастер настройки")}</button>

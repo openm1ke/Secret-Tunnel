@@ -42,6 +42,7 @@ pub struct Device {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     List,
+    ListWithActivity,
     Invite { access: Access, public: String },
     Revoke { id: String, pending: bool },
     Claim { id: String, public: String },
@@ -53,4 +54,6 @@ pub struct Reply {
     pub version: u8,
     pub owner: bool,
     pub devices: Vec<Device>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub last_started: std::collections::BTreeMap<String, u64>,
 }

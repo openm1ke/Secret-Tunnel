@@ -30,14 +30,16 @@ async page => {
       metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}}, transformCallback:()=>0, unregisterCallback:()=>{},
       invoke: async (method, args) => {
         if (f.offline && method === "tunnel_status") throw Error("IPC unavailable");
+        if (method === "transfer_preview") return {servers:[]};
         if (method === "device_access") {
           const {serverId, request} = args;
           if (serverId !== "s") throw Error("Unexpected server");
           (f.deviceOps ??= []).push(request);
           const device = {id:"1".repeat(32),access:{name:"Телевизор",tunnel:true,files:false},expires:null};
           if (request.op === "invite") return { device:{...device,expires:Date.now()/1000+600},link:"demo-link",code:"demo-code",qr_svg:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"></svg>' };
+          if (f.pending && request.op === "list") return {owner:true, devices:[{...device,expires:Date.now()/1000+500}]};
           if (request.op === "revoke") f.revoked = true;
-          return {owner:!f.guest, devices:f.revoked && !f.guest ? [] : [device]};
+          return {last_started:{[device.id]:1700000000}, owner:!f.guest, devices:f.revoked && !f.guest ? [] : [device]};
         }
         if (method === "wizard_probe") return "fixture";
         if (method === "wizard_access") {
@@ -254,12 +256,25 @@ async page => {
   assert((await dialog.innerText()).includes("Отзыв общего ключа"),"Missing key sharing warning");
   assert(!await page.evaluate(() => window.__overview.deviceOps),"Network called before consent");
   await button("Показать устройства").click();
+  await dialog.getByText(/Последний запуск/).waitFor();
+  await button("Телевизор").click();
+  assert(await dialog.getByRole("textbox").inputValue() === "Телевизор","Missing suggested name");
+  await dialog.getByRole("textbox").fill("bad/name");
+  assert(await button("Создать приглашение").isDisabled(),"Invalid device name accepted");
   await dialog.getByRole("textbox").fill("Планшет");
   await dialog.screenshot({path:"output/playwright/p2-devices.png"});
   await button("Создать приглашение").click();
   await dialog.locator("img").evaluate(img => img.decode());
+  await button("Отменить приглашение").click();
+  await button("Назад").click();
+  await dialog.locator("img").waitFor();
   await button("Показать код").click();
   assert((await dialog.innerText()).includes("demo-code") && !await dialog.locator("input").count(),"Link shown alongside code");
+  await page.evaluate(() => window.__overview.pending = true);
+  await button("Обновить список").click();
+  await dialog.getByText(/ещё не приняло/).waitFor();
+  assert(await dialog.locator("img").count() === 1 && !(await dialog.innerText()).includes("demo-code"),"Pending QR lost or secret still visible");
+  await page.evaluate(() => window.__overview.pending = false);
   await button("Обновить список").click();
   await button("Отозвать доступ").click();
   await button("Назад").click();
@@ -268,11 +283,17 @@ async page => {
   await button("Подтвердить").click();
   await dialog.getByText("Доступ отозван").waitFor();
   const ops = await page.evaluate(() => window.__overview.deviceOps);
-  assert(ops[1].access.tunnel && !ops[1].access.files && ops[3].id === "1".repeat(32) && ops[3].pending === false,"Incorrect grants");
+  assert(ops[1].access.tunnel && !ops[1].access.files && ops[4].id === "1".repeat(32) && ops[4].pending === false,"Incorrect grants");
   await page.evaluate(() => window.__overview.guest = true);
   await button("Обновить список").click();
   await dialog.getByText(/Вам доступен только/).waitFor();
   assert(!await button("Создать приглашение").count() && !await button("Отозвать доступ").count(),"Guest can manage devices");
+  await button("Принять приглашение").click();
+  await page.locator(".transferPayload").fill("demo-profile");
+  await page.locator(".transferCodeInput").fill("demo-code");
+  await button("Расшифровать и проверить").click();
+  await page.getByText(/Откройте приглашение из/).waitFor();
+  assert(!await button("Добавить серверы").count(),"Full profile import offered in invitation mode");
   await page.keyboard.press("Escape");
   if (errors.length) throw Error(errors.join("\n"));
   return "PASS: home controls, keyboard, measured lanes, idle, reduced/hidden, recovery, real route, stale IPC, masked errors, first run and missing proxy; mocked IPC.";

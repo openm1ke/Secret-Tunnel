@@ -38,8 +38,7 @@ internal class ProfileTransferSession(private val context: Context) {
     var devices: DeviceAccessSession? = null
     fun manage(op: String) = work {
         val state = requireNotNull(devices)
-        state.invitation = null
-        qr = null
+        val awaiting = state.invitation?.getJSONObject("device")?.getString("id")
         state.registry = null
         try {
             val result = state.request(context, op)
@@ -49,12 +48,34 @@ internal class ProfileTransferSession(private val context: Context) {
                 qr = runCatching { BarcodeEncoder().encodeBitmap(result.getString("link"),BarcodeFormat.QR_CODE,800,800,
                     mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,EncodeHintType.MARGIN to 4)) }.getOrNull()
             } else if (op == "revoke") {
+                state.invitation = null
+                qr = null
                 notice = if (state.confirmation?.isNull("expires")==true) tr("Доступ отозван") else tr("Приглашение отменено")
                 state.registry = state.request(context, "list")
-            } else state.registry = result
+            } else {
+                if (awaiting != null) {
+                    val rows = result.getJSONArray("devices")
+                    val match = (0 until rows.length()).map { rows.getJSONObject(it) }
+                        .find { it.getString("id") == awaiting }
+                    if (match != null && !match.isNull("expires") && result.getBoolean("owner")
+                        && match.getLong("expires") * 1000 > System.currentTimeMillis()) {
+                        notice = tr("Устройство ещё не приняло приглашение. QR-код и ссылка по-прежнему действуют.")
+                        return@work
+                    }
+                    state.invitation = null
+                    qr = null
+                    notice = when {
+                        match == null -> tr("Приглашение больше не найдено на сервере.")
+                        match.isNull("expires") -> tr("Доступ выдан")
+                        else -> tr("Срок истёк")
+                    }
+                }
+                state.registry = result
+            }
         } finally { state.confirmation = null }
     }
 
+    var invitationOnly=false
     var exportIds:List<String>?=null
     var payload=""
     var code=""
@@ -88,7 +109,11 @@ internal class ProfileTransferSession(private val context: Context) {
             mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,EncodeHintType.MARGIN to 4))else null
         exported=result
     }
-    fun unlock()=work{preview=response(NativeBridge.transferUnlock(payload,code,true))}
+    fun unlock()=work{
+        val value = response(NativeBridge.transferUnlock(payload,code,true))
+        require(!invitationOnly || value.optJSONObject("invitation") != null) { tr("Откройте приглашение из «Мои устройства». Обычный профиль содержит копию ключа владельца.") }
+        preview = value
+    }
     fun importProfiles()=work{
         require(!TunnelVpnService.active){tr("Сначала остановите туннель")}
         val confirmed = requireNotNull(preview)
@@ -127,7 +152,30 @@ open class ProfileTransferActivity:LocalizedActivity(){
     }
     @Deprecated("Retained transfer session") override fun onRetainNonConfigurationInstance():Any=session
     override fun onDestroy(){timer.removeCallbacks(expireInvitation);session.changed=null;if(isFinishing)session.clear();super.onDestroy()}
-    @Deprecated("Platform back") override fun onBackPressed(){if(!session.busy)finish()}
+    @Deprecated("Platform back")
+    override fun onBackPressed() {
+        if (session.busy) return
+        val state = session.devices
+        when {
+            showCode -> showCode = false
+            state?.confirmation != null -> state.confirmation = null
+            session.preview != null -> session.preview = null
+            state?.invitation != null -> {
+                // Back must not inadvertently cancel or discard a live invitation.
+                android.app.AlertDialog.Builder(this)
+                    .setMessage(tr("Сохраните его отдельно от ссылки или файла. После закрытия окна код этого переноса нельзя восстановить."))
+                    .setNegativeButton(tr("Назад"), null)
+                    .setPositiveButton(tr("Закрыть")) { _, _ -> finish() }
+                    .show()
+                return
+            }
+            state != null && state.serverId.isNotEmpty() -> session.devices = DeviceAccessSession()
+            else -> { finish(); return }
+        }
+        session.notice = ""
+        session.error = ""
+        render()
+    }
 
     private val focusMemory = FocusMemory()
     private var previousPage: ScrollView? = null
@@ -138,17 +186,22 @@ open class ProfileTransferActivity:LocalizedActivity(){
         val frame=FrameLayout(this);frame.addView(body,FrameLayout.LayoutParams(if(tv)dp(minOf(640,resources.configuration.screenWidthDp))else -1,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL));scroll.addView(frame)
         setContentView(scroll)
         timer.removeCallbacks(expireInvitation)
-        text(if(session.devices!=null)tr("Мои устройства") else if(session.exportIds==null)tr("Импортировать серверы") else tr("Поделиться серверами"),24,true)
+        if (!session.busy && session.devices != null) {
+            if (session.error.isNotEmpty()) text(session.error,14,true)
+            if (session.notice.isNotEmpty()) text(tr(session.notice),14,false,palette.muted)
+        }
+        text(if(session.devices!=null)tr("Мои устройства") else if(session.invitationOnly)tr("Принять приглашение") else if(session.exportIds==null)tr("Импортировать серверы") else tr("Поделиться серверами"),24,true)
         val devices=session.devices
         if(devices!=null) devicesUi(devices) else if(session.exportIds!=null)exportUi()else importUi()
         if(session.busy){body.addView(ProgressBar(this));text(tr("Обрабатываем настройки…"))}
-        if(session.error.isNotEmpty())text(tr(session.error),14,false,palette.error)
-        if(session.notice.isNotEmpty())text(tr(session.notice),14,false,palette.muted)
+        if(session.devices==null && session.error.isNotEmpty())text(tr(session.error),14,false,palette.error)
+        if(session.devices==null && session.notice.isNotEmpty())text(tr(session.notice),14,false,palette.muted)
         button(tr("Закрыть")){finish()}
         previousPage = scroll
         if (!scroll.isInTouchMode) focusMemory.restore("transfer", scroll, scroll)
     }
     private val expireInvitation = Runnable {
+        session.devices?.confirmation = null
         session.devices?.invitation = null
         session.qr = null
         showCode = false
@@ -168,8 +221,8 @@ open class ProfileTransferActivity:LocalizedActivity(){
         }
         if (state.serverId.isEmpty()) {
             text(tr("Выдайте каждому устройству отдельный ключ. Потеряли устройство? Отзовите его доступ и пригласите новое."))
-            button(tr("Принять приглашение"),true) { session.devices = null; render() }
-            val profiles = SettingsStore(this).servers().filter { it.host.isNotBlank() && it.jumpServerId == null }
+            button(tr("Принять приглашение"),true) { session.devices = null; session.invitationOnly=true; render() }
+            val profiles = SettingsStore(this).servers().filter { it.host.isNotBlank() }
             if (profiles.isEmpty()) text(tr("Для управления устройствами выберите прямой профиль сервера."))
             else text(tr("Показать устройства"),18,true)
             for (profile in profiles) {
@@ -179,7 +232,10 @@ open class ProfileTransferActivity:LocalizedActivity(){
                     !isTrustedSshPin(scoped.fingerprint) -> tr("Сервер ещё не проверен")
                     else -> tr("Ключ и отпечаток сохранены")
                 }
-                button(profile.name + " · " + hint) { state.serverId = profile.id; session.manage("list") }
+                val route = if (profile.jumpServerId == null) profile.name else runCatching {
+                    resolveServerRoute(profile.id, profiles).joinToString(" → ") { it.name }
+                }.getOrDefault(profile.name)
+                button(route + " · " + hint) { state.serverId = profile.id; session.manage("list") }
             }
             text(tr("Импорт профиля копирует ключ. Отзыв общего ключа затронет все его копии."),14,false,palette.muted)
             return
@@ -191,6 +247,14 @@ open class ProfileTransferActivity:LocalizedActivity(){
             val time = device.getLong("expires") * 1000 - System.currentTimeMillis()
             timer.postDelayed(expireInvitation,time.coerceIn(0L,600000L))
             if (time <= 0L) return
+            if (state.confirmation != null) {
+                text(access.getString("name"),16,true)
+                text(tr("Отменить приглашение? Использовать его больше не получится."))
+                button(tr("Назад")) { state.confirmation=null; render() }
+                button(tr("Подтвердить")) { session.manage("revoke") }
+                return
+            }
+            text(tr("Действует до {0}", android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(device.getLong("expires") * 1000))))
             text(access.getString("name") + " · " + deviceRights(access),16,true)
             text(tr("Одно приглашение на 10 минут. На новом устройстве откройте «Мои устройства» → «Принять приглашение». Код передайте отдельно."))
             if (showCode) {
@@ -201,6 +265,12 @@ open class ProfileTransferActivity:LocalizedActivity(){
                         setImageBitmap(bitmap); contentDescription=tr("Сканировать QR-код")
                     },LinearLayout.LayoutParams(-1,dp(300)).apply { topMargin=dp(12) })
                 }
+                text(tr("На телевизоре откройте «Принять приглашение» → «Открыть файл». Перенесите файл на флешке и введите код отдельно."),14,false,palette.muted)
+                button(tr("Поделиться ссылкой")) {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT,invite.getString("link"))
+                    startActivity(Intent.createChooser(send,tr("Передать зашифрованные настройки")))
+                }
                 button(tr("Скопировать ссылку")) { copy(invite.getString("link"),tr("Ссылка переноса")) }
                 button(tr("Сохранить файл")) {
                     startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
@@ -209,6 +279,7 @@ open class ProfileTransferActivity:LocalizedActivity(){
             }
             button(if(showCode)tr("Скрыть код") else tr("Показать код")) { showCode=!showCode;render() }
             button(tr("Обновить список"),true) { showCode=false;session.manage("list") }
+            button(tr("Отменить приглашение")) { showCode=false; state.confirmation=device; render() }
             return
         }
         state.confirmation?.let { row ->
@@ -241,11 +312,34 @@ open class ProfileTransferActivity:LocalizedActivity(){
             }
             text(access.getString("name")+" · "+row.getString("id").take(8),16,true)
             text(deviceRights(access)+" · "+status)
+            val started = list.optJSONObject("last_started")?.optLong(row.getString("id")) ?: 0L
+            if (started > 0) text(tr("Последний запуск · {0}",
+                java.text.DateFormat.getDateTimeInstance().format(java.util.Date(started * 1000))),14,false,palette.muted)
             if (owner) button(if(pending)tr("Отменить приглашение") else tr("Отозвать доступ")) {
                 state.confirmation=row; render()
             }
         }
         if (!owner) return
+        if (SettingsStore(this).server(state.serverId)?.jumpServerId != null) {
+            text(tr("Через цепочку можно проверить и отозвать доступ. Для приглашения нужен прямой профиль. Ключи промежуточных серверов остаются у вас."))
+            return
+        }
+        text(tr("Выберите тип устройства или введите своё название."),14,false,palette.muted)
+        val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        body.addView(presets)
+        listOf(tr("Телефон"),tr("Телевизор"),tr("Компьютер")).forEach { kind ->
+            presets.addView(Button(this).apply {
+                text = kind
+                isAllCaps = false
+                setTextColor(palette.accent)
+                background = palette.panel(palette.raised,dp(12).toFloat())
+                setOnClickListener {
+                    val input = body.findViewById<EditText>(2103)
+                    input.setText(kind)
+                    input.setSelection(kind.length)
+                }
+            },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = dp(4); topMargin = dp(10) })
+        }
         field(tr("Название устройства"),state.name,2103,true) { state.name=it }
         fun check(title:String,value:Boolean,change:(Boolean)->Unit) {
             body.addView(CheckBox(this).apply {
@@ -258,7 +352,12 @@ open class ProfileTransferActivity:LocalizedActivity(){
         check(tr("Файлы"),state.files) { state.files=it;warning.visibility=if(it) View.VISIBLE else View.GONE }
         warning=text(tr("Устройство получит доступ к хранилищу в пределах правил сервера, включая изменение и удаление файлов."),14,false,palette.muted)
         warning.visibility=if(state.files) View.VISIBLE else View.GONE
-        button(tr("Создать приглашение"),true) { showCode=false;session.manage("invite") }
+        button(tr("Создать приглашение"),true) {
+            require(state.tunnel || state.files) { tr("Выберите хотя бы одно разрешение.") }
+            require(validDeviceName(state.name)) { tr("Введите до 40 символов. Используйте буквы, цифры, пробелы и знаки . _ ( ) -") }
+            showCode=false
+            session.manage("invite")
+        }
     }
 
     private fun importUi(){
@@ -291,7 +390,8 @@ open class ProfileTransferActivity:LocalizedActivity(){
             button(if(invitation!=null)tr("Принять приглашение") else tr("Добавить серверы"),true){session.importProfiles()}
             button(tr("Назад")){session.preview=null;render()};return
         }
-        text(tr("Приглашение создаст отдельный ключ. При обычном переносе профиля копируется существующий ключ."))
+        if(tv && session.invitationOnly) text(tr("На телевизоре откройте «Принять приглашение» → «Открыть файл». Перенесите файл на флешке и введите код отдельно."))
+        if(!session.invitationOnly) text(tr("Приглашение создаст отдельный ключ. При обычном переносе профиля копируется существующий ключ."))
         text(tr("Вставьте ссылку или откройте файл .stprofile. Код переноса получите у отправителя отдельно."))
         if(!tv&&packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))button(tr("Сканировать QR-код"),true){
             IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt(tr("Наведите камеру на QR-код Secret Tunnel"))

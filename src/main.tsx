@@ -203,7 +203,7 @@ function App() {
   const [historyAt, setHistoryAt] = useState<number | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupPurchased, setSetupPurchased] = useState(false);
-  const [transfer, setTransfer] = useState<{ serverId: string | null; driveTarget?: string } | null>(null);
+  const [transfer, setTransfer] = useState<{ serverId: string | null; invitationOnly?: boolean; driveTarget?: string } | null>(null);
   const [driveServerSelection, setDriveServerSelection] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<CopyField>(null);
   const appScanInFlightRef = useRef(false);
@@ -860,7 +860,7 @@ function App() {
           {activeTab === "servers" && <ServerProfilesPanel config={config} editor={profiles} busy={busy}
             sessionActive={sessionActive} showSensitive={showSensitive} copiedField={copiedField}
             onCopy={value => copyText(value, "server-host")}
-            onSetup={() => setSetupOpen(true)} onTransfer={serverId => setTransfer({ serverId })} />}
+            onSetup={() => setSetupOpen(true)} onTransfer={(serverId, invitationOnly) => setTransfer({ serverId, invitationOnly })} />}
           {activeTab === "proxies" && <ProxyProfilesPanel config={config} editor={profiles} busy={busy} sessionActive={sessionActive || systemDnsProtected} />}
 
           {activeTab === "applications" && (
@@ -1155,7 +1155,7 @@ function App() {
           }).catch(error => notify(String(error), true));
           setActiveTab("servers");
         }}/>}
-        {transfer && <ProfileTransfer serverId={transfer.serverId} servers={config.servers} onClose={() => setTransfer(null)} onImported={ids => {
+        {transfer && <ProfileTransfer invitationOnly={transfer.invitationOnly} serverId={transfer.serverId} servers={config.servers} onClose={() => setTransfer(null)} onImported={ids => {
           const request = profiles.server.snapshot();
           const driveTarget = transfer.driveTarget && config.servers.find(server => server.id===transfer.driveTarget);
           void reloadConfig().then(async next => {

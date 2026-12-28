@@ -222,6 +222,7 @@ fn registry_lock(dir: &Path) -> io::Result<File> {
 }
 fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<Vec<Device>> {
     let _guard = registry_lock(dir)?;
+    let mut revoked_activity = None;
     let mut revoked_binding = None;
     let original = read(dir)?;
     let rows = entries(&original)?;
@@ -243,6 +244,9 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
             let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
             // A stale cancel button must never revoke an already enrolled device.
             require(pending == row.device.expires.is_some())?;
+            if !pending {
+                revoked_activity = Some(activity_path(dir, &row.device.id));
+            }
             if !pending && row.device.access.files {
                 revoked_binding = Some(binding_path(dir, &row.device.id));
             }
@@ -279,6 +283,9 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
     }
     entries(&next)?;
     replace(dir, &original, &next)?;
+    if let Some(path) = revoked_activity {
+        let _ = fs::remove_file(path);
+    }
     if let Some(path) = revoked_binding {
         // Removing the grant is authoritative even if cleanup fails.
         let _ = fs::remove_file(path);
@@ -286,12 +293,62 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
     Ok(reply)
 }
 
+fn activity_path(dir: &Path, id: &str) -> std::path::PathBuf {
+    dir.join(format!(".secret-tunnel-start-{id}"))
+}
+
+// Only the timestamp of the most recent service launch is kept. Never
+// recreate a revoked marker from a session racing with removal.
+fn record_start(dir: &Path, id: &str) -> io::Result<()> {
+    require(valid_id(id))?;
+    let _guard = registry_lock(dir)?;
+    active(dir, id)?;
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(activity_path(dir, id))?;
+    let meta = file.metadata()?;
+    check_meta(&meta)?;
+    require(meta.is_file() && meta.nlink() == 1 && meta.len() == 0)?;
+    file.set_modified(SystemTime::now())
+}
+
+fn last_start(dir: &Path, d: &Device) -> Option<(String, u64)> {
+    if d.expires.is_some() || !valid_id(&d.id) {
+        return None;
+    }
+    let meta = activity_path(dir, &d.id).symlink_metadata().ok()?;
+    check_meta(&meta).ok()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.len() != 0 {
+        return None;
+    }
+    Some((
+        d.id.clone(),
+        meta.modified()
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_secs(),
+    ))
+}
+
 fn send(owner: bool, devices: Vec<Device>) -> io::Result<()> {
+    send_list(owner, devices, None)
+}
+
+fn send_list(owner: bool, devices: Vec<Device>, activity: Option<&Path>) -> io::Result<()> {
+    let last_started = activity
+        .into_iter()
+        .flat_map(|dir| devices.iter().filter_map(move |d| last_start(dir, d)))
+        .collect();
     println!(
         "{}",
         serde_json::to_string(&Reply {
             version: 1,
             owner,
+            last_started,
             devices
         })?
     );
@@ -342,7 +399,12 @@ fn allowed(access: &Access, original: &str) -> io::Result<Vec<String>> {
 pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     let dir = std::path::PathBuf::from(std::env::var_os("HOME").ok_or_else(deny)?).join(".ssh");
     if args == ["--devices-v1"] {
-        send(true, transact(&dir, request()?, None)?)?;
+        let request = request()?;
+        if matches!(request, Request::ListWithActivity) {
+            send_list(true, transact(&dir, Request::List, None)?, Some(&dir))?;
+        } else {
+            send(true, transact(&dir, request, None)?)?;
+        }
         return Ok(None);
     }
     let [_, kind, id] = args else {
@@ -358,6 +420,10 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     let device = active(&dir, id)?;
     if original == WHO || original == MANAGE {
         match (original.as_str(), request()?) {
+            (MANAGE, Request::ListWithActivity) => {
+                send_list(false, vec![device], Some(&dir))?;
+                return Ok(None);
+            }
             (WHO, Request::Who) | (MANAGE, Request::List) => {}
             _ => return Err(deny()),
         }
@@ -370,6 +436,10 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
         return Ok(None);
     }
     let flags = allowed(&device.access, &original)?;
+    // Capability checks and listing devices are not service launches.
+    if original != agent::QUERY_COMMAND {
+        let _ = record_start(&dir, id);
+    }
     // A long-lived STMUX or Drive channel must also lose access after revocation.
     std::thread::Builder::new()
         .name("device-access".into())
@@ -426,6 +496,34 @@ mod tests {
             },
             Some(&d.id),
         )
+    }
+    #[test]
+    fn activity_belongs_to_one_grant_and_expires_on_revoke() {
+        let home = fixture();
+        let dir = home.path();
+        let a = invite(dir, 2);
+        let b = invite(dir, 3);
+        assert!(record_start(dir, &a.id).is_err());
+        let d = claim(dir, &a, 4).unwrap().remove(0);
+        let other = claim(dir, &b, 5).unwrap().remove(0);
+        record_start(dir, &a.id).unwrap();
+        assert!(last_start(dir, &d).is_some());
+        assert!(last_start(dir, &other).is_none());
+        let marker = activity_path(dir, &other.id);
+        std::os::unix::fs::symlink(dir.join("authorized_keys"), marker).unwrap();
+        assert!(record_start(dir, &other.id).is_err());
+        assert!(last_start(dir, &other).is_none());
+        transact(
+            dir,
+            Request::Revoke {
+                id: a.id.clone(),
+                pending: false,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(record_start(dir, &a.id).is_err());
+        assert!(last_start(dir, &d).is_none());
     }
     #[test]
     fn one_use_and_independent_revocation() {

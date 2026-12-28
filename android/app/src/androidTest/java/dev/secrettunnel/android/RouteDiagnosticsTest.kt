@@ -52,6 +52,8 @@ class RouteDiagnosticsTest {
             """{"op":"invite","access":{"name":"Lab","tunnel":true,"files":false}}""")).has("error"))
         registry.getJSONArray("devices").put(JSONObject(
             """{"id":"0123456789abcdef0123456789abcdef","expires":null,"access":{"name":"Lab","files":false,"tunnel":true}}"""))
+        registry.optJSONObject("dashboard")?.getJSONObject("states")?.put("0123456789abcdef0123456789abcdef",
+            JSONObject("""{"manageable":true,"affected":0,"online":false}"""))
         val activity = instrumentation.startActivitySync(Intent(context, DeviceAccessActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         try {
@@ -59,7 +61,7 @@ class RouteDiagnosticsTest {
                 val type = ProfileTransferActivity::class.java
                 val session = type.getDeclaredField("session").apply { isAccessible = true }
                     .get(activity) as ProfileTransferSession
-                session.devices!!.apply { serverId = "fixture"; this.registry = registry }
+                session.devices!!.apply { serverId = "fixture"; this.registry = registry; expanded = "0123456789abcdef0123456789abcdef" }
                 type.getDeclaredMethod("render").apply { isAccessible = true }.invoke(activity)
                 fun labels(v: View): List<String> = when (v) {
                     is TextView -> listOf(v.text.toString())
@@ -70,7 +72,7 @@ class RouteDiagnosticsTest {
                 assertTrue(invitationRestriction(block) in shown)
                 assertTrue(tr("Отозвать доступ") in shown)
                 assertTrue(tr("Обновить список") in shown)
-                assertFalse(tr("Создать приглашение") in shown)
+                assertFalse(tr("Добавить устройство") in shown)
             }
         } finally {
             instrumentation.runOnMainSync { activity.finish() }

@@ -1,3 +1,4 @@
+import DeviceCenter from "./DeviceCenter";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { t, translateMessage } from "./i18n";
@@ -18,7 +19,7 @@ function eventLabel(action:string) {
 }
 type Rights = { master?:boolean;manager?:boolean;metadata?:boolean; tunnel: boolean; files: boolean };
 type Device = { policy?:Policy; setup_until?: number; relay?: {host:string; port:number}; id: string; access: Rights & { name: string }; expires: number | null };
-type Registry = { dashboard?:Dashboard; owner: boolean; invitation_block?: { hop: number; reason: "management" | "unreachable" }; devices: Device[]; last_started?: Record<string, number> };
+export type Registry = { dashboard?:Dashboard; owner: boolean; invitation_block?: { hop: number; reason: "management" | "unreachable" }; devices: Device[]; last_started?: Record<string, number> };
 type Invitation = { device: Device; link: string; code: string; qr_svg: string | null };
 type Props = { config: AppConfig; close: () => void; accept: () => void; setup: () => void };
 
@@ -27,6 +28,7 @@ export function rights(access: Rights) {
 }
 
 export default function DevicesDialog({ config, close, accept, setup }: Props) {
+  const [center,showCenter] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
   const servers = config.servers;
   const [serverId, select] = useState(servers.find(s => s.id === config.selected_server_id)?.id ?? servers[0]?.id ?? "");
@@ -77,8 +79,8 @@ export default function DevicesDialog({ config, close, accept, setup }: Props) {
     } catch (e) { setError(translateMessage(String(e))); }
     finally { setBusy(false); }
   }
-  async function send(op: "list" | "invite" | "revoke" | "change") {
-    const call = <T,>(request: object) => invoke<T>("device_access", { serverId, request });
+  async function send(op: "list" | "invite" | "revoke" | "change", selected = serverId) {
+    const call = <T,>(request: object) => invoke<T>("device_access", { serverId:selected, request });
     setBusy(true); setError(""); setNotice(""); showCode(false);
     try {
       if (op === "invite") {
@@ -122,6 +124,14 @@ export default function DevicesDialog({ config, close, accept, setup }: Props) {
     onCancel={e => { if (busy || adding) e.preventDefault(); if (!busy) setAdding(false); }} onClose={close}>
     <h2 id="devices-heading">{adding?t("Добавить устройство"):t("Мои устройства")}</h2>
     <fieldset disabled={busy}>
+      {!adding && !invitation && !confirm && servers.length>0 && <div className="grantFooter">
+        <button aria-pressed={center} onClick={()=>showCenter(true)}>{t("Все устройства")}</button>
+        <button aria-pressed={!center} onClick={()=>showCenter(false)}>{t("По серверам")}</button>
+      </div>}
+      {center ? <DeviceCenter servers={servers} open={(id,grant)=>{
+        select(id);expand(grant);showCenter(false);setList(undefined);setError("");setNotice("");
+        void send("list",id);
+      }}/> : <>
       {adding ? <div className="grantTarget"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M6 7.5h3M6 16.5h3"/></svg>{servers.find(s=>s.id===serverId)?.name}</div> : servers.length ? <label>{t("Сервер")}
         <select value={serverId} disabled={!!confirm || !!invitation} onChange={event => {
           expand("");select(event.target.value); setList(undefined); setError(""); setNotice(""); setName(""); setFiles(false); setTunnel(true); setRole("guest");
@@ -238,6 +248,7 @@ export default function DevicesDialog({ config, close, accept, setup }: Props) {
         {!list && <p className="fieldNote">{t("Импорт профиля копирует ключ. Отзыв общего ключа затронет все его копии.")}</p>}
         <button onClick={() => { close(); accept(); }}>{t("Принять приглашение")}</button>
         {!list && <button onClick={() => { close(); setup(); }}>{t("Мастер настройки")}</button>}
+      </>}
       </>}
     </fieldset>
     {!adding && <div><button disabled={busy} onClick={() => ref.current?.close()}>{t("Закрыть")}</button></div>}

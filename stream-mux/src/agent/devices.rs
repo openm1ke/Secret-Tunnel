@@ -146,6 +146,20 @@ pub enum Request {
     List,
     ListWithActivity,
     CheckRelay,
+    CheckDelegate,
+    RelayProof {
+        target: Target,
+        id: String,
+        public: String,
+    },
+    DelegateRelay {
+        source: String,
+        proof: String,
+        id: String,
+        name: String,
+        public: String,
+        target: Target,
+    },
     ConfirmRelay,
     Invite {
         access: Access,

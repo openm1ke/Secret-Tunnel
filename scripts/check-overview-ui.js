@@ -37,6 +37,10 @@ async page => {
           (f.deviceOps ??= []).push(request);
           const device = {id:"1".repeat(32),access:{name:f.dashboard?"Телефон Анны":"Телевизор",tunnel:true,files:false},expires:null};
           if (request.op === "invite") return { device:{...device,expires:Date.now()/1000+600},link:"demo-link",code:"demo-code",qr_svg:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"></svg>' };
+          if (f.center && serverId==="chain") {
+            if(f.center==="offline")throw Error("offline");
+            device.id="2".repeat(32);
+          }
           if (f.dashboard) {
             if(request.op==="change") {
               if(request.revision!==f.rev || request.affected!==1) throw Error("missing revision");
@@ -314,6 +318,31 @@ async page => {
   await page.evaluate(()=>Object.assign(window.__overview,{dashboard:"owner",paused:false,rev:0}));
   await button("Обновить список").click();
   await dialog.getByText(/realme/).waitFor();
+  await page.evaluate(()=>window.__overview.center=true);
+  await button("Все устройства").click();
+  const cards=dialog.locator(".deviceCard");
+  await cards.nth(1).waitFor();
+  assert(await cards.count()===2,"Matching hardware/name must not merge independent grants");
+  for(let i=0;i<2;i++) {
+    await cards.nth(i).locator("summary").click();
+    await cards.nth(i).getByText("Объединить доступы").click();
+    if(i===0) {
+      await dialog.getByLabel("Имя карточки").fill("Анна");
+      await dialog.getByRole("button",{name:"Сохранить",exact:true}).click();
+    } else await button("В карточку · Анна").click();
+  }
+  assert(await cards.count()===1,"Manual group did not combine");
+  if(await cards.first().getAttribute("open")===null) await cards.locator("summary").click();
+  assert(await button("Управлять доступом").count()===2,"Missing per-grant actions");
+  await dialog.screenshot({path:"output/playwright/device-center.png"});
+  await page.evaluate(()=>window.__overview.center="offline");
+  await button("Обновить список").click();
+  await dialog.getByText(/Не удалось проверить ·/).waitFor();
+  await cards.locator("summary").click();
+  await button("Объединить доступы").click();
+  await button("Отделить доступ").click();
+  await page.evaluate(()=>window.__overview.center=false);
+  await button("По серверам").click();
   await dialog.screenshot({path:"output/playwright/device-roles.png"});
   await button("Добавить устройство").click();
   assert(await dialog.getByText("Мастер",{exact:true}).count()===1, "Owner cannot issue a master grant");

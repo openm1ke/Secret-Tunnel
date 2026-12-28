@@ -442,6 +442,113 @@ fn pair_approve_use_and_revoke() {
     );
     assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
     // Exercise the full supported depth, including activation in reverse order.
+    // Phone has a fixed forwarder plus an independent master on the jump.
+    // The control key must never be substituted into the forwarding chain.
+    let master_request = json!({"op":"invite","role":"master","access":{"name":"Phone","tunnel":true,"files":false}});
+    let jump_owner = |op: Value| {
+        devices::manage(
+            relay.clone(),
+            EmbeddedOptions {
+                host_key_sha256: Some(relay_pin.clone()),
+                ..Default::default()
+            },
+            &op.to_string(),
+        )
+        .unwrap()
+    };
+    let direct = jump_owner(master_request.clone());
+    let phone = manage(master_request).unwrap();
+    let activate = |grant: &Value, label: &str| {
+        let mut doc = devices::decrypt(
+            grant["link"].as_str().unwrap(),
+            grant["code"].as_str().unwrap(),
+        )
+        .unwrap();
+        devices::accept(&mut doc).unwrap();
+        doc.servers
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let path = home.join(format!("phone-{label}-{i}"));
+                fs::write(&path, &s.private_key).unwrap();
+                path.display().to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    let direct_keys = activate(&direct, "direct");
+    let phone_keys = activate(&phone, "chain");
+    let phone_server = EmbeddedServer {
+        key_path: phone_keys[1].clone(),
+        ..server.clone()
+    };
+    let control = route(&direct_keys[0]).jumps.remove(0);
+    let issue = |op: Value| {
+        devices::manage_with_controls(
+            &[Some(control.clone())],
+            phone_server.clone(),
+            route(&phone_keys[0]),
+            &op.to_string(),
+        )
+    };
+    let child =
+        json!({"op":"invite","role":"guest","access":{"name":"TV","tunnel":true,"files":false}});
+    assert!(devices::manage(
+        phone_server.clone(),
+        route(&phone_keys[0]),
+        &child.to_string()
+    )
+    .is_err());
+    assert!(issue(list.clone())
+        .unwrap()
+        .get("invitation_block")
+        .is_none());
+    if let Ok(serial) = std::env::var("ST_ROUTE_TEST_ANDROID") {
+        let fixture = |name: &str, port: u16, pin: &str, jump: Option<&str>, path: &str| {
+            json!({
+                "name":name,"id":name,"host":"127.0.0.1","user":"fixture","port":port,
+                "host_key_sha256":pin,"jump_id":jump,"private_key":fs::read_to_string(path).unwrap()
+            })
+        };
+        let config = json!({"roots":["exit","control"],"servers":[
+            fixture("control",relay.port,&relay_pin,None,&direct_keys[0]),
+            fixture("forward",relay.port,&relay_pin,None,&phone_keys[0]),
+            fixture("exit",server.port,&pin,Some("forward"),&phone_keys[1])
+        ]});
+        let mut bridge = Command::new("bash")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../scripts/test-device-route-android.sh"
+            ))
+            .arg(relay.port.to_string())
+            .arg("delegation")
+            .env("ANDROID_SERIAL", serial)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        bridge
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(config.to_string().as_bytes())
+            .unwrap();
+        assert!(bridge.wait().unwrap().success());
+    }
+    let tv = issue(child).unwrap();
+    let tv_keys = activate(&tv, "tv");
+    let tv_server = EmbeddedServer {
+        key_path: tv_keys[1].clone(),
+        ..server.clone()
+    };
+    let tv_list = || devices::manage(tv_server.clone(), route(&tv_keys[0]), &list.to_string());
+    assert_eq!(tv_list().unwrap()["owner"], false);
+    issue(json!({"op":"remove","id":tv["device"]["id"],"revision":0,"affected":0})).unwrap();
+    assert!(tv_list().is_err());
+    manage(json!({"op":"remove","id":phone["device"]["id"],"revision":0,"affected":0})).unwrap();
+    jump_owner(json!({"op":"remove","id":direct["device"]["id"],"revision":0,"affected":0}));
+    assert_eq!(
+        fs::read_to_string(relay_home.path().join(".ssh/authorized_keys")).unwrap(),
+        initial
+    );
     let (middle_dir, middle, middle_pin) = launch_relay(relay.port);
     let (outer_dir, outer, outer_pin) = launch_relay(middle.port);
     let mut full = route(&relay.key_path);

@@ -12,6 +12,7 @@ use std::{
 };
 
 mod control;
+mod delegation;
 const MAX_KEYS: u64 = 1024 * 1024;
 const RELAY_MARK: &str = " st-relay-v1:";
 const MARK: &str = " st-device-v1:";
@@ -255,13 +256,41 @@ fn transact_as(
     if who.is_some() {
         require(matches!(
             request,
-            Request::Grant { .. }
+            Request::CheckDelegate
+                | Request::DelegateRelay { .. }
+                | Request::RemoveRelay { .. }
+                | Request::Grant { .. }
                 | Request::Limit { .. }
                 | Request::Change { .. }
                 | Request::Remove { .. }
                 | Request::Revoke { .. }
         ))?;
     }
+    let request = match request {
+        Request::CheckDelegate => {
+            delegation::master(actor)?;
+            require(rows.len() < LIMIT)?;
+            return Ok(vec![]);
+        }
+        Request::DelegateRelay {
+            source,
+            proof,
+            id,
+            name,
+            public,
+            target,
+        } => {
+            delegation::master(actor)?;
+            delegation::consume(dir, &rows, &source, &proof, &id, &public, &target)?;
+            Request::InviteRelay {
+                id,
+                name,
+                public,
+                target,
+            }
+        }
+        other => other,
+    };
     let mut role = Role::Guest;
     let mut hardware = String::new();
     let request = match request {
@@ -330,7 +359,7 @@ fn transact_as(
             add = Some((
                 Device {
                     id,
-                    policy: Some(control::policy(None, Role::Guest, &access, time)?),
+                    policy: Some(control::policy(actor, Role::Guest, &access, time)?),
                     access,
                     expires: Some(time + TTL),
                     relay: Some(target),
@@ -344,6 +373,15 @@ fn transact_as(
                 return Ok(Vec::new());
             };
             require(row.device.relay.as_ref() == Some(&target))?;
+            if let Some(a) = actor {
+                delegation::master(actor)?;
+                require(
+                    row.device
+                        .policy
+                        .as_ref()
+                        .is_some_and(|p| !p.detached && p.issuer == a.id),
+                )?;
+            }
             revoked_activity = Some(activity_path(dir, &row.device.id));
             remove = Some(row.raw);
         }
@@ -601,6 +639,18 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     let device = active(&dir, id)?;
     if original == WHO || original == MANAGE {
         match (original.as_str(), request()?) {
+            (
+                WHO,
+                Request::RelayProof {
+                    target,
+                    id: child,
+                    public,
+                },
+            ) => {
+                let proof = delegation::issue(&dir, id, &child, &public, &target)?;
+                println!("{}", serde_json::json!({"source": id, "proof": proof}));
+                return Ok(None);
+            }
             (WHO, Request::Inspect) => return respond(false, vec![device], None).map(|_| None),
             (MANAGE, Request::Registry) => {
                 println!(
@@ -611,7 +661,10 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
             }
             (
                 MANAGE,
-                op @ (Request::Grant { .. }
+                op @ (Request::CheckDelegate
+                | Request::DelegateRelay { .. }
+                | Request::RemoveRelay { .. }
+                | Request::Grant { .. }
                 | Request::Limit { .. }
                 | Request::Change { .. }
                 | Request::Remove { .. }
@@ -653,7 +706,7 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     Ok(Some(flags))
 }
 
-// The peer never supplies a destination. Only the owner can provision a relay.
+// The peer never supplies a destination. Delegation preserves the exact destination approved by the owner.
 fn forward(target: Target) -> io::Result<()> {
     use std::net::{Shutdown, TcpStream, ToSocketAddrs};
     let mut socket = (target.host.as_str(), target.port)
@@ -746,6 +799,101 @@ mod tests {
             },
             Some(&d.id),
         )
+    }
+    #[test]
+    fn delegated_relay_needs_both_credentials_and_preserves_target() {
+        let home = fixture();
+        let dir = home.path();
+        let master = transact(
+            dir,
+            Request::Grant {
+                access: Access {
+                    name: "Master".into(),
+                    tunnel: true,
+                    files: false,
+                },
+                public: key(41),
+                role: Role::Master,
+            },
+            None,
+        )
+        .unwrap()
+        .remove(0);
+        transact(
+            dir,
+            Request::ClaimRole {
+                id: master.id.clone(),
+                public: key(42),
+                role: Role::Master,
+                hardware: String::new(),
+            },
+            Some(&master.id),
+        )
+        .unwrap();
+        let guest = invite(dir, 43);
+        claim(dir, &guest, 44).unwrap();
+        let source = id().unwrap();
+        let target = Target {
+            host: "example.org".into(),
+            port: 22,
+        };
+        let relay = transact(
+            dir,
+            Request::InviteRelay {
+                id: source.clone(),
+                name: "relay".into(),
+                public: key(45),
+                target: target.clone(),
+            },
+            None,
+        )
+        .unwrap()
+        .remove(0);
+        claim(dir, &relay, 46).unwrap();
+        let child = id().unwrap();
+        let proof = || delegation::issue(dir, &source, &child, &key(47), &target);
+        assert!(proof().is_err());
+        transact(dir, Request::ConfirmRelay, Some(&source)).unwrap();
+        let token = proof().unwrap();
+        let grant = |port, public| Request::DelegateRelay {
+            source: source.clone(),
+            proof: token.clone(),
+            id: child.clone(),
+            public,
+            name: "TV".into(),
+            target: Target {
+                port,
+                ..target.clone()
+            },
+        };
+        let act = |who: &str, op| transact_as(dir, op, None, Some(who));
+        for who in [&source, &guest.id] {
+            assert!(act(who, grant(22, key(47))).is_err());
+        }
+        assert!(act(&master.id, grant(23, key(47))).is_err());
+        assert!(act(&master.id, grant(22, key(48))).is_err());
+        let remove = |id: &str| Request::RemoveRelay {
+            id: id.into(),
+            target: target.clone(),
+        };
+        assert!(act(&master.id, remove(&source)).is_err());
+        let issued = act(&master.id, grant(22, key(47))).unwrap().remove(0);
+        assert_eq!(issued.policy.unwrap().issuer, master.id);
+        act(&master.id, remove(&child)).unwrap();
+        assert!(act(&master.id, grant(22, key(47))).is_err());
+        let _ = proof().unwrap();
+        transact(
+            dir,
+            Request::Change {
+                id: master.id.clone(),
+                paused: true,
+                revision: 0,
+                affected: 0,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(act(&master.id, Request::CheckDelegate).is_err());
     }
     #[test]
     fn restrict_both_permissions_but_never_restore_by_editing() {

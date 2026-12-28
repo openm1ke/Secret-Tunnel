@@ -189,7 +189,7 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
         SshEndpoint(it, SettingsStore(context, it.id).fingerprint)
     }
 
-    fun <T> withSshConfig(route: List<SshEndpoint>, includeTargetKey: Boolean = true, action: (JSONObject) -> T): T {
+    fun <T> withSshConfig(route: List<SshEndpoint>, includeTargetKey: Boolean = true, controls: Map<Int,SshEndpoint> = emptyMap(), action: (JSONObject) -> T): T {
         val files = mutableListOf<File>()
         fun encode(endpoint: SshEndpoint, withKey: Boolean): JSONObject {
             val server = endpoint.profile
@@ -212,7 +212,17 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
         }
         try {
             val hops = JSONArray(route.dropLast(1).map { encode(it, true) })
-            return action(encode(route.last(), includeTargetKey).put("ssh_jumps", hops).put("dns",dnsPolicyJson(dnsResolver,dnsDomainsSelected,dnsTlsName,dnsTlsPort)))
+            val target = encode(route.last(), includeTargetKey)
+            if (controls.isNotEmpty()) {
+                val keys = JSONArray()
+                route.dropLast(1).forEachIndexed { index, hop ->
+                    val master = controls[index]
+                    if (master != null) require(matchesControl(hop, master))
+                    keys.put(master?.let { encode(it, true) } ?: JSONObject.NULL)
+                }
+                target.put("relay_controls",keys)
+            }
+            return action(target.put("ssh_jumps", hops).put("dns",dnsPolicyJson(dnsResolver,dnsDomainsSelected,dnsTlsName,dnsTlsPort)))
         } finally {
             files.forEach { it.delete() }
         }

@@ -182,17 +182,29 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_deviceAccess(
     let result = (|| -> Result<serde_json::Value, String> {
         let raw: String = env.get_string(&config).map_err(|e| e.to_string())?.into();
         let request: String = env.get_string(&request).map_err(|e| e.to_string())?.into();
+        // This envelope is available only to the non-exported device screen.
+        let mut config:serde_json::Value=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
+        let controls=config.as_object_mut().and_then(|o|o.remove("relay_controls"));
+        let raw=config.to_string();
         let cfg = Config::parse(&raw, "Android").map_err(|e| e.message)?;
         cfg.validate(false).map_err(|e| e.message)?;
         let server = EmbeddedServer {
             name: cfg.name, host: cfg.host, port: cfg.port, user: cfg.user,
             key_path: cfg.key_path, strict_host_key_checking: "yes".into(),
         };
+        let mut relay_controls=vec![None;cfg.ssh_jumps.len()];
+        if let Some(value)=controls {
+            let entries:Vec<Option<JumpConfig>>=serde_json::from_value(value).map_err(|e|e.to_string())?;
+            if entries.len()!=relay_controls.len(){return Err("Проверьте цепочку серверов".into())}
+            for (slot,entry) in relay_controls.iter_mut().zip(entries){
+                if let Some(hop)=entry { *slot=ssh_jumps(vec![hop])?.pop(); }
+            }
+        }
         let options = EmbeddedOptions {
             host_key_sha256: Some(cfg.host_key_sha256),
             jumps: ssh_jumps(cfg.ssh_jumps)?, ..Default::default()
         };
-        let mut reply = embedded_ssh::devices::manage(server, options, &request)?;
+        let mut reply = embedded_ssh::devices::manage_with_controls(&relay_controls,server, options, &request)?;
         if let Some(fields) = reply.as_object_mut() { fields.remove("qr_svg"); }
         Ok(reply)
     })();

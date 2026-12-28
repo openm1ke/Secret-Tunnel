@@ -1355,3 +1355,12 @@ button.appInfoButton:hover { background: var(--accent-wash); color: var(--accent
 .devicesDialog .grantFooter { display: flex; gap: 8px; flex-wrap: wrap; }
 .devicesDialog .grantFooter button { flex: 1 1 auto; min-height: 40px; }
 .devicesDialog .grantFooter .primary { flex-grow: 2; }
+
+.devicesDialog .grantFooter button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.deviceCenter, .deviceCard > section { display: grid; gap: 12px; min-width: 0; }
+.deviceCard { border: 1px solid var(--line); border-radius: 14px; padding: 4px 14px; }
+.deviceCard summary { display: flex; align-items: center; gap: 12px; }
+.deviceCard summary::-webkit-details-marker { display: none; }
+.deviceCard[open] summary > svg:last-child { transform: rotate(90deg); }
+.deviceCard > section { border-top: 1px solid var(--line); padding: 14px 0; overflow-wrap: anywhere; }
+.deviceCard > section > button { justify-self: start; }

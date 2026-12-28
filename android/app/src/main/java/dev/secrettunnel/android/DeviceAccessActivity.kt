@@ -9,6 +9,12 @@ class DeviceAccessActivity : ProfileTransferActivity()
 
 internal class DeviceAccessSession {
     var serverId = ""
+    val controls = mutableMapOf<Int,String>()
+    var center: DeviceCenter? = null
+    var expandedGroup = ""
+    var editingGroup = ""
+    var groupName = ""
+
     var registry: JSONObject? = null
     var invitation: JSONObject? = null
     var confirmation: JSONObject? = null
@@ -79,11 +85,34 @@ internal class DeviceAccessSession {
             "list" -> Unit
             else -> error(tr("Операция недоступна"))
         }
-        return store.withSshConfig(route) { config ->
+        // Save profile IDs only. Revalidate the server, account and pin on
+        // every call, even if an existing profile was edited in place.
+        fun preference(index: Int) = "device-control.$serverId.$index"
+        val selected = mutableMapOf<Int,SshEndpoint>()
+        for ((index,hop) in route.dropLast(1).withIndex()) {
+            val id = controls[index] ?: store.prefs.getString(preference(index),null) ?: continue
+            val profile = store.server(id) ?: continue
+            val candidate = SshEndpoint(profile,SettingsStore(context,id).fingerprint)
+            if (matchesControl(hop,candidate)) selected[index]=candidate
+        }
+        val result = store.withSshConfig(route, controls=selected) { config ->
             JSONObject(NativeBridge.deviceAccess(config.toString(),request.toString())).also {
                 require(!it.has("error")) { it.getString("error") }
             }
         }
+        if (op=="list" && result.optJSONObject("dashboard")?.optString("role")=="master") {
+            val block = result.optJSONObject("invitation_block")
+            val verified = block?.optInt("hop")?.minus(1) ?: route.lastIndex
+            for ((index,key) in selected) {
+                if (index < verified && controls[index]==key.profile.id) {
+                    store.prefs.edit().putString(preference(index),key.profile.id).apply()
+                } else if (index==verified && block?.optString("reason")=="management") {
+                    controls.remove(index)
+                    store.prefs.edit().remove(preference(index)).apply()
+                }
+            }
+        }
+        return result
     }
 }
 

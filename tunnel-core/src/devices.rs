@@ -95,22 +95,98 @@ impl From<RelayError> for String {
     }
 }
 
-fn relay_call(options: &EmbeddedOptions, index: usize, op: &Request) -> Result<Reply, RelayError> {
+type Controls<'a> = &'a [Option<super::EmbeddedJump>];
+fn relay_call(
+    server: &EmbeddedServer,
+    controls: Controls<'_>,
+    options: &EmbeddedOptions,
+    index: usize,
+    op: &Request,
+) -> Result<Reply, RelayError> {
     let jump = &options.jumps[index];
     let mut route = options.clone();
     route.host_key_sha256 = jump.host_key_sha256.clone();
     route.jumps.truncate(index);
-    let (rc, out, _) = super::run_on_server_blocking(
-        jump.server.clone(),
-        route,
-        MANAGE,
-        serde_json::to_vec(op).map_err(|_| RelayError::Management)?,
-        Duration::from_secs(12),
-    )
-    .map_err(RelayError::Unreachable)?;
-    if rc != 0 {
-        return Err(RelayError::Management);
-    }
+    let call = |server: EmbeddedServer, command: &str, request: &Request| {
+        let (rc, out, _) = super::run_on_server_blocking(
+            server,
+            route.clone(),
+            command,
+            serde_json::to_vec(request).map_err(|_| RelayError::Management)?,
+            Duration::from_secs(12),
+        )
+        .map_err(RelayError::Unreachable)?;
+        if rc != 0 {
+            return Err(RelayError::Management);
+        }
+        Ok(out)
+    };
+    let out = if let Some(Some(control)) = controls.get(index) {
+        let a = &jump.server;
+        let b = &control.server;
+        if a.host != b.host
+            || a.port != b.port
+            || a.user != b.user
+            || a.key_path == b.key_path
+            || jump.host_key_sha256 != control.host_key_sha256
+            || control.host_key_sha256.is_none()
+        {
+            return Err(RelayError::Management);
+        }
+        let delegated = match op {
+            Request::CheckRelay => {
+                let info = decode(&call(a.clone(), WHO, &Request::Inspect)?)
+                    .map_err(|_| RelayError::Management)?;
+                if !matches!(info.devices.as_slice(), [d] if d.relay.as_ref()==Some(&next_target(server, options, index)) && d.expires.is_none() && d.setup_until.is_none())
+                {
+                    return Err(RelayError::Management);
+                }
+                Request::CheckDelegate
+            }
+            Request::InviteRelay {
+                id,
+                name,
+                public,
+                target,
+            } => {
+                let raw = call(
+                    a.clone(),
+                    WHO,
+                    &Request::RelayProof {
+                        target: target.clone(),
+                        id: id.clone(),
+                        public: public.clone(),
+                    },
+                )?;
+                #[derive(Deserialize)]
+                struct Approval {
+                    source: String,
+                    proof: String,
+                }
+                let Approval { source, proof } =
+                    serde_json::from_str(&raw).map_err(|_| RelayError::Management)?;
+                if !valid_id(&source) || !valid_id(&proof) {
+                    return Err(RelayError::Management);
+                }
+                Request::DelegateRelay {
+                    source,
+                    proof,
+                    id: id.clone(),
+                    name: name.clone(),
+                    public: public.clone(),
+                    target: target.clone(),
+                }
+            }
+            Request::RemoveRelay { id, target } => Request::RemoveRelay {
+                id: id.clone(),
+                target: target.clone(),
+            },
+            _ => return Err(RelayError::Management),
+        };
+        call(b.clone(), MANAGE, &delegated)?
+    } else {
+        call(jump.server.clone(), MANAGE, op)?
+    };
     let reply = decode(&out).map_err(|_| RelayError::Management)?;
     if !reply.owner {
         return Err(RelayError::Management);
@@ -120,9 +196,13 @@ fn relay_call(options: &EmbeddedOptions, index: usize, op: &Request) -> Result<R
 
 // A failed capability check must not hide existing grants or block revocation.
 // Never expose remote stderr, endpoints or key paths in the list response.
-fn invitation_block(options: &EmbeddedOptions) -> Option<Value> {
+fn invitation_block(
+    server: &EmbeddedServer,
+    controls: Controls<'_>,
+    options: &EmbeddedOptions,
+) -> Option<Value> {
     for index in 0..options.jumps.len() {
-        if let Err(error) = relay_call(options, index, &Request::CheckRelay) {
+        if let Err(error) = relay_call(server, controls, options, index, &Request::CheckRelay) {
             let reason = match error {
                 RelayError::Management => "management",
                 RelayError::Unreachable(_) => "unreachable",
@@ -145,19 +225,25 @@ fn next_target(server: &EmbeddedServer, options: &EmbeddedOptions, index: usize)
     }
 }
 
-fn remove_relays(server: &EmbeddedServer, options: &EmbeddedOptions, id: &str) -> bool {
+fn remove_relays(
+    controls: Controls<'_>,
+    server: &EmbeddedServer,
+    options: &EmbeddedOptions,
+    id: &str,
+) -> bool {
     let mut clean = true;
     for index in (0..options.jumps.len()).rev() {
         let op = Request::RemoveRelay {
             id: id.into(),
             target: next_target(server, options, index),
         };
-        clean &= relay_call(options, index, &op).is_ok();
+        clean &= relay_call(server, controls, options, index, &op).is_ok();
     }
     clean
 }
 
 fn package(
+    controls: Controls<'_>,
     server: &EmbeddedServer,
     options: &EmbeddedOptions,
     pin: String,
@@ -185,6 +271,8 @@ fn package(
         let claim = fresh()?;
         let target = next_target(server, options, i);
         let reply = relay_call(
+            server,
+            controls,
             options,
             i,
             &Request::InviteRelay {
@@ -228,6 +316,16 @@ fn package(
 }
 
 pub fn manage(
+    server: EmbeddedServer,
+    options: EmbeddedOptions,
+    raw: &str,
+) -> Result<Value, String> {
+    manage_with_controls(&[], server, options, raw)
+}
+
+/// Separate management credentials are never passed to the forwarding path.
+pub fn manage_with_controls(
+    controls: Controls<'_>,
     mut server: EmbeddedServer,
     mut options: EmbeddedOptions,
     raw: &str,
@@ -250,7 +348,8 @@ pub fn manage(
     }
     if matches!(action, Action::Invite { .. }) {
         for i in 0..options.jumps.len() {
-            relay_call(&options, i, &Request::CheckRelay).map_err(|_| NEED_OWNER)?;
+            relay_call(&server, controls, &options, i, &Request::CheckRelay)
+                .map_err(|_| NEED_OWNER)?;
         }
     }
     if super::is_local_ssh_endpoint(&server.host) {
@@ -343,14 +442,14 @@ pub fn manage(
             {
                 return Err(UNSUPPORTED.into());
             }
-            match package(&server, &options, pin, &key, device) {
+            match package(controls, &server, &options, pin, &key, device) {
                 Ok(value) => Ok(value),
                 Err(e) => {
                     let rollback = run(&Request::Revoke {
                         id: device.id.clone(),
                         pending: true,
                     });
-                    if remove_relays(&server, &options, &device.id)
+                    if remove_relays(controls, &server, &options, &device.id)
                         && matches!(rollback, Ok((0, _, _)))
                     {
                         Err(e)
@@ -362,13 +461,13 @@ pub fn manage(
         }
         None => {
             if let Request::Revoke { id, .. } | Request::Remove { id, .. } = &request {
-                if !reply.owner || !remove_relays(&server, &options, id) {
+                if !reply.owner || !remove_relays(controls, &server, &options, id) {
                     return Err(PARTIAL.into());
                 }
             }
             let mut list = json!(reply);
             if reply.owner && matches!(request, Request::Registry) {
-                if let Some(block) = invitation_block(&options) {
+                if let Some(block) = invitation_block(&server, controls, &options) {
                     list["invitation_block"] = block;
                 }
             }

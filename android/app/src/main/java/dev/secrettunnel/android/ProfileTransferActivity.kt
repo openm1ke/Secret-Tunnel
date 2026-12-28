@@ -236,6 +236,9 @@ open class ProfileTransferActivity:LocalizedActivity(){
                     .show()
                 return
             }
+            !state?.editingGroup.isNullOrEmpty() -> state?.editingGroup=""
+            !state?.expandedGroup.isNullOrEmpty() -> state?.expandedGroup=""
+            state?.center != null -> state.center=null
             state?.adding == true -> state.adding=false
             state?.expanded?.isNotEmpty()==true -> state.expanded=""
             state != null && state.serverId.isNotEmpty() -> session.devices = DeviceAccessSession()
@@ -291,6 +294,71 @@ open class ProfileTransferActivity:LocalizedActivity(){
     }
     private val timer = Handler(Looper.getMainLooper())
 
+    private fun deviceCenter(state: DeviceAccessSession, center: DeviceCenter) {
+        val prefs = SettingsStore(this).prefs
+        fun alias(id:String) = prefs.getString("device-card.$id","").orEmpty()
+        if (state.editingGroup.isNotEmpty()) {
+            val id=state.editingGroup
+            text(tr("Объединить доступы"),18,true)
+            text(tr("Задайте одинаковое имя карточки для доступов одного устройства. Группировка хранится только здесь и не меняет права."))
+            field(tr("Имя карточки"), state.groupName, 2150, true) { state.groupName=it }
+            fun finish(value:String) {
+                val editor=prefs.edit()
+                if(value.isEmpty()) editor.remove("device-card.$id") else editor.putString("device-card.$id",value)
+                editor.apply()
+                state.editingGroup=""
+                state.expandedGroup=if(value.isEmpty()) "id:$id" else "alias:$value"
+                render()
+            }
+            for(existing in center.accesses.map { alias(it.id) }.distinct().filter { it.isNotBlank() && it!=alias(id) }) {
+                button(tr("В карточку · {0}",existing)) { finish(existing) }
+            }
+            button(tr("Сохранить"),true) {
+                if(validDeviceName(state.groupName)) finish(state.groupName.trim())
+                else Toast.makeText(this,tr("Укажите имя до 40 символов и выберите права доступа."),Toast.LENGTH_SHORT).show()
+            }
+            if(alias(id).isNotEmpty()) button(tr("Отделить доступ")) { finish("") }
+            button(tr("Назад")) { state.editingGroup="";render() }
+            return
+        }
+        button(tr("По серверам")) { state.center=null;state.expandedGroup="";render() }
+        text(tr("Показаны управляемые доступы. Статус на момент обновления."),14,false,palette.muted)
+        center.unavailable.forEach { text(tr("Не удалось проверить · {0}",it)) }
+        if(center.accesses.isEmpty() && center.unavailable.isEmpty()) text(tr("Приглашённых устройств пока нет."))
+        val groups=center.accesses.groupBy { row -> alias(row.id).let { if(it.isEmpty()) "id:"+row.id else "alias:$it" } }
+        for((group,rows) in groups) {
+            val main=rows.firstOrNull { !it.relay } ?: rows.first()
+            val title=alias(main.id).ifEmpty { main.name }
+            val open=state.expandedGroup==group
+            button(title+"  ·  "+tr("Доступов · {0}",rows.distinctBy { it.id }.size)+"  "+if(open)"−" else "+") {
+                state.expandedGroup=if(open)"" else group
+                render()
+            }
+            if(!open)continue
+            for((id,entries) in rows.groupBy { it.id }) {
+                val row=entries.firstOrNull { !it.relay } ?: entries.first()
+                text(row.name+" · "+id.take(8),16,true)
+                if(row.hardware.isNotBlank())text(row.hardware,14,false,palette.muted)
+                for(item in entries) {
+                    text(item.route,15,true)
+                    text(item.rights+" · "+item.status,14,false,palette.accent)
+                    button(tr("Управлять доступом")) {
+                        state.center=null
+                        state.expandedGroup=""
+                        state.serverId=item.profile
+                        state.expanded=id
+                        session.manage("list")
+                    }
+                }
+                button(tr("Объединить доступы")) {
+                    state.editingGroup=id
+                    state.groupName=alias(id)
+                    render()
+                }
+            }
+        }
+    }
+
     private fun devicesUi(state: DeviceAccessSession) {
         if (session.busy) return
         if (DeviceKeyVault(this).locked) {
@@ -305,7 +373,16 @@ open class ProfileTransferActivity:LocalizedActivity(){
             button(tr("Принять приглашение"),true) { session.devices = null; session.invitationOnly=true; render() }
             val profiles = SettingsStore(this).servers().filter { it.host.isNotBlank() }
             if (profiles.isEmpty()) text(tr("Для управления устройствами выберите прямой профиль сервера."))
-            else text(tr("Показать устройства"),18,true)
+            else {
+                button(if(state.center==null)tr("Все устройства") else tr("Обновить список"),true) {
+                    session.work { state.center = DeviceCenter.load(this) }
+                }
+                state.center?.let { center ->
+                    deviceCenter(state,center)
+                    return
+                }
+                text(tr("Показать устройства"),18,true)
+            }
             for (profile in profiles) {
                 val scoped = SettingsStore(this,profile.id)
                 val hint = when {
@@ -502,7 +579,26 @@ open class ProfileTransferActivity:LocalizedActivity(){
         }
         if (!owner) return
         list.optJSONObject("invitation_block")?.let {
-            text(invitationRestriction(it))
+            if (role!="master" || it.optString("reason")!="management") text(invitationRestriction(it))
+            if (role=="master" && it.optString("reason")=="management") {
+                val index=it.getInt("hop")-1
+                val store=SettingsStore(this)
+                val hop=runCatching { store.route(state.serverId).dropLast(1).getOrNull(index) }.getOrNull()
+                if(hop!=null) {
+                    text(tr("Для приглашения выберите отдельный профиль мастера на этом узле. Ключ пересылки останется прежним."))
+                    var offered=false
+                    for(profile in store.servers()) {
+                        val candidate=SshEndpoint(profile,SettingsStore(this,profile.id).fingerprint)
+                        if(!matchesControl(hop,candidate)) continue
+                        offered=true
+                        button(tr("Проверить мастер-доступ · {0}",profile.name)) {
+                            state.controls[index]=profile.id
+                            session.manage("list")
+                        }
+                    }
+                    if(!offered)text(tr("Попросите владельца добавить профиль мастера на промежуточном сервере."))
+                }
+            }
             return
         }
         if(!state.adding)return

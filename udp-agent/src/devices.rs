@@ -12,6 +12,7 @@ use std::{
 };
 
 const MAX_KEYS: u64 = 1024 * 1024;
+const RELAY_MARK: &str = " st-relay-v1:";
 const MARK: &str = " st-device-v1:";
 fn deny() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, "Device access denied")
@@ -61,12 +62,23 @@ fn blob(public: &str) -> io::Result<&str> {
 fn line(d: &Device, public: &str) -> io::Result<String> {
     blob(public)?;
     require(valid_id(&d.id) && d.access.valid())?;
+    if let Some(t) = &d.relay {
+        require(t.valid() && d.access.tunnel && !d.access.files)?;
+    }
+    let mark = if d.relay.is_some() { RELAY_MARK } else { MARK };
+    require(d.setup_until.is_none() || (d.relay.is_some() && d.expires.is_none()))?;
     let (kind, expiry) = match d.expires {
         Some(until) => ("invite", format!("expiry-time=\"{}\",", utc(until)?)),
-        None => ("active", String::new()),
+        None => (
+            "active",
+            match d.setup_until {
+                Some(until) => format!("expiry-time=\"{}\",", utc(until)?),
+                None => String::new(),
+            },
+        ),
     };
     Ok(format!(
-        r#"restrict,{expiry}command="exec \"$HOME/.local/bin/secret-tunnel-agent\" --device-v1 {kind} {}" {public}{MARK}{}"#,
+        r#"restrict,{expiry}command="exec \"$HOME/.local/bin/secret-tunnel-agent\" --device-v1 {kind} {}" {public}{mark}{}"#,
         d.id,
         serde_json::to_string(d)?
     ))
@@ -78,10 +90,13 @@ struct Entry<'a> {
 fn entries(text: &str) -> io::Result<Vec<Entry<'_>>> {
     let mut entries: Vec<Entry<'_>> = Vec::new();
     for raw in text.split_terminator('\n') {
-        if !raw.starts_with("restrict,") || !raw.contains(MARK) {
+        if !raw.starts_with("restrict,") || !(raw.contains(MARK) || raw.contains(RELAY_MARK)) {
             continue;
         }
-        let (part, meta) = raw.split_once(MARK).ok_or_else(deny)?;
+        let (part, meta) = raw
+            .split_once(MARK)
+            .or_else(|| raw.split_once(RELAY_MARK))
+            .ok_or_else(deny)?;
         let d: Device = serde_json::from_str(meta).map_err(|_| deny())?;
         let public = part.rsplit_once("\" ").ok_or_else(deny)?.1;
         require(line(&d, public)? == raw && !entries.iter().any(|e| e.device.id == d.id))?;
@@ -235,10 +250,51 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
             require(rows.len() < LIMIT && access.valid())?;
             let device = Device {
                 id: id()?,
+                relay: None,
+                setup_until: None,
                 access,
                 expires: Some(time + TTL),
             };
             add = Some((device, public));
+        }
+        (
+            Request::InviteRelay {
+                id,
+                name,
+                public,
+                target,
+            },
+            None,
+        ) => {
+            require(
+                rows.len() < LIMIT
+                    && valid_id(&id)
+                    && target.valid()
+                    && !rows.iter().any(|r| r.device.id == id),
+            )?;
+            let access = Access {
+                name,
+                tunnel: true,
+                files: false,
+            };
+            add = Some((
+                Device {
+                    id,
+                    access,
+                    expires: Some(time + TTL),
+                    relay: Some(target),
+                    setup_until: None,
+                },
+                public,
+            ));
+        }
+        (Request::RemoveRelay { id, target }, None) => {
+            let Some(row) = rows.iter().find(|r| r.device.id == id) else {
+                return Ok(Vec::new());
+            };
+            require(row.device.relay.as_ref() == Some(&target))?;
+            revoked_activity = Some(activity_path(dir, &row.device.id));
+            remove = Some(row.raw);
         }
         (Request::Revoke { id, pending }, None) => {
             let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
@@ -252,6 +308,26 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
             }
             remove = Some(row.raw);
         }
+        (Request::ConfirmRelay, Some(id)) => {
+            let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
+            require(
+                row.device.relay.is_some()
+                    && row.device.expires.is_none()
+                    && row.device.setup_until.is_some_and(|t| t > time),
+            )?;
+            let mut device = row.device.clone();
+            device.setup_until = None;
+            let public = row
+                .raw
+                .split_once(RELAY_MARK)
+                .and_then(|(head, _)| head.rsplit_once("\" "))
+                .ok_or_else(deny)?
+                .1;
+            let updated = original.replacen(row.raw, &line(&device, public)?, 1);
+            entries(&updated)?;
+            replace(dir, &original, &updated)?;
+            return Ok(vec![device]);
+        }
         (Request::Claim { id, public }, Some(expected)) if id == expected => {
             let row = rows.iter().find(|r| r.device.id == id).ok_or_else(deny)?;
             require(row.device.expires.is_some_and(|until| time < until))?;
@@ -259,7 +335,9 @@ fn transact(dir: &Path, request: Request, claimant: Option<&str>) -> io::Result<
             add = Some((
                 Device {
                     id,
+                    setup_until: row.device.relay.as_ref().and(row.device.expires),
                     access: row.device.access.clone(),
+                    relay: row.device.relay.clone(),
                     expires: None,
                 },
                 public,
@@ -362,10 +440,11 @@ fn request() -> io::Result<Request> {
 }
 fn active(dir: &Path, id: &str) -> io::Result<Device> {
     let data = read(dir)?;
+    let time = now()?;
     entries(&data)?
         .into_iter()
         .map(|e| e.device)
-        .find(|d| d.id == id && d.expires.is_none())
+        .find(|d| d.id == id && d.expires.is_none() && d.setup_until.is_none_or(|t| time < t))
         .ok_or_else(deny)
 }
 fn allowed(access: &Access, original: &str) -> io::Result<Vec<String>> {
@@ -400,7 +479,16 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     let dir = std::path::PathBuf::from(std::env::var_os("HOME").ok_or_else(deny)?).join(".ssh");
     if args == ["--devices-v1"] {
         let request = request()?;
-        if matches!(request, Request::ListWithActivity) {
+        if matches!(request, Request::CheckRelay) {
+            // Capability check before any invitations are issued.
+            require(transact(&dir, Request::List, None)?.len() < LIMIT)?;
+            send(true, Vec::new())?;
+        } else if matches!(request, Request::List) {
+            // Legacy clients cannot represent a fixed relay grant.
+            let mut rows = transact(&dir, Request::List, None)?;
+            rows.retain(|d| d.relay.is_none());
+            send(true, rows)?;
+        } else if matches!(request, Request::ListWithActivity) {
             send_list(true, transact(&dir, Request::List, None)?, Some(&dir))?;
         } else {
             send(true, transact(&dir, request, None)?)?;
@@ -420,6 +508,10 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     let device = active(&dir, id)?;
     if original == WHO || original == MANAGE {
         match (original.as_str(), request()?) {
+            (WHO, Request::ConfirmRelay) if device.relay.is_some() => {
+                send(false, transact(&dir, Request::ConfirmRelay, Some(id))?)?;
+                return Ok(None);
+            }
             (MANAGE, Request::ListWithActivity) => {
                 send_list(false, vec![device], Some(&dir))?;
                 return Ok(None);
@@ -428,6 +520,13 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
             _ => return Err(deny()),
         }
         send(false, vec![device])?;
+        return Ok(None);
+    }
+    if let Some(target) = device.relay.clone() {
+        require(original == RELAY)?;
+        watch(dir.clone(), device)?;
+        let _ = record_start(&dir, id);
+        forward(target)?;
         return Ok(None);
     }
     if device.access.files && original == drive_command() {
@@ -440,6 +539,39 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
     if original != agent::QUERY_COMMAND {
         let _ = record_start(&dir, id);
     }
+    watch(dir, device)?;
+    Ok(Some(flags))
+}
+
+// The peer never supplies a destination. Only the owner can provision a relay.
+fn forward(target: Target) -> io::Result<()> {
+    use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+    let mut socket = (target.host.as_str(), target.port)
+        .to_socket_addrs()?
+        .take(4)
+        .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok())
+        .ok_or_else(deny)?;
+    socket.set_nodelay(true)?;
+    let mut write = socket.try_clone()?;
+    std::thread::Builder::new()
+        .name("relay-upload".into())
+        .spawn(move || {
+            let _ = io::copy(&mut io::stdin().lock(), &mut write);
+            let _ = write.shutdown(Shutdown::Write);
+        })?;
+    // stdout is line buffered. Flush binary SSH frames immediately.
+    let mut output = io::stdout().lock();
+    let mut buffer = [0; 32768];
+    loop {
+        let n = socket.read(&mut buffer)?;
+        if n == 0 {
+            return Ok(());
+        }
+        output.write_all(&buffer[..n])?;
+        output.flush()?;
+    }
+}
+fn watch(dir: std::path::PathBuf, device: Device) -> io::Result<()> {
     // A long-lived STMUX or Drive channel must also lose access after revocation.
     std::thread::Builder::new()
         .name("device-access".into())
@@ -449,7 +581,7 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
                 std::process::exit(77);
             }
         })?;
-    Ok(Some(flags))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -524,6 +656,54 @@ mod tests {
         .unwrap();
         assert!(record_start(dir, &a.id).is_err());
         assert!(last_start(dir, &d).is_none());
+    }
+    #[test]
+    fn incomplete_relay_expires_and_cannot_be_promoted() {
+        let home = fixture();
+        let dir = home.path();
+        let id = id().unwrap();
+        let target = Target {
+            host: "127.0.0.1".into(),
+            port: 2222,
+        };
+        let pending = transact(
+            dir,
+            Request::InviteRelay {
+                id: id.clone(),
+                name: "TV".into(),
+                public: key(2),
+                target: target.clone(),
+            },
+            None,
+        )
+        .unwrap()
+        .remove(0);
+        let mut d = claim(dir, &pending, 3).unwrap().remove(0);
+        assert_eq!(d.setup_until, pending.expires);
+        assert!(transact(
+            dir,
+            Request::RemoveRelay {
+                id: id.clone(),
+                target: Target {
+                    port: 22,
+                    ..target.clone()
+                }
+            },
+            None
+        )
+        .is_err());
+        let original = read(dir).unwrap();
+        let current = line(&d, &key(3)).unwrap();
+        d.setup_until = Some(now().unwrap() - 1);
+        replace(
+            dir,
+            &original,
+            &original.replace(&current, &line(&d, &key(3)).unwrap()),
+        )
+        .unwrap();
+        assert!(active(dir, &id).is_err());
+        assert!(transact(dir, Request::ConfirmRelay, Some(&id)).is_err());
+        transact(dir, Request::RemoveRelay { id, target }, None).unwrap();
     }
     #[test]
     fn one_use_and_independent_revocation() {

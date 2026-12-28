@@ -5,7 +5,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import type { AppConfig } from "./appModel";
 
 type Rights = { tunnel: boolean; files: boolean };
-type Device = { id: string; access: Rights & { name: string }; expires: number | null };
+type Device = { setup_until?: number; relay?: {host:string; port:number}; id: string; access: Rights & { name: string }; expires: number | null };
 type Registry = { owner: boolean; devices: Device[]; last_started?: Record<string, number> };
 type Invitation = { device: Device; link: string; code: string; qr_svg: string | null };
 type Props = { config: AppConfig; close: () => void; accept: () => void; setup: () => void };
@@ -95,7 +95,7 @@ export default function DevicesDialog({ config, close, accept, setup }: Props) {
           select(event.target.value); setList(undefined); setError(""); setNotice(""); setName(""); setFiles(false); setTunnel(true);
         }}>{servers.map(s => <option key={s.id} value={s.id}>{s.jump_server_id ? (servers.find(h => h.id === s.jump_server_id)?.name ?? "…") + " → " : ""}{s.name}</option>)}</select>
       </label> : <p>{t("Для управления устройствами выберите прямой профиль сервера.")}</p>}
-      {chained && <p className="fieldNote">{t("Через цепочку можно проверить и отозвать доступ. Для приглашения нужен прямой профиль. Ключи промежуточных серверов остаются у вас.")}</p>}
+      {chained && <p className="fieldNote">{t("Для цепочки нужны обновлённые агенты и права владельца на каждом сервере. Устройство получит отдельные ключи.")}</p>}
       {busy && <p role="status">{t("Обрабатываем настройки…")}</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -127,12 +127,12 @@ export default function DevicesDialog({ config, close, accept, setup }: Props) {
           <p>{list.owner ? t("Здесь показаны только приглашённые устройства. Терминал доступен владельцу.") : t("Вам доступен только собственный профиль. Изменить права может владелец.")}</p>
           {!list.devices.length && <p>{t("Приглашённых устройств пока нет.")}</p>}
           {list.devices.map(d => <article key={d.id}>
-            <span><strong>{d.access.name}</strong> · {d.id.slice(0, 8)}<br/>{rights(d.access)} · {d.expires === null ? t("Доступ выдан") :
-              d.expires * 1000 > Date.now() ? t("Ожидает подключения") : t("Срок истёк")}
+            <span><strong>{d.access.name}</strong> · {d.id.slice(0, 8)}<br/>{d.relay ? t("Только пересылка до следующего сервера") : rights(d.access)} · {(d.setup_until ?? d.expires) === null ? t("Доступ выдан") :
+              (d.setup_until ?? d.expires ?? 0) * 1000 > Date.now() ? t("Ожидает подключения") : t("Срок истёк")}
               {!!list.last_started?.[d.id] && <small className="fieldNote"><br/>{t("Последний запуск · {0}", new Date(list.last_started[d.id] * 1000).toLocaleString())}</small>}</span>
             {list.owner && <button onClick={() => setConfirm(d)}>{d.expires !== null ? t("Отменить приглашение") : t("Отозвать доступ")}</button>}
           </article>)}
-          {list.owner && !chained && <>
+          {list.owner && <>
             <p>{t("Выберите тип устройства или введите своё название.")}</p>
             <div className="deviceKinds">{[t("Телефон"), t("Телевизор"), t("Компьютер")].map(kind =>
               <button key={kind} onClick={() => setName(kind)}>{kind}</button>)}</div>

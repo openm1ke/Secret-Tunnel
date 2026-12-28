@@ -20,7 +20,6 @@ internal class DeviceAccessSession {
         require(!DeviceKeyVault(context).locked) { tr("Сначала разблокируйте приложение") }
         val store = SettingsStore(context)
         val route = store.route(serverId)
-        require(op != "invite" || route.size == 1) { tr("Для управления устройствами выберите прямой профиль сервера.") }
         val request = JSONObject().put("op",op)
         when (op) {
             "invite" -> {

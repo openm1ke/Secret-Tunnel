@@ -75,6 +75,15 @@ internal class ProfileTransferSession(private val context: Context) {
         } finally { state.confirmation = null }
     }
 
+    var receivedFromTvPairing=false
+    fun leavePreview(){
+        preview=null
+        if(receivedFromTvPairing){
+            payload=""
+            code=""
+            receivedFromTvPairing=false
+        }
+    }
     var invitationOnly=false
     var exportIds:List<String>?=null
     var payload=""
@@ -133,6 +142,51 @@ open class ProfileTransferActivity:LocalizedActivity(){
     private lateinit var body:LinearLayout
     private val tv get()=BuildConfig.FLAVOR=="tv" || resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
     private var showCode=false
+    private var scanningTv=false
+    private var receiver:java.net.ServerSocket?=null
+    private var tvCode:Bitmap?=null
+
+    private fun stopReceiver() {
+        val server=receiver
+        receiver=null
+        tvCode=null
+        server?.close()
+    }
+    override fun onStop() {
+        if(receiver!=null) {
+            stopReceiver()
+            render()
+        }
+        super.onStop()
+    }
+
+    private fun transferError() = tr("Не удалось передать приглашение. Проверьте домашнюю сеть и откройте новый QR-код на телевизоре. Можно также использовать файл.")
+
+    private fun receiveFromPhone() {
+        val server=java.net.ServerSocket()
+        receiver=server
+        render()
+        Thread {
+            try {
+                server.bind(java.net.InetSocketAddress(TvPairing.localAddress(),0),2)
+                val (link,code)=TvPairing.receive(server) { token ->
+                    val bitmap=BarcodeEncoder().encodeBitmap(token,BarcodeFormat.QR_CODE,600,600)
+                    runOnUiThread { if(receiver===server){tvCode=bitmap;render()} }
+                }
+                runOnUiThread {
+                    if(receiver===server) {
+                        stopReceiver()
+                        session.receivedFromTvPairing=true
+                        session.payload=link
+                        session.code=code
+                        session.unlock()
+                    }
+                }
+            } catch (_:Exception) {
+                runOnUiThread { if(receiver===server){stopReceiver();session.error=transferError();render()} }
+            } finally { server.close() }
+        }.start()
+    }
     private val density get()=resources.displayMetrics.density
     private fun dp(value:Int)=(value*density).toInt()
     override fun onCreate(state:Bundle?){
@@ -155,11 +209,12 @@ open class ProfileTransferActivity:LocalizedActivity(){
     @Deprecated("Platform back")
     override fun onBackPressed() {
         if (session.busy) return
+        if (receiver != null) { stopReceiver(); render(); return }
         val state = session.devices
         when {
             showCode -> showCode = false
             state?.confirmation != null -> state.confirmation = null
-            session.preview != null -> session.preview = null
+            session.preview != null -> session.leavePreview()
             state?.invitation != null -> {
                 // Back must not inadvertently cancel or discard a live invitation.
                 android.app.AlertDialog.Builder(this)
@@ -186,8 +241,20 @@ open class ProfileTransferActivity:LocalizedActivity(){
         val frame=FrameLayout(this);frame.addView(body,FrameLayout.LayoutParams(if(tv)dp(minOf(640,resources.configuration.screenWidthDp))else -1,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL));scroll.addView(frame)
         setContentView(scroll)
         timer.removeCallbacks(expireInvitation)
+        if(receiver!=null) {
+            text(tr("На телефоне откройте приглашение и нажмите «Отправить на телевизор». Сканируйте этот QR-код в течение двух минут. Оба устройства должны быть в одной домашней сети."),14,false,palette.muted)
+            tvCode?.let { bitmap ->
+                val side = (resources.configuration.screenHeightDp - 175).coerceIn(140,320)
+                body.addView(ImageView(this).apply {
+                    setImageBitmap(bitmap)
+                    contentDescription=tr("Ожидаем телефон…")
+                }, LinearLayout.LayoutParams(-1,dp(side)))
+            }
+            button(tr("Назад")) { stopReceiver();render() }
+            return
+        }
         if (!session.busy && session.devices != null) {
-            if (session.error.isNotEmpty()) text(session.error,14,true)
+            if (session.error.isNotEmpty()) text(tr(session.error),14,false,palette.error)
             if (session.notice.isNotEmpty()) text(tr(session.notice),14,false,palette.muted)
         }
         text(if(session.devices!=null)tr("Мои устройства") else if(session.invitationOnly)tr("Принять приглашение") else if(session.exportIds==null)tr("Импортировать серверы") else tr("Поделиться серверами"),24,true)
@@ -260,6 +327,15 @@ open class ProfileTransferActivity:LocalizedActivity(){
             if (showCode) {
                 text(invite.getString("code"),20,true).apply { typeface=Typeface.MONOSPACE; isSaveEnabled=false }
             } else {
+                if(!tv && packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)){
+                    text(tr("На телевизоре откройте «Принять приглашение» → «Подключить с телефона»."),14,false,palette.muted)
+                    button(tr("Отправить на телевизор"),true){
+                        scanningTv=true
+                        IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                            .setPrompt(tr("Сканируйте код только с экрана своего телевизора"))
+                            .setBeepEnabled(false).setOrientationLocked(false).initiateScan()
+                    }
+                }
                 session.qr?.let { bitmap ->
                     body.addView(ImageView(this).apply {
                         setImageBitmap(bitmap); contentDescription=tr("Сканировать QR-код")
@@ -306,12 +382,13 @@ open class ProfileTransferActivity:LocalizedActivity(){
             val access=row.getJSONObject("access")
             val pending=!row.isNull("expires")
             val status=when {
+                !row.isNull("setup_until") -> if (row.getLong("setup_until")*1000 > System.currentTimeMillis()) tr("Ожидает подключения") else tr("Срок истёк")
                 !pending -> tr("Доступ выдан")
                 row.getLong("expires") * 1000 > System.currentTimeMillis() -> tr("Ожидает подключения")
                 else -> tr("Срок истёк")
             }
             text(access.getString("name")+" · "+row.getString("id").take(8),16,true)
-            text(deviceRights(access)+" · "+status)
+            text((if(row.isNull("relay")) deviceRights(access) else tr("Только пересылка до следующего сервера"))+" · "+status)
             val started = list.optJSONObject("last_started")?.optLong(row.getString("id")) ?: 0L
             if (started > 0) text(tr("Последний запуск · {0}",
                 java.text.DateFormat.getDateTimeInstance().format(java.util.Date(started * 1000))),14,false,palette.muted)
@@ -321,8 +398,7 @@ open class ProfileTransferActivity:LocalizedActivity(){
         }
         if (!owner) return
         if (SettingsStore(this).server(state.serverId)?.jumpServerId != null) {
-            text(tr("Через цепочку можно проверить и отозвать доступ. Для приглашения нужен прямой профиль. Ключи промежуточных серверов остаются у вас."))
-            return
+            text(tr("Для цепочки нужны обновлённые агенты и права владельца на каждом сервере. Устройство получит отдельные ключи."))
         }
         text(tr("Выберите тип устройства или введите своё название."),14,false,palette.muted)
         val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -375,6 +451,7 @@ open class ProfileTransferActivity:LocalizedActivity(){
                 text(tr("Сверьте отпечаток с владельцем. После подтверждения устройство создаст свой ключ и использует приглашение."))
             } else text(tr("Будут добавлены серверы"),20,true)
             val servers=preview.getJSONArray("servers")
+            if(invitation!=null && servers.length()>1) text(tr("Сверьте все серверы цепочки. Промежуточные ключи разрешают только пересылку к следующему серверу."))
             for(index in 0 until servers.length()){
                 val server=servers.getJSONObject(index)
                 text(server.getString("name"),18,true)
@@ -388,7 +465,13 @@ open class ProfileTransferActivity:LocalizedActivity(){
             }
             text(tr("Добавляйте только настройки от доверенного отправителя. Существующие серверы не будут заменены."))
             button(if(invitation!=null)tr("Принять приглашение") else tr("Добавить серверы"),true){session.importProfiles()}
-            button(tr("Назад")){session.preview=null;render()};return
+            button(tr("Назад")){session.leavePreview();render()};return
+        }
+        if(session.receivedFromTvPairing && !session.busy) session.leavePreview()
+        if(session.receivedFromTvPairing) return
+        if(tv && session.invitationOnly) button(tr("Подключить с телефона"),true) {
+            session.error=""
+            receiveFromPhone()
         }
         if(tv && session.invitationOnly) text(tr("На телевизоре откройте «Принять приглашение» → «Открыть файл». Перенесите файл на флешке и введите код отдельно."))
         if(!session.invitationOnly) text(tr("Приглашение создаст отдельный ключ. При обычном переносе профиля копируется существующий ключ."))
@@ -478,6 +561,21 @@ open class ProfileTransferActivity:LocalizedActivity(){
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==205){render();return}
         val scanned=IntentIntegrator.parseActivityResult(requestCode,resultCode,data)
+        if(scanned!=null && session.devices!=null) {
+            val invite=session.devices?.invitation
+            val token=scanned.contents
+            val allowed=scanningTv && token!=null && invite!=null
+            scanningTv=false
+            if(allowed && token!=null && invite!=null) session.work {
+                try {
+                    require(!DeviceKeyVault(this).locked)
+                    require(invite.getJSONObject("device").getLong("expires")*1000>System.currentTimeMillis())
+                    TvPairing.scan(token).send(invite.getString("link"),invite.getString("code"))
+                    session.notice=tr("Приглашение передано. Проверьте права на телевизоре и подтвердите подключение.")
+                } catch (_:Exception) { session.error=transferError() }
+            }
+            return
+        }
         if(scanned!=null){if(scanned.contents!=null){session.payload=scanned.contents.take(MAX_TRANSFER_BYTES+1);session.preview=null;render()};return}
         if(resultCode!=RESULT_OK)return
         val uri=data?.data?:return

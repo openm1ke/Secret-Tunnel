@@ -33,7 +33,7 @@ async page => {
         if (method === "transfer_preview") return {servers:[]};
         if (method === "device_access") {
           const {serverId, request} = args;
-          if (serverId !== "s") throw Error("Unexpected server");
+          if (serverId !== "s" && serverId !== "chain") throw Error("Unexpected server");
           (f.deviceOps ??= []).push(request);
           const device = {id:"1".repeat(32),access:{name:"Телевизор",tunnel:true,files:false},expires:null};
           if (request.op === "invite") return { device:{...device,expires:Date.now()/1000+600},link:"demo-link",code:"demo-code",qr_svg:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"></svg>' };
@@ -252,7 +252,13 @@ async page => {
   await help.getByText("Приложение не открывается",{exact:true}).click();
   await help.getByText("Нужна свежая проверка",{exact:true}).waitFor();
   await button("Серверы").click();
+  await update({config:{servers:await page.evaluate(() => {
+    const s = window.__overview.config.servers.find(s=>s.id==="s");
+    return [s,{...s,id:"chain",jump_server_id:"s",name:"Exit",host:"203.0.113.2"}];
+  })}});
   await button("Мои устройства").click();
+  await dialog.locator("select").selectOption("chain");
+  await dialog.getByText(/Для цепочки нужны/).waitFor();
   assert((await dialog.innerText()).includes("Отзыв общего ключа"),"Missing key sharing warning");
   assert(!await page.evaluate(() => window.__overview.deviceOps),"Network called before consent");
   await button("Показать устройства").click();

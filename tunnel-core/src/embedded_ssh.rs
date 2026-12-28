@@ -2633,6 +2633,7 @@ async fn connect_route_with_limit(
 }
 
 async fn handshake_via(
+    fixed_relay: bool,
     server: &EmbeddedServer,
     options: EmbeddedOptions,
     previous: Option<&client::Handle<SshClient>>,
@@ -2642,9 +2643,15 @@ async fn handshake_via(
 ) -> Result<client::Handle<SshClient>, String> {
     let result = if let Some(previous) = previous {
         progress.enter(hop, &server.name, "route_direct_tcpip");
-        let channel = previous.channel_open_direct_tcpip(&server.host, server.port.into(), "127.0.0.1", 0)
+        let channel = if fixed_relay {
+            let channel = previous.channel_open_session().await.map_err(|e|e.to_string())?;
+            channel.exec(true,secret_tunnel_mux::agent::devices::RELAY).await.map_err(|e|e.to_string())?;
+            channel
+        } else {
+            previous.channel_open_direct_tcpip(&server.host, server.port.into(), "127.0.0.1", 0)
             .await
-            .map_err(|error| format!("SSH-проброс до {}:{} отклонён или недоступен: {error}", server.host, server.port))?;
+            .map_err(|error| format!("SSH-проброс до {}:{} отклонён или недоступен: {error}", server.host, server.port))?
+        };
         progress.enter(hop, &server.name, "route_handshake");
         let stream = channel.into_stream();
         #[cfg(test)]
@@ -2687,6 +2694,7 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
     let entry = jumps.first().map(|jump| &jump.server).unwrap_or(server);
     let mut security = ssh_security::Session { hops: Vec::with_capacity(jumps.len() + 1), bootstrap_dns: entry.host.parse::<std::net::IpAddr>().is_err() };
     let mut sessions = Vec::with_capacity(jumps.len());
+    let mut fixed_relay = false;
     for (index, jump) in jumps.into_iter().enumerate() {
         let observer = ssh_security::HopObserver::new(&jump.server.name);
         security.hops.push(observer.clone());
@@ -2704,8 +2712,9 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
         let result = async {
             progress.enter(index + 1, &jump.server.name, "route_key_load");
             let identity = load_identity(&jump.server).inspect_err(|_| { progress.failed(CommandErrorKind::KeyUnavailable); })?;
-            let mut session = handshake_via(&jump.server, hop_options, sessions.last(), outer_tcp.clone(), progress, index + 1).await?;
+            let mut session = handshake_via(fixed_relay, &jump.server, hop_options, sessions.last(), outer_tcp.clone(), progress, index + 1).await?;
             progress.enter(index + 1, &jump.server.name, "route_authentication");
+            fixed_relay = identity.comment().as_bytes() == secret_tunnel_mux::agent::devices::RELAY.as_bytes();
             authenticate_ssh_observed(&jump.server, &mut session, identity, Some(progress)).await?;
             Ok::<_, String>(session)
         }.await;
@@ -2714,7 +2723,7 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
     let observer = ssh_security::HopObserver::new(&server.name);
     security.hops.push(observer.clone());
     options.security_observer = Some(observer);
-    let destination = handshake_via(server, options, sessions.last(), outer_tcp.clone(), progress, security.hops.len()).await?;
+    let destination = handshake_via(fixed_relay, server, options, sessions.last(), outer_tcp.clone(), progress, security.hops.len()).await?;
     Ok(SshRoute { destination, jumps: sessions, outer_tcp, security })
 }
 

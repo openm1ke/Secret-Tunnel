@@ -3,6 +3,24 @@ use serde::{Deserialize, Serialize};
 pub const MANAGE: &str = r#"exec "$HOME/.local/bin/secret-tunnel-agent" --devices-v1"#;
 pub const CLAIM: &str = "secret-tunnel-claim-v1";
 pub const WHO: &str = "secret-tunnel-device-v1";
+pub const RELAY: &str = "secret-tunnel-fixed-relay-v1";
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub host: String,
+    pub port: u16,
+}
+impl Target {
+    pub fn valid(&self) -> bool {
+        self.port != 0
+            && !self.host.is_empty()
+            && self.host.len() <= 253
+            && self
+                .host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-:".contains(&c))
+    }
+}
 pub const TTL: u64 = 600;
 pub const LIMIT: usize = 64;
 
@@ -37,15 +55,40 @@ pub struct Device {
     pub id: String,
     pub access: Access,
     pub expires: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<Target>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_until: Option<u64>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     List,
     ListWithActivity,
-    Invite { access: Access, public: String },
-    Revoke { id: String, pending: bool },
-    Claim { id: String, public: String },
+    CheckRelay,
+    ConfirmRelay,
+    Invite {
+        access: Access,
+        public: String,
+    },
+    InviteRelay {
+        id: String,
+        name: String,
+        public: String,
+        target: Target,
+    },
+    RemoveRelay {
+        id: String,
+        target: Target,
+    },
+    Revoke {
+        id: String,
+        pending: bool,
+    },
+    Claim {
+        id: String,
+        public: String,
+    },
     Who,
 }
 #[derive(Serialize, Deserialize)]

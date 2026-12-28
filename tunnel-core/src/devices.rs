@@ -1,6 +1,6 @@
 //! An invitation carries only a short-lived claim credential. The durable key
 //! is generated on the receiving device and never sent to the issuer or agent.
-use super::{authenticate_ssh, handshake, EmbeddedOptions, EmbeddedServer, TcpObserver};
+use super::{authenticate_ssh, EmbeddedOptions, EmbeddedServer, TcpObserver};
 use crate::profile_transfer as transfer;
 use russh::keys::ssh_key::{Algorithm, LineEnding, PrivateKey};
 use secret_tunnel_mux::agent::devices::*;
@@ -53,31 +53,117 @@ fn decode(data: &str) -> Result<Reply, String> {
     Ok(reply)
 }
 
+const PARTIAL:&str="Проверьте доступ на каждом сервере цепочки. Отзовите оставшиеся записи с тем же идентификатором.";
+const NEED_OWNER: &str =
+    "Для приглашения нужны обновлённый агент и права владельца на каждом сервере цепочки.";
+fn relay_call(options: &EmbeddedOptions, index: usize, op: &Request) -> Result<Reply, String> {
+    let jump = &options.jumps[index];
+    let mut route = options.clone();
+    route.host_key_sha256 = jump.host_key_sha256.clone();
+    route.jumps.truncate(index);
+    let (rc, out, _) = super::run_on_server_blocking(
+        jump.server.clone(),
+        route,
+        MANAGE,
+        serde_json::to_vec(op).map_err(|_| BAD)?,
+        Duration::from_secs(12),
+    )?;
+    if rc != 0 {
+        return Err(NEED_OWNER.into());
+    }
+    let reply = decode(&out)?;
+    if !reply.owner {
+        return Err(NEED_OWNER.into());
+    }
+    Ok(reply)
+}
+
+fn next_target(server: &EmbeddedServer, options: &EmbeddedOptions, index: usize) -> Target {
+    let next = options
+        .jumps
+        .get(index + 1)
+        .map(|h| &h.server)
+        .unwrap_or(server);
+    Target {
+        host: next.host.clone(),
+        port: next.port,
+    }
+}
+
+fn remove_relays(server: &EmbeddedServer, options: &EmbeddedOptions, id: &str) -> bool {
+    let mut clean = true;
+    for index in (0..options.jumps.len()).rev() {
+        let op = Request::RemoveRelay {
+            id: id.into(),
+            target: next_target(server, options, index),
+        };
+        clean &= relay_call(options, index, &op).is_ok();
+    }
+    clean
+}
+
 fn package(
     server: &EmbeddedServer,
+    options: &EmbeddedOptions,
     pin: String,
     key: &PrivateKey,
     d: &Device,
 ) -> Result<Value, String> {
+    let mut servers = Vec::new();
+    let mut parent = None;
+    let mut summary = d.clone();
+    let mut append =
+        |s: &EmbeddedServer, pin: String, key: &PrivateKey, id: String| -> Result<(), String> {
+            servers.push(transfer::Server {
+                id: id.clone(),
+                name: s.name.clone(),
+                host: s.host.clone(),
+                port: s.port,
+                user: s.user.clone(),
+                host_key_sha256: pin,
+                jump_id: parent.replace(id),
+                private_key: key.to_openssh(LineEnding::LF).map_err(|_| BAD)?.to_string(),
+            });
+            Ok(())
+        };
+    for (i, hop) in options.jumps.iter().enumerate() {
+        let claim = fresh()?;
+        let target = next_target(server, options, i);
+        let reply = relay_call(
+            options,
+            i,
+            &Request::InviteRelay {
+                id: d.id.clone(),
+                name: d.access.name.clone(),
+                public: public(&claim)?,
+                target: target.clone(),
+            },
+        )?;
+        let [row] = reply.devices.as_slice() else {
+            return Err(NEED_OWNER.into());
+        };
+        if row.id != d.id || row.relay.as_ref() != Some(&target) || row.expires.is_none() {
+            return Err(NEED_OWNER.into());
+        }
+        summary.expires = summary.expires.min(row.expires);
+        append(
+            &hop.server,
+            hop.host_key_sha256.clone().ok_or(BAD)?,
+            &claim,
+            format!("{MARK}relay{i}-{}", d.id),
+        )?;
+    }
     let mask = usize::from(d.access.tunnel) + 2 * usize::from(d.access.files);
     let id = format!("{MARK}{mask}-{}", d.id);
+    append(server, pin, key, id.clone())?;
     let doc = transfer::Document {
         version: 1,
-        roots: vec![id.clone()],
-        servers: vec![transfer::Server {
-            id,
-            name: server.name.clone(),
-            host: server.host.clone(),
-            port: server.port,
-            user: server.user.clone(),
-            host_key_sha256: pin,
-            jump_id: None,
-            private_key: key.to_openssh(LineEnding::LF).map_err(|_| BAD)?.to_string(),
-        }],
+        roots: vec![id],
+        servers,
     };
     let code = transfer::generate_code();
     let link = transfer::encrypt(&doc, &code)?.replacen(transfer::LINK_PREFIX, PREFIX, 1);
-    Ok(json!({"device":d,"link":link,"code":code,"qr_svg":transfer::qr_svg(&link)}))
+    Ok(json!({"device":summary,"link":link,"code":code,"qr_svg":transfer::qr_svg(&link)}))
 }
 
 pub fn manage(
@@ -94,17 +180,17 @@ pub fn manage(
         .clone()
         .filter(|s| transfer::valid_pin(s))
         .ok_or("Сначала проверьте и сохраните отпечаток сервера")?;
-    // Never turn a chained route into a direct invitation or transfer relay keys.
-    // Listing and revocation run over the owner's original, pinned route.
-    if !options.jumps.is_empty()
-        && (matches!(action, Action::Invite { .. })
-            || options.jumps.iter().any(|hop| {
-                !hop.host_key_sha256
-                    .as_deref()
-                    .is_some_and(transfer::valid_pin)
-            }))
-    {
-        return Err("Для управления устройствами выберите прямой профиль сервера.".into());
+    if options.jumps.iter().any(|hop| {
+        !hop.host_key_sha256
+            .as_deref()
+            .is_some_and(transfer::valid_pin)
+    }) {
+        return Err("Сначала проверьте и сохраните отпечаток сервера".into());
+    }
+    if matches!(action, Action::Invite { .. }) {
+        for i in 0..options.jumps.len() {
+            relay_call(&options, i, &Request::CheckRelay).map_err(|_| NEED_OWNER)?;
+        }
     }
     if super::is_local_ssh_endpoint(&server.host) {
         options.bind_physical_interface = false;
@@ -148,12 +234,39 @@ pub fn manage(
             let [device] = reply.devices.as_slice() else {
                 return Err(UNSUPPORTED.into());
             };
-            if !reply.owner || device.access != access || device.expires.is_none() {
+            if !reply.owner
+                || device.relay.is_some()
+                || device.setup_until.is_some()
+                || device.access != access
+                || device.expires.is_none()
+            {
                 return Err(UNSUPPORTED.into());
             }
-            package(&server, pin, &key, device)
+            match package(&server, &options, pin, &key, device) {
+                Ok(value) => Ok(value),
+                Err(e) => {
+                    let rollback = run(&Request::Revoke {
+                        id: device.id.clone(),
+                        pending: true,
+                    });
+                    if remove_relays(&server, &options, &device.id)
+                        && matches!(rollback, Ok((0, _, _)))
+                    {
+                        Err(e)
+                    } else {
+                        Err(PARTIAL.into())
+                    }
+                }
+            }
         }
-        None => Ok(json!(reply)),
+        None => {
+            if let Request::Revoke { id, .. } = &request {
+                if !reply.owner || !remove_relays(&server, &options, id) {
+                    return Err(PARTIAL.into());
+                }
+            }
+            Ok(json!(reply))
+        }
     }
 }
 
@@ -166,7 +279,7 @@ pub fn decrypt(payload: &str, code: &str) -> Result<transfer::Document, String> 
         }
         return Ok(doc);
     };
-    if rest.len() > 4096 {
+    if rest.len() > 16384 {
         return Err(BAD.into());
     }
     let doc = transfer::decrypt(&format!("{}{rest}", transfer::LINK_PREFIX), code)?;
@@ -176,14 +289,27 @@ pub fn decrypt(payload: &str, code: &str) -> Result<transfer::Document, String> 
     Ok(doc)
 }
 fn invitation(doc: &transfer::Document) -> Result<Option<(&str, bool, bool)>, String> {
-    let [s] = doc.servers.as_slice() else {
+    let Some(s) = doc.servers.last() else {
         return Ok(None);
     };
     let Some(meta) = s.id.strip_prefix(MARK) else {
         return Ok(None);
     };
     let (mask, id) = meta.split_once('-').ok_or(BAD)?;
-    if !valid_id(id) || s.jump_id.is_some() || !matches!(mask, "1" | "2" | "3") {
+    if doc.roots.as_slice() != [s.id.clone()] || doc.servers.len() > 4 {
+        return Err(BAD.into());
+    }
+    for (i, hop) in doc.servers.iter().enumerate() {
+        if hop.jump_id.as_ref() != i.checked_sub(1).map(|j| &doc.servers[j].id)
+            || (i + 1 < doc.servers.len() && hop.id != format!("{MARK}relay{i}-{id}"))
+            || doc.servers[..i]
+                .iter()
+                .any(|h| h.port == hop.port && h.host.eq_ignore_ascii_case(&hop.host))
+        {
+            return Err(BAD.into());
+        }
+    }
+    if !valid_id(id) || !matches!(mask, "1" | "2" | "3") {
         return Err(BAD.into());
     }
     Ok(Some((
@@ -200,65 +326,69 @@ pub fn preview(doc: &transfer::Document, value: &mut Value) -> Result<(), String
 }
 
 async fn exchange(
+    previous: Option<&russh::client::Handle<super::SshClient>>,
     server: &EmbeddedServer,
     pin: &str,
     key: PrivateKey,
     command: &str,
     request: Request,
-) -> Result<Device, String> {
+) -> Result<(Device, russh::client::Handle<super::SshClient>), String> {
     let options = EmbeddedOptions {
         host_key_sha256: Some(pin.to_owned()),
         bind_physical_interface: !super::is_local_ssh_endpoint(&server.host),
         ..Default::default()
     };
-    let mut session = handshake(
+    let mut session = super::handshake_via(
+        true,
         server,
-        (server.host.as_str(), server.port),
         options,
+        previous,
         Arc::new(TcpObserver::default()),
-        None,
+        &super::RouteProgress::new(1, None),
+        1,
     )
     .await?;
-    let result = async {
-        authenticate_ssh(server, &mut session, key).await?;
-        let mut channel = session.channel_open_session().await.map_err(|_| REJECTED)?;
-        channel.exec(true, command).await.map_err(|_| REJECTED)?;
-        channel
-            .data_bytes(serde_json::to_vec(&request).map_err(|_| BAD)?)
-            .await
-            .map_err(|_| REJECTED)?;
-        channel.eof().await.map_err(|_| REJECTED)?;
-        let mut out = Vec::new();
-        let mut success = false;
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                russh::ChannelMsg::Data { data } if out.len() + data.len() <= 4096 => {
-                    out.extend_from_slice(&data)
-                }
-                russh::ChannelMsg::ExitStatus { exit_status: 0 } => success = true,
-                russh::ChannelMsg::Data { .. }
-                | russh::ChannelMsg::Failure
-                | russh::ChannelMsg::ExitStatus { .. } => return Err(REJECTED.to_owned()),
-                _ => {}
+    authenticate_ssh(server, &mut session, key).await?;
+    let result = device_command(&session, command, request).await?;
+    Ok((result, session))
+}
+async fn device_command(
+    session: &russh::client::Handle<super::SshClient>,
+    command: &str,
+    request: Request,
+) -> Result<Device, String> {
+    let mut channel = session.channel_open_session().await.map_err(|_| REJECTED)?;
+    channel.exec(true, command).await.map_err(|_| REJECTED)?;
+    channel
+        .data_bytes(serde_json::to_vec(&request).map_err(|_| BAD)?)
+        .await
+        .map_err(|_| REJECTED)?;
+    channel.eof().await.map_err(|_| REJECTED)?;
+    let mut out = Vec::new();
+    let mut success = false;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            russh::ChannelMsg::Data { data } if out.len() + data.len() <= 4096 => {
+                out.extend_from_slice(&data)
             }
+            russh::ChannelMsg::ExitStatus { exit_status: 0 } => success = true,
+            russh::ChannelMsg::Data { .. }
+            | russh::ChannelMsg::Failure
+            | russh::ChannelMsg::ExitStatus { .. } => return Err(REJECTED.to_owned()),
+            _ => {}
         }
-        if !success {
-            return Err(REJECTED.to_owned());
-        }
-        let reply = decode(std::str::from_utf8(&out).map_err(|_| REJECTED)?)?;
-        let [device] = reply.devices.as_slice() else {
-            return Err(REJECTED.into());
-        };
-        if reply.owner || device.expires.is_some() {
-            return Err(REJECTED.into());
-        }
-        Ok(device.clone())
     }
-    .await;
-    let _ = session
-        .disconnect(russh::Disconnect::ByApplication, "", "English")
-        .await;
-    result
+    if !success {
+        return Err(REJECTED.to_owned());
+    }
+    let reply = decode(std::str::from_utf8(&out).map_err(|_| REJECTED)?)?;
+    let [device] = reply.devices.as_slice() else {
+        return Err(REJECTED.into());
+    };
+    if reply.owner || device.expires.is_some() {
+        return Err(REJECTED.into());
+    }
+    Ok(device.clone())
 }
 
 /// Call only after explicit confirmation of the decrypted preview.
@@ -266,45 +396,88 @@ pub fn accept(doc: &mut transfer::Document) -> Result<(), String> {
     let Some((id, tunnel, files)) = invitation(doc)? else {
         return Ok(());
     };
-    let s = &doc.servers[0];
-    let server = EmbeddedServer {
-        name: s.name.clone(),
-        host: s.host.clone(),
-        port: s.port,
-        user: s.user.clone(),
-        key_path: String::new(),
-        strict_host_key_checking: "yes".into(),
-    };
-    let temporary = PrivateKey::from_openssh(&s.private_key).map_err(|_| BAD)?;
-    if temporary.algorithm() != Algorithm::Ed25519 || temporary.is_encrypted() {
-        return Err(BAD.into());
-    }
-    let key = fresh()?;
-    let request = Request::Claim {
-        id: id.to_owned(),
-        public: public(&key)?,
-    };
+    let id = id.to_owned();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| REJECTED)?;
-    runtime.block_on(async {
+    let keys = runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(45), async {
-            let d = exchange(&server, &s.host_key_sha256, temporary, CLAIM, request).await?;
-            if d.id != id || d.access.tunnel != tunnel || d.access.files != files {
-                return Err(REJECTED.to_owned());
+            let mut sessions = Vec::new();
+            let mut keys = Vec::new();
+            for (i, s) in doc.servers.iter().enumerate() {
+                let server = EmbeddedServer {
+                    name: s.name.clone(),
+                    host: s.host.clone(),
+                    port: s.port,
+                    user: s.user.clone(),
+                    key_path: String::new(),
+                    strict_host_key_checking: "yes".into(),
+                };
+                let temporary = PrivateKey::from_openssh(&s.private_key).map_err(|_| BAD)?;
+                if temporary.algorithm() != Algorithm::Ed25519 || temporary.is_encrypted() {
+                    return Err(BAD.to_string());
+                }
+                let mut key = fresh()?;
+                let expected = doc.servers.get(i + 1).map(|next| Target {
+                    host: next.host.clone(),
+                    port: next.port,
+                });
+                let request = Request::Claim {
+                    id: id.clone(),
+                    public: public(&key)?,
+                };
+                let (d, claim) = exchange(
+                    sessions.last(),
+                    &server,
+                    &s.host_key_sha256,
+                    temporary,
+                    CLAIM,
+                    request,
+                )
+                .await?;
+                drop(claim);
+                if d.id != id
+                    || d.relay != expected
+                    || (expected.is_none()
+                        && (d.access.tunnel != tunnel || d.access.files != files))
+                {
+                    return Err(REJECTED.into());
+                }
+                let (verified, live) = exchange(
+                    sessions.last(),
+                    &server,
+                    &s.host_key_sha256,
+                    key.clone(),
+                    WHO,
+                    Request::Who,
+                )
+                .await?;
+                if verified != d {
+                    return Err(REJECTED.into());
+                }
+                sessions.push(live);
+                if expected.is_some() {
+                    key.set_comment(RELAY);
+                }
+                keys.push(key.to_openssh(LineEnding::LF).map_err(|_| BAD)?);
             }
-            let verified =
-                exchange(&server, &s.host_key_sha256, key.clone(), WHO, Request::Who).await?;
-            if verified != d {
-                return Err(REJECTED.to_owned());
+            // Confirm from the exit back to the first hop. A failed exit
+            // leaves only relay keys expiring at the invitation deadline.
+            for i in (0..sessions.len() - 1).rev() {
+                let d = device_command(&sessions[i], WHO, Request::ConfirmRelay).await?;
+                if d.id != id || d.setup_until.is_some() || d.relay.is_none() {
+                    return Err(REJECTED.into());
+                }
             }
-            Ok(())
+            Ok(keys)
         })
         .await
         .map_err(|_| REJECTED)?
         .map_err(|_| REJECTED)
     })?;
-    doc.servers[0].replace_key(key.to_openssh(LineEnding::LF).map_err(|_| BAD)?.to_string());
+    for (server, key) in doc.servers.iter_mut().zip(keys) {
+        server.replace_key(key.to_string());
+    }
     Ok(())
 }

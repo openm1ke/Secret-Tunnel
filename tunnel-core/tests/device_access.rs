@@ -41,7 +41,8 @@ impl server::Handler for Handler {
             if row == public {
                 self.role = vec!["--devices-v1".into()];
             } else if row.starts_with("restrict,")
-                && row.contains(&format!("\" {public} st-device-v1:"))
+                && (row.contains(&format!("\" {public} st-device-v1:"))
+                    || row.contains(&format!("\" {public} st-relay-v1:")))
             {
                 let forced = row
                     .split_once(" --device-v1 ")
@@ -80,7 +81,10 @@ impl server::Handler for Handler {
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
-        if self.role.len() != 1 || host != "exit.invalid" || port != u32::from(self.target) {
+        if self.role.len() != 1
+            || !matches!(host, "exit.invalid" | "127.0.0.1")
+            || port != u32::from(self.target)
+        {
             return Ok(());
         }
         let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", self.target)).await?;
@@ -108,6 +112,34 @@ impl server::Handler for Handler {
             .env("SSH_ORIGINAL_COMMAND", command);
         let mut stream = self.channel.take().unwrap().into_stream();
         session.channel_success(id)?;
+        if command == agent::devices::RELAY {
+            let mut child = process.spawn().unwrap();
+            let mut input = child.stdin.take().unwrap();
+            let mut output = child.stdout.take().unwrap();
+            let (mut reader, writer) = tokio::io::split(stream);
+            tokio::spawn(async move {
+                let mut buf = [0; 8192];
+                while let Ok(n) = reader.read(&mut buf).await {
+                    if n == 0 || input.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+            });
+            let rt = tokio::runtime::Handle::current();
+            std::thread::spawn(move || {
+                let _guard = rt.enter();
+                let mut writer = writer;
+                let mut buf = [0; 8192];
+                while let Ok(n) = std::io::Read::read(&mut output, &mut buf) {
+                    if n == 0 || rt.block_on(writer.write_all(&buf[..n])).is_err() {
+                        break;
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
+            return Ok(());
+        }
         let handle = session.handle();
         tokio::spawn(async move {
             let mut input = Vec::new();
@@ -167,9 +199,17 @@ fn pair_approve_use_and_revoke() {
         owner.to_openssh(LineEnding::LF).unwrap().as_bytes(),
     )
     .unwrap();
-    let listener = rt
-        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-        .unwrap();
+    // ADB reverse must reserve this port on Android as well. Stay outside
+    // Android's ephemeral client range to avoid colliding with recent flows.
+    let listen = || {
+        (21000u16..21100)
+            .find_map(|port| {
+                rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port)))
+                    .ok()
+            })
+            .expect("free lab port")
+    };
+    let listener = listen();
     let server = EmbeddedServer {
         name: "Demo".into(),
         host: "127.0.0.1".into(),
@@ -216,7 +256,7 @@ fn pair_approve_use_and_revoke() {
     };
     let list = json!({"op":"list"});
     let invite = json!({"op":"invite","access":{"name":"Телефон","tunnel":true,"files":false}});
-    // Never package a relay key or silently invite via a direct connection.
+    // Repeated endpoints and missing pins must fail before an invitation is issued.
     for relay_pin in [None, Some(pin.clone())] {
         let options = EmbeddedOptions {
             host_key_sha256: Some(pin.clone()),
@@ -227,16 +267,175 @@ fn pair_approve_use_and_revoke() {
             ..Default::default()
         };
         let rejected = |op: &Value| {
-            assert!(
-                devices::manage(server.clone(), options.clone(), &op.to_string())
-                    .unwrap_err()
-                    .contains("прямой профиль")
-            );
+            assert!(devices::manage(server.clone(), options.clone(), &op.to_string()).is_err());
         };
         rejected(&invite);
         if relay_pin.is_none() {
             rejected(&list);
         }
+    }
+    let launch_relay = |target: u16| {
+        let relay_home = tempfile::tempdir().unwrap();
+        let relay_root = relay_home.path().to_owned();
+        fs::create_dir(relay_root.join(".ssh")).unwrap();
+        fs::write(relay_root.join(".ssh/authorized_keys"), &initial).unwrap();
+        let entry = listen();
+        let relay = EmbeddedServer {
+            port: entry.local_addr().unwrap().port(),
+            ..server.clone()
+        };
+        let relay_host = fresh();
+        let relay_pin = relay_host
+            .public_key()
+            .fingerprint(HashAlg::Sha256)
+            .to_string();
+
+        rt.spawn(async move {
+            let config = Arc::new(server::Config {
+                keys: vec![relay_host],
+                ..Default::default()
+            });
+            while let Ok((socket, _)) = entry.accept().await {
+                let handler = Handler {
+                    home: relay_root.clone(),
+                    role: vec![],
+                    channel: None,
+                    target,
+                };
+                let config = config.clone();
+                tokio::spawn(async move {
+                    if let Ok(session) = server::run_stream(config, socket, handler).await {
+                        let _ = session.await;
+                    }
+                });
+            }
+        });
+        (relay_home, relay, relay_pin)
+    };
+    let (relay_home, relay, relay_pin) = launch_relay(server.port);
+    let route = |key: &str| {
+        let mut hop = relay.clone();
+        hop.key_path = key.to_string();
+        EmbeddedOptions {
+            host_key_sha256: Some(pin.clone()),
+            jumps: vec![EmbeddedJump {
+                server: hop,
+                host_key_sha256: Some(relay_pin.clone()),
+            }],
+            ..Default::default()
+        }
+    };
+    let manage =
+        |op: Value| devices::manage(server.clone(), route(&relay.key_path), &op.to_string());
+    // A bad exit pin must leave only a time-limited relay. The owner
+    // cancels the still-pending exit and cleans up the partial activation.
+    let partial = manage(invite.clone()).unwrap();
+    let mut broken = devices::decrypt(
+        partial["link"].as_str().unwrap(),
+        partial["code"].as_str().unwrap(),
+    )
+    .unwrap();
+    broken.servers[1].host_key_sha256 = relay_pin.clone();
+    assert!(devices::accept(&mut broken).is_err());
+    let partial_id = partial["device"]["id"].as_str().unwrap();
+    let relay_list = devices::manage(
+        relay.clone(),
+        EmbeddedOptions {
+            host_key_sha256: Some(relay_pin.clone()),
+            ..Default::default()
+        },
+        &list.to_string(),
+    )
+    .unwrap();
+    assert_eq!(relay_list["devices"][0]["id"], partial_id);
+    assert!(relay_list["devices"][0]["setup_until"].is_u64());
+    manage(json!({"op":"revoke","id":partial_id,"pending":true})).unwrap();
+    assert_eq!(
+        fs::read_to_string(relay_home.path().join(".ssh/authorized_keys")).unwrap(),
+        initial
+    );
+    assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
+    let chain = manage(invite.clone()).unwrap();
+    let link = chain["link"].as_str().unwrap();
+    let code = chain["code"].as_str().unwrap();
+    let mut doc = devices::decrypt(link, code).unwrap();
+    assert_eq!(doc.servers.len(), 2);
+    for hop in &doc.servers {
+        assert_ne!(
+            PrivateKey::from_openssh(&hop.private_key)
+                .unwrap()
+                .public_key(),
+            owner.public_key()
+        );
+    }
+    devices::accept(&mut doc).unwrap();
+    assert!(devices::accept(&mut devices::decrypt(link, code).unwrap()).is_err());
+    let mut new_profiles = Vec::new();
+    for (i, s) in doc.servers.iter().enumerate() {
+        let path = home.join(format!("guest-{i}"));
+        fs::write(&path, &s.private_key).unwrap();
+        new_profiles.push(path.display().to_string());
+    }
+    let endpoint = EmbeddedServer {
+        key_path: new_profiles[1].clone(),
+        ..server.clone()
+    };
+    let via_guest =
+        || devices::manage(endpoint.clone(), route(&new_profiles[0]), &list.to_string());
+    assert_eq!(via_guest().unwrap()["owner"], false);
+    let cancel = json!({"op":"revoke","id":chain["device"]["id"],"pending":true});
+    assert!(manage(cancel).is_err());
+    assert_eq!(via_guest().unwrap()["owner"], false);
+    manage(json!({"op":"revoke","id":chain["device"]["id"],"pending":false})).unwrap();
+    assert_eq!(
+        fs::read_to_string(relay_home.path().join(".ssh/authorized_keys")).unwrap(),
+        initial
+    );
+    assert_eq!(fs::read_to_string(&keys).unwrap(), initial);
+    // Exercise the full supported depth, including activation in reverse order.
+    let (middle_dir, middle, middle_pin) = launch_relay(relay.port);
+    let (outer_dir, outer, outer_pin) = launch_relay(middle.port);
+    let mut full = route(&relay.key_path);
+    for (node, fingerprint) in [(middle, middle_pin), (outer, outer_pin)] {
+        full.jumps.insert(
+            0,
+            EmbeddedJump {
+                server: node,
+                host_key_sha256: Some(fingerprint),
+            },
+        );
+    }
+    let full_owner = |op: Value| devices::manage(server.clone(), full.clone(), &op.to_string());
+    let package = full_owner(invite.clone()).unwrap();
+    let mut grant = devices::decrypt(
+        package["link"].as_str().unwrap(),
+        package["code"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(grant.servers.len(), 4);
+    devices::accept(&mut grant).unwrap();
+    let mut full_guest = full.clone();
+    let mut destination = server.clone();
+    for (i, s) in grant.servers.iter().enumerate() {
+        let path = home.join(format!("long-{i}"));
+        fs::write(&path, &s.private_key).unwrap();
+        let node = if i < 3 {
+            &mut full_guest.jumps[i].server
+        } else {
+            &mut destination
+        };
+        node.key_path = path.display().to_string();
+    }
+    assert_eq!(
+        devices::manage(destination, full_guest, &list.to_string()).unwrap()["owner"],
+        false
+    );
+    full_owner(json!({"op":"revoke","id":package["device"]["id"],"pending":false})).unwrap();
+    for dir in [&outer_dir, &middle_dir, &relay_home] {
+        assert_eq!(
+            fs::read_to_string(dir.path().join(".ssh/authorized_keys")).unwrap(),
+            initial
+        );
     }
     let wrong = fresh()
         .public_key()
@@ -399,35 +598,50 @@ fn pair_approve_use_and_revoke() {
         .success());
     assert_eq!(send(&server, list).unwrap()["devices"], json!([]));
     if let Ok(serial) = std::env::var("ST_DEVICE_TEST_EMULATOR") {
-        let issued = send(
-            &server,
-            json!({"op":"invite","access":{"name":"Android","tunnel":false,"files":true}}),
-        )
-        .unwrap();
-        let mut bridge = Command::new("bash")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../scripts/test-device-invite-android.sh"
-            ))
-            .arg(serial)
-            .arg(server.port.to_string())
-            .stdin(Stdio::piped())
-            .spawn()
+        for chained in [false, true] {
+            let issue =
+                json!({"op":"invite","access":{"name":"Android","tunnel":false,"files":true}});
+            let issued = if chained {
+                manage(issue)
+            } else {
+                send(&server, issue)
+            }
             .unwrap();
-        let data = json!({"link":issued["link"], "code":issued["code"]});
-        bridge
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(data.to_string().as_bytes())
+            let mut bridge = Command::new("bash")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../scripts/test-device-invite-android.sh"
+                ))
+                .arg(&serial)
+                .arg(if chained { relay.port } else { server.port }.to_string())
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let data = json!({"chained":chained,"link":issued["link"], "code":issued["code"]});
+            bridge
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(data.to_string().as_bytes())
+                .unwrap();
+            assert!(bridge.wait().unwrap().success());
+            let id = issued["device"]["id"].as_str().unwrap();
+            assert_eq!(
+                send(&server, json!({"op":"list"})).unwrap()["devices"][0]["expires"],
+                Value::Null
+            );
+            let revoke = json!({"op":"revoke","id":id,"pending":false});
+            if chained {
+                manage(revoke)
+            } else {
+                send(&server, revoke)
+            }
             .unwrap();
-        assert!(bridge.wait().unwrap().success());
-        let id = issued["device"]["id"].as_str().unwrap();
-        assert_eq!(
-            send(&server, json!({"op":"list"})).unwrap()["devices"][0]["expires"],
-            Value::Null
-        );
-        send(&server, json!({"op":"revoke","id":id,"pending":false})).unwrap();
+            assert_eq!(
+                fs::read_to_string(relay_home.path().join(".ssh/authorized_keys")).unwrap(),
+                initial
+            );
+        }
     }
     assert_eq!(fs::read_to_string(keys).unwrap(), initial);
 }

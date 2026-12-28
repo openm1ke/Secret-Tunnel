@@ -55,12 +55,33 @@ class DeviceAccessTest {
         try {
             assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
             click(tr("Принять приглашение"))
-            test.runOnMainSync {
-                val fields = controls().filterIsInstance<EditText>()
-                fields[0].setText(link)
-                fields[1].setText(code)
+            if (BuildConfig.FLAVOR == "tv") {
+                click(tr("Подключить с телефона"))
+                lateinit var image:android.graphics.Bitmap
+                await("Missing TV QR") {
+                    val view = controls().filterIsInstance<android.widget.ImageView>()
+                        .find { it.contentDescription == tr("Ожидаем телефон…") }
+                    val bitmap = (view?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                    if (bitmap != null) image=bitmap
+                    bitmap != null
+                }
+                val pixels=IntArray(image.width*image.height)
+                image.getPixels(pixels,0,image.width,0,0,image.width,image.height)
+                val source=com.google.zxing.RGBLuminanceSource(image.width,image.height,pixels)
+                val qr=com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source))
+                val text=com.google.zxing.qrcode.QRCodeReader().decode(qr).text
+                val wrong=text.substringBeforeLast('|')+"|"+"A".repeat(43)
+                assertTrue(runCatching { TvPairing.scan(wrong).send(link,code) }.isFailure)
+                TvPairing.scan(text).send(link,code)
+                assertTrue(runCatching { TvPairing.scan(text).send(link,code) }.isFailure)
+            } else {
+                test.runOnMainSync {
+                    val fields = controls().filterIsInstance<EditText>()
+                    fields[0].setText(link)
+                    fields[1].setText(code)
+                }
+                click(tr("Расшифровать и проверить"))
             }
-            click(tr("Расшифровать и проверить"))
             await("Missing verified preview") {
                 val labels=controls().filterIsInstance<TextView>().map { it.text.toString() }
                 tr("Файлы") in labels && labels.any { it.startsWith("SHA256:") } && tr("Туннель") !in labels
@@ -68,7 +89,10 @@ class DeviceAccessTest {
             assertTrue(store.servers().none { it.host.isNotBlank() })
             click(tr("Принять приглашение"))
             await("Failed to save device") { controls().filterIsInstance<Button>().any { it.text.toString()==tr("Готово") } }
-            val guest = store.servers().single { it.host=="127.0.0.1" }
+            val profiles=store.servers().filter { it.host=="127.0.0.1" }
+            val chained=input.optBoolean("chained")
+            assertEquals(if(chained) 2 else 1,profiles.size)
+            val guest = profiles.single { (it.jumpServerId!=null)==chained }
             assertEquals(before.map { it.id },store.proxies().map { it.id })
             val access = DeviceAccessSession().apply { serverId=guest.id }
             val list = access.request(context,"list")
@@ -77,7 +101,7 @@ class DeviceAccessTest {
             assertTrue(JSONObject(NativeBridge.transferUnlock(link,code,false)).has("error"))
         } finally {
             test.runOnMainSync { activity.finish() }
-            for (guest in store.servers().filter { it.host=="127.0.0.1" }) {
+            for (guest in store.servers().filter { it.host=="127.0.0.1" }.sortedBy { it.jumpServerId==null }) {
                 store.proxies().filter { it.serverId==guest.id }.forEach { store.deleteProxy(it.id) }
                 store.deleteServer(guest.id)
             }

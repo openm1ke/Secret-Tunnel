@@ -462,11 +462,24 @@ impl Relay {
                 self.readers.spawn(async move {
                     let mut processed=0u32;
                     loop {
-                        let (packet,source)=tokio::select! {packet=buffers.recv(&receive)=>packet?,_=sender.closed()=>return Ok(())};
-                        let known=allowed.lock().unwrap().get_mut(&source).is_some_and(|last|{if last.elapsed()<Duration::from_secs(120){*last=Instant::now();true}else{false}});
-                        if !known{continue;}
-                        *activity.lock().unwrap()=Instant::now();
-                        let packet=match udp_protocol::encode_packet(source,&packet){Ok(packet)=>packet,Err(_)=>continue};
+                        let packet = tokio::select! {
+                            result = buffers.recv_with(&receive, |payload, source| {
+                                let known = allowed.lock().unwrap().get_mut(&source).is_some_and(|last| {
+                                    if last.elapsed() >= Duration::from_secs(120) {
+                                        return false;
+                                    }
+                                    *last = Instant::now();
+                                    true
+                                });
+                                if !known {
+                                    return None;
+                                }
+                                *activity.lock().unwrap() = Instant::now();
+                                udp_protocol::encode_packet(source, payload).ok()
+                            }) => result?,
+                            _ = sender.closed() => return Ok(()),
+                        };
+                        let Some(packet) = packet else { continue };
                         sender.try_send_datagram(packet).map_err(io::Error::other)?;
                         processed+=1;if processed%32==0{tokio::task::yield_now().await;}
                     }
@@ -894,6 +907,26 @@ mod dns_tests {
         packet.extend_from_slice(&port.to_be_bytes());
         packet.extend_from_slice(payload);
         packet
+    }
+
+    #[tokio::test]
+    async fn udp_reply_is_framed_only_for_a_known_source() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let bench = bench(Duration::ZERO).await;
+            let target = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let addr = target.local_addr().unwrap();
+            let mut flow = bench.client.open(FlowKind::Udp, vec![]).await.unwrap();
+            flow.sender().send(udp_protocol::encode_packet(addr, b"request").unwrap()).await.unwrap();
+            let mut data = [0; 32];
+            let (_, peer) = target.recv_from(&mut data).await.unwrap();
+            other.send_to(b"unexpected", peer).await.unwrap();
+            for reply in [b"answer".as_slice(), b"x"] {
+                target.send_to(reply, peer).await.unwrap();
+                let frame = flow.recv().await.unwrap().unwrap();
+                assert_eq!(&*frame, udp_protocol::encode_packet(addr, reply).unwrap());
+            }
+        }).await.unwrap();
     }
 
     #[tokio::test]

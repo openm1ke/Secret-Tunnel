@@ -52,6 +52,17 @@ impl Default for DatagramBuffers {
 }
 impl DatagramBuffers {
     pub async fn recv(&self, socket: &UdpSocket) -> io::Result<(Vec<u8>, SocketAddr)> {
+        self.recv_with(socket, |data, peer| (data.to_vec(), peer))
+            .await
+    }
+
+    /// Build the owned result directly from the scratch buffer. Keep the
+    /// callback short: it holds one pool permit, but not the pool lock.
+    pub async fn recv_with<T>(
+        &self,
+        socket: &UdpSocket,
+        map: impl FnOnce(&[u8], SocketAddr) -> T,
+    ) -> io::Result<T> {
         loop {
             socket.readable().await?;
             let _permit = self
@@ -68,15 +79,13 @@ impl DatagramBuffers {
                 .pop()
                 .unwrap_or_else(|| vec![0; 65535]);
             let result = socket.try_recv_from(&mut buffer);
-            let result = match result {
-                Ok((n, peer)) => Ok((buffer[..n].to_vec(), peer)),
-                Err(error) => Err(error),
-            };
-            self.0.buffers.lock().unwrap().push(buffer);
-            match result {
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
-                result => return result,
+            if matches!(&result, Err(e) if e.kind() == io::ErrorKind::WouldBlock) {
+                self.0.buffers.lock().unwrap().push(buffer);
+                continue;
             }
+            let mapped = result.map(|(n, peer)| map(&buffer[..n], peer));
+            self.0.buffers.lock().unwrap().push(buffer);
+            return mapped;
         }
     }
 }
@@ -86,6 +95,30 @@ mod tests {
     use super::*;
     use crate::{Config, Endpoint, FlowKind, Role};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn rejected_and_short_datagrams_do_not_leak_bytes_or_scratch_slots() {
+        let pool = DatagramBuffers::default();
+        let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let dest = receiver.local_addr().unwrap();
+        let source = socket.local_addr().unwrap();
+        for size in [8192, 0, 1, 160, 1200] {
+            let data = vec![size as u8; size];
+            socket.send_to(&data, dest).await.unwrap();
+            let result = pool
+                .recv_with(&receiver, |payload, peer| {
+                    assert_eq!(peer, source);
+                    assert_eq!(payload, data);
+                    (size != 8192).then(|| payload.len())
+                })
+                .await
+                .unwrap();
+            assert_eq!(result, (size != 8192).then_some(size));
+            assert_eq!(pool.0.slots.available_permits(), 16);
+            assert_eq!(pool.0.buffers.lock().unwrap().len(), 1);
+        }
+    }
 
     #[tokio::test]
     async fn stalled_udp_sends_have_a_deadline_and_cancel_releases_held_credit() {

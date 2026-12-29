@@ -2098,7 +2098,7 @@ async fn handshake<A: ToSocketAddrs>(
         }
     }
     let stream = ObservedStream::new(stream, observer);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     let stream = if progress.is_some_and(|route| route.total > 1) {
         stream.jump()
     } else {
@@ -2786,6 +2786,8 @@ async fn handle_socks_client(
         return Ok(());
     }
 
+    // A final short SOCKS write must not wait for the local peer's delayed ACK.
+    let _ = stream.set_nodelay(true);
     let requested = request.host.clone();
     let mut observation = observations.as_ref().filter(|scope| scope.token() != 0).and_then(|scope| scope.begin(crate::connection_observations::Draft {
         protocol: "TCP".into(), destination: Some(request.host.clone()), port: Some(request.port),
@@ -3345,6 +3347,11 @@ mod udp_association_tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let mut socket = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
             let (stream, peer) = listener.accept().await.unwrap();
+            // Observe the accepted side, not the SOCKS application's socket.
+            let std_stream = stream.into_std().unwrap();
+            std_stream.set_nodelay(false).unwrap();
+            let option_check = std_stream.try_clone().unwrap();
+            let stream = TcpStream::from_std(std_stream).unwrap();
             let transport = client.clone();
             let task = tokio::spawn(async move {
                 handle_socks_client(stream, peer, transport, Arc::new(TrafficCounters::default()), &Default::default(), DatagramBuffers::default(), false,
@@ -3358,6 +3365,10 @@ mod udp_association_tests {
             socket.write_all(&request).await.unwrap();
             let mut reply = [0; 10]; socket.read_exact(&mut reply).await.unwrap();
             assert_eq!(reply[1], expected);
+            if expected == 0 {
+                assert!(option_check.nodelay().unwrap());
+            }
+            drop(option_check);
             drop(socket);
             task.await.unwrap().unwrap();
             if expected == 8 { assert_eq!(client.snapshot().peak, 0); }

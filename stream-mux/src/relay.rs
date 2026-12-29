@@ -17,25 +17,42 @@ where
     let sender = flow.sender();
     let (mut read, mut write) = tokio::io::split(stream);
     let upload = async {
-        let mut buffer = vec![0; TCP_CHUNK];
+        let mut buffer = Vec::with_capacity(TCP_CHUNK);
         loop {
-            let count = read.read(&mut buffer).await.map_err(|e| format!("socket read: {e}"))?;
+            let count = (&mut read)
+                .take(TCP_CHUNK as u64)
+                .read_buf(&mut buffer)
+                .await
+                .map_err(|e| format!("socket read: {e}"))?;
             if count == 0 {
                 sender.eof().await?;
                 return Ok::<_, String>(());
             }
-            sender.send(buffer[..count].to_vec()).await?;
+            // A short read must not pin 16 KiB against a tiny byte reservation.
+            if count == TCP_CHUNK {
+                sender.send(buffer).await?;
+                buffer = Vec::with_capacity(TCP_CHUNK);
+            } else {
+                sender.send(buffer.clone()).await?;
+                buffer.clear();
+            }
             counted(Direction::Upload, count);
         }
     };
     let download = async {
         while let Some(packet) = flow.recv().await? {
-            write.write_all(&packet).await.map_err(|e| format!("socket write: {e}"))?;
+            write
+                .write_all(&packet)
+                .await
+                .map_err(|e| format!("socket write: {e}"))?;
             counted(Direction::Download, packet.len());
             // Drop/credit happens after write_all, never upon wire receipt.
             drop(packet);
         }
-        write.shutdown().await.map_err(|e| format!("socket shutdown: {e}"))
+        write
+            .shutdown()
+            .await
+            .map_err(|e| format!("socket shutdown: {e}"))
     };
     // Cancellation must interrupt local socket IO too, not only Flow::recv.
     // Dropping the joined futures releases a Received packet held by write_all.
@@ -45,4 +62,51 @@ where
         result = async { tokio::try_join!(upload, download) } => { result?; }
     }
     flow.finish().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Config, Endpoint, FlowKind, Role};
+    use std::time::Duration;
+    use tokio::io::duplex;
+
+    #[tokio::test]
+    async fn alternating_reads_return_all_credits_and_keep_reverse_half_open() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (a, b) = duplex(4096);
+            let (client, server) = tokio::join!(
+                Endpoint::start(a, Role::Client, Config::default()),
+                Endpoint::start(b, Role::Server, Config::default())
+            );
+            let (client, server) = (client.unwrap(), server.unwrap());
+            let (left, mut right) = tokio::join!(client.open(FlowKind::Tcp, vec![]), async {
+                let f = server.accept().await.unwrap().flow;
+                f.accept().unwrap();
+                f
+            });
+            let mut left = left.unwrap();
+            let (mut app, mut socket) = duplex(TCP_CHUNK);
+            let task = tokio::spawn(async move { relay(&mut left, &mut socket, |_, _| {}).await });
+            for (i, n) in [TCP_CHUNK, 3, TCP_CHUNK, 1, TCP_CHUNK - 1, TCP_CHUNK]
+                .into_iter()
+                .enumerate()
+            {
+                let data = vec![i as u8; n];
+                app.write_all(&data).await.unwrap();
+                assert_eq!(&*right.recv().await.unwrap().unwrap(), &data);
+            }
+            app.shutdown().await.unwrap();
+            assert!(right.recv().await.unwrap().is_none());
+            right.sender().send(b"ok".to_vec()).await.unwrap();
+            right.sender().eof().await.unwrap();
+            let mut response = Vec::new();
+            app.read_to_end(&mut response).await.unwrap();
+            assert_eq!(response, b"ok");
+            task.await.unwrap().unwrap();
+            assert_eq!(client.snapshot().send_queue_bytes, 0);
+        })
+        .await
+        .unwrap();
+    }
 }

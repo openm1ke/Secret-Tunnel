@@ -134,15 +134,17 @@ impl TcpObserver {
 
 pub(super) struct ObservedStream {
     stream: TcpStream,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     immediate_ack: bool,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    ack_due: bool,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pace: secret_tunnel_mux::tcp_pacing::Pacing,
     observer: Arc<TcpObserver>,
 }
 
 impl ObservedStream {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(super) fn jump(mut self) -> Self {
         self.immediate_ack = true;
         #[cfg(test)]
@@ -169,8 +171,10 @@ impl ObservedStream {
         Self {
             stream,
             observer,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             immediate_ack: false,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            ack_due: false,
             #[cfg(any(target_os = "linux", target_os = "android"))]
             pace: Default::default(),
         }
@@ -191,14 +195,19 @@ impl AsyncRead for ObservedStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let previous = buf.filled().len();
         let result = Pin::new(&mut self.stream).poll_read(cx, buf);
-        #[cfg(target_os = "linux")]
-        // An SSH forwarder can wait for an ACK before sending the remainder
-        // of a short response. Skip the four-byte packet length and bulk reads.
-        if self.immediate_ack && (5..=2048).contains(&(buf.filled().len() - previous)) {
-            let _ = self.stream.set_quickack(true);
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        // A forwarding sshd may hold the last segment until we ACK the
+        // preceding one. Request an ACK once when a burst drains, regardless
+        // of SSH packet size, never for repeated empty polls.
+        if self.immediate_ack {
+            if buf.filled().len() > previous {
+                self.ack_due = true;
+            } else if result.is_pending() && std::mem::take(&mut self.ack_due) {
+                let _ = self.stream.set_quickack(true);
+            }
         }
         result
     }
@@ -350,6 +359,38 @@ fn platform_snapshot(_: Socket) -> TcpSnapshot {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[tokio::test]
+    async fn only_jump_reads_arm_the_next_idle_ack() {
+        for jump in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let socket = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut stream = ObservedStream::new(socket, Arc::default());
+            if jump {
+                stream = stream.jump();
+            }
+            for len in [4, 16384, 37] {
+                peer.write_all(&vec![42; len]).await.unwrap();
+                let mut payload = vec![0; len];
+                stream.read_exact(&mut payload).await.unwrap();
+                assert!(payload.iter().all(|&b| b == 42));
+                assert_eq!(stream.ack_due, jump);
+                for _ in 0..2 {
+                    let mut byte = [0];
+                    let mut buf = ReadBuf::new(&mut byte);
+                    let mut cx = Context::from_waker(std::task::Waker::noop());
+                    assert!(Pin::new(&mut stream)
+                        .poll_read(&mut cx, &mut buf)
+                        .is_pending());
+                    assert!(!stream.ack_due);
+                }
+            }
+        }
+    }
 
     #[tokio::test]
     async fn observes_real_socket_and_does_not_keep_it_alive() {

@@ -11,6 +11,8 @@ pub(super) fn interactive(frame: &Queued) -> bool {
 
 #[derive(Default)]
 pub(super) struct Scheduler {
+    // Reuse only an empty, small queue. Never pin a burst or its permits.
+    spare: VecDeque<Queued>,
     flows: HashMap<u32, VecDeque<Queued>>,
     interactive: VecDeque<u32>,
     bulk: VecDeque<u32>,
@@ -24,7 +26,13 @@ impl Scheduler {
             flow.push_back(frame);
         } else {
             let urgent = interactive(&frame);
-            self.flows.insert(id, VecDeque::from([frame]));
+            let mut queue = if self.spare.capacity() == 0 {
+                VecDeque::with_capacity(1)
+            } else {
+                std::mem::take(&mut self.spare)
+            };
+            queue.push_back(frame);
+            self.flows.insert(id, queue);
             self.list(id, urgent);
         }
     }
@@ -65,7 +73,10 @@ impl Scheduler {
             let urgent = interactive(head);
             self.list(id, urgent);
         } else {
-            self.flows.remove(&id);
+            let empty = self.flows.remove(&id).unwrap();
+            if empty.capacity() <= 8 && self.spare.capacity() == 0 {
+                self.spare = empty;
+            }
         }
     }
 }
@@ -92,6 +103,42 @@ mod tests {
             _slot: None,
             counters: Arc::new(Counters::default()),
         }
+    }
+
+    #[test]
+    fn drained_queue_reuses_storage_without_holding_permits_or_priority() {
+        let mut scheduler = Scheduler::default();
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let mut packet = frame(1, Kind::Data, true, 160);
+        packet._slot = Some(slots.clone().try_acquire_owned().unwrap());
+        scheduler.push(packet);
+        let storage = scheduler.flows[&1].as_slices().0.as_ptr();
+        // Writer discards a cancelled head without charging a turn.
+        drop(scheduler.next().unwrap());
+        scheduler.complete(1, None, None);
+        assert_eq!(slots.available_permits(), 1);
+        assert!(scheduler.spare.is_empty());
+        scheduler.push(frame(2, Kind::Data, false, 1024));
+        assert_eq!(scheduler.flows[&2].as_slices().0.as_ptr(), storage);
+        scheduler.push(frame(3, Kind::Eof, false, 0));
+        assert_eq!(scheduler.next().unwrap().frame.id, 3);
+        scheduler.complete(3, Some(true), None);
+        assert_eq!(scheduler.next().unwrap().frame.id, 2);
+        scheduler.complete(2, Some(false), None);
+        assert!(scheduler.next().is_none());
+    }
+
+    #[test]
+    fn burst_storage_is_released_after_drain() {
+        let mut scheduler = Scheduler::default();
+        for _ in 0..32 {
+            scheduler.push(frame(1, Kind::Data, false, 64));
+        }
+        while let Some(packet) = scheduler.next() {
+            scheduler.complete(packet.frame.id, Some(false), None);
+        }
+        assert!(scheduler.flows.is_empty());
+        assert_eq!(scheduler.spare.capacity(), 0);
     }
 
     #[test]

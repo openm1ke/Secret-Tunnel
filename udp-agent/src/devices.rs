@@ -714,7 +714,7 @@ pub(crate) fn dispatch(args: &[String]) -> io::Result<Option<Vec<String>>> {
 // The peer never supplies a destination. Delegation preserves the exact destination approved by the owner.
 fn forward(target: Target) -> io::Result<()> {
     use std::net::{Shutdown, TcpStream, ToSocketAddrs};
-    let mut socket = (target.host.as_str(), target.port)
+    let socket = (target.host.as_str(), target.port)
         .to_socket_addrs()?
         .take(4)
         .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok())
@@ -728,12 +728,23 @@ fn forward(target: Target) -> io::Result<()> {
             let _ = write.shutdown(Shutdown::Write);
         })?;
     // stdout is line buffered. Flush binary SSH frames immediately.
-    let mut output = io::stdout().lock();
+    relay_download(socket, io::stdout().lock())
+}
+
+fn relay_download(mut socket: std::net::TcpStream, mut output: impl Write) -> io::Result<()> {
     let mut buffer = [0; 32768];
     loop {
         let n = socket.read(&mut buffer)?;
         if n == 0 {
             return Ok(());
+        }
+        // The next sshd can hold a short reply behind an unacknowledged
+        // segment. Linux resets QUICKACK, so renew it after data arrives,
+        // before stdout can block. An unsupported hint must not drop data.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::linux::net::TcpStreamExt;
+            let _ = socket.set_quickack(true);
         }
         output.write_all(&buffer[..n])?;
         output.flush()?;
@@ -764,6 +775,35 @@ fn watch(dir: std::path::PathBuf, device: Device) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn relay_flushes_each_reply_and_preserves_the_upload_half() {
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (socket, _) = listener.accept().unwrap();
+        let timeout = Some(Duration::from_secs(5));
+        peer.set_read_timeout(timeout).unwrap();
+        socket.set_read_timeout(timeout).unwrap();
+        let mut upload = socket.try_clone().unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut sink = io::BufWriter::new(socket.try_clone().unwrap());
+            relay_download(socket, &mut sink).unwrap();
+        });
+        for data in [&[0, 255, 1], b"abc"] {
+            peer.write_all(data).unwrap();
+            let mut reply = [0; 3];
+            peer.read_exact(&mut reply).unwrap();
+            assert_eq!(&reply, data);
+        }
+        peer.shutdown(Shutdown::Write).unwrap();
+        worker.join().unwrap();
+        upload.write_all(b"x").unwrap();
+        let mut last = [0];
+        peer.read_exact(&mut last).unwrap();
+        assert_eq!(&last, b"x");
+    }
+
     fn key(value: u8) -> String {
         let mut b = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
         b.extend([value; 32]);

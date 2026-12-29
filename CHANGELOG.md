@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.27 — 2026-12-29
+
+- Reduce stalls in short UDP exchanges when an SSH jump forwards to another jump via direct-tcpip. The client coalesces SSH hints after UDP bursts, with no periodic traffic while idle. No server tuning is required.
+- Direct connections, single-jump routes and chains consisting entirely of fixed relay grants keep their existing behavior. Update the applications and agent together.
+
 ## 0.4.26 — 2026-12-29
 
 - Linux agents serving fixed SSH relay grants now request immediate TCP acknowledgements after reading from the next SSH server. This reduces stalls in short UDP exchanges on affected chains.

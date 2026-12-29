@@ -1655,6 +1655,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
     let mut controls = 0usize;
     let mut buffer = Vec::with_capacity(65536);
     let mut batch = Vec::new();
+    let mut last_udp_credit = None;
     // Short writes also bound what ChannelStream can enqueue per message.
     // flush() alone does not confirm network delivery in russh.
     const BATCH_TARGET: usize = TCP_CHUNK + wire::HEADER;
@@ -1716,6 +1717,28 @@ async fn write_loop<W: AsyncWrite + Unpin>(
                 break;
             }
             next = next_ready(&mut data, &mut control, &mut scheduled, controls);
+            // A standalone credit before a small UDP reply can leave that
+            // reply waiting for a delayed ACK on a forwarded SSH socket.
+            // Only an idle server may wait, and any queued work ends the wait.
+            if next.is_none()
+                && batch.len() == 1
+                && batch[0].udp_credit
+                && inner.remote_odd
+                && last_udp_credit.is_none_or(|last| {
+                    batch[0].queued_at.saturating_duration_since(last) >= Duration::from_millis(5)
+                })
+            {
+                next = tokio::select! {
+                    biased;
+                    _ = closed.changed() => return,
+                    Some(frame) = control.recv() => Some(frame),
+                    Some(frame) = data.recv() => {
+                        scheduled.push(frame);
+                        scheduled.next()
+                    },
+                    _ = tokio::time::sleep(Duration::from_millis(1)) => None,
+                };
+            }
         }
         if buffer.is_empty() {
             continue;
@@ -1749,6 +1772,7 @@ async fn write_loop<W: AsyncWrite + Unpin>(
             }
             if frame.udp_credit {
                 has_udp_credit = true;
+                last_udp_credit = Some(frame.queued_at);
                 inner
                     .counters
                     .diagnostics

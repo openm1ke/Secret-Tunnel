@@ -199,12 +199,14 @@ async fn udp_overload_is_counted_and_does_not_retain_unbounded_packets() {
     assert_eq!(client.snapshot().diagnostics.udp_credit_stall_events, 1);
     tokio::time::sleep(Duration::from_millis(20)).await;
     drop(incoming.recv().await.unwrap().unwrap());
-    for _ in 0..100 {
-        if sender.state.window.counts.lock().unwrap().slots > 0 {
-            break;
+    // A one-way datagram must regain credit even without a reply.
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while sender.state.window.counts.lock().unwrap().slots == 0 {
+            tokio::task::yield_now().await;
         }
-        tokio::task::yield_now().await;
-    }
+    })
+    .await
+    .expect("UDP credit was never flushed");
     assert!(sender.try_send_datagram(vec![3]).unwrap());
     assert!(client.snapshot().diagnostics.udp_credit_return.samples > 0);
     let stalled = client.snapshot().diagnostics;
@@ -1166,4 +1168,26 @@ async fn udp_write_hints_ignore_control_and_tcp() {
         assert_eq!(hints.has_changed().unwrap(), kind == FlowKind::Udp);
     }
     assert!(server.inner.udp_writes.get().is_none());
+}
+
+#[tokio::test]
+async fn idle_server_batches_udp_credit_with_a_prompt_reply() {
+    let (client, server) = pair(Config::default()).await;
+    let (flow, mut peer) = tokio::join!(client.open(FlowKind::Udp, vec![]), async {
+        let flow = server.accept().await.unwrap().flow;
+        flow.accept().unwrap();
+        flow
+    });
+    let mut flow = flow.unwrap();
+    let before = server.snapshot();
+    assert!(flow.sender().try_send_datagram(vec![1]).unwrap());
+    drop(peer.recv().await.unwrap().unwrap());
+    // Give the writer a turn with only the credit queued.
+    tokio::task::yield_now().await;
+    assert!(peer.sender().try_send_datagram(vec![2]).unwrap());
+    assert_eq!(&*flow.recv().await.unwrap().unwrap(), &[2]);
+    let after = server.snapshot();
+    assert_eq!(after.frames_tx - before.frames_tx, 2);
+    assert_eq!(after.write_batches - before.write_batches, 1);
+    assert_eq!(client.snapshot().diagnostics.udp_credit_return.samples, 1);
 }

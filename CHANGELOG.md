@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.26 — 2026-12-29
+
+- Linux agents serving fixed SSH relay grants now request immediate TCP acknowledgements after reading from the next SSH server. This reduces stalls in short UDP exchanges on affected chains.
+- Update the agent on the intermediate relay to benefit. Ordinary SSH direct-tcpip forwarding is unchanged. No root privileges or system TCP changes are required for the optimization.
+
 ## 0.4.25 — 2026-12-29
 
 - Reduce TCP stalls on local SOCKS connections and on Linux and Android SSH chains.

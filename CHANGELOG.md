@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.28 — 2026-12-30
+
+- Reduce latency for short UDP exchanges through nested SSH jumps. An idle server agent can send flow-control credit and a prompt UDP reply together, avoiding a delayed TCP acknowledgement between the two writes.
+- The agent skips the wait during closely spaced UDP traffic. No server tuning or protocol changes are required. Update the applications and agent together.
+- In short tests, paired remote p95 fell by 30%. Burst throughput varied slightly (−1.1% remotely and −1.3% on Realme). The iOS simulator showed higher single-packet p95 on a local chain. See the [UDP measurements](docs/benchmarks/udp-ack-0428/README.md).
+
 ## 0.4.27 — 2026-12-29
 
 - Reduce stalls in short UDP exchanges when an SSH jump forwards to another jump via direct-tcpip. The client coalesces SSH hints after UDP bursts, with no periodic traffic while idle. No server tuning is required.

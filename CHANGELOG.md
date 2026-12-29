@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.25 — 2026-12-29
+
+- Reduce TCP stalls on local SOCKS connections and on Linux and Android SSH chains.
+- Reuse small empty multiplexer queues, pass full TCP blocks by ownership and frame UDP replies directly from the agent receive buffer.
+- Update the apps and Linux agent together. Existing profiles and the STMUX003 wire format are unchanged.
+
 ## 0.4.24 — 2026-12-28
 
 - My Devices on desktop and Android automatically groups grants from the same app installation for owners and masters. Each route keeps its own SSH keys, permissions, pause and revoke controls.

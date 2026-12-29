@@ -1314,3 +1314,31 @@ async fn tcp_refusal_and_ssh_handshake_are_distinct() {
     }
     close.await.unwrap();
 }
+
+#[tokio::test]
+async fn udp_ack_hint_targets_only_an_inner_forwarded_session() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for count in 0..=2 {
+            let mut exit = fixture(Mode::Current).await;
+            let mut middle = fixture(Mode::Relay(exit.server.port)).await;
+            let first = fixture(Mode::Relay(middle.server.port)).await;
+            if count > 0 {
+                exit.server.host = "udp-exit.invalid".into();
+            }
+            if count == 2 {
+                middle.server.host = "udp-middle.invalid".into();
+            }
+            for hop in [&first, &middle].into_iter().skip(2 - count) {
+                exit.options.jumps.push(EmbeddedJump {
+                    server: hop.server.clone(),
+                    host_key_sha256: hop.options.host_key_sha256.clone(),
+                });
+            }
+            let route = connect_route(&exit.server, exit.options.clone()).await.unwrap();
+            assert_eq!(route.udp_ack_hop, (count == 2).then_some(1));
+            route.disconnect().await;
+        }
+    })
+    .await
+    .unwrap();
+}

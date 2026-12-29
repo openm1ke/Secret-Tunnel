@@ -1143,3 +1143,27 @@ fn legacy_diagnostics_do_not_claim_zero_probe_errors() {
     assert!(report.udp_probe_errors.is_none());
     assert!(serde_json::to_value(report).unwrap().get("udp_probe_errors").is_none());
 }
+
+#[tokio::test]
+async fn udp_write_hints_ignore_control_and_tcp() {
+    let (client, server) = pair(Config::default()).await;
+    assert!(client.inner.udp_writes.get().is_none());
+    let mut hints = client.subscribe_udp_writes();
+    for kind in [FlowKind::Tcp, FlowKind::Udp] {
+        let (flow, mut peer) = tokio::join!(client.open(kind, vec![]), async {
+            let flow = server.accept().await.unwrap().flow;
+            flow.accept().unwrap();
+            flow
+        });
+        let flow = flow.unwrap();
+        assert!(!hints.has_changed().unwrap());
+        if kind == FlowKind::Tcp {
+            flow.sender().send(vec![1]).await.unwrap();
+        } else {
+            assert!(flow.sender().try_send_datagram(vec![1]).unwrap());
+        }
+        drop(peer.recv().await.unwrap().unwrap());
+        assert_eq!(hints.has_changed().unwrap(), kind == FlowKind::Udp);
+    }
+    assert!(server.inner.udp_writes.get().is_none());
+}

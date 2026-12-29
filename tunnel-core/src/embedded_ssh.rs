@@ -683,6 +683,9 @@ impl client::Handler for SshClient {
 struct SshRoute {
     destination: client::Handle<SshClient>,
     jumps: Vec<client::Handle<SshClient>>,
+    // The innermost jump reached over sshd forwarding. Fixed relays
+    // already request quick ACKs on their own sockets.
+    udp_ack_hop: Option<usize>,
     security: ssh_security::Session,
     outer_tcp: Arc<TcpObserver>,
 }
@@ -1294,6 +1297,22 @@ impl Drop for StartupTrace {
     }
 }
 
+// A continuing stream already carries ACKs. Collapse each UDP burst into
+// one hint and leave no periodic timer running when UDP is idle.
+async fn wait_for_udp_tail(
+    sent: &mut tokio::sync::watch::Receiver<()>,
+    earliest: tokio::time::Instant,
+) -> bool {
+    while sent.changed().await.is_ok() {
+        let quiet = tokio::time::Instant::now() + Duration::from_millis(2);
+        tokio::time::sleep_until(quiet.max(earliest)).await;
+        if !sent.has_changed().unwrap_or(true) {
+            return true;
+        }
+    }
+    false
+}
+
 async fn run_embedded_tunnel(
     listener: Option<SocksReservation>,
     server: EmbeddedServer,
@@ -1405,11 +1424,33 @@ async fn run_embedded_tunnel(
     let _ = ready.send((ipv6, transport.clone(), agent, route.outer_tcp.clone(), ssh_tuning, priority_udp_port, route.security.clone()));
     let mut tcp_tick = tokio::time::interval(Duration::from_secs(5));
     tcp_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // On the TCP link between two jumps, a small SSH frame can leave the
+    // last UDP replies stuck behind Nagle until a delayed ACK (~40 ms).
+    // Traffic to the inner jump carries that ACK back without involving
+    // the exit agent. Never ask for a reply or interfere with liveness.
+    let ack_hop = route.udp_ack_hop.and_then(|index| route.jumps.get(index));
+    let udp_tail = async {
+        if let Some(hop) = ack_hop {
+            let mut sent = transport.subscribe_udp_writes();
+            let mut earliest = tokio::time::Instant::now();
+            while wait_for_udp_tail(&mut sent, earliest).await {
+                if hop.send_global_request("keepalive@openssh.com", &[], false).await.is_err() {
+                    break;
+                }
+                // Bound overhead even when an application sends short periodic bursts.
+                earliest = tokio::time::Instant::now() + Duration::from_millis(10);
+            }
+        }
+        // Losing the optional hint path must not stop the tunnel.
+        std::future::pending::<()>().await
+    };
+    tokio::pin!(udp_tail);
     loop {
         if *stop.borrow() {
             break;
         }
         tokio::select! {
+            _ = &mut udp_tail => break,
             _ = tcp_tick.tick(), if log_tcp => {
                 if let Ok(snapshot) = serde_json::to_string(&route.outer_tcp.snapshot()) {
                     super::log_line(&logs, format!("SSH TCP {snapshot}"));
@@ -2695,7 +2736,11 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
     let mut security = ssh_security::Session { hops: Vec::with_capacity(jumps.len() + 1), bootstrap_dns: entry.host.parse::<std::net::IpAddr>().is_err() };
     let mut sessions = Vec::with_capacity(jumps.len());
     let mut fixed_relay = false;
+    let mut udp_ack_hop = None;
     for (index, jump) in jumps.into_iter().enumerate() {
+        if index > 0 && !fixed_relay {
+            udp_ack_hop = Some(index);
+        }
         let observer = ssh_security::HopObserver::new(&jump.server.name);
         security.hops.push(observer.clone());
         let hop_options = EmbeddedOptions {
@@ -2724,7 +2769,7 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
     security.hops.push(observer.clone());
     options.security_observer = Some(observer);
     let destination = handshake_via(fixed_relay, server, options, sessions.last(), outer_tcp.clone(), progress, security.hops.len()).await?;
-    Ok(SshRoute { destination, jumps: sessions, outer_tcp, security })
+    Ok(SshRoute { destination, jumps: sessions, udp_ack_hop, outer_tcp, security })
 }
 
 async fn connect_route(server: &EmbeddedServer, options: EmbeddedOptions) -> Result<SshRoute, String> {
@@ -3502,4 +3547,18 @@ mod udp_association_tests {
         assert!(logs[0].contains("Receive buffer budget reached"));
         assert_eq!(rejections.total.load(Ordering::Relaxed), 500);
     }
+}
+
+#[tokio::test]
+async fn udp_tail_coalesces_writes_and_stops_on_close() {
+    let (tx, mut rx) = tokio::sync::watch::channel(());
+    tx.send_replace(());
+    tx.send_replace(());
+    let earliest = tokio::time::Instant::now() + Duration::from_millis(10);
+    assert!(wait_for_udp_tail(&mut rx, earliest).await);
+    assert!(tokio::time::Instant::now() >= earliest);
+    let idle = wait_for_udp_tail(&mut rx, earliest);
+    assert!(tokio::time::timeout(Duration::from_millis(10), idle).await.is_err());
+    drop(tx);
+    assert!(!wait_for_udp_tail(&mut rx, earliest).await);
 }

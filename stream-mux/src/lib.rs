@@ -395,6 +395,7 @@ impl Drop for Queued {
     }
 }
 struct Inner {
+    udp_writes: std::sync::OnceLock<watch::Sender<()>>,
     config: Config,
     limit: usize,
     receive_budget: usize,
@@ -594,6 +595,12 @@ impl std::error::Error for StartError {fn source(&self)->Option<&(dyn std::error
 const UDP_PROBE: &[u8] = b"st-udp-probe-v1";
 
 impl Endpoint {
+    /// Coalesced hints after successful batches containing UDP payloads.
+    /// Only nested SSH routes need this channel.
+    pub fn subscribe_udp_writes(&self) -> watch::Receiver<()> {
+        self.inner.udp_writes.get_or_init(|| watch::channel(()).0).subscribe()
+    }
+
     pub async fn closed(&self) {
         let mut closed = self.inner.closed.subscribe();
         if !*closed.borrow() {
@@ -640,6 +647,7 @@ impl Endpoint {
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         let (closed, _) = watch::channel(false);
         let inner = Arc::new(Inner {
+            udp_writes: std::sync::OnceLock::new(),
             limit,
             receive_budget,
             receive_bytes: Arc::new(Semaphore::new(receive_budget)),
@@ -1715,9 +1723,11 @@ async fn write_loop<W: AsyncWrite + Unpin>(
         let started = Instant::now();
         let mut has_data = false;
         let mut has_udp_credit = false;
+        let mut has_udp_data = false;
         for frame in &batch {
             if frame.frame.kind == Kind::Data {
                 has_data = true;
+                has_udp_data |= frame.udp_data;
                 inner
                     .counters
                     .diagnostics
@@ -1775,6 +1785,11 @@ async fn write_loop<W: AsyncWrite + Unpin>(
         if !matches!(result, Ok(Ok(()))) {
             inner.fail("Transport write failed or timed out");
             return;
+        }
+        if has_udp_data {
+            if let Some(sent) = inner.udp_writes.get() {
+                sent.send_replace(());
+            }
         }
         inner.counters.batches.fetch_add(1, Ordering::Relaxed);
         inner

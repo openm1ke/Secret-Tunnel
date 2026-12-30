@@ -209,6 +209,37 @@ class TunnelVpnService : VpnService() {
         main.removeCallbacks(monitor)
         main.post(monitor)
     }
+    // Owned by the recovery worker. While the screen is off, use the core's
+    // exit event for SSH and retain a bounded watchdog for the packet engine.
+    private var exitEvents: CoreSessionEvents? = null
+    private var checkAfterPoll = false // Main handler only.
+
+    private fun onCoreFailure() {
+        if (!prepared || stopping.get() || !interceptionActive) return
+        if (polling) {
+            checkAfterPoll = true
+        } else {
+            main.removeCallbacks(monitor)
+            main.post(monitor)
+        }
+    }
+
+    private fun monitorDelay(now: Long): Long {
+        val delay = recovery.delay(now)
+        if (!canSlowMonitor(delay, interceptionActive, recovery.failures, recovery.needsUser,
+                power.isInteractive, session?.backupRoute != null) || stopping.get()) {
+            exitEvents?.close()
+            exitEvents = null
+            return delay
+        }
+        if (exitEvents == null) {
+            exitEvents = runCatching {
+                CoreSessionEvents { if (it.phase == CorePhase.FAILED) onCoreFailure() }
+            }.getOrNull()
+        }
+        return if (exitEvents == null) delay else 2500L
+    }
+
     private val monitor = object : Runnable {
         override fun run() {
             if (!prepared || stopping.get() || worker.isShutdown || polling) return
@@ -244,12 +275,14 @@ class TunnelVpnService : VpnService() {
                 } finally {
                     // Exclude time spent connecting from the next suspension gap.
                     resume.completed(SystemClock.elapsedRealtime())
-                    val delay = recovery.delay(SystemClock.elapsedRealtime())
+                    val delay = monitorDelay(SystemClock.elapsedRealtime())
                     main.post {
                         polling = false
+                        val urgent = checkAfterPoll && interceptionActive
+                        checkAfterPoll = false
                         if (prepared && !stopping.get()) {
                             main.removeCallbacks(this)
-                            main.postDelayed(this, underlying.pollDelay(link, now, SystemClock.elapsedRealtime(), delay))
+                            main.postDelayed(this, if (urgent) 0L else underlying.pollDelay(link, now, SystemClock.elapsedRealtime(), delay))
                         }
                     }
                 }
@@ -786,6 +819,8 @@ class TunnelVpnService : VpnService() {
         SpeedTest.tunnelUnavailable("Туннель остановлен. Подключите его и запустите тест заново.")
         main.removeCallbacks(monitor)
         main.removeCallbacks(networkWatch)
+        exitEvents?.close()
+        exitEvents = null
         if (enginesReady) TProxySetAccounting(false) // wake an idle native sampler before joining it
         sampling.shutdownNow()
         sampling.awaitTermination(1, TimeUnit.SECONDS)

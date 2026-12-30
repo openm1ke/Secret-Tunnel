@@ -19,3 +19,10 @@ class RecoveryPolicy(private val maxFailures:Int?=null) {
     fun delay(now:Long):Long=apply(JSONObject().put("op","delay").put("now",now)).delayMs
     companion object {fun terminal(error:Exception)=CoreRecovery.terminal(error);fun terminal(error:String)=CoreRecovery.terminal(error)}
 }
+
+// A backup route has its own probe deadlines. Never stretch its checks or
+// the retry schedule, including the stability window after a failed attempt.
+internal fun canSlowMonitor(
+    delay: Long, forwarding: Boolean, failures: Int, needsUser: Boolean,
+    interactive: Boolean, hasBackup: Boolean
+): Boolean = delay == 1000L && forwarding && failures == 0 && !needsUser && !interactive && !hasBackup

@@ -17,8 +17,8 @@ enum TunnelApi {
     }
     static func start(_ config:String)throws {let cfg=try JSONSerialization.jsonObject(with:Data(config.utf8));_ = try call(["op":"start","config":cfg])}
     static func stop()throws {_ = try call(["op":"stop"])}
-    static func status()throws->CoreStatus {
-        let reply=try call(["op":"snapshot"])
+    static func status(monitor:Bool=false)throws->CoreStatus {
+        let reply=try call(["op":"snapshot","monitor":monitor])
         guard reply["kind"] as? String == "snapshot",let value=reply["data"] as? [String:Any],let raw=value["snapshot"],var details=value["details"] as? [String:Any] else{throw DriveFailure(.internalFailure,"Не удалось обработать ответ ядра.")}
         let snapshot=try decoder.decode(CoreSnapshot.self,from:JSONSerialization.data(withJSONObject:raw))
         guard snapshot.version==1 else{throw DriveFailure(.unsupportedVersion,"Версия API туннеля не поддерживается. Обновите приложение.")}

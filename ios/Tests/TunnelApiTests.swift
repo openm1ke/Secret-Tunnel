@@ -40,6 +40,13 @@ final class TunnelApiTests:XCTestCase {
         let raw=String(decoding:try JSONSerialization.data(withJSONObject:config),as:UTF8.self)
         let error=await Task.detached{RustCore.start(raw)}.value;XCTAssertEqual(error,"")
         let status=try TunnelApi.status();XCTAssertTrue(status.running);XCTAssertNotNil(status.snapshot.activeDns)
+        let monitor=try TunnelApi.status(monitor:true)
+        XCTAssertTrue(monitor.running)
+        XCTAssertEqual(monitor.snapshot.generation,status.snapshot.generation)
+        XCTAssertNotNil(status.details["logs"])
+        XCTAssertNil(monitor.details["logs"])
+        XCTAssertNil(monitor.details["health"])
+        XCTAssertNotNil(monitor.details["diagnostics"])
         let deadline=Date(timeIntervalSinceNow:20)
         while !values.contains(where:{$0.phase == .connected}) && Date()<deadline{try await Task.sleep(nanoseconds:25_000_000)}
         XCTAssertTrue(values.contains{$0.phase == .connected})
@@ -47,6 +54,7 @@ final class TunnelApiTests:XCTestCase {
         let summary=await Task.detached{RustCore.check(raw)}.value
         XCTAssertEqual(jsonObject(summary)["ok"] as? Bool,true)
         RustCore.stop()
+        XCTAssertFalse(try TunnelApi.status(monitor:true).running)
         let stopped=Date(timeIntervalSinceNow:5)
         while values.last?.phase != .stopped && Date()<stopped{try await Task.sleep(nanoseconds:25_000_000)}
         XCTAssertEqual(values.last?.phase,.stopped)

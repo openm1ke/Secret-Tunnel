@@ -19,7 +19,7 @@ private final class LiveProviderRuntime:ProviderTunnelRuntime {
     func configureNetwork(_ completion:@escaping(Error?)->Void){completion(nil)}
     func startEngine()throws{engine=true}
     func engineRunning()->Bool{engine}
-    func status()throws->CoreStatus{try TunnelApi.status()}
+    func status()throws->CoreStatus{try TunnelApi.status(monitor:true)}
     func stopSsh(){RustCore.stop()}
     func stopEngine()->Bool{engine=false;return true}
     func releaseKeys(){events?.close();events=nil}

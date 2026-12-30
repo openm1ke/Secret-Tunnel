@@ -244,7 +244,7 @@ fn stop_native() {
 pub extern "C" fn st_ios_stop(){stop_native();}
 
 /// JSON status: running, error, rx/tx byte totals, recent log lines.
-fn status_value()->serde_json::Value {
+fn status_value(monitor:bool)->serde_json::Value {
         let Ok(mut s) = state().lock() else {
             return json!({"error": "state lock"});
         };
@@ -253,9 +253,13 @@ fn status_value()->serde_json::Value {
             s.error = error.message;
         }
         let current = s.tunnel.as_ref().map(|t| t.traffic_totals()).unwrap_or_default();
-        let logs = logs().lock().map(|l| l.clone()).unwrap_or_default();
-        let tail: Vec<String> = logs.iter().rev().take(80).rev().cloned().collect();
         session_api::source().totals(GENERATION.load(Ordering::SeqCst),s.totals.0.saturating_add(current.0),s.totals.1.saturating_add(current.1));
+        // Recovery only needs the lifecycle snapshot. Keep exit detection and
+        // totals current without copying logs or sampling transport diagnostics.
+        if monitor { return json!({}); }
+        let tail: Vec<String> = logs().lock().map(|lines|
+            lines.iter().skip(lines.len().saturating_sub(80)).cloned().collect()
+        ).unwrap_or_default();
         json!({
             "running": s.tunnel.is_some() && s.error.is_empty(),
             "starting": s.starting,
@@ -270,7 +274,7 @@ fn status_value()->serde_json::Value {
         })
 }
 #[no_mangle]
-pub extern "C" fn st_ios_status()->*mut c_char {guarded(||status_value().to_string())}
+pub extern "C" fn st_ios_status()->*mut c_char {guarded(||status_value(false).to_string())}
 
 /// Fetches the server host key fingerprint: {"fingerprint": "..."} or {"error": "..."}.
 #[no_mangle]
@@ -508,7 +512,11 @@ struct SessionBackend;
 impl session_api::Backend for SessionBackend {
     fn start(&mut self,config:Config)->Result<(),session_api::ApiError>{start_config(config)}
     fn stop(&mut self){stop_native();}
-    fn status(&mut self)->session_api::Status {let details=status_value();session_api::Status {snapshot:session_api::source().snapshot(),details}}
+    fn status(&mut self)->session_api::Status {let details=status_value(false);session_api::Status {snapshot:session_api::source().snapshot(),details}}
+    fn monitor_status(&mut self)->session_api::Status {
+        let details=status_value(true);
+        session_api::Status {snapshot:session_api::source().snapshot(),details}
+    }
     fn check(&mut self,config:Config)->Result<String,session_api::ApiError>{check_config(config).map_err(session_api::ApiError::operation)}
 }
 #[no_mangle]

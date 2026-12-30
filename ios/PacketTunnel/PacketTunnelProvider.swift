@@ -50,7 +50,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             try owner.startHev(fd:fd,socksPort:settings.socksPort)
         }
         func engineRunning()->Bool {owner?.engineRunning() ?? false}
-        func status()throws->CoreStatus {try TunnelApi.status()}
+        func status()throws->CoreStatus {try TunnelApi.status(monitor:true)}
         func stopSsh(){RustCore.stop()}
         func stopEngine()->Bool {owner?.stopHev() ?? true}
         func releaseKeys(){owner?.stopDiagnostics();owner?.stopPath();owner?.closeCore();SSHKeyAccess.endSession()}

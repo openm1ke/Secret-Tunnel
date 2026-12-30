@@ -53,6 +53,30 @@ final class ProviderRecoveryLoopTests:XCTestCase {
     private func check(_ loop:ProviderRecoveryLoop)async {
         let done=expectation(description:"check");loop.check{done.fulfill()};await fulfillment(of:[done],timeout:5)
     }
+    func testOfflineWaitResumesOnPathNotification()async throws {
+        let runtime=ProviderRuntimeStub()
+        let offline=expectation(description:"waiting for path")
+        let online=expectation(description:"restored on path change")
+        var waits=0
+        let loop=ProviderRecoveryLoop(runtime:runtime,now:{DispatchTime.now().uptimeNanoseconds/1_000_000}) { state in
+            if state["phase"] as? String == "waiting_network" {
+                waits += 1
+                if waits == 1 {offline.fulfill()}
+            } else if waits > 0 && state["phase"] as? String == "connected" {
+                online.fulfill()
+            }
+        }
+        await start(loop)
+        loop.networkChanged(online:false,identity:"offline")
+        await fulfillment(of:[offline],timeout:3)
+        loop.networkChanged(online:false,identity:"offline")
+        try await Task.sleep(nanoseconds:2_250_000_000)
+        loop.networkChanged(online:true,identity:"mobile")
+        await fulfillment(of:[online],timeout:3)
+        await stop(loop)
+        XCTAssertEqual(waits,1)
+        XCTAssertEqual(runtime.trace().filter{$0=="start.retry"}.count,1)
+    }
     func testTransientInitialSshFailureRetriesWithoutReunlockingKeys()async {
         let runtime=ProviderRuntimeStub(),clock=RecoveryClock();runtime.startErrors=[DriveFailure(.timeout,"permission denied"),nil]
         let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)

@@ -159,6 +159,7 @@ final class ProviderRecoveryLoop {
         gate.path=identity;gate.online=online
         let generation=gate.generation
         lock.unlock()
+        guard interrupt else{return}
         // Network side effects stay on the owner worker. A route attempt already
         // in progress keeps its existing bounded SSH deadline; its revision check
         // rejects stale success. Unlike Stop, this cannot cancel a later session.
@@ -187,7 +188,9 @@ final class ProviderRecoveryLoop {
             guard !path.sleeping else{report("suspended");return}
             guard path.online else{
                 if path.pathRevision != lastPathRevision {runtime.stopSsh();lastPathRevision=path.pathRevision}
-                report("waiting_network");schedule(generation,after:1000);return
+                // Only a new path or a wake event can restore connectivity.
+                // networkChanged queues the next check on this same worker.
+                report("waiting_network");return
             }
             if policy.retry.needsUser {report("needs_user");return}
             if path.pathRevision != lastPathRevision || wake != nil {

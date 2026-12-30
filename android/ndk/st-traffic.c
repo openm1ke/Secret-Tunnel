@@ -144,11 +144,13 @@ void st_traffic_enable(JNIEnv *env, jobject service, jboolean value)
 static int await_rows(void)
 {
     pthread_mutex_lock(&lock);
-    /* Eight empty 250 ms samples precede idle mode. Bound even a completely
-     * idle interval to one second including the scheduled sampling delay. */
+    /* After two quiet seconds rates have decayed. The first packet or Stop
+     * signals us immediately. Keep the 250 ms scheduler delay plus this wait
+     * below TrafficMeter's five-second validity limit. */
     if (!pending && empty_drains >= 8 && atomic_load_explicit(&enabled, memory_order_relaxed)) {
         struct timespec deadline;
         if (clock_gettime(CLOCK_MONOTONIC, &deadline) == 0) {
+            deadline.tv_sec += 3;
             deadline.tv_nsec += 750000000L;
             if (deadline.tv_nsec >= 1000000000L) {
                 deadline.tv_nsec -= 1000000000L;

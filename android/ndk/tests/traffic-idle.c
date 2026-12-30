@@ -64,6 +64,6 @@ int main(void)
     assert(!await_rows());
     double elapsed = now() - start;
     printf("idle timer %.3f ms\n", elapsed * 1000);
-    assert(elapsed >= 0.70 && elapsed < 2.0);
+    assert(elapsed >= 3.70 && elapsed < 5.0);
     puts("PASS");
 }

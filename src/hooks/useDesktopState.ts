@@ -150,9 +150,21 @@ export function useDesktopState() {
 
   useEffect(() => {
     alive.current = true;
-    void refreshAll();
-    const timer = window.setInterval(() => { if (!poll.current) void refreshAll(); }, 2500);
-    return () => { alive.current = false; lifetime.current += 1; window.clearInterval(timer); };
+    let timer: number | undefined;
+    const syncVisibility = () => {
+      window.clearInterval(timer);
+      if (document.visibilityState === "hidden") return;
+      void refreshAll();
+      timer = window.setInterval(() => { if (!poll.current) void refreshAll(); }, 2500);
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      alive.current = false;
+      lifetime.current += 1;
+      document.removeEventListener("visibilitychange", syncVisibility);
+      window.clearInterval(timer);
+    };
   }, [refreshAll]);
 
   // IPC can stall without another render. Expire the last sample even then.

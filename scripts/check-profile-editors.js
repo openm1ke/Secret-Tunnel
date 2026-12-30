@@ -59,6 +59,23 @@ async page => {
   const release = command => page.evaluate(command=>window.__editorFixture.release(command),command);
   const caseOf = async (title,run) => {try {await run();passed.push(title);}catch(error){throw Error(title+': '+error.message);}};
 
+  await caseOf('hidden desktop pauses polling and refreshes on return',async()=>{
+    await page.goto(testUrl);
+    await page.waitForFunction(()=>window.__editorFixture.calls.some(c=>c.command==='redirect_status'));
+    const count = () => page.evaluate(()=>window.__editorFixture.calls.filter(c=>c.command==='redirect_status').length);
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const before = await count();
+    await page.waitForTimeout(3000);
+    assert(await count()===before,'polled while hidden');
+    await page.evaluate(()=>{
+      delete document.visibilityState;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(n=>window.__editorFixture.calls.filter(c=>c.command==='redirect_status').length>n,before,{timeout:2000});
+  });
   await caseOf('workspace keeps five main sections and every advanced destination',async()=>{
     await page.goto(testUrl);
     await page.locator('.workspacePrimaryNav button').first().waitFor();

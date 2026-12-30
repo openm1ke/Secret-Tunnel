@@ -9,7 +9,22 @@ static HANDLE st_capture_pending = INVALID_HANDLE_VALUE;
 static HANDLE st_capture_stop = NULL;
 static BOOL st_capture_shared = FALSE;
 
-typedef struct { HANDLE event; } ST_CAPTURE_READER;
+#include "st_tcp_batch.h"
+typedef struct { HANDLE event; ST_PACKET_BATCH batch; } ST_CAPTURE_READER;
+
+static BOOL st_capture_take(ST_PACKET_BATCH *b, void *packet, UINT capacity,
+                            UINT *length, WINDIVERT_ADDRESS *address)
+{
+    UINT i = b->next++;
+    *length = b->offset[i+1] - b->offset[i];
+    if (*length > capacity) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    memcpy(packet, b->bytes + b->offset[i], *length);
+    *address = b->addr[i];
+    return TRUE;
+}
 
 static HANDLE st_capture_open(const char *filter, WINDIVERT_LAYER layer, INT16 priority, UINT64 flags)
 {
@@ -30,6 +45,9 @@ static BOOL st_capture_recv(ST_CAPTURE_READER *reader, HANDLE handle,
         SetLastError(ERROR_OPERATION_ABORTED);
         return FALSE;
     }
+    ST_PACKET_BATCH *batch = &reader->batch;
+    if (batch->next < batch->count)
+        return st_capture_take(batch, packet, capacity, length, address);
     if (!reader->event) {
         reader->event = CreateEventW(NULL, TRUE, FALSE, NULL);
         if (!reader->event) return FALSE;
@@ -37,7 +55,10 @@ static BOOL st_capture_recv(ST_CAPTURE_READER *reader, HANDLE handle,
     ResetEvent(reader->event);
     OVERLAPPED operation = {0};
     operation.hEvent = reader->event;
-    BOOL ok = WinDivertRecvEx(handle, packet, capacity, length, 0, address, NULL, &operation);
+    UINT addr_bytes = sizeof(batch->addr);
+    BOOL grouped = st_guard_enabled != 0;
+    BOOL ok = WinDivertRecvEx(handle, grouped ? batch->bytes : packet, capacity, length, 0,
+                               grouped ? batch->addr : address, grouped ? &addr_bytes : NULL, &operation);
     DWORD error = ok ? ERROR_SUCCESS : GetLastError();
     if (!ok && error == ERROR_IO_PENDING) {
         HANDLE events[] = {st_capture_stop, reader->event};
@@ -54,6 +75,13 @@ static BOOL st_capture_recv(ST_CAPTURE_READER *reader, HANDLE handle,
     if (WaitForSingleObject(st_capture_stop, 0) == WAIT_OBJECT_0) {
         SetLastError(ERROR_OPERATION_ABORTED);
         return FALSE;
+    }
+    if (ok && grouped) {
+        if (!st_batch_split(batch, *length, addr_bytes)) {
+            SetLastError(ERROR_INVALID_DATA);
+            return FALSE;
+        }
+        return st_capture_take(batch, packet, capacity, length, address);
     }
     SetLastError(error);
     return ok;

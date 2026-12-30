@@ -3,6 +3,7 @@
 #include <assert.h>
 #include "st_dns_guard_filter.h"
 #include "st_dns_relay.h"
+#include "st_tcp_batch.h"
 extern int st_regex_match(const char *, const char *);
 extern BOOL st_find_webview_owner(DWORD pid, const char *image, char *owner, DWORD capacity);
 extern __declspec(thread) char st_webview_owner[MAX_PROCESS_NAME];
@@ -268,13 +269,87 @@ static void check_proxy_loopback(void) {
     assert(ProxyBridge_SetStrictGuard(FALSE));
 }
 
+static void check_tcp_group(int v6) {
+    ST_PACKET_BATCH b = {0};
+    UINT header = v6 ? 40 : 20, length = header + 20;
+    UINT addr_bytes = 3 * sizeof(WINDIVERT_ADDRESS);
+    for (UINT i = 0; i < 3; ++i) {
+        unsigned char *p = b.bytes + i * length;
+        p[0] = v6 ? 0x60 : 0x45;
+        p[v6 ? 5 : 3] = v6 ? 20 : 40;
+        p[v6 ? 6 : 9] = IPPROTO_TCP;
+        p[header-1] = 2;
+        p[header] = 123;
+        p[header+2] = 1; p[header+3] = 187;
+        p[header+12] = 0x50; p[header+13] = 0x10;
+        b.addr[i].Outbound = TRUE;
+        b.addr[i].IPv6 = v6;
+        b.addr[i].Timestamp = 100;
+    }
+    assert(!st_batch_split(&b, 3 * length - 1, addr_bytes));
+    assert(!st_batch_split(&b, 3 * length, addr_bytes - 1));
+    assert(!st_batch_split(&b, 3 * length, 2 * sizeof(WINDIVERT_ADDRESS)));
+    assert(!b.count);
+    assert(st_batch_split(&b, 3 * length, addr_bytes));
+    b.next = 1;
+    assert(st_tcp_group_end(&b, 100) == 3);
+    assert(st_tcp_group_end(&b, 101) == 1);
+    b.addr[2].Timestamp = 99;
+    assert(st_tcp_group_end(&b, 100) == 2);
+    b.addr[2].Timestamp = 100;
+    b.addr[1].Network.IfIdx = 2;
+    assert(st_tcp_group_end(&b, 100) == 1);
+    b.addr[1].Network.IfIdx = 0;
+    b.addr[1].Loopback = TRUE;
+    assert(st_tcp_group_end(&b, 100) == 1);
+    b.addr[1].Loopback = FALSE;
+    unsigned char *second = b.bytes + length;
+    const UINT boundaries[] = {v6 ? 8u : 12u, header-1, header, header+3, header+7, header+12,
+                               v6 ? 6u : 9u, v6 ? 6u : 7u};
+    for (UINT i = 0; i < sizeof(boundaries)/sizeof(boundaries[0]); ++i) {
+        second[boundaries[i]] ^= 0x10;
+        assert(st_tcp_group_end(&b, 100) == 1);
+        second[boundaries[i]] ^= 0x10;
+    }
+    for (UINT flag = 1; flag <= 4; flag <<= 1) {
+        second[header+13] = (unsigned char)(0x10 | flag);
+        assert(st_tcp_group_end(&b, 100) == 1);
+    }
+    second[header+13] = 0x10;
+    assert(st_tcp_group_end(&b, 100) == 3);
+    for (UINT i = 0; i < 3; ++i) {
+        b.bytes[i*length+header+2] = 0;
+        b.bytes[i*length+header+3] = 53;
+    }
+    assert(st_tcp_group_end(&b, 100) == 1);
+}
+
+static void check_udp_retarget(UINT32 cfg) {
+    UINT32 a=inet_addr("192.0.2.1"), b=inet_addr("192.0.2.2");
+    UINT8 a6[16]={0x20,1,0x0d,0xb8,1}, b6[16]={0x20,1,0x0d,0xb8,2};
+    for(int v6=0;v6<=1;++v6) {
+        if(v6) add_connection_v6(23459,TRUE,a6,b6,443,cfg,123,1,0);
+        else add_connection(23459,TRUE,a,b,443,cfg,123,1);
+        assert(udp_flow_validate(23459,v6,b,b6,443));
+        assert(!udp_flow_validate(23459,v6,b,b6,8443));
+        assert(!is_connection_tracked(23459,TRUE,v6));
+        if(v6) add_connection_v6(23459,TRUE,a6,b6,443,cfg,123,1,0);
+        else add_connection(23459,TRUE,a,b,443,cfg,123,1);
+        assert(!udp_flow_validate(23459,v6,a,a6,443));
+        assert(!is_connection_tracked(23459,TRUE,v6));
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--family-child") == 0) return family_child(argv[2]);
     check_dns_guard_filter();
+    check_tcp_group(FALSE);
+    check_tcp_group(TRUE);
     dns_cache_init();
     UINT32 cfg=ProxyBridge_AddProxyConfig(PROXY_TYPE_SOCKS5,"127.0.0.1",1080,"","",TRUE);
     check_proxy_loopback();
     assert(cfg);
+    check_udp_retarget(cfg);
     check_dns_relay_ffi(cfg);
     check_ipv6_reply_scope(cfg);
     char specific[2200]={0}, all[2200]={0}, comma[2200]={0};

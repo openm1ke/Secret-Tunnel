@@ -40,6 +40,8 @@ impl Heartbeat {
 pub struct Status {
     pub protocol: u32,
     pub active: bool,
+    #[serde(default)]
+    pub dns_only: bool,
     pub ready: bool,
     pub pid: Option<u32>,
     #[serde(default)]
@@ -49,6 +51,13 @@ pub struct Status {
     pub restarts: u64,
     pub policy_sha256: String,
     pub error: String,
+}
+
+impl Status {
+    /// The DNS lease can already block traffic while NETWORK is being retried.
+    pub fn holds_filters(&self) -> bool {
+        self.active || self.dns_only
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -223,8 +232,20 @@ mod tests {
             "restarts":0,"policy_sha256":"fixture","error":""
         })).unwrap();
         assert!(status.ready);
+        assert!(status.holds_filters());
+        assert!(!status.dns_only);
         assert_eq!(status.worker_started_at_ms, None);
         assert_eq!(status.worker_ready_at_ms, None);
+    }
+
+    #[test]
+    fn dns_only_requires_explicit_release_before_service_replacement() {
+        let partial = Status {
+            dns_only: true,
+            ..Default::default()
+        };
+        assert!(partial.holds_filters());
+        assert!(!Status::default().holds_filters());
     }
 
     #[test]

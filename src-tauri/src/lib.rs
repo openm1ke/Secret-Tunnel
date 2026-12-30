@@ -599,7 +599,9 @@ fn default_reconnect_delay_seconds() -> u16 {
 struct AppState {
     redirect: Mutex<platform_redirect::RedirectState>,
     runtime: Mutex<Option<TunnelRuntime>>,
-    control: Controller<AppConfig, DesktopRetry, secret_tunnel_core::session_api::ErrorCode>,
+    control: Controller<Arc<AppConfig>, DesktopRetry, secret_tunnel_core::session_api::ErrorCode>,
+    #[cfg(windows)]
+    worker_wake: WorkerWake,
     cached_status: Mutex<TunnelStatus>,
     #[cfg(windows)]
     recovery: Mutex<Option<(u64, windows_recovery::Status)>>,
@@ -612,6 +614,30 @@ struct AppState {
     ip_cache: Mutex<Option<(u64, String, IpInfo)>>,
     sessions: Mutex<stats::SessionStore>,
     speed: Mutex<speedtest::SpeedTests>,
+}
+
+// A queued notification covers Start arriving between a stopped snapshot
+// and the wait. Multiple changes coalesce: the controller owns the latest state.
+#[cfg(windows)]
+#[derive(Default)]
+struct WorkerWake {
+    session: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>,
+    telemetry: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>,
+}
+
+#[cfg(windows)]
+impl WorkerWake {
+    fn notify(&self) {
+        for tx in [&self.session, &self.telemetry].into_iter().filter_map(|s| s.get()) {
+            let _ = tx.try_send(());
+        }
+    }
+
+    fn subscribe(slot: &std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>) -> std::sync::mpsc::Receiver<()> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        slot.set(tx).expect("one subscriber per session worker");
+        rx
+    }
 }
 
 fn now_epoch() -> u64 {
@@ -1371,8 +1397,9 @@ fn build_status(
     config: &AppConfig,
     app_state: &AppState,
 ) -> TunnelStatus {
-    let effective = failover_plan(config, app_state);
-    let config = &effective;
+    // The connected runtime already identifies the actual server and proxy.
+    let effective = runtime.is_none().then(|| failover_plan(config, app_state));
+    let config = effective.as_ref().unwrap_or(config);
     let server = runtime
         .map(|runtime| runtime.server.clone())
         .or_else(|| selected_server(config).ok())
@@ -1604,7 +1631,7 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
         if applying {
             // Validate the active route, not a server selected for a future session.
             let active_plan = state.control.snapshot().plan;
-            validate_system_dns_bootstrap(active_plan.as_ref().unwrap_or(&load_config()?))?;
+            validate_system_dns_bootstrap(active_plan.as_deref().unwrap_or(&load_config()?))?;
             validate_interception_dns(&settings.dns, state.runtime.lock().map_err(|e| e.to_string())?.as_ref())?;
         }
     }
@@ -1655,6 +1682,8 @@ fn default_settings() -> AppSettings {
 #[tauri::command(async)]
 fn reset_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
     state.control.cancel();
+    #[cfg(windows)]
+    state.worker_wake.notify();
     let redirect_result = stop_application_redirect(&state);
     {
         let mut runtime_guard = state.runtime.lock().map_err(|error| error.to_string())?;
@@ -1757,17 +1786,24 @@ fn start_tunnel(state: State<'_, AppState>) -> Result<String, String> {
     }
     let enabled = config.settings.backup_server_id.is_some();
     let mut failover = state.failover.lock().unwrap();
-    if !state.control.request(config) {
+    if !state.control.request(Arc::new(config)) {
         return Ok("Tunnel is already running or connecting".into());
     }
     *failover = FailoverSession { policy: secret_tunnel_session_control::failover::Failover::new(enabled), generation: state.control.snapshot().generation, started: Some(Instant::now()), priority_port: failover.priority_port, ..Default::default() };
     drop(failover);
     *state.ip_cache.lock().unwrap() = None;
     *state.latency.lock().unwrap() = None;
+    #[cfg(windows)]
+    state.worker_wake.notify();
     Ok("Tunnel startup requested".into())
 }
 
 fn start_session_workers(app: tauri::AppHandle) {
+    #[cfg(windows)]
+    let (session_wake, telemetry_wake) = {
+        let state = app.state::<AppState>();
+        (WorkerWake::subscribe(&state.worker_wake.session), WorkerWake::subscribe(&state.worker_wake.telemetry))
+    };
     let telemetry_app = app.clone();
     thread::spawn(move || {
         let mut last_ip = Instant::now() - Duration::from_secs(60);
@@ -1786,8 +1822,8 @@ fn start_session_workers(app: tauri::AppHandle) {
                     ip_generation = snapshot.generation;
                     ip_revision = revision;
                 }
-                if let Some(plan) = snapshot.plan {
-                    let plan=failover_plan(&plan,&state);
+                if let Some(plan) = &snapshot.plan {
+                    let plan=failover_plan(plan,&state);
                     if let (Ok(server), Ok(proxy)) = (selected_server(&plan), selected_proxy(&plan))
                     {
                         let embedded_latency = state.runtime.lock().ok().and_then(|slot| {
@@ -1819,6 +1855,13 @@ fn start_session_workers(app: tauri::AppHandle) {
                 }
             }
             // This sampler never owns the runtime or blocks Stop.
+            #[cfg(windows)]
+            if snapshot.plan.is_none() {
+                let _ = telemetry_wake.recv();
+            } else {
+                let _ = telemetry_wake.recv_timeout(Duration::from_secs(2));
+            }
+            #[cfg(not(windows))]
             for _ in 0..20 {
                 if state.closing.load(Ordering::SeqCst) {
                     return;
@@ -1829,6 +1872,8 @@ fn start_session_workers(app: tauri::AppHandle) {
     });
     thread::spawn(move || {
         let mut last_sample = Instant::now();
+        #[cfg(windows)]
+        let mut status_due = Instant::now();
         #[cfg(target_os = "macos")]
         let mut mac_recovery = macos_recovery::Monitor::default();
         #[cfg(target_os = "macos")]
@@ -1853,16 +1898,24 @@ fn start_session_workers(app: tauri::AppHandle) {
             let mut failure = None;
             let mut cause = None;
             let mut healthy_generation = None;
+            #[cfg(windows)]
+            let mut route_retry = false;
+            #[cfg(not(windows))]
+            let route_retry = false;
             let retired = {
                 let mut slot = state.runtime.lock().unwrap();
                 #[cfg(windows)]
                 {
                     if snapshot.plan.is_some() {
                         let runtime = slot.as_ref().filter(|runtime| runtime.generation == snapshot.generation);
-                        let recovery = recovery_monitor
-                            .update(snapshot.generation, snapshot.phase, runtime)
-                            .map(|report| (snapshot.generation, report));
-                        *state.recovery.lock().unwrap() = recovery;
+                        let (report, retry) = recovery_monitor.update(
+                            snapshot.generation,
+                            snapshot.phase,
+                            runtime,
+                            snapshot.plan.as_ref().is_some_and(|p| p.settings.auto_reconnect),
+                        );
+                        route_retry = retry;
+                        *state.recovery.lock().unwrap() = report.map(|r| (snapshot.generation, r));
                     } else {
                         *state.recovery.lock().unwrap() = None;
                     }
@@ -1889,6 +1942,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                             })
                         };
                         match outcome {
+                            None if route_retry => slot.take(),
                             None => {
                                 healthy_generation = Some(runtime.generation);
                                 #[cfg(any(target_os = "macos", windows))]
@@ -1897,13 +1951,22 @@ fn start_session_workers(app: tauri::AppHandle) {
                                     update_traffic(&state, runtime);
                                     last_sample = Instant::now();
                                 }
-                                if let Some(plan) = &snapshot.plan {
+                                #[cfg(windows)]
+                                let refresh = Instant::now() >= status_due;
+                                #[cfg(not(windows))]
+                                let refresh = true;
+                                if let Some(plan) = snapshot.plan.as_ref().filter(|_| refresh) {
                                     *state.cached_status.lock().unwrap() =
                                         build_status("running", Some(runtime), plan, &state);
+                                    #[cfg(windows)]
+                                    { status_due = Instant::now() + Duration::from_secs(1); }
                                 }
                                 None
                             }
                             Some(error) => {
+                                // Terminal errors always take precedence over a route change.
+                                #[cfg(windows)]
+                                { route_retry = false; }
                                 failure = Some(error);
                                 slot.take()
                             }
@@ -1921,7 +1984,13 @@ fn start_session_workers(app: tauri::AppHandle) {
             if let Some(runtime) = retired {
                 #[cfg(target_os = "macos")]
                 retry_capture.retired(runtime.generation);
-                if let Some(error) = failure {
+                if route_retry {
+                    // Retry the same plan once, without counting a local route change
+                    // against the server or releasing the interception rules.
+                    let reason = "Нет ответа SSH после смены маршрута. Переподключаемся.";
+                    log_line(&state.logs, reason);
+                    state.control.failed(runtime.generation, reason.into(), Some(Duration::ZERO), Instant::now());
+                } else if let Some(error) = failure {
                     let retryable = cause.filter(|code| !matches!(code, secret_tunnel_core::session_api::ErrorCode::DnsFailed | secret_tunnel_core::session_api::ErrorCode::RecoveryFailed))
                         .map_or_else(|| secret_tunnel_session_control::retryable(&error), |code| code.retryable());
                     let retry = snapshot.plan.as_ref()
@@ -1937,7 +2006,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                 finish_session(&state);
                 // Keep the installed proxy rules while changing SSH. Removing them
                 // here would send the selected processes directly during backoff.
-                if snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) {
+                if !route_retry && snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) {
                     #[cfg(windows)]
                     match state.redirect.lock() {
                         Ok(mut redirect) => redirect.stop_if_unprotected(),
@@ -1997,6 +2066,11 @@ fn start_session_workers(app: tauri::AppHandle) {
                         }) {
                             runtime.unwrap().stop(&state.logs);
                         } else {
+                            #[cfg(windows)]
+                            {
+                                status_due = Instant::now();
+                                state.worker_wake.notify();
+                            }
                             #[cfg(target_os="macos")]
                             if let Err(error)=state.redirect.lock().map_err(|e|e.to_string())
                                 .and_then(|mut r|r.refresh_transport(&guard_ports.0,guard_ports.1,guard_ports.2)) {
@@ -2026,9 +2100,17 @@ fn start_session_workers(app: tauri::AppHandle) {
                     }
                 }
             }
-            if state.control.snapshot().plan.is_none() {
+            let current = state.control.snapshot();
+            if current.plan.is_none() {
                 state.control.stopped();
             }
+            #[cfg(windows)]
+            if current.plan.is_none() && snapshot.plan.is_none() {
+                let _ = session_wake.recv();
+            } else {
+                let _ = session_wake.recv_timeout(Duration::from_millis(100));
+            }
+            #[cfg(not(windows))]
             thread::sleep(Duration::from_millis(100));
         }
     });
@@ -2146,11 +2228,15 @@ fn request_tunnel_stop(state: &AppState) {
     // Only the explicit interception/DNS controls release that protection.
     state.observations.end_session();
     state.control.cancel();
+    #[cfg(windows)]
+    state.worker_wake.notify();
 }
 
 #[tauri::command(async)]
 fn restart_tunnel(state: State<'_, AppState>) -> Result<String, String> {
     state.control.cancel();
+    #[cfg(windows)]
+    state.worker_wake.notify();
     start_tunnel(state)
 }
 
@@ -2263,13 +2349,13 @@ fn clear_logs(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn redirect_status(state: State<'_, AppState>) -> Result<app_redirect::RedirectStatus, String> {
+    let config = load_config()?;
     #[cfg(windows)]
-    state.redirect.lock().map_err(|e|e.to_string())?.expect_guard(load_config()?.settings.windows_app_guard);
+    state.redirect.lock().map_err(|e|e.to_string())?.expect_guard(config.settings.windows_app_guard);
     let mut status = state.redirect.lock().map_err(|e| e.to_string())?.status();
     if status.system_dns_protected && state.control.snapshot().phase != Phase::Running {
         status.system_dns_blocking = true;
     }
-    let config = load_config()?;
     let executable = if config.settings.redirect_cli_path.trim().is_empty() {
         default_redirect_cli()
     } else {
@@ -2767,7 +2853,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             .ok_or("Не удалось определить имя клиента")?;
         if config.settings.windows_system_dns {
             let active_plan = state.control.snapshot().plan;
-            validate_system_dns_bootstrap(active_plan.as_ref().unwrap_or(&config))?;
+            validate_system_dns_bootstrap(active_plan.as_deref().unwrap_or(&config))?;
         }
         #[cfg(windows)]
         let processes = app_redirect::include_discord_updaters(
@@ -3118,6 +3204,8 @@ pub fn run() {
 fn shutdown(state: &AppState) {
     state.closing.store(true, Ordering::SeqCst);
     state.control.cancel();
+    #[cfg(windows)]
+    state.worker_wake.notify();
     // A running speed test stops its curl transfers within a quarter second.
     if let Ok(speed) = state.speed.lock() {
         speed.cancel();
@@ -3239,6 +3327,27 @@ mod recovery_storage_tests {
         assert!(configured.is_empty());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_session_notifications_coalesce_and_survive_stop_before_wait() {
+        let state = super::AppState::default();
+        let session = super::WorkerWake::subscribe(&state.worker_wake.session);
+        let telemetry = super::WorkerWake::subscribe(&state.worker_wake.telemetry);
+        let plan = std::sync::Arc::new(super::default_config());
+        assert!(state.control.request(plan.clone()));
+        assert!(std::sync::Arc::ptr_eq(&plan, &state.control.snapshot().plan.unwrap()));
+        state.worker_wake.notify();
+        super::request_tunnel_stop(&state);
+        for rx in [&session, &telemetry] {
+            assert_eq!(rx.try_recv(), Ok(()));
+            assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        }
+        assert!(state.control.snapshot().plan.is_none());
+        state.worker_wake.notify();
+        assert_eq!(session.try_recv(), Ok(()));
+        assert_eq!(telemetry.try_recv(), Ok(()));
+    }
+
     #[test]
     fn manual_disconnect_cancels_ssh_without_releasing_dns_protection() {
         let state = super::AppState::default();
@@ -3249,7 +3358,7 @@ mod recovery_storage_tests {
             *state.redirect.lock().unwrap() = super::app_redirect::RedirectState::with_test_dns_guard(closed.clone());
         }
         for _ in 0..3 {
-            assert!(state.control.request(super::default_config()));
+            assert!(state.control.request(std::sync::Arc::new(super::default_config())));
             super::request_tunnel_stop(&state);
             assert!(state.control.snapshot().plan.is_none());
             assert_eq!(state.control.snapshot().phase, super::Phase::Stopping);

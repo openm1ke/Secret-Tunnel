@@ -36,12 +36,18 @@ try {
     $objects=$units | ForEach-Object {[IO.Path]::GetFileNameWithoutExtension($_)+'.obj'}
     & cl.exe /nologo /O2 /MT /utf-8 /DPROXYBRIDGE_EXPORTS /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS "/I$patchedRoot" "/I$driverRoot/include" "$PSScriptRoot/check-domain-engine.c" @objects /Fe:check-domain-engine.exe /link "/LIBPATH:$driverRoot/x64" WinDivert.lib ws2_32.lib iphlpapi.lib userenv.lib bcrypt.lib ntdll.lib synchronization.lib $routingLibrary
     if($LASTEXITCODE -ne 0){throw 'Native test compilation failed.'}
+    # The test includes ProxyBridge.c with a controlled owner lookup and send.
+    $guardObjects=$objects | Where-Object {$_ -ne 'ProxyBridge.obj'}
+    & cl.exe /nologo /O2 /MT /utf-8 /DPROXYBRIDGE_EXPORTS /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS "/I$patchedRoot" "/I$driverRoot/include" "$PSScriptRoot/check-guard-direct.c" @guardObjects /Fe:check-guard-direct.exe /link "/LIBPATH:$driverRoot/x64" WinDivert.lib ws2_32.lib iphlpapi.lib userenv.lib bcrypt.lib ntdll.lib synchronization.lib $routingLibrary
+    if($LASTEXITCODE -ne 0){throw 'Guard DIRECT test compilation failed.'}
 } finally {Pop-Location}
 foreach($file in @('WinDivert.dll','WinDivert64.sys')){
     Copy-Item -LiteralPath (Join-Path $driverRoot "x64/$file") -Destination (Join-Path $outputRoot $file)
 }
 & (Join-Path $outputRoot 'check-domain-engine.exe')
 if($LASTEXITCODE -ne 0){throw 'Native domain routing tests failed.'}
+& (Join-Path $outputRoot 'check-guard-direct.exe')
+if($LASTEXITCODE -ne 0){throw 'Guard DIRECT tests failed.'}
 Copy-Item -LiteralPath (Join-Path $driverRoot 'LICENSE') -Destination (Join-Path $outputRoot 'LICENSE.WinDivert.txt')
 Write-Output 'Component prepared. Driver has not been loaded by this build script.'
 

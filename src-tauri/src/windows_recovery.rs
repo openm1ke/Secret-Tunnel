@@ -45,6 +45,35 @@ pub(crate) struct Monitor {
     sleep_ms: Option<u64>,
     path: Option<(SocketAddr, Option<Route>)>,
     recovery: Option<Recovery>,
+    handoff: Option<Handoff>,
+}
+
+// A route change alone does not mean the existing SSH session is unusable.
+// Only act on sustained, unanswered mux traffic on that same runtime.
+struct Handoff {
+    owner: Arc<Checks>,
+    expires: Instant,
+    progress: Progress,
+}
+
+#[derive(Default)]
+struct Progress {
+    frames: Option<(u64, u64)>,
+    waiting: Option<Instant>,
+}
+
+impl Progress {
+    fn stalled(&mut self, now: Instant, tx: u64, rx: u64) -> bool {
+        let Some((sent, received)) = self.frames.replace((tx, rx)) else {
+            return false;
+        };
+        if rx != received {
+            self.waiting = None;
+        } else if tx > sent {
+            self.waiting.get_or_insert(now);
+        }
+        self.waiting.is_some_and(|t| now.duration_since(t) >= Duration::from_millis(1500))
+    }
 }
 
 struct Recovery {
@@ -61,11 +90,13 @@ impl Monitor {
         generation: u64,
         phase: Phase,
         runtime: Option<&TunnelRuntime>,
-    ) -> Option<Status> {
+        reconnect: bool,
+    ) -> (Option<Status>, bool) {
         if self.generation != generation {
             *self = Self { generation, ..Self::default() };
         }
         let now = Instant::now();
+        let mut retry_now = false;
         if self.sampled_at.is_none_or(|last| now.duration_since(last) >= Duration::from_millis(500)) {
             self.sampled_at = Some(now);
             let resumed = sleep_elapsed_ms()
@@ -80,6 +111,16 @@ impl Monitor {
                 })
                 .unwrap_or(false);
             if resumed || changed {
+                self.handoff = runtime
+                    .filter(|_| {
+                        reconnect && changed && phase == Phase::Running
+                            && self.path.is_some_and(|(_, route)| route.is_some())
+                    })
+                    .map(|runtime| Handoff {
+                        owner: Arc::clone(&runtime.checks),
+                        expires: now + Duration::from_secs(30),
+                        progress: Progress::default(),
+                    });
                 let cause = if resumed || self.recovery.as_ref().is_some_and(|r| {
                     r.status.cause == Cause::Resume && matches!(r.status.stage, Stage::WaitingSsh | Stage::Checking)
                 }) {
@@ -95,10 +136,25 @@ impl Monitor {
                     attempts: 0,
                 });
             }
+            if let Some(handoff) = &mut self.handoff {
+                if let Some(runtime) = runtime.filter(|r| {
+                    reconnect && now < handoff.expires && Arc::ptr_eq(&r.checks, &handoff.owner)
+                }) {
+                    let stats = runtime.handle.transport_stats();
+                    if handoff.progress.stalled(now, stats.frames_tx, stats.frames_rx) {
+                        retry_now = true;
+                        self.handoff = None;
+                    }
+                } else {
+                    self.handoff = None;
+                }
+            }
         }
-        let recovery = self.recovery.as_mut()?;
-        recovery.advance(now, phase, runtime);
-        Some(recovery.status)
+        let status = self.recovery.as_mut().map(|recovery| {
+            recovery.advance(now, phase, runtime);
+            recovery.status
+        });
+        (status, retry_now)
     }
 }
 
@@ -228,6 +284,20 @@ fn address_ip(address: &SOCKADDR_INET) -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_handoff_requires_unanswered_traffic_and_resets_on_reply() {
+        let mut p = Progress::default();
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        assert!(!p.stalled(t, 5, 6));
+        assert!(!p.stalled(at(3000), 5, 6));
+        assert!(!p.stalled(at(3500), 6, 6));
+        assert!(!p.stalled(at(5000), 6, 7));
+        assert!(!p.stalled(at(5500), 7, 7));
+        assert!(!p.stalled(at(6999), 8, 7));
+        assert!(p.stalled(at(7000), 8, 7));
+    }
 
     #[test]
     fn sleep_detection_ignores_clock_resolution_and_reset() {

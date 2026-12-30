@@ -55,8 +55,12 @@ static BOOL st_udp_current(const ST_UDP_KEY *key, int bytes)
         if (c->src_port == key->local_port && c->is_udp && c->is_tracked && c->st_generation == key->generation &&
             c->proxy_config_id == key->proxy && c->pid == key->pid &&
             !!c->is_ipv6 == (key->family == 6)) {
-            InterlockedExchange64((volatile LONG64 *)&c->last_activity, (LONG64)GetTickCount64());
-            InterlockedExchangeAdd64(&c->down_bytes, bytes); found = TRUE; break;
+            // A maintenance check must not renew an idle port mapping.
+            if (bytes) {
+                InterlockedExchange64((volatile LONG64 *)&c->last_activity, (LONG64)GetTickCount64());
+                InterlockedExchangeAdd64(&c->down_bytes, bytes);
+            }
+            found = TRUE; break;
         }
     }
     ReleaseSRWLockShared(&lock);
@@ -109,8 +113,11 @@ static DWORD st_udp_table_owner(void *table,const ST_UDP_KEY *key)
 }
 static void st_udp_prune_closed(ST_UDP_FLOW *flows, BOOL ipv6)
 {
+    int first=0;
+    while(first<ST_UDP_FLOWS && (!flows[first].phase || (flows[first].key.family==6)!=!!ipv6)) ++first;
+    if(first==ST_UDP_FLOWS)return;
     void *table=st_udp_owner_table(ipv6);if(!table)return;
-    for(int i=0;i<ST_UDP_FLOWS;++i) {
+    for(int i=first;i<ST_UDP_FLOWS;++i) {
         ST_UDP_FLOW *f=&flows[i];if(!f->phase || (f->key.family==6)!=!!ipv6)continue;
         if(st_udp_table_owner(table,&f->key)!=f->socket_owner)st_udp_close(f);
     }
@@ -243,8 +250,8 @@ static DWORD WINAPI st_udp_server(LPVOID arg)
     udp_relay_socket=st_udp_listener(FALSE);udp_relay_socket6=st_udp_listener(TRUE);
     if (!flows || udp_relay_socket==INVALID_SOCKET) goto done;
     unsigned char packet[MAXBUF];ULONGLONG next_prune=GetTickCount64()+1000;
+    int failures=0;
     while (running) {
-        InterlockedExchange64(&st_udp_pulse,(LONG64)GetTickCount64());
         if(GetTickCount64()>=next_prune) {
             st_udp_prune_closed(flows,FALSE);st_udp_prune_closed(flows,TRUE);
             next_prune=GetTickCount64()+1000;
@@ -259,8 +266,18 @@ static DWORD WINAPI st_udp_server(LPVOID arg)
             if(f->phase==1 || f->phase==2 || f->phase==4)FD_SET(f->control,&writes);else FD_SET(f->control,&reads);
             if(f->phase==6) {FD_SET(f->data,&reads);if(f->queued)FD_SET(f->data,&writes);}
         }
-        struct timeval timeout={0,50000};
-        if(select(0,&reads,&writes,&errors,&timeout)<=0)continue;
+        // The listener still wakes immediately on a new datagram. Stay well
+        // inside Guard's two-second heartbeat even with no associations.
+        struct timeval timeout={0,errors.fd_count ? 50000 : 500000};
+        int ready=select(0,&reads,&writes,&errors,&timeout);
+        if(ready==SOCKET_ERROR) {
+            if(++failures>=10)break;
+            Sleep(50);
+            continue;
+        }
+        failures=0;
+        InterlockedExchange64(&st_udp_pulse,(LONG64)GetTickCount64());
+        if(!ready)continue;
         // Consume readiness before allocating any replacement sockets: Windows
         // may recycle a closed SOCKET value that is still in this snapshot.
         for(int i=0;i<ST_UDP_FLOWS;++i) {

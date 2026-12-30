@@ -1,0 +1,47 @@
+--- a/src/hev-socks5-tunnel.c
++++ b/src/hev-socks5-tunnel.c
+@@ -392,4 +392,5 @@
+
+     WRITE_ONCE (run, 0);
++    hev_task_wakeup (task_lwip_timer);
+     atomic_fetch_and (&tsync, ~SYNC_SENT);
+
+@@ -462,6 +463,11 @@
+
+         hev_task_mutex_lock (&mutex);
++        /* A SYN can create a PCB before tcp_accept_handler runs. Resume
++         * fast timers immediately, even while a UDP session is quiet. */
++        int tcp_idle = !tcp_active_pcbs && !tcp_tw_pcbs;
+         if (netif->input (buf, netif) != ERR_OK)
+             pbuf_free (buf);
++        if (tcp_idle && (tcp_active_pcbs || tcp_tw_pcbs))
++            hev_task_wakeup (task_lwip_timer);
+         hev_task_mutex_unlock (&mutex);
+
+@@ -487,6 +493,12 @@
+
+     for (i = 1; READ_ONCE (run); i++) {
++        unsigned int ticks = 1;
+         hev_task_mutex_lock (&mutex);
+-        tcp_tmr ();
++        /* Match lwIP's tcp_timer_needed condition. Without TCP control
++         * blocks only the one-second IP and ND timers need service. */
++        if (tcp_active_pcbs || tcp_tw_pcbs)
++            tcp_tmr ();
++        else
++            ticks = 4 - (i & 3);
+
+         if ((i & 3) == 0) {
+@@ -503,7 +515,9 @@
+         hev_task_mutex_unlock (&mutex);
+
+-        if (hev_list_first (&session_set) || evicted_count)
+-            hev_task_sleep (TCP_TMR_INTERVAL);
+-        else {
++        if (hev_list_first (&session_set) || evicted_count) {
++            /* An early wake must not advance IP timers by a full second. */
++            if (hev_task_sleep (ticks * TCP_TMR_INTERVAL) == 0)
++                i += ticks - 1;
++        } else {
+ #if defined(__GLIBC__) && !defined(ENABLE_LIBRARY)
+             /* Release free memory from the heap */

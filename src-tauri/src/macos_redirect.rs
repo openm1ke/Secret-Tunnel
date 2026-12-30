@@ -660,8 +660,11 @@ impl RedirectState {
 
     /// Replace stale local ports without clearing extension rules between sessions.
     pub fn refresh_transport(&mut self,host:&str,port:u16,priority:Option<u16>) -> Result<(),String> {
-        if !self.guard {return Ok(())}
+        if !self.guard && self.child.is_none() { return Ok(()); }
         let plan=self.plan.as_mut().ok_or("Не найден сохранённый план перехвата")?;
+        if self.child.is_some() && plan.host == host && plan.port == port && plan.priority_udp_port == priority {
+            return self.recheck_capture().map_err(|e| e.to_string());
+        }
         plan.host=host.into();plan.port=port;plan.priority_udp_port=priority;
         if self.child.is_none() {
             let value=self.profile()?;
@@ -1565,6 +1568,23 @@ mod tests {
         child.wait().unwrap();
         assert_eq!(scans.last_full, Some(start));
         assert!(found.iter().any(|m| m.pid == child.id() && m.app == "Test"));
+    }
+
+    #[test]
+    fn ordinary_reconnect_checks_the_same_controller_without_replacing_rules() {
+        let mut state = RedirectState::default();
+        let mut plan = saved_guard().plan();
+        plan.preserve_on_exit = false;
+        state.plan = Some(plan);
+        state.child = Some(std::process::Command::new("/bin/cat")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+        let pid = state.child.as_ref().unwrap().id();
+        state.refresh_transport("127.0.0.1", 1080, Some(1081)).unwrap();
+        let child = state.child.take().unwrap();
+        assert_eq!(child.id(), pid);
+        assert_eq!(child.wait_with_output().unwrap().stdout, b"verify\n");
+        state.refresh_transport("127.0.0.1", 1080, Some(1081)).unwrap();
+        assert!(state.child.is_none());
     }
 
     #[test]

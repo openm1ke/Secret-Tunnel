@@ -148,3 +148,71 @@ mod tests {
         assert!(monitor.network.0.is_some());
     }
 }
+
+/// Only retain ordinary rules for an actual scheduled retry of the same
+/// session. Explicit Stop and terminal errors still release those rules.
+#[derive(Default)]
+pub(crate) struct RetryCapture(Option<u64>);
+
+impl RetryCapture {
+    pub fn retired(&mut self, generation: u64) {
+        self.0 = Some(generation);
+    }
+
+    pub fn should_release(&mut self, generation: u64, phase: crate::Phase) -> bool {
+        let Some(previous) = self.0 else { return false };
+        if generation == previous && phase == crate::Phase::Reconnecting {
+            return false;
+        }
+        self.0 = None;
+        generation != previous || phase != crate::Phase::Running
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use crate::Phase;
+
+    #[test]
+    fn actual_desktop_policy_retains_capture_over_a_transient_outage() {
+        let control: crate::Controller<_, crate::DesktopRetry> = Default::default();
+        let mut capture = RetryCapture::default();
+        assert!(control.request(()));
+        let now = Instant::now();
+        let generation = control.attempt(now).unwrap().generation;
+        assert!(control.publish(generation, || {}));
+        capture.retired(generation);
+        control.failed(
+            generation,
+            "link lost".into(),
+            Some(Duration::from_secs(2)),
+            now,
+        );
+        let retry = control.snapshot();
+        assert_eq!(retry.phase, Phase::Reconnecting);
+        assert!(!capture.should_release(retry.generation, retry.phase));
+        let next = control.attempt(now + Duration::from_secs(35)).unwrap();
+        assert_eq!(next.generation, generation);
+        assert!(control.publish(generation, || {}));
+        let active = control.snapshot();
+        assert!(!capture.should_release(active.generation, active.phase));
+    }
+
+    #[test]
+    fn lost_wifi_retains_rules_until_reconnected_cancelled_or_terminal() {
+        let mut capture = RetryCapture::default();
+        for (generation, phase, release) in [
+            (3, Phase::Running, false),
+            (3, Phase::Failed, true),
+            (4, Phase::Stopping, true),
+            (4, Phase::Starting, true),
+        ] {
+            capture.retired(3);
+            assert!(!capture.should_release(3, Phase::Reconnecting));
+            assert!(!capture.should_release(3, Phase::Reconnecting));
+            assert_eq!(capture.should_release(generation, phase), release);
+            assert!(!capture.should_release(generation, phase));
+        }
+    }
+}

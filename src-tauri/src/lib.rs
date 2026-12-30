@@ -1831,6 +1831,8 @@ fn start_session_workers(app: tauri::AppHandle) {
         let mut last_sample = Instant::now();
         #[cfg(target_os = "macos")]
         let mut mac_recovery = macos_recovery::Monitor::default();
+        #[cfg(target_os = "macos")]
+        let mut retry_capture = macos_recovery::RetryCapture::default();
         #[cfg(windows)]
         let mut recovery_monitor = windows_recovery::Monitor::default();
         loop {
@@ -1914,7 +1916,11 @@ fn start_session_workers(app: tauri::AppHandle) {
             if let Some(generation) = healthy_generation {
                 state.control.healthy(generation, Instant::now());
             }
+            #[cfg(target_os = "macos")]
+            let retiring = retired.is_some();
             if let Some(runtime) = retired {
+                #[cfg(target_os = "macos")]
+                retry_capture.retired(runtime.generation);
                 if let Some(error) = failure {
                     let retryable = cause.filter(|code| !matches!(code, secret_tunnel_core::session_api::ErrorCode::DnsFailed | secret_tunnel_core::session_api::ErrorCode::RecoveryFailed))
                         .map_or_else(|| secret_tunnel_session_control::retryable(&error), |code| code.retryable());
@@ -1937,10 +1943,23 @@ fn start_session_workers(app: tauri::AppHandle) {
                         Ok(mut redirect) => redirect.stop_if_unprotected(),
                         Err(error) => log_line(&state.logs, format!("Не удалось обновить перехват: {error}")),
                     }
-                    #[cfg(target_os="macos")]
-                    if let Err(error)=state.redirect.lock().map_err(|e|e.to_string()).and_then(|mut r|r.stop_if_unprotected()) {log_line(&state.logs,error);}
                     #[cfg(not(any(windows,target_os="macos")))]
                     if let Err(error) = stop_application_redirect(&state) { log_line(&state.logs, error); }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let (generation, phase) = if retiring {
+                    let current = state.control.snapshot();
+                    (current.generation, current.phase)
+                } else {
+                    (snapshot.generation, snapshot.phase)
+                };
+                if retry_capture.should_release(generation, phase) {
+                    if let Err(error) = state.redirect.lock().map_err(|e| e.to_string())
+                        .and_then(|mut r| r.stop_if_unprotected()) {
+                        log_line(&state.logs, error);
+                    }
                 }
             }
             if let Some(attempt) = state.control.attempt(Instant::now()) {

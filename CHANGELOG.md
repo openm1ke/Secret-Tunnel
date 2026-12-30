@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.32 — 2026-12-31
+
+- Windows Guard checks the owner once per eligible group of consecutive TCP segments. In [short Windows trials](docs/benchmarks/windows-interception-2026-12-30/GUARD.md), median handler CPU time fell by 34% during downloads and 65% during uploads. The desktop app also reduces idle polling.
+- Windows keeps DNS protection active during recovery and recognizes a partially started Guard when stopping or updating the service. See the [DNS and recovery checks](docs/benchmarks/windows-interception-2026-12-30/RECOVERY.md).
+- With automatic reconnect enabled, Windows can retry a stalled SSH connection after a route change without counting it as a server failure. The early retry requires outstanding TCP data and repeated evidence of loss. In [one Windows test cycle](docs/benchmarks/windows-interception-2026-12-30/SSH-STABILITY.md), the original connection survived three brief disruptions. After the old connection was blocked, the selected application received an HTTPS response in 5.20 seconds.
+- Update the applications and server agent together. No server configuration changes are required.
+
 ## 0.4.31 — 2026-12-30
 
 - macOS resumes child process tracking after restoring capture rules. Guardian waits for process events while idle, and the app performs fewer full process scans. A change of executable under the same PID without a notification can take longer to detect.

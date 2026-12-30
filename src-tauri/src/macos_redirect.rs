@@ -183,6 +183,7 @@ pub(crate) fn discord_trace_enabled() -> bool {
 #[derive(Default)]
 struct Progress {
     ready: bool,
+    controlled: bool,
     recovering: bool,
     message: String,
     error: String,
@@ -191,15 +192,19 @@ struct Progress {
 impl Progress {
     fn lifecycle(&mut self, line: &str) {
         if line == VERIFYING || line == UNCONFIRMED {
+            // The CLI can acknowledge Stop even when there is no usable route.
+            self.controlled = true;
             self.ready = false;
             self.recovering = true;
             self.message = if line == VERIFYING { "Проверяем перехват ProxyBridge" }
                 else { "Перехват ProxyBridge не подтверждён" }.into();
         } else if line == RECOVERING {
+            self.controlled = false;
             self.ready = false;
             self.recovering = true;
             self.message = "Восстанавливаем перехват ProxyBridge".into();
         } else if line == READY {
+            self.controlled = true;
             self.ready = true;
             self.recovering = false;
             self.message = "Системное расширение перенаправляет новые соединения выбранных приложений".into();
@@ -1075,8 +1080,8 @@ impl RedirectState {
         if generation != self.generation || self.child.is_none() {
             return None;
         }
-        let ready = self.progress.lock().map(|p| p.ready).unwrap_or(false);
-        if !ready || self.selection.bundles.is_empty() {
+        let controlled = self.progress.lock().map(|p| p.controlled).unwrap_or(false);
+        if !controlled || self.selection.bundles.is_empty() {
             return Some(Vec::new());
         }
         let ids = process_ids();
@@ -1159,7 +1164,7 @@ impl RedirectState {
         }
         if self.guard && self.child.is_some() {
             let deadline=Instant::now()+Duration::from_secs(15);
-            while !self.progress.lock().map(|p|p.ready).unwrap_or(false) {
+            while !self.progress.lock().map(|p|p.controlled).unwrap_or(false) {
                 if self.child.as_mut().is_some_and(|c|matches!(c.try_wait(),Ok(Some(_)))) || Instant::now()>=deadline {
                     return Err("Не удалось подтвердить управление расширением. Защита macOS не снята; повторите остановку".into());
                 }
@@ -1560,6 +1565,20 @@ mod tests {
         child.wait().unwrap();
         assert_eq!(scans.last_full, Some(start));
         assert!(found.iter().any(|m| m.pid == child.id() && m.app == "Test"));
+    }
+
+    #[test]
+    fn offline_capture_can_still_be_explicitly_stopped() {
+        let mut progress = Progress::default();
+        assert!(!progress.controlled);
+        for line in [VERIFYING, UNCONFIRMED] {
+            progress.lifecycle(line);
+            assert!(progress.controlled && !progress.ready);
+        }
+        progress.lifecycle(RECOVERING);
+        assert!(!progress.controlled && !progress.ready);
+        progress.lifecycle(READY);
+        assert!(progress.controlled && progress.ready);
     }
 
     #[test]

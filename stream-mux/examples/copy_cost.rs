@@ -1,4 +1,5 @@
 //! Single-threaded copy and allocation probe. Run with --release.
+//! Pass --delivery-credit to exercise the shared TCP budget used by SSH.
 use secret_tunnel_mux::{
     relay, udp_protocol, Config, DatagramBuffers, Endpoint, FlowKind, Role, TCP_CHUNK,
 };
@@ -49,11 +50,11 @@ fn sample(kind: &str, size: usize, packets: usize, start: Instant, a: usize, b: 
     );
 }
 
-async fn tcp(size: usize) {
+async fn tcp(size: usize, config: Config) {
     let (a, b) = duplex(65536);
     let (c, s) = tokio::join!(
-        Endpoint::start(a, Role::Client, Config::default()),
-        Endpoint::start(b, Role::Server, Config::default())
+        Endpoint::start(a, Role::Client, config.clone()),
+        Endpoint::start(b, Role::Server, config)
     );
     let (c, s) = (c.unwrap(), s.unwrap());
     let (left, mut right) = tokio::join!(c.open(FlowKind::Tcp, vec![]), async {
@@ -117,8 +118,12 @@ async fn main() {
 }
 
 async fn run() {
+    let mut config = Config::default();
+    if std::env::args().any(|arg| arg == "--delivery-credit") {
+        config.tcp_interactive_bytes = Some(96 * 1024);
+    }
     for size in [160, 4096, TCP_CHUNK] {
-        tcp(size).await;
+        tcp(size, config.clone()).await;
     }
     for size in [160, 1200, 8192] {
         udp(size).await;

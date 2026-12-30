@@ -14,6 +14,8 @@ use std::{
 
 pub const EXECUTABLE: &str = "/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge";
 const GUARDIAN_ARG: &str = "--macos-redirect-guardian";
+const RECOVERING: &str = "Guardian: restarting ProxyBridge";
+const READY: &str = "Redirecting traffic. Press Ctrl+C to stop.";
 /// Guardian command: hand the running rules over to the next CLI.
 const HANDOFF: &str = "handoff";
 const STOP: &str = "stop";
@@ -175,8 +177,25 @@ pub(crate) fn discord_trace_enabled() -> bool {
 #[derive(Default)]
 struct Progress {
     ready: bool,
+    recovering: bool,
     message: String,
     error: String,
+}
+
+impl Progress {
+    fn lifecycle(&mut self, line: &str) {
+        if line == RECOVERING {
+            self.ready = false;
+            self.recovering = true;
+            self.message = "Восстанавливаем перехват ProxyBridge".into();
+        } else if line == READY {
+            self.ready = true;
+            self.recovering = false;
+            self.message = "Системное расширение перенаправляет новые соединения выбранных приложений".into();
+        } else if !self.ready {
+            self.message = line.to_owned();
+        }
+    }
 }
 
 /// The selected applications and every identifier the running rules cover.
@@ -698,7 +717,7 @@ impl RedirectState {
             && self
                 .started
                 .is_some_and(|start| start.elapsed() > Duration::from_secs(330))
-            && !self.progress.lock().map(|p| p.ready).unwrap_or(false)
+            && !self.progress.lock().map(|p| p.ready || p.recovering).unwrap_or(false)
         {
             let _ = self.preserve_for_exit();
             self.error = "Истекло время ожидания разрешения macOS. Проверьте Системные настройки → Конфиденциальность и безопасность".into();
@@ -854,18 +873,13 @@ impl RedirectState {
                         super::log_line(&logs, describe_flow(&flow, app.as_deref()));
                         continue;
                     }
-                    let lifecycle = line.starts_with("Extension:")
+                    let lifecycle = line == RECOVERING || line.starts_with("Extension:")
                         || line.starts_with("Network configuration:")
-                        || line == "Redirecting traffic. Press Ctrl+C to stop."
+                        || line == READY
                         || line == "Rules cleared, tunnel stopped.";
                     if lifecycle {
                         if let Ok(mut p) = progress.lock() {
-                            if line == "Redirecting traffic. Press Ctrl+C to stop." {
-                                p.ready = true;
-                                p.message = "Системное расширение перенаправляет новые соединения выбранных приложений".into();
-                            } else if !p.ready {
-                                p.message = line.clone();
-                            }
+                            p.lifecycle(&line);
                         }
                     }
                     super::log_line(&logs, format!("Redirect macOS: {line}"));
@@ -1215,8 +1229,73 @@ pub fn guardian_if_requested() -> bool {
             return Err("Профиль отсутствует или слишком большой".into());
         }
         let _: Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let (tx, rx) = mpsc::channel();
+        let closed = tx.clone();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let received=input.read_line(&mut line);
+            let handoff=match received {
+                Ok(n) if n>0 && line.trim()==STOP => false,
+                Ok(n) if n>0 && line.trim()==HANDOFF => true,
+                _ => keep_rules,
+            };
+            let _ = closed.send(GuardianEvent::Control { handoff });
+        });
+        supervise_cli(executable.to_str().ok_or("Некорректный путь ProxyBridge")?, payload.as_bytes(), tx, rx)
+    })();
+    match result {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("ERROR: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+enum GuardianEvent {
+    Control { handoff: bool },
+    Changed,
+    WatchFailed,
+}
+
+fn watch_cli(pid: u32, tx: mpsc::Sender<GuardianEvent>) -> bool {
+    // A stopped process can also wake waitid. The owner must use try_wait
+    // before treating this notification as an exit or blocking on a pipe.
+    std::thread::Builder::new().name("proxy-exit".into()).spawn(move || {
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+        loop {
+            let rc = unsafe {
+                libc::waitid(libc::P_PID, pid, info.as_mut_ptr(),
+                    libc::WEXITED | libc::WSTOPPED | libc::WNOWAIT)
+            };
+            if rc == 0 {
+                let _ = tx.send(GuardianEvent::Changed);
+                break;
+            }
+            if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                let _ = tx.send(GuardianEvent::WatchFailed);
+                break;
+            }
+        }
+    }).is_ok()
+}
+
+fn cli_stopped(pid: u32) -> bool {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of_val(&info) as libc::c_int;
+    let read = unsafe { libc::proc_pidinfo(pid as i32, libc::PROC_PIDTBSDINFO, 0,
+        (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+    read == size && info.pbi_status == libc::SSTOP
+}
+
+fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEvent>,
+                 rx: mpsc::Receiver<GuardianEvent>) -> Result<i32, String> {
+    use GuardianEvent::*;
+    use std::os::unix::process::ExitStatusExt;
+    let mut attempts = std::collections::VecDeque::new();
+    loop {
         let mut cli =
-            super::background_command(executable.to_str().ok_or("Некорректный путь ProxyBridge")?)
+            super::background_command(executable)
                 .args(["--cli", "--profile", "-", "--verbose", "3"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -1226,7 +1305,7 @@ pub fn guardian_if_requested() -> bool {
             .stdin
             .take()
             .ok_or("Не открыт канал ProxyBridge")?
-            .write_all(payload.as_bytes());
+            .write_all(payload);
         if let Err(e) = sent {
             let _ = terminate_cli(&mut cli);
             return Err(e.to_string());
@@ -1239,7 +1318,7 @@ pub fn guardian_if_requested() -> bool {
             let mut writer = stdout.lock();
             for line in BufReader::new(output).lines().map_while(Result::ok) {
                 if let Ok(mut state) = output_state.lock() {
-                    if line == "Redirecting traffic. Press Ctrl+C to stop." {
+                    if line == READY {
                         state.0 = true;
                     }
                     if line == "Rules cleared, tunnel stopped." {
@@ -1252,86 +1331,80 @@ pub fn guardian_if_requested() -> bool {
                 let _ = writer.flush();
             }
         });
-        // Protected EOF and handoff leave extension rules in place. Stop is
-        // explicit; legacy EOF still clears rules for users who did not opt in.
-        enum Event {
-            Control { handoff: bool },
-            Exited,
-            WatchFailed,
-        }
-        let (closed, rx) = mpsc::channel();
-        let exit = closed.clone();
-        let pid = cli.id();
-        // Keep Child as the sole owner of reaping and signalling. WNOWAIT
-        // prevents PID reuse between an exit notification and a control command.
-        let watcher = std::thread::Builder::new().name("proxy-exit".into()).spawn(move || {
-            let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
-            loop {
-                let rc = unsafe {
-                    libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT)
-                };
-                if rc == 0 {
-                    let _ = exit.send(Event::Exited);
-                    break;
-                }
-                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                    let _ = exit.send(Event::WatchFailed);
-                    break;
-                }
-            }
-        });
-        std::thread::spawn(move || {
-            let mut line = String::new();
-            let received=input.read_line(&mut line);
-            let handoff=match received {
-                Ok(n) if n>0 && line.trim()==STOP => false,
-                Ok(n) if n>0 && line.trim()==HANDOFF => true,
-                _ => keep_rules,
-            };
-            let _ = closed.send(Event::Control { handoff });
-        });
-        let mut polling = watcher.is_err();
+        let mut polling = !watch_cli(cli.id(), tx.clone());
+        let mut stopped_at = None;
+        let mut ready_by = (!attempts.is_empty()).then(|| Instant::now() + Duration::from_secs(12));
+        let mut unexpected = false;
         let outcome = loop {
-            let event = if polling {
-                // Only used if the exit watcher could not be installed.
-                if let Some(exit) = cli.try_wait().map_err(|e| e.to_string())? {
-                    break Ok(exit.code().unwrap_or(1));
-                }
-                match rx.recv_timeout(Duration::from_millis(50)) {
-                    Ok(event) => event,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(_) => Event::Control { handoff: keep_rules },
-                }
-            } else {
-                rx.recv().unwrap_or(Event::Control { handoff: keep_rules })
+            let now = Instant::now();
+            let timeout = [stopped_at, ready_by, polling.then(|| now + Duration::from_millis(50))]
+                .into_iter().flatten().min();
+            let event = match timeout {
+                Some(deadline) => rx.recv_timeout(deadline.saturating_duration_since(now)).ok(),
+                None => rx.recv().ok(),
             };
             match event {
-                Event::WatchFailed => polling = true,
-                Event::Exited => break cli.wait().map(|s| s.code().unwrap_or(1)).map_err(|e| e.to_string()),
-                Event::Control { handoff: false } => break terminate_cli(&mut cli),
-                Event::Control { handoff: true } => {
-                    let _ = cli.kill(); // SIGKILL: no cleanup, the rules stay.
+                Some(Control { handoff: true }) => {
+                    let _ = cli.kill();
                     let _ = cli.wait();
                     let _ = output_reader.join();
-                    std::process::exit(0);
+                    return Ok(0);
                 }
+                Some(Control { handoff: false }) => {
+                    if cli_stopped(cli.id()) {
+                        unsafe { libc::kill(cli.id() as i32, libc::SIGCONT); }
+                    }
+                    break terminate_cli(&mut cli);
+                }
+                Some(WatchFailed) => polling = true,
+                Some(Changed) => stopped_at = Some(Instant::now() + Duration::from_secs(2)),
+                None => {}
+            }
+            if let Some(exit) = cli.try_wait().map_err(|e| e.to_string())? {
+                unexpected = exit.signal().is_some();
+                break Ok(exit.code().unwrap_or(1));
+            }
+            let now = Instant::now();
+            if ready_by.is_some_and(|deadline| deadline <= now) {
+                if !observed.lock().map_err(|e| e.to_string())?.0 {
+                    let _ = cli.kill();
+                    let _ = cli.wait();
+                    break Err("ProxyBridge не подтвердил восстановление перехвата".into());
+                }
+                ready_by = None;
+            }
+            if polling && stopped_at.is_none() && cli_stopped(cli.id()) {
+                stopped_at = Some(now + Duration::from_secs(2));
+            }
+            if stopped_at.is_some_and(|deadline| deadline <= now) {
+                if cli_stopped(cli.id()) {
+                    // Same handoff as rule reload. Only the owned CLI is killed.
+                    cli.kill().map_err(|e| e.to_string())?;
+                    cli.wait().map_err(|e| e.to_string())?;
+                    unexpected = true;
+                    break Ok(1);
+                }
+                stopped_at = None;
+                if !polling { polling = !watch_cli(cli.id(), tx.clone()); }
             }
         };
         let _ = output_reader.join();
-        let state = observed.lock().map_err(|e| e.to_string())?;
-        // Upstream's five-second fallback can exit 0 without a provider reply.
-        // Once ready, require its explicit cleanup acknowledgement as well.
-        if outcome.as_ref().is_ok_and(|code| *code == 0) && state.0 && !state.1 {
+        let (ready, cleared) = *observed.lock().map_err(|e| e.to_string())?;
+        if unexpected && ready && !cleared {
+            let now = Instant::now();
+            attempts.retain(|at| now.duration_since(*at) < Duration::from_secs(60));
+            if attempts.len() >= 2 {
+                return Err("Повторные сбои ProxyBridge. Проверьте перехват в настройках macOS".into());
+            }
+            attempts.push_back(now);
+            let _ = writeln!(std::io::stdout(), "{RECOVERING}");
+            continue;
+        }
+        // The CLI can exit zero even when its fallback missed the cleanup ACK.
+        if outcome.as_ref().is_ok_and(|code| *code == 0) && ready && !cleared {
             return Err("ProxyBridge завершился без подтверждения очистки правил. Проверьте системные настройки сети".into());
         }
-        outcome
-    })();
-    match result {
-        Ok(code) => std::process::exit(code),
-        Err(e) => {
-            eprintln!("ERROR: {e}");
-            std::process::exit(1);
-        }
+        return outcome;
     }
 }
 
@@ -1394,6 +1467,18 @@ mod tests {
         child.wait().unwrap();
         assert_eq!(scans.last_full, Some(start));
         assert!(found.iter().any(|m| m.pid == child.id() && m.app == "Test"));
+    }
+
+    #[test]
+    fn replacement_needs_its_own_ready_confirmation() {
+        let mut progress = Progress::default();
+        progress.lifecycle(READY);
+        assert!(progress.ready);
+        progress.lifecycle(RECOVERING);
+        progress.lifecycle("Extension: starting");
+        assert!(!progress.ready && progress.recovering);
+        progress.lifecycle(READY);
+        assert!(progress.ready && !progress.recovering);
     }
 
     fn saved_guard() -> SavedGuard {

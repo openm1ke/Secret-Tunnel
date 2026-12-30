@@ -150,7 +150,7 @@ class TunnelVpnService : VpnService() {
                 }
             }
             main.removeCallbacks(this)
-            main.postDelayed(this, 1000)
+            main.postDelayed(this, underlying.watchDelay())
         }
     }
     private val diagnostics = TransportDiagnostics.Sampler()

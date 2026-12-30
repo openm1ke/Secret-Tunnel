@@ -12,6 +12,8 @@ internal class UnderlyingNetworkTracker<N : Any>(private val settleMs: Long = 75
         private var candidate: Set<String>? = null
         private var since = 0L
 
+        fun pending() = candidate != null
+
         fun reset(addresses: Set<String>) {
             original = addresses
             candidate = null
@@ -67,6 +69,14 @@ internal class UnderlyingNetworkTracker<N : Any>(private val settleMs: Long = 75
         if (link !== current) return 0
         if (link == null || link === connected || polledAt - link.availableAt >= settleMs) return normal
         return (settleMs - (now - link.availableAt)).coerceIn(0L, normal)
+    }
+
+    // Default-network callbacks trigger an immediate reconciliation. Keep a
+    // watchdog for missed callbacks, and confirm a possible address replacement
+    // promptly even if Android never sends a second LinkProperties event.
+    @Synchronized fun watchDelay(): Long {
+        if (current == null || current !== connected || v4.pending() || v6.pending()) return 1_000L
+        return 5_000L
     }
 
     @Synchronized fun action(now: Long): Action {

@@ -4,6 +4,27 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UnderlyingNetworkTrackerTest {
+    @Test fun onlyAStableConnectedLinkSlowsTheWatchdog() {
+        val tracker = UnderlyingNetworkTracker<Int>()
+        val original = setOf("192.0.2.1", "2001:db8::1")
+        val changed = setOf("192.0.2.1", "2001:db8::2")
+        assertEquals(1000L, tracker.watchDelay())
+        tracker.available(1, 0, original)
+        assertEquals(1000L, tracker.watchDelay())
+        tracker.connectedOn(tracker.currentLink()!!)
+        assertEquals(5000L, tracker.watchDelay())
+        tracker.available(1, 1000, changed)
+        assertEquals(1000L, tracker.watchDelay())
+        tracker.available(1, 1200, original)
+        assertEquals(5000L, tracker.watchDelay())
+        tracker.available(1, 1300, changed)
+        assertEquals(true, tracker.available(1, 1300 + tracker.watchDelay(), changed))
+        assertEquals(1000L, tracker.watchDelay())
+        tracker.connectedOn(tracker.currentLink()!!)
+        tracker.lost(1)
+        assertEquals(1000L, tracker.watchDelay())
+    }
+
     @Test fun delayedCleanupUsesOnlyTheRemainingSettleWindow() {
         val tracker = UnderlyingNetworkTracker<Int>()
         tracker.available(1, 0)

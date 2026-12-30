@@ -62,6 +62,8 @@ mod installed_apps;
 mod macos_apps;
 #[cfg(target_os = "macos")]
 mod macos_redirect;
+#[cfg(target_os = "macos")]
+mod macos_recovery;
 #[cfg(not(target_os = "macos"))]
 use app_redirect as platform_redirect;
 pub use installed_apps::InstalledApp;
@@ -1827,12 +1829,23 @@ fn start_session_workers(app: tauri::AppHandle) {
     });
     thread::spawn(move || {
         let mut last_sample = Instant::now();
+        #[cfg(target_os = "macos")]
+        let mut mac_recovery = macos_recovery::Monitor::default();
         #[cfg(windows)]
         let mut recovery_monitor = windows_recovery::Monitor::default();
         loop {
             let state = app.state::<AppState>();
             if state.closing.load(Ordering::SeqCst) {
                 break;
+            }
+            #[cfg(target_os = "macos")]
+            if mac_recovery.due(Instant::now()) {
+                if let Ok(mut redirect) = state.redirect.try_lock() {
+                    if let Err(error) = redirect.recheck_capture() {
+                        log_line(&state.logs, format!("Проверка перехвата macOS: {error}"));
+                    }
+                    mac_recovery.acknowledged();
+                }
             }
             let snapshot = state.control.snapshot();
             let mut failure = None;

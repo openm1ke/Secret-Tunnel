@@ -667,6 +667,13 @@ impl RedirectState {
         } else {self.reload()}
     }
 
+    pub fn recheck_capture(&mut self) -> std::io::Result<()> {
+        if let Some(input) = self.child.as_mut().and_then(|child| child.stdin.as_mut()) {
+            input.write_all(b"verify\n")?;
+        }
+        Ok(())
+    }
+
     pub fn stop_if_unprotected(&mut self) -> Result<(),String> {
         if self.guard {Ok(())} else {self.stop()}
     }
@@ -1253,14 +1260,20 @@ pub fn guardian_if_requested() -> bool {
         let (tx, rx) = mpsc::channel();
         let closed = tx.clone();
         std::thread::spawn(move || {
-            let mut line = String::new();
-            let received=input.read_line(&mut line);
-            let handoff=match received {
-                Ok(n) if n>0 && line.trim()==STOP => false,
-                Ok(n) if n>0 && line.trim()==HANDOFF => true,
-                _ => keep_rules,
-            };
-            let _ = closed.send(GuardianEvent::Control { handoff });
+            loop {
+                let mut line = String::new();
+                let handoff = match input.read_line(&mut line) {
+                    Ok(n) if n > 0 && line.trim() == "verify" => {
+                        if closed.send(GuardianEvent::Recheck).is_err() { break; }
+                        continue;
+                    }
+                    Ok(n) if n > 0 && line.trim() == STOP => false,
+                    Ok(n) if n > 0 && line.trim() == HANDOFF => true,
+                    _ => keep_rules,
+                };
+                let _ = closed.send(GuardianEvent::Control { handoff });
+                break;
+            }
         });
         supervise_cli(executable.to_str().ok_or("Некорректный путь ProxyBridge")?, payload.as_bytes(), tx, rx, probe)
     })();
@@ -1278,7 +1291,8 @@ enum GuardianEvent {
     Changed(u32),
     WatchFailed(u32),
     Verify(u32),
-    Checked(u32, Option<bool>),
+    Recheck,
+    Checked(u32, u64, Option<bool>),
 }
 
 fn watch_cli(pid: u32, tx: mpsc::Sender<GuardianEvent>) -> bool {
@@ -1367,6 +1381,8 @@ fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEven
         let mut ready_by = (!attempts.is_empty()).then(|| Instant::now() + Duration::from_secs(12));
         let mut check_at = None;
         let mut confirmed = false;
+        let mut revision = 0u64;
+        let mut checking = false;
         let mut unexpected = false;
         let outcome = loop {
             let now = Instant::now();
@@ -1392,7 +1408,20 @@ fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEven
                 Some(WatchFailed(id)) if id == pid => polling = true,
                 Some(Changed(id)) if id == pid => stopped_at = Some(Instant::now() + Duration::from_secs(2)),
                 Some(Verify(id)) if id == pid => check_at = Some(Instant::now()),
-                Some(Checked(id, result)) if id == pid => {
+                Some(Recheck) if probe.is_some() && observed.lock().is_ok_and(|s| s.0) => {
+                    // Ignore late results from before the wake, even with the same CLI.
+                    revision = revision.wrapping_add(1);
+                    health.observe(None);
+                    confirmed = false;
+                    let _ = writeln!(std::io::stdout(), "{VERIFYING}");
+                    if !checking { check_at = Some(Instant::now()); }
+                }
+                Some(Checked(id, rev, result)) if id == pid => {
+                    checking = false;
+                    if rev != revision {
+                        check_at = Some(Instant::now());
+                        continue;
+                    }
                     let repair = health.observe(result);
                     if result == Some(true) {
                         if !confirmed { let _ = writeln!(std::io::stdout(), "{READY}"); }
@@ -1421,9 +1450,11 @@ fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEven
                 if let Some(probe) = probe.clone() {
                     let result_tx = tx.clone();
                     if std::thread::Builder::new().name("capture-check".into()).spawn(move || {
-                        let _ = result_tx.send(Checked(pid, probe.check()));
+                        let _ = result_tx.send(Checked(pid, revision, probe.check()));
                     }).is_err() {
                         check_at = Some(now + Duration::from_secs(10));
+                    } else {
+                        checking = true;
                     }
                 }
             }

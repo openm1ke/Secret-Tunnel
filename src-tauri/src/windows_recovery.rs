@@ -59,20 +59,62 @@ struct Handoff {
 #[derive(Default)]
 struct Progress {
     frames: Option<(u64, u64)>,
-    waiting: Option<Instant>,
+    waiting: Option<Pending>,
+}
+
+struct Pending {
+    since: Instant,
+    flight: u32,
+    retrans: u64,
+    loss_samples: u8,
+}
+
+struct TcpSample {
+    flight: Option<u32>,
+    retrans: Option<u64>,
+    rtt: Duration,
 }
 
 impl Progress {
-    fn stalled(&mut self, now: Instant, tx: u64, rx: u64) -> bool {
+    fn stalled(&mut self, now: Instant, tx: u64, rx: u64, tcp: TcpSample) -> bool {
         let Some((sent, received)) = self.frames.replace((tx, rx)) else {
             return false;
         };
-        if rx != received {
+        // A mux write need not produce a reply. Positive TCP evidence is
+        // required for an early retry. Missing data leaves normal recovery on.
+        let (Some(flight), Some(retrans)) = (tcp.flight, tcp.retrans) else {
             self.waiting = None;
-        } else if tx > sent {
-            self.waiting.get_or_insert(now);
+            return false;
+        };
+        if flight == 0 {
+            self.waiting = None;
+            return false;
         }
-        self.waiting.is_some_and(|t| now.duration_since(t) >= Duration::from_millis(1500))
+        // ACKs can drain part of a busy upload without a single incoming mux
+        // frame. Do not carry losses across progress or counter resets.
+        if rx != received || self.waiting.as_ref().is_some_and(|p| {
+            flight < p.flight || retrans < p.retrans
+        }) {
+            self.waiting = None;
+        }
+        if tx > sent {
+            self.waiting.get_or_insert(Pending {
+                since: now,
+                flight,
+                retrans,
+                loss_samples: 0,
+            });
+        }
+        let Some(pending) = &mut self.waiting else { return false };
+        if retrans > pending.retrans {
+            pending.loss_samples = pending.loss_samples.saturating_add(1);
+        }
+        pending.retrans = retrans;
+        pending.flight = flight;
+        // A short outage can cause retransmissions on an otherwise healthy
+        // socket. Allow several round trips on slower paths before retiring it.
+        let grace = Duration::from_secs(3).max(tcp.rtt.saturating_mul(4));
+        pending.loss_samples >= 2 && now.duration_since(pending.since) >= grace
     }
 }
 
@@ -141,7 +183,17 @@ impl Monitor {
                     reconnect && now < handoff.expires && Arc::ptr_eq(&r.checks, &handoff.owner)
                 }) {
                     let stats = runtime.handle.transport_stats();
-                    if handoff.progress.stalled(now, stats.frames_tx, stats.frames_rx) {
+                    let tcp = runtime.handle.ssh_stats().outer_tcp;
+                    let tcp_rtt = Duration::from_micros(tcp.rtt_us.unwrap_or_default().into());
+                    let mux_rtt = Duration::from_millis(
+                        stats.diagnostics.heartbeat.smoothed_rtt_ms.unwrap_or_default(),
+                    );
+                    let sample = TcpSample {
+                        flight: tcp.bytes_in_flight,
+                        retrans: tcp.bytes_retransmitted,
+                        rtt: tcp_rtt.max(mux_rtt),
+                    };
+                    if handoff.progress.stalled(now, stats.frames_tx, stats.frames_rx, sample) {
                         retry_now = true;
                         self.handoff = None;
                     }
@@ -285,18 +337,67 @@ fn address_ip(address: &SOCKADDR_INET) -> Option<IpAddr> {
 mod tests {
     use super::*;
 
+    fn tcp(flight: u32, retrans: u64) -> TcpSample {
+        TcpSample {
+            flight: Some(flight),
+            retrans: Some(retrans),
+            rtt: Duration::from_millis(70),
+        }
+    }
+
     #[test]
     fn route_handoff_requires_unanswered_traffic_and_resets_on_reply() {
         let mut p = Progress::default();
         let t = Instant::now();
         let at = |ms| t + Duration::from_millis(ms);
-        assert!(!p.stalled(t, 5, 6));
-        assert!(!p.stalled(at(3000), 5, 6));
-        assert!(!p.stalled(at(3500), 6, 6));
-        assert!(!p.stalled(at(5000), 6, 7));
-        assert!(!p.stalled(at(5500), 7, 7));
-        assert!(!p.stalled(at(6999), 8, 7));
-        assert!(p.stalled(at(7000), 8, 7));
+        assert!(!p.stalled(t, 5, 6, tcp(0, 0)));
+        assert!(!p.stalled(at(3000), 5, 6, tcp(0, 0)));
+        assert!(!p.stalled(at(3500), 6, 6, tcp(80, 0)));
+        assert!(!p.stalled(at(5000), 6, 7, tcp(80, 80)));
+        assert!(!p.stalled(at(5500), 7, 7, tcp(80, 80)));
+        assert!(!p.stalled(at(8499), 8, 7, tcp(80, 160)));
+        assert!(p.stalled(at(8500), 8, 7, tcp(80, 240)));
+    }
+
+    #[test]
+    fn acknowledged_uploads_and_old_losses_do_not_retire_ssh() {
+        let mut p = Progress::default();
+        let t = Instant::now();
+        for i in 0..15 {
+            let flight = if i % 4 == 0 { 0 } else { 800 };
+            assert!(!p.stalled(t + Duration::from_secs(i), i, 0, tcp(flight, 600)));
+        }
+        let missing = TcpSample { flight: None, retrans: None, rtt: Duration::ZERO };
+        assert!(!p.stalled(t + Duration::from_secs(16), 16, 0, missing));
+        assert!(!p.stalled(t + Duration::from_secs(18), 17, 0, tcp(0, 1600)));
+    }
+
+    #[test]
+    fn busy_upload_can_drain_partially_and_recover_from_a_single_loss() {
+        let mut p = Progress::default();
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        assert!(!p.stalled(t, 0, 0, tcp(0, 0)));
+        assert!(!p.stalled(at(500), 1, 0, tcp(800, 0)));
+        assert!(!p.stalled(at(1000), 2, 0, tcp(900, 80)));
+        assert!(!p.stalled(at(3500), 3, 0, tcp(950, 80)));
+        assert!(!p.stalled(at(4000), 4, 0, tcp(400, 160)));
+        assert!(!p.stalled(at(4500), 5, 0, tcp(700, 240)));
+        assert!(!p.stalled(at(5000), 6, 0, tcp(750, 320)));
+        assert!(!p.stalled(at(7000), 7, 0, tcp(350, 320)));
+    }
+
+    #[test]
+    fn slow_path_gets_four_round_trips_and_inbound_progress_cancels_retry() {
+        let mut p = Progress::default();
+        let t = Instant::now();
+        let slow = |loss| TcpSample { rtt: Duration::from_millis(1200), ..tcp(90, loss) };
+        assert!(!p.stalled(t, 0, 0, slow(0)));
+        assert!(!p.stalled(t + Duration::from_millis(500), 1, 0, slow(0)));
+        assert!(!p.stalled(t + Duration::from_secs(2), 2, 0, slow(90)));
+        assert!(!p.stalled(t + Duration::from_secs(5), 2, 0, slow(180)));
+        assert!(!p.stalled(t + Duration::from_secs(6), 2, 1, slow(180)));
+        assert!(!p.stalled(t + Duration::from_secs(12), 2, 1, slow(270)));
     }
 
     #[test]

@@ -1569,7 +1569,7 @@ class MainActivity:LocalizedActivity() {
                     dialog.dismiss();render(keepTvPosition=true)
                 }.setNegativeButton(tr("Отмена"),null).show()
         },spaced(12))
-        connection.addView(label(tr("После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении."),12,false,palette.muted),spaced(8))
+        connection.addView(label(tr("После двух сетевых сбоев или подтверждённого зависания SSH попробуем другой маршрут. Проверяем TCP, UDP и DNS. Между переключениями — минимум 30 с. Чтобы вернуться с работающего резерва на основной, переподключитесь вручную. Изменения применятся при следующем подключении."),12,false,palette.muted),spaced(8))
 
         connection.addView(button(tr("DNS через туннель: {0}",store.dnsResolver)){showDnsSettings()}.apply{tag="dns-resolver"},spaced(14))
         if(isAdGuardDns(store.dnsResolver,store.dnsDomainsSelected,store.dnsTlsName,store.dnsTlsPort)) {

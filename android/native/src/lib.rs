@@ -114,7 +114,7 @@ pub extern "system" fn Java_dev_secrettunnel_android_NativeBridge_failoverEvent(
     match kind {
         1 => { s.failover.failed(retryable != 0, now); }
         2 => s.failover.healthy(now),
-        3 if retryable != 0 => { s.failover.chain_heartbeat_timeout(now); }
+        3 if retryable != 0 => { s.failover.established_heartbeat_timeout(now); }
         _ => {}
     }
     i32::from(s.failover.backup)

@@ -29,17 +29,22 @@ impl Failover {
     /// without a response. Avoid another nested handshake on the same path.
     /// The next connection still has to verify every pin and authenticate.
     pub fn chain_heartbeat_timeout(&mut self, now: u64) -> bool {
+        self.route_failure(true, now, !self.backup)
+    }
+
+    /// The caller verified a terminal heartbeat timeout on the current,
+    /// established route. Both directions still respect the switch cooldown.
+    pub fn established_heartbeat_timeout(&mut self, now: u64) -> bool {
         self.route_failure(true, now, true)
     }
 
-    fn route_failure(&mut self, retryable: bool, now: u64, chain_timeout: bool) -> bool {
+    fn route_failure(&mut self, retryable: bool, now: u64, confirmed_timeout: bool) -> bool {
         self.healthy_since = None;
         if !self.enabled || !retryable {
             return false;
         }
         self.failures = self.failures.saturating_add(1);
-        let prefer_reserve = chain_timeout && !self.backup;
-        if (!prefer_reserve && self.failures < 2)
+        if (!confirmed_timeout && self.failures < 2)
             || self
                 .switched_at
                 .is_some_and(|at| now.saturating_sub(at) < 30_000)
@@ -72,6 +77,25 @@ mod tests {
         assert!(!f.backup);
         assert_eq!(f.switches, 2);
     }
+    #[test]
+    fn confirmed_stall_can_retire_either_route_but_never_bypasses_cooldown() {
+        let mut off = Failover::new(false);
+        assert!(!off.established_heartbeat_timeout(0));
+        let mut f = Failover::new(true);
+        assert!(f.established_heartbeat_timeout(40_000));
+        assert!(f.backup);
+        f.healthy(41_000);
+        f.healthy(52_000);
+        assert!(f.backup);
+        assert!(!f.established_heartbeat_timeout(69_999));
+        assert!(f.backup);
+        assert!(f.established_heartbeat_timeout(70_000));
+        assert!(!f.backup);
+        assert!(!f.failed(true, 101_000));
+        assert!(!f.failed(false, 102_000));
+        assert_eq!(f.switches, 2);
+    }
+
     #[test]
     fn two_failures_switch_but_terminal_errors_never_bypass_trust() {
         let mut f = Failover::new(true);

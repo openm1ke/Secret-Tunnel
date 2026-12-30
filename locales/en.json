@@ -2214,6 +2214,7 @@
   "Основной маршрут": "Primary route",
   "Следующая попытка через {0} с": "Next attempt in {0} s",
   "Переключений: {0}": "Switches: {0}",
+  "После двух сетевых сбоев или подтверждённого зависания SSH попробуем другой маршрут. Проверяем TCP, UDP и DNS. Между переключениями — минимум 30 с. Чтобы вернуться с работающего резерва на основной, переподключитесь вручную. Изменения применятся при следующем подключении.": "After two network failures or a confirmed SSH stall, try the other route. We check TCP, UDP and DNS. Route changes are at least 30 s apart. To leave a working backup and return to the primary route, reconnect manually. Changes apply on the next connection.",
   "После двух сетевых сбоев попробуем резервный сервер и его цепочку. Проверяем TCP и UDP через туннель. Между переключениями — минимум 30 с. Чтобы вернуться на основной, переподключитесь вручную. Изменения применятся при следующем подключении.": "After two network failures, try the backup server and its chain. TCP and UDP are checked through the tunnel. Route changes are at least 30 s apart. Reconnect manually to return to the primary route. Changes apply on the next connection.",
   "Резервный маршрут: {0}": "Backup route: {0}",
   "Основной и резервный сервер должны различаться": "Primary and backup servers must be different",

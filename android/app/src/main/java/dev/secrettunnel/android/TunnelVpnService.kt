@@ -347,14 +347,13 @@ class TunnelVpnService : VpnService() {
                 "Сеть изменилась. Запустите тест после восстановления туннеля."
             else "Туннель временно недоступен. Запустите тест после восстановления."
             pauseForwarding(reason)
-            if (!sshReady && RouteProbePolicy.preferReserve(
+            if (!sshReady && RouteProbePolicy.shouldSwitchAfterTimeout(
                     observed.snapshot,
                     currentLink = transportLink === link && isCurrent(link),
                     established = sessionId != null,
-                    primaryHops = activeRoute().size,
-                    reserveAvailable = !backupActive && session?.backupRoute != null
+                    alternateAvailable = session?.backupRoute != null
                 )) {
-                selectRoute(NativeBridge.failoverEvent(NativeBridge.CHAIN_TIMEOUT, now, true) == 1)
+                selectRoute(NativeBridge.failoverEvent(NativeBridge.ESTABLISHED_HEARTBEAT_TIMEOUT, now, true) == 1)
             }
             if (!sshReady) stopSsh()
         }

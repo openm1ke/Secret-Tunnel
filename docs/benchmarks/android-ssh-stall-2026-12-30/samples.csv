@@ -1,0 +1,11 @@
+device,revision,event,target,interruption_ms,ready_ms,tcp_ms,udp_ms,last_sample_ms
+phone,base,hangA,B,38351,75054,75082,75417,79714
+phone,base,hangB,A,38090,,,,54012
+phone,fix,hangA,B,38831,42112,42182,42196,46839
+phone,fix,hangB,A,37228,40508,40524,40650,43884
+phone,manual,manual,A,341,4449,5705,5703,7725
+emu,base,hangA,B,39656,76043,76162,76164,80403
+emu,base,hangB,A,37244,,,,54604
+emu,fix,hangA,B,37817,41230,41115,41161,45714
+emu,fix,hangB,A,38035,41221,41183,41532,44718
+emu,manual,manual,A,269,4220,4882,4883,6798

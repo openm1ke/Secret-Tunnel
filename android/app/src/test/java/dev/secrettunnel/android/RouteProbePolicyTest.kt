@@ -5,17 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RouteProbePolicyTest {
-    @Test fun only_an_established_failed_primary_chain_can_prefer_a_reserve() {
+    @Test fun only_a_confirmed_stall_on_the_current_established_route_can_switch() {
         val failed = CoreSnapshot(1, 1, 3, CorePhase.FAILED, 0, 0, null, null, null,
             CoreErrorCode.TRANSPORT_HEARTBEAT_TIMEOUT)
         fun prefer(snapshot: CoreSnapshot = failed, current: Boolean = true,
-                   established: Boolean = true, hops: Int = 2, reserve: Boolean = true) =
-            RouteProbePolicy.preferReserve(snapshot, current, established, hops, reserve)
+                   established: Boolean = true, alternate: Boolean = true) =
+            RouteProbePolicy.shouldSwitchAfterTimeout(snapshot, current, established, alternate)
         assertTrue(prefer())
         assertFalse(prefer(current = false))
         assertFalse(prefer(established = false))
-        assertFalse(prefer(hops = 1))
-        assertFalse(prefer(reserve = false))
+        assertFalse(prefer(alternate = false))
         for (phase in CorePhase.entries.filter { it != CorePhase.FAILED })
             assertFalse(prefer(failed.copy(phase = phase)))
         for (error in CoreErrorCode.entries.filter { it != failed.error })

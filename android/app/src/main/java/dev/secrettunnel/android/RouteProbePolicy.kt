@@ -7,12 +7,12 @@ internal class RouteProbePolicy {
     companion object {
         // A handover, a pending start or a stopped engine alone cannot
         // change the selected route. Rust still enforces the switch cooldown.
-        fun preferReserve(
+        fun shouldSwitchAfterTimeout(
             status: CoreSnapshot, currentLink: Boolean, established: Boolean,
-            primaryHops: Int, reserveAvailable: Boolean
+            alternateAvailable: Boolean
         ) = status.phase == CorePhase.FAILED &&
             status.error == CoreErrorCode.TRANSPORT_HEARTBEAT_TIMEOUT &&
-            currentLink && established && primaryHops > 1 && reserveAvailable
+            currentLink && established && alternateAvailable
     }
 
     private var cursor=0L

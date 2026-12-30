@@ -60,6 +60,30 @@ async fn heartbeat_measures_both_directions_without_creating_flows() {
 }
 
 #[tokio::test]
+async fn first_flow_interrupts_idle_heartbeat_even_if_it_closes_in_one_tick() {
+    let (client, server) = pair(Config { heartbeat_initiator: true, ..Default::default() }).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while client.snapshot().diagnostics.heartbeat.acknowledged == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    // Allow the first post-ack sample to arm the longer wait.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let (flow, mut peer) = udp_flow(&client, &server).await;
+    flow.sender().send(datagram(443, 100)).await.unwrap();
+    assert!(peer.recv().await.unwrap().is_some());
+    drop((flow, peer));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while client.snapshot().diagnostics.heartbeat.last_payload_age_ms.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(client.snapshot().diagnostics.heartbeat.interval_ms, 5000);
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(2), server.closed()).await.unwrap();
+}
+
+#[tokio::test]
 async fn missing_heartbeat_ack_closes_a_live_but_unresponsive_transport() {
     let (a, mut b) = tokio::io::duplex(8192);
     let peer = tokio::spawn(async move {

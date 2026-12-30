@@ -419,6 +419,7 @@ struct Inner {
     peer_stats: Mutex<Option<PeerSnapshot>>,
     udp_error: Mutex<String>,
     heartbeat: Mutex<heartbeat::Heartbeat>,
+    first_flow: Notify,
     tcp_flight: Arc<tcp_flight::TcpFlight>,
     /// Uncongested credit round trip of this transport, for elastic TCP flows.
     path: elastic::Path,
@@ -555,6 +556,9 @@ impl Inner {
             short_run: Mutex::new(tcp_flight::ShortRun::new(Instant::now())),
         });
         flows.insert(id, state.clone());
+        if flows.len() == 1 && self.config.heartbeat_initiator {
+            self.first_flow.notify_waiters();
+        }
         peak(&self.counters.active, &self.counters.peak, 1);
         Ok((state, receiver))
     }
@@ -665,6 +669,7 @@ impl Endpoint {
             slots: Arc::new(Semaphore::new(4096)),
             control_slots: Arc::new(Semaphore::new(receive_slot_budget + limit * 4 + 64)),
             heartbeat: Mutex::new(heartbeat::Heartbeat::new(config.heartbeat_initiator)),
+            first_flow: Notify::new(),
             tcp_flight: tcp_flight::TcpFlight::for_role(
                 role,
                 config.outbound_bytes,

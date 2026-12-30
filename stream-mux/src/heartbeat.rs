@@ -105,6 +105,14 @@ impl Heartbeat {
             IDLE_INTERVAL
         }
     }
+    // Pending probes need the normal stall sampling cadence, even with no flows.
+    fn idle_deadline(&self, now: Instant) -> Option<Instant> {
+        if self.pending.is_some() || self.interval(now) != IDLE_INTERVAL {
+            return None;
+        }
+        let deadline = self.last_probe? + IDLE_INTERVAL;
+        (deadline > now).then_some(deadline)
+    }
     #[cfg(test)]
     pub(super) fn expire_for_test(&mut self) {
         if let Some((_, sent)) = &mut self.pending {
@@ -269,9 +277,13 @@ pub(super) async fn run(inner: Arc<Inner>) {
             return;
         }
         tokio::select! { _ = closed.changed() => return, _ = tick.tick() => {} }
+        // Register before sampling so even a short-lived first flow interrupts
+        // the idle wait. No per-packet notifications on the forwarding path.
+        let first_flow = inner.first_flow.notified();
+        let empty = inner.config.heartbeat_initiator && inner.flows.lock().unwrap().is_empty();
         let now = Instant::now();
         inner.tcp_flight.tick(now);
-        let action = {
+        let (action, idle_deadline) = {
             let mut heartbeat = inner.heartbeat.lock().unwrap();
             heartbeat.payload_progress(
                 inner
@@ -286,7 +298,7 @@ pub(super) async fn run(inner: Arc<Inner>) {
             );
             use std::sync::atomic::Ordering::Relaxed;
             let c = &inner.counters;
-            if inner.config.heartbeat_initiator
+            let action = if inner.config.heartbeat_initiator
                 && !inner.remote_odd
                 && heartbeat.stalled(
                     now,
@@ -299,10 +311,20 @@ pub(super) async fn run(inner: Arc<Inner>) {
                 Action::Expired
             } else {
                 heartbeat.step(now)
-            }
+            };
+            (action, heartbeat.idle_deadline(now))
         };
         match action {
-            Action::Wait => {}
+            Action::Wait => {
+                if let Some(deadline) = idle_deadline.filter(|_| empty) {
+                    tokio::select! {
+                        _ = closed.changed() => return,
+                        _ = first_flow => {},
+                        _ = tokio::time::sleep_until(deadline.into()) => {},
+                    }
+                    tick.reset_immediately();
+                }
+            }
             Action::Expired => {
                 inner.fail("End-to-end heartbeat timed out");
                 return;
@@ -326,6 +348,22 @@ pub(super) async fn run(inner: Arc<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_quiet_acknowledged_connection_can_skip_ticks() {
+        let start = Instant::now();
+        let mut h = Heartbeat::new(true);
+        assert!(h.idle_deadline(start).is_none());
+        let Action::Probe(id) = h.step(start) else { panic!("no probe") };
+        let now = start + Duration::from_secs(1);
+        assert!(h.idle_deadline(now).is_none());
+        h.acknowledge(id, now);
+        assert_eq!(h.idle_deadline(now), Some(start + IDLE_INTERVAL));
+        assert!(h.idle_deadline(start + IDLE_INTERVAL).is_none());
+        h.payload_progress(1, 0, now);
+        assert!(h.idle_deadline(now).is_none());
+        assert!(matches!(h.step(start + ACTIVE_INTERVAL), Action::Probe(_)));
+    }
 
     fn warm_probe() -> (Heartbeat, Instant, u64) {
         let start = Instant::now();

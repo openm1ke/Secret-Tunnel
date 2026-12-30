@@ -11,6 +11,9 @@ private final class ProviderRuntimeStub:ProviderTunnelRuntime {
     private var running=false,engine=false
     private var events=[String]()
     var beforeEngine:(()->Void)?
+    private var checks=0
+    func statusCount()->Int {lock.lock();defer{lock.unlock()};return checks}
+    var hasExitEvents=false
     var deferNetwork=false
     var onStart:(()->Void)?
     var onCancel:(()->Void)?
@@ -35,7 +38,7 @@ private final class ProviderRuntimeStub:ProviderTunnelRuntime {
     func startEngine()throws{beforeEngine?();record("engine.start");lock.lock();engine=true;lock.unlock()}
     func engineRunning()->Bool{lock.lock();defer{lock.unlock()};return engine}
     func status()throws->CoreStatus {
-        lock.lock();let active=running;lock.unlock()
+        lock.lock();checks+=1;let active=running;lock.unlock()
         return CoreStatus(snapshot:CoreSnapshot(version:1,revision:0,generation:0,phase:active ? .connected:.failed,rx:0,tx:0),details:[:])
     }
     func stopSsh(){record("ssh.stop");lock.lock();running=false;lock.unlock();onCancel?()}
@@ -53,6 +56,28 @@ final class ProviderRecoveryLoopTests:XCTestCase {
     }
     private func check(_ loop:ProviderRecoveryLoop)async {
         let done=expectation(description:"check");loop.check{done.fulfill()};await fulfillment(of:[done],timeout:5)
+    }
+    func testExitEventsReduceIdleChecksAndRestartReaderImmediately()async throws {
+        let subscribed=ProviderRuntimeStub(),fallback=ProviderRuntimeStub()
+        subscribed.hasExitEvents=true
+        let now={DispatchTime.now().uptimeNanoseconds/1_000_000}
+        let loop=ProviderRecoveryLoop(runtime:subscribed,now:now)
+        let backup=ProviderRecoveryLoop(runtime:fallback,now:now)
+        await start(loop)
+        await start(backup)
+        try await Task.sleep(nanoseconds:2_250_000_000)
+        let checks=subscribed.statusCount()
+        let fallbackChecks=fallback.statusCount()
+        print("Idle checks: subscribed=\(checks), fallback=\(fallbackChecks)")
+        XCTAssertEqual(checks,0)
+        XCTAssertGreaterThanOrEqual(fallbackChecks,1)
+        let restart=expectation(description:"reader restart")
+        subscribed.beforeEngine={restart.fulfill()}
+        subscribed.engineExited()
+        loop.coreChanged()
+        await fulfillment(of:[restart],timeout:1)
+        await stop(loop)
+        await stop(backup)
     }
     func testOfflineWaitResumesOnPathNotification()async throws {
         let runtime=ProviderRuntimeStub()

@@ -3,6 +3,7 @@ import Foundation
 /// OS-specific side effects are serialized by the loop. stopSsh must also be safe
 /// during a blocking startSsh: the Rust bridge uses generation cancellation.
 protocol ProviderTunnelRuntime:AnyObject {
+    var hasExitEvents:Bool {get}
     func prepare()throws
     func startSsh(initial:Bool)throws
     func configureNetwork(_ completion:@escaping(Error?)->Void)
@@ -13,6 +14,8 @@ protocol ProviderTunnelRuntime:AnyObject {
     func stopEngine()->Bool
     func releaseKeys()
 }
+
+extension ProviderTunnelRuntime { var hasExitEvents:Bool {false} }
 
 private final class ProviderStartResult {
     private let lock=NSLock()
@@ -140,7 +143,7 @@ final class ProviderRecoveryLoop {
             try policy.applyWake(["op":"connected","now":now(),"idle":false])
             _=try policy.applyRetry(["op":"healthy","now":now()])
             lastError="";report("connected");pendingStart=nil;result.finish(nil)
-            schedule(generation,after:1000)
+            schedule(generation,after:healthyInterval)
         } catch {failInitial(error.localizedDescription,generation:generation,result:result)}
     }
     private func failInitial(_ error:String,generation:UInt64,result:ProviderStartResult){
@@ -200,6 +203,8 @@ final class ProviderRecoveryLoop {
         if !ready,let pendingStart,current(generation){attemptInitial(generation,result:pendingStart)}else{tick(generation)}
         completion()
     }}
+    // SSH and HEV exit events trigger immediate checks. Keep a fallback for missed events.
+    private var healthyInterval:UInt64 {runtime.hasExitEvents ? 5000 : 1000}
     private func schedule(_ generation:UInt64,after milliseconds:UInt64){
         guard automatic && ready && current(generation) else{return}
         work?.cancel();tickRevision &+= 1;let revision=tickRevision
@@ -262,7 +267,7 @@ final class ProviderRecoveryLoop {
             case .wait: report("retrying")
             case .needsUser: report("needs_user");return
             }
-            schedule(generation,after:decision.delayMs)
+            schedule(generation,after:decision.action == .healthy ? healthyInterval : decision.delayMs)
         } catch {
             guard current(generation) else{return}
             lastError=error.localizedDescription

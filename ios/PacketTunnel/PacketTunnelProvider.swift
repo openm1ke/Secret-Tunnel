@@ -49,6 +49,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             guard fd>=0 else{throw DriveFailure(.operationFailed,"Не найден дескриптор utun")}
             try owner.startHev(fd:fd,socksPort:settings.socksPort)
         }
+        var hasExitEvents:Bool {
+            guard let owner else{return false}
+            owner.coreEventsLock.lock();defer{owner.coreEventsLock.unlock()}
+            return owner.coreEvents != nil
+        }
         func engineRunning()->Bool {owner?.engineRunning() ?? false}
         func status()throws->CoreStatus {try TunnelApi.status(monitor:true)}
         func stopSsh(){RustCore.stop()}

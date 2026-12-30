@@ -79,7 +79,7 @@ final class ProviderRecoveryLoop {
         }
     }
     private func attemptInitial(_ generation:UInt64,result:ProviderStartResult){
-        guard current(generation),!initialInFlight else{return}
+        guard current(generation),!initialInFlight,!view().sleeping else{return}
         guard view().online else{failInitial("Нет доступной сети для подключения SSH.",generation:generation,result:result);return}
         if now()<policy.retry.nextAttemptAt {scheduleInitial(generation,result:result);return}
         let revision=view().pathRevision
@@ -87,6 +87,11 @@ final class ProviderRecoveryLoop {
         do {try runtime.startSsh(initial:true)} catch {initialInFlight=false;retryInitial(error,generation:generation,result:result);return}
         guard current(generation) else{return}
         guard view().pathRevision==revision && view().online else{initialInFlight=false;retryInitial(DriveFailure(.networkUnavailable,"Сеть изменилась во время подключения."),generation:generation,result:result);return}
+        if view().sleeping {
+            initialInFlight=false
+            runtime.stopSsh()
+            return
+        }
         runtime.configureNetwork { [weak self] error in
             guard let self else{return}
             self.worker.async { self.finishNetwork(error,generation:generation,pathRevision:revision,result:result) }
@@ -105,7 +110,8 @@ final class ProviderRecoveryLoop {
     private func scheduleInitial(_ generation:UInt64,result:ProviderStartResult){
         guard automatic && current(generation) else{return}
         work?.cancel();tickRevision &+= 1;let revision=tickRevision
-        let delay=policy.retry.nextAttemptAt>now() ? policy.retry.nextAttemptAt-now():0
+        let time=now()
+        let delay=policy.retry.nextAttemptAt>time ? policy.retry.nextAttemptAt-time:0
         let next=DispatchWorkItem { [weak self] in
             guard let self,self.tickRevision==revision else{return}
             self.attemptInitial(generation,result:result)
@@ -117,6 +123,10 @@ final class ProviderRecoveryLoop {
         initialInFlight=false
         if let error {failInitial(error.localizedDescription,generation:generation,result:result);return}
         guard view().pathRevision==pathRevision && view().online else{failInitial("Сеть изменилась во время подключения.",generation:generation,result:result);return}
+        if view().sleeping {
+            runtime.stopSsh()
+            return
+        }
         do {
             try runtime.startEngine()
             guard current(generation) else{return}
@@ -172,7 +182,18 @@ final class ProviderRecoveryLoop {
         worker.async { [self] in if ready && current(generation){schedule(generation,after:0)} }
     }
     func sleep(){lock.lock();gate.sleeping=true;lock.unlock()}
-    func wake(){lock.lock();gate.sleeping=false;let generation=gate.generation;lock.unlock();worker.async { [self] in if ready && current(generation){schedule(generation,after:0)} }}
+    func wake(){
+        lock.lock();gate.sleeping=false;let generation=gate.generation;lock.unlock()
+        worker.async { [self] in
+            guard current(generation) else{return}
+            if ready {schedule(generation,after:0)}
+            else if let pendingStart, !initialInFlight {
+                // A retry that expired in sleep has no outstanding timer.
+                // Reuse the original deadline and the single pending completion.
+                scheduleInitial(generation,result:pendingStart)
+            }
+        }
+    }
     func coreChanged(){let generation=view().generation;worker.async { [self] in if ready && current(generation){schedule(generation,after:0)} }}
     // Tests drive deterministic time through the same worker without waiting for timers.
     func check(_ completion:@escaping()->Void){let generation=view().generation;worker.async { [self] in

@@ -88,6 +88,48 @@ final class ProviderRecoveryLoopTests:XCTestCase {
         XCTAssertEqual(runtime.trace().filter{$0=="start.initial"}.count,2)
         XCTAssertEqual(runtime.trace().filter{$0=="prepare"}.count,1);await stop(loop)
     }
+    func testInitialRetryWaitsForWakeAndRunsOnlyOnce()async {
+        let runtime=ProviderRuntimeStub(),clock=RecoveryClock()
+        runtime.startErrors=[DriveFailure(.timeout,"temporary"),nil]
+        let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)
+        let done=expectation(description:"ready after wake")
+        loop.start{error in XCTAssertNil(error);done.fulfill()}
+        await check(loop)
+        loop.sleep();clock.set(1001);await check(loop)
+        XCTAssertEqual(runtime.trace().filter{$0=="start.initial"}.count,1)
+        XCTAssertFalse(runtime.engineRunning())
+        loop.wake();loop.wake();await check(loop)
+        await fulfillment(of:[done],timeout:3)
+        XCTAssertEqual(runtime.trace().filter{$0=="start.initial"}.count,2)
+        XCTAssertEqual(runtime.trace().filter{$0=="engine.start"}.count,1)
+        await stop(loop)
+    }
+    func testStopDuringSleepingRetryCancelsPendingStart()async {
+        let runtime=ProviderRuntimeStub(),clock=RecoveryClock()
+        runtime.startErrors=[DriveFailure(.timeout,"temporary")]
+        let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)
+        let cancelled=expectation(description:"cancelled")
+        loop.start{error in XCTAssertNotNil(error);cancelled.fulfill()}
+        await check(loop);loop.sleep();clock.set(1001);await check(loop)
+        await stop(loop);loop.wake();await check(loop)
+        await fulfillment(of:[cancelled],timeout:3)
+        XCTAssertEqual(runtime.trace().filter{$0=="start.initial"}.count,1)
+    }
+    func testWakeReschedulesInitialLaunchAfterNetworkCallbackInSleep()async {
+        let runtime=ProviderRuntimeStub(),clock=RecoveryClock()
+        runtime.deferNetwork=true
+        let loop=ProviderRecoveryLoop(runtime:runtime,now:clock.read)
+        let done=expectation(description:"automatic start resumed")
+        loop.start{error in XCTAssertNil(error);done.fulfill()}
+        await check(loop)
+        loop.sleep();runtime.completeNetwork();await check(loop)
+        XCTAssertFalse(runtime.engineRunning())
+        runtime.deferNetwork=false
+        loop.wake()
+        await fulfillment(of:[done],timeout:3)
+        XCTAssertEqual(runtime.trace().filter{$0=="engine.start"}.count,1)
+        await stop(loop)
+    }
     func testInitialRetryBudgetIsBoundedAndTerminalFailureStopsImmediately()async {
         for (error,count) in [(DriveFailure(.timeout,"permission denied"),3),(DriveFailure(.sshAuthentication,"network timeout"),1)] {
             let runtime=ProviderRuntimeStub(),clock=RecoveryClock();runtime.startErrors=Array(repeating:error,count:4)

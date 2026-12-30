@@ -23,7 +23,7 @@ def exercise(binary, mode):
         root = Path(work)
         cli = root / "ProxyBridge"
         cli.write_text(f"#!{sys.executable}\n" + """
-import json, os, pathlib, signal, sys, time
+import json, os, pathlib, signal, socket, sys, time
 root = pathlib.Path(__file__).parent
 profile = json.load(sys.stdin)
 def stop(*args):
@@ -36,6 +36,15 @@ with (root / "starts").open("a") as out:
     print(json.dumps([os.getpid(), profile]), file=out)
 if not (repeat and profile["name"] == "no_ack"):
     print("Redirecting traffic. Press Ctrl+C to stop.", flush=True)
+if profile["name"] == "silent":
+    # Answer the initial capture check, then leave the CLI running with a
+    # silent provider. The replacement answers the next check normally.
+    port = profile["proxyConfigs"][-1]["port"]
+    time.sleep(0.1)
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as stream:
+        stream.sendall(bytes([5, 1, 0]))
+        assert stream.recv(2, socket.MSG_WAITALL) == bytes([5, 0])
+        stream.sendall(bytes([5, 1, 0, 1, 192, 0, 2, 1]) + port.to_bytes(2, "big"))
 time.sleep(30)
 """)
         cli.chmod(0o700)
@@ -44,11 +53,31 @@ time.sleep(30)
         def starts():
             return [json.loads(row) for row in (root / "starts").read_text().splitlines()]
 
-        with subprocess.Popen([binary, "--macos-redirect-guardian", str(cli), "--keep-rules"],
+        args = [binary, "--macos-redirect-guardian", str(cli), "--keep-rules"]
+        if mode == "silent":
+            args.append("--check-extension")
+        with subprocess.Popen(args,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               bufsize=0) as guardian:
             try:
                 guardian.stdin.write((json.dumps(profile) + "\n").encode())
+                if mode == "silent":
+                    expect(guardian, b"Guardian: verifying")
+                    expect(guardian, b"Redirecting")
+                    guardian.stdin.write(b"verify\n")
+                    expect(guardian, b"Guardian: verifying")
+                    for _ in range(3):
+                        expect(guardian, b"Guardian: capture unconfirmed")
+                    expect(guardian, b"Guardian: restarting")
+                    expect(guardian, b"Guardian: verifying")
+                    expect(guardian, b"Redirecting")
+                    first, second = starts()
+                    assert first[0] != second[0] and first[1] == second[1]
+                    assert not (root / "cleaned").exists()
+                    guardian.stdin.write(b"stop\n")
+                    assert guardian.wait(timeout=4) == 0
+                    assert (root / "cleaned").exists()
+                    return
                 expect(guardian, b"Redirecting")
                 pid = starts()[0][0]
                 before = time.monotonic()
@@ -95,6 +124,7 @@ time.sleep(30)
                     guardian.wait(timeout=5)
 
 
+# "silent" is opt-in. It requires an IPv4 route for the TEST-NET-1 check.
 if __name__ == "__main__":
     for scenario in sys.argv[2:] or ("frozen", "crash", "brief", "stop", "handoff", "limit", "no_ack"):
         exercise(sys.argv[1], scenario)

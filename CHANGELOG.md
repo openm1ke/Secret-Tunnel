@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.29 — 2026-12-30
+
+- Idle clients sleep until the next heartbeat deadline or the first new flow. The SSH keepalive and active traffic probe intervals are unchanged.
+- Android checks stable networks and idle traffic counters less often. The TUN engine skips fast TCP ticks when only UDP is open. With the screen off and no backup route, the service reacts to SSH failures and checks the packet engine every 2.5 seconds. An isolated TUN failure may take up to 1.5 seconds longer to detect.
+- On Realme, TUN thread scheduling events fell from 41 to 11 over ten seconds with a quiet UDP session. See the [system VPN measurements](docs/benchmarks/realme-vpn-idle-0429/README.md) for the controls and limitations.
+- The iOS source uses smaller recovery snapshots, waits for network changes while offline and drops the periodic log reader and automatic HTTP self-test. See the [mobile tests](docs/benchmarks/mobile-idle-2026-12-30/README.md). iOS is outside the release builds.
+- Update the applications and server agent together. No server configuration changes are required.
+
 ## 0.4.28 — 2026-12-30
 
 - Reduce latency for short UDP exchanges through nested SSH jumps. An idle server agent can send flow-control credit and a prompt UDP reply together, avoiding a delayed TCP acknowledgement between the two writes.

@@ -1,6 +1,32 @@
 import Foundation
 import NetworkExtension
 
+struct StatusPolling {
+    static let interval: TimeInterval = 1.5
+    private var enabled = false
+    private var token: UInt64 = 0
+    private var sentAt: TimeInterval?
+
+    mutating func setEnabled(_ enabled: Bool) {
+        self.enabled = enabled
+        sentAt = nil
+    }
+
+    mutating func begin(at now: TimeInterval) -> UInt64? {
+        guard enabled else { return nil }
+        if let sentAt, now - sentAt < 3 * Self.interval { return nil }
+        token &+= 1
+        sentAt = now
+        return token
+    }
+
+    mutating func finish(_ request: UInt64) -> Bool {
+        guard sentAt != nil, token == request else { return false }
+        sentAt = nil
+        return true
+    }
+}
+
 /// Owns the NETunnelProviderManager for our Packet Tunnel extension and polls its status.
 @MainActor
 final class TunnelController: ObservableObject {
@@ -26,6 +52,8 @@ final class TunnelController: ObservableObject {
 
     private var manager: NETunnelProviderManager?
     private var statusObserver: NSObjectProtocol?
+    private var foreground = false
+    private var polling = StatusPolling()
     private var pollTimer: Timer?
     private var lastCounters: (time: TimeInterval, rx: Int64, tx: Int64)?
 
@@ -292,13 +320,8 @@ final class TunnelController: ObservableObject {
             lastCounters = nil
             currentTraffic = nil
         }
-        pollTimer?.invalidate()
-        if isActive {
-            pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.poll() }
-            }
-            poll()
-        } else {
+        updatePolling()
+        if !isActive {
             if vpnStatus == .disconnected, #available(iOS 16.0, *) {
                 manager.connection.fetchLastDisconnectError { error in
                     guard let error else { return }
@@ -312,20 +335,46 @@ final class TunnelController: ObservableObject {
         }
     }
 
+    func setForeground(_ active: Bool) {
+        guard foreground != active else { return }
+        foreground = active
+        updatePolling()
+    }
+
+    private func updatePolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        polling.setEnabled(foreground && isActive)
+        guard foreground && isActive else {
+            lastCounters = nil
+            currentTraffic = nil
+            return
+        }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: StatusPolling.interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.poll() }
+        }
+        pollTimer?.tolerance = 0.15
+        poll()
+    }
+
     private func poll() {
-        // A missing extension reply must not keep the last pair of traffic lights running.
         if currentTraffic?.isFresh == false { currentTraffic = nil }
-        guard let session = manager?.connection as? NETunnelProviderSession else { return }
-        try? session.sendProviderMessage(Data("status".utf8)) { data in
-            guard let data, let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-            Task { @MainActor in
-                guard self.isActive else { return }
-                if self.isConnected, let rx = value["rx"] as? NSNumber, let tx = value["tx"] as? NSNumber {
-                    self.sampleTraffic(rx: rx.int64Value, tx: tx.int64Value)
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              let request = polling.begin(at: ProcessInfo.processInfo.systemUptime) else { return }
+        do {
+            try session.sendProviderMessage(Data("status".utf8)) { [weak self] data in
+                Task { @MainActor in
+                    guard let self, self.polling.finish(request), self.isActive,
+                          let data, let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+                    if self.isConnected, let rx = value["rx"] as? NSNumber, let tx = value["tx"] as? NSNumber {
+                        self.sampleTraffic(rx: rx.int64Value, tx: tx.int64Value)
+                    }
+                    self.logs = value["logs"] as? [String] ?? []
+                    self.tunnelError = value["error"] as? String ?? ""
                 }
-                self.logs = value["logs"] as? [String] ?? []
-                self.tunnelError = value["error"] as? String ?? ""
             }
+        } catch {
+            _ = polling.finish(request)
         }
     }
 

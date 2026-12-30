@@ -14,7 +14,12 @@ struct SecretTunnelApp: App {
         WindowGroup {
             ContentView(appearance: $appearance, language: $language, accent: $accent)
                 .environmentObject(controller)
-                .onChange(of:scenePhase){phase in if phase == .active {DriveModel.shared.recover()} else if phase == .background {DriveBackground.schedule()}}
+                .onAppear { controller.setForeground(scenePhase == .active) }
+                .onChange(of: scenePhase) { phase in
+                    controller.setForeground(phase == .active)
+                    if phase == .active { DriveModel.shared.recover() }
+                    else if phase == .background { DriveBackground.schedule() }
+                }
                 .preferredColorScheme(appearance.colorScheme)
                 .environment(\.locale, language.locale)
         }

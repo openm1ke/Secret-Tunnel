@@ -10,6 +10,7 @@ private final class ProviderRuntimeStub:ProviderTunnelRuntime {
     private let lock=NSLock()
     private var running=false,engine=false
     private var events=[String]()
+    var beforeEngine:(()->Void)?
     var deferNetwork=false
     var onStart:(()->Void)?
     var onCancel:(()->Void)?
@@ -31,7 +32,7 @@ private final class ProviderRuntimeStub:ProviderTunnelRuntime {
     }
     func pendingNetwork()->Int{lock.lock();defer{lock.unlock()};return network.count}
     func completeNetwork(){lock.lock();let next=network.removeFirst();lock.unlock();next(nil)}
-    func startEngine()throws{record("engine.start");lock.lock();engine=true;lock.unlock()}
+    func startEngine()throws{beforeEngine?();record("engine.start");lock.lock();engine=true;lock.unlock()}
     func engineRunning()->Bool{lock.lock();defer{lock.unlock()};return engine}
     func status()throws->CoreStatus {
         lock.lock();let active=running;lock.unlock()
@@ -179,6 +180,34 @@ final class ProviderRecoveryLoopTests:XCTestCase {
         await check(loop);loop.networkChanged(online:true,identity:"wifi");loop.networkChanged(online:true,identity:"mobile")
         runtime.completeNetwork();await fulfillment(of:[rejected],timeout:5)
         XCTAssertFalse(runtime.trace().contains("engine.start"));XCTAssertEqual(loop.snapshot()["phase"] as? String,"failed")
+    }
+    func testPathChangeWhileStartingEngineRejectsOldTransport()async {
+        let runtime=ProviderRuntimeStub(),clock=RecoveryClock()
+        let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)
+        runtime.beforeEngine={ [weak loop] in
+            loop?.networkChanged(online:true,identity:"wifi")
+            loop?.networkChanged(online:true,identity:"cellular")
+        }
+        let done=expectation(description:"stale engine refused")
+        loop.start{error in XCTAssertNotNil(error);done.fulfill()}
+        await fulfillment(of:[done],timeout:5)
+        XCTAssertEqual(loop.snapshot()["phase"] as? String,"failed")
+        XCTAssertTrue(runtime.trace().contains("ssh.stop"))
+        XCTAssertFalse(runtime.engineRunning())
+    }
+    func testPathChangeDuringEngineRestartDoesNotReportConnected()async {
+        let runtime=ProviderRuntimeStub(),clock=RecoveryClock()
+        let loop=ProviderRecoveryLoop(runtime:runtime,automatic:false,now:clock.read)
+        await start(loop)
+        loop.networkChanged(online:true,identity:"wifi")
+        runtime.engineExited()
+        runtime.beforeEngine={ [weak loop] in loop?.networkChanged(online:true,identity:"cellular") }
+        await check(loop)
+        XCTAssertEqual(loop.snapshot()["phase"] as? String,"waiting_network")
+        runtime.beforeEngine=nil
+        await check(loop)
+        XCTAssertEqual(loop.snapshot()["phase"] as? String,"connected")
+        await stop(loop)
     }
     func testUnfinishedPacketEnginePreventsAnotherSessionFromStarting()async {
         let runtime=ProviderRuntimeStub(),clock=RecoveryClock()

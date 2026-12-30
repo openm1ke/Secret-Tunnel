@@ -120,7 +120,13 @@ final class ProviderRecoveryLoop {
         do {
             try runtime.startEngine()
             guard current(generation) else{return}
-            ready=true;lastPathRevision=view().pathRevision
+            // Do not attribute an old transport to a path seen during HEV startup.
+            let path=view()
+            guard path.online && path.pathRevision==pathRevision else {
+                failInitial("Сеть изменилась во время подключения.",generation:generation,result:result)
+                return
+            }
+            ready=true;lastPathRevision=pathRevision
             try policy.applyWake(["op":"connected","now":now(),"idle":false])
             _=try policy.applyRetry(["op":"healthy","now":now()])
             lastError="";report("connected");pendingStart=nil;result.finish(nil)
@@ -179,6 +185,17 @@ final class ProviderRecoveryLoop {
         let next=DispatchWorkItem { [weak self] in guard let self,self.tickRevision==revision else{return};self.tick(generation) }
         work=next;worker.asyncAfter(deadline:.now()+Double(milliseconds)/1000,execute:next)
     }
+    private func transportCurrent(_ generation:UInt64,revision:UInt64)->Bool {
+        let path=view()
+        guard path.generation==generation && path.lifetime == .active else{return false}
+        guard path.online && path.pathRevision==revision else {
+            // networkChanged already queued the next check on this worker.
+            runtime.stopSsh()
+            report("waiting_network")
+            return false
+        }
+        return true
+    }
     private func tick(_ generation:UInt64){
         guard ready && current(generation) else{return}
         let start=now();let path=view()
@@ -208,18 +225,18 @@ final class ProviderRecoveryLoop {
             switch decision.action {
             case .healthy: lastError="";report("connected")
             case .reconnectSsh:
-                report("reconnecting");let revision=view().pathRevision
+                report("reconnecting")
                 runtime.stopSsh()
                 guard current(generation) else{return}
                 try runtime.startSsh(initial:false)
-                guard current(generation) else{return}
-                if view().pathRevision != revision || !view().online {runtime.stopSsh();report("waiting_network");schedule(generation,after:1000);return}
+                guard transportCurrent(generation,revision:path.pathRevision) else{return}
                 if !runtime.engineRunning(){try runtime.startEngine()}
-                guard current(generation) else{return}
+                guard transportCurrent(generation,revision:path.pathRevision) else{return}
                 try policy.applyWake(["op":"connected","now":now(),"idle":false])
                 try policy.applyRetry(["op":"healthy","now":now()]);report("connected")
             case .restartEngine:
-                try runtime.startEngine();guard current(generation) else{return}
+                try runtime.startEngine()
+                guard transportCurrent(generation,revision:path.pathRevision) else{return}
                 try policy.applyRetry(["op":"healthy","now":now()]);report("connected")
             case .wait: report("retrying")
             case .needsUser: report("needs_user");return

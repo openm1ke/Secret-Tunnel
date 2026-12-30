@@ -79,7 +79,7 @@ class TunnelVpnService : VpnService() {
         internal const val ACTION_CONNECT = "dev.secrettunnel.android.CONNECT"
         internal const val ACTION_STOP = "STOP"
     }
-    external fun TProxyStartService(configPath: String, fd: Int, priorityUdpPort: Int): Boolean
+    external fun TProxyStartService(configPath: String, fd: Int, priorityUdpPort: Int, reusedTun: Boolean): Boolean
     external fun TProxyStopService(): Boolean
     external fun TProxyIsRunning(): Boolean
     external fun TProxyGetStats(): LongArray
@@ -91,6 +91,8 @@ class TunnelVpnService : VpnService() {
     private val started = AtomicBoolean(false)
     @Volatile private var enginesReady = false
     private var tun: ParcelFileDescriptor? = null
+    // A replacement may reuse the same numeric descriptor. Track the interface lifetime.
+    private var tunStarted = false
     private val main = Handler(Looper.getMainLooper())
     private val recovery=RecoveryPolicy()
     private var resume = ResumePolicy()
@@ -707,6 +709,7 @@ class TunnelVpnService : VpnService() {
         val replacement = builder.establish() ?: error("Android не разрешил VPN-интерфейс")
         val previous = tun
         tun = replacement
+        tunStarted = false
         capturedPackages = next
         // Do not publish a requested rule before Android accepts the new interface.
         appliedApps = AppliedApps(next.toSet(), guarded.toSet(), managed)
@@ -748,7 +751,8 @@ class TunnelVpnService : VpnService() {
         val priorityPort = status.optJSONObject("priority_udp_ssh")?.optInt("port") ?: 0
         ConnectionAttempt.mark(this, "Запуск обработчика TCP/UDP")
         if (!isCurrent(link)) return
-        check(TProxyStartService(config.absolutePath, checkNotNull(tun).fd, priorityPort)) { "Не удалось запустить обработчик TCP/UDP" }
+        check(TProxyStartService(config.absolutePath, checkNotNull(tun).fd, priorityPort, tunStarted)) { "Не удалось запустить обработчик TCP/UDP" }
+        tunStarted = true
         check(TProxyIsRunning()) { "Ошибка запуска обработчика TCP/UDP; смотрите журнал" }
         ipv6Forwarding = ipv6
     }

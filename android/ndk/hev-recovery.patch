@@ -1,0 +1,99 @@
+--- a/src/hev-jni.h
++++ b/src/hev-jni.h
+@@ -13,4 +13,5 @@
+ #ifdef ANDROID
+ struct ip_addr;
++int st_reused_tun (void);
+
+ int st_priority_udp_port (const struct ip_addr *local, unsigned short local_port,
+--- a/src/hev-jni.c
++++ b/src/hev-jni.c
+@@ -48,4 +48,5 @@
+     jmethodID priority_owner;
+     jint priority_port;
++    jboolean reused_tun;
+ };
+
+@@ -74,8 +75,15 @@
+
+ static _Thread_local UdpRoute *udp_route;
++static _Thread_local int reused_tun;
++
++int
++st_reused_tun (void)
++{
++    return reused_tun;
++}
+
+ static jboolean native_start_service (JNIEnv *env, jobject thiz,
+                                       jstring config_path, jint fd,
+-                                      jint priority_port);
++                                      jint priority_port, jboolean reused);
+ static jboolean native_stop_service (JNIEnv *env, jobject thiz);
+ static jboolean native_is_running (JNIEnv *env, jobject thiz);
+@@ -83,5 +91,5 @@
+
+ static JNINativeMethod native_methods[] = {
+-    { "TProxyStartService", "(Ljava/lang/String;II)Z",
++    { "TProxyStartService", "(Ljava/lang/String;IIZ)Z",
+       (void *)native_start_service },
+     { "TProxyStopService", "()Z", (void *)native_stop_service },
+@@ -210,4 +218,5 @@
+         pthread_mutex_unlock (&route.mutex);
+     }
++    reused_tun = tdata->reused_tun;
+     hev_socks5_tunnel_main (tdata->path, tdata->fd);
+     if (started) {
+@@ -231,5 +240,5 @@
+ static jboolean
+ native_start_service (JNIEnv *env, jobject thiz, jstring config_path, jint fd,
+-                      jint priority_port)
++                      jint priority_port, jboolean reused)
+ {
+     const jbyte *bytes;
+@@ -254,4 +263,5 @@
+         goto exit;
+     tdata->fd = fd;
++    tdata->reused_tun = reused;
+
+     bytes = (const jbyte *)(*env)->GetStringUTFChars (env, config_path, NULL);
+--- a/src/hev-socks5-tunnel.c
++++ b/src/hev-socks5-tunnel.c
+@@ -85,4 +85,8 @@
+ task_io_yielder (HevTaskYieldType type, void *data)
+ {
++    /* The nonblocking TUN read calls this on EAGAIN. Clear the
++     * backlog flag before waiting so the first fresh UDP packet passes. */
++    if (type == HEV_TASK_WAITIO)
++        *(unsigned int *)data = 0;
+     hev_task_yield (type);
+
+@@ -437,4 +441,9 @@
+     unsigned int i;
+
++    /* Android keeps UID routes installed across SSH failures. Do not
++     * replay the stalled UDP queue on a new session. Bound this pass
++     * even if a busy sender never lets the descriptor become empty. */
++    unsigned int backlog = st_reused_tun () ? 1024 : 0;
++
+     LOG_D ("socks5 tunnel lwip task run");
+
+@@ -445,7 +454,17 @@
+         uint8_t *data;
+
+-        buf = hev_tunnel_read (tun_fd, mtu, task_io_yielder, NULL);
++        buf = hev_tunnel_read (tun_fd, mtu, task_io_yielder, &backlog);
+         if (!buf)
+             continue;
++
++        if (backlog) {
++            backlog--;
++            data = buf->payload;
++            if ((buf->len >= 20 && data[0] >> 4 == 4 && data[9] == IP_PROTO_UDP) ||
++                (buf->len >= 40 && data[0] >> 4 == 6 && data[6] == IP_PROTO_UDP)) {
++                pbuf_free (buf);
++                continue;
++            }
++        }
+
+         stat_tx_packets++;

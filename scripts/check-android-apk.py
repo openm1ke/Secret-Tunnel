@@ -28,7 +28,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
             print(f'PASS ELF 16 KiB: {name}')
             if library == 'libhev-socks5-tunnel.so':
                 assert b'dev/secrettunnel/android/TunnelVpnService' in data, 'Wrong native JNI registration class'
-                assert b'TProxyStartService\0' in data and b'(Ljava/lang/String;II)Z\0' in data, f'Wrong TProxyStartService JNI signature: {name}'
+                assert b'TProxyStartService\0' in data and b'(Ljava/lang/String;IIZ)Z\0' in data, f'Wrong TProxyStartService JNI signature: {name}'
                 for method in (b'TProxySetAccounting\0', b'TProxyDrainTraffic\0', b'isPriorityUdp\0'):
                     assert method in data, f'Missing packet engine JNI method {method!r}: {name}'
             else:

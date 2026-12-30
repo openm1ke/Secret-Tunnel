@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.31 — 2026-12-30
+
+- macOS resumes child process tracking after restoring capture rules. Guardian waits for process events while idle, and the app performs fewer full process scans. A change of executable under the same PID without a notification can take longer to detect.
+- macOS recovers a stopped or crashed ProxyBridge CLI, checks capture after wake and network changes, and retains rules during scheduled SSH retries. See the [recovery tests and limitations](docs/benchmarks/apple-recovery-2026-12-30/README.md).
+- The iOS source waits for the HEV packet reader before reporting readiness, rejects stale routes during startup and defers retries during sleep. It uses exit notifications to reduce polling and pauses app statistics requests in the background. iOS is outside the release builds.
+- Update the applications and server agent together. No server configuration changes are required.
+
 ## 0.4.30 — 2026-12-30
 
 - Android discards UDP packets queued during a VPN interruption when the TUN reader restarts. [Recovery tests](docs/benchmarks/android-vpn-recovery-2026-12-30/README.md) recorded no late UDP deliveries on Realme or the emulator.

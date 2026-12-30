@@ -1,0 +1,17 @@
+device,version,event,route,pause_ms,detection_ms,tcp_ms,udp_ms
+phone,base,brief,A,3084,,150,149
+phone,base,hangA,B,,40545,43893,43990
+phone,base,hangB,A,,38098,41443,41466
+phone,base,pause24,A,24138,,183,185
+phone,fix,brief,A,3073,,61,60
+phone,fix,hangA,B,,34371,37820,37875
+phone,fix,hangB,A,,35397,38690,38947
+phone,fix,pause24,A,24129,,215,213
+emu,base,brief,A,3049,,38,40
+emu,base,hangA,B,,38503,41966,42030
+emu,base,hangB,A,,36907,40260,40503
+emu,base,pause24,A,24030,,73,76
+emu,fix,brief,A,3052,,90,90
+emu,fix,hangA,B,,33846,36962,37304
+emu,fix,hangB,A,,34039,37258,37415
+emu,fix,pause24,A,24032,,99,101

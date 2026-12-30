@@ -134,14 +134,40 @@ impl Heartbeat {
     pub(super) fn flushed(&mut self, nonce: u64, now: Instant) {
         if self.pending.is_some_and(|(id, _)| id == nonce) {
             self.flushed = Some(now);
+            // The pre-Ping interval is useful only if we actually observed
+            // outbound demand. Never count an idle wait or a blocked writer.
+            if let Some(window) = self.silence.as_mut() {
+                let lead = window
+                    .first_demand
+                    .filter(|_| now.saturating_duration_since(window.sampled) <= MAX_TICK_GAP)
+                    .map(|first| now.saturating_duration_since(first).min(ACTIVE_INTERVAL))
+                    .unwrap_or_default();
+                if lead.is_zero() {
+                    self.silence = None;
+                } else {
+                    window.since = now - lead;
+                    // Require independent application activity after the flush too.
+                    window.first_demand = None;
+                    window.last_demand = None;
+                }
+            }
         }
     }
 
     // Only the initiating client takes this earlier path. A queued probe, an
     // idle connection, local backpressure or a sleeping runtime is not evidence
     // of an unresponsive exit. The ordinary matching-PONG deadline still applies.
-    fn stalled(&mut self, now: Instant, inbound: u64, demand: (u64, u64), busy: bool) -> bool {
-        if self.flushed.is_none() || self.acknowledged == 0 || busy {
+    fn stalled(
+        &mut self,
+        now: Instant,
+        inbound: u64,
+        demand: (u64, u64),
+        busy: bool,
+        observe_before_ping: bool,
+    ) -> bool {
+        let observing =
+            observe_before_ping && self.pending.is_none() && self.interval(now) == ACTIVE_INTERVAL;
+        if (!observing && self.flushed.is_none()) || self.acknowledged == 0 || busy {
             self.silence = None;
             return false;
         }
@@ -163,6 +189,9 @@ impl Heartbeat {
             window.demand = demand;
             window.first_demand.get_or_insert(now);
             window.last_demand = Some(now);
+        }
+        if self.flushed.is_none() {
+            return false;
         }
         let (Some(first), Some(last)) = (window.first_demand, window.last_demand) else {
             return false;
@@ -305,6 +334,7 @@ pub(super) async fn run(inner: Arc<Inner>) {
                     c.frames_rx.load(Relaxed),
                     (inner.next.load(Relaxed), c.bytes_tx.load(Relaxed)),
                     c.tx_queue.load(Relaxed) != 0 || c.rx_queue.load(Relaxed) != 0,
+                    cfg!(target_os = "android"),
                 )
             {
                 heartbeat.timeouts += 1;
@@ -381,6 +411,136 @@ mod tests {
     }
 
     #[test]
+    fn active_lead_requires_a_flush_and_demand_on_both_sides_of_ping() {
+        for case in [
+            "active",
+            "disabled",
+            "quiet",
+            "busy",
+            "gap",
+            "queued",
+            "no_more",
+            "recovered",
+            "progress",
+        ] {
+            let start = Instant::now();
+            let at = |s| start + Duration::from_secs(s);
+            let mut h = Heartbeat::new(true);
+            let Action::Probe(id) = h.step(start) else {
+                panic!()
+            };
+            h.acknowledge(id, start + Duration::from_millis(50));
+            let mut second = 0;
+            let mut expired = None;
+            for s in 1u64..=40 {
+                let sent = match case {
+                    "quiet" => s.saturating_sub(5),
+                    "no_more" => s.min(5),
+                    _ => s,
+                };
+                if case == "gap" && (2..5).contains(&s) {
+                    continue;
+                }
+                h.payload_progress(sent + 1, 0, at(s));
+                let inbound = 1 + u64::from(case == "progress" && s >= 25);
+                if h.stalled(
+                    at(s),
+                    inbound,
+                    (sent, 0),
+                    case == "busy" && s == 5,
+                    case != "disabled",
+                ) {
+                    expired = Some(s);
+                    break;
+                }
+                if s == 5 {
+                    let Action::Probe(id) = h.step(at(s)) else {
+                        panic!()
+                    };
+                    second = id;
+                    if case != "queued" {
+                        h.flushed(id, at(s));
+                    }
+                }
+                if case == "recovered" && s == 29 {
+                    h.acknowledge(second, at(s));
+                }
+            }
+            let expected = match case {
+                "active" => Some(34),
+                "quiet" | "busy" | "gap" | "disabled" => Some(38),
+                _ => None,
+            };
+            assert_eq!(expired, expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn pre_ping_activity_is_capped_and_cannot_include_a_queued_probe() {
+        for queued in [false, true] {
+            let start = Instant::now();
+            let at = |s| start + Duration::from_secs(s);
+            let mut h = Heartbeat::new(true);
+            let Action::Probe(id) = h.step(start) else {
+                panic!()
+            };
+            h.acknowledge(id, start + Duration::from_millis(10));
+            for s in 1..=15 {
+                h.payload_progress(s, 0, at(s));
+                assert!(!h.stalled(at(s), 1, (s, 0), false, true));
+            }
+            let Action::Probe(id) = h.step(at(15)) else {
+                panic!()
+            };
+            if queued {
+                assert!(!h.stalled(at(16), 1, (16, 0), false, true));
+            }
+            h.flushed(id, at(17));
+            let expires = if queued { 50 } else { 44 };
+            for s in 18..=expires {
+                assert_eq!(h.stalled(at(s), 1, (s, 0), false, true), s == expires);
+            }
+        }
+    }
+
+    #[test]
+    fn temporary_active_stalls_recover_at_every_ping_phase() {
+        for phase in 1..=5 {
+            for pause in [3, 20, 24, 30, 31] {
+                let start = Instant::now();
+                let mut h = Heartbeat::new(true);
+                let mut inbound = 0;
+                let mut outstanding = None;
+                for s in 0..=phase + pause + 5 {
+                    let now = start + Duration::from_secs(s);
+                    let online = s < phase || s >= phase + pause;
+                    h.payload_progress(s + 1, 0, now);
+                    if online {
+                        inbound += 1;
+                        if let Some(id) = outstanding.take() {
+                            h.acknowledge(id, now);
+                        }
+                    }
+                    assert!(!h.stalled(now, inbound, (s, 0), false, true));
+                    match h.step(now) {
+                        Action::Probe(id) => {
+                            h.flushed(id, now);
+                            if online {
+                                h.acknowledge(id, now + Duration::from_millis(10));
+                            } else {
+                                outstanding = Some(id);
+                            }
+                        }
+                        Action::Wait => {}
+                        Action::Expired => panic!("phase {phase}, pause {pause}"),
+                    }
+                }
+                assert!(h.pending.is_none());
+            }
+        }
+    }
+
+    #[test]
     fn stall_requires_a_matching_flush_and_repeated_recent_demand() {
         for kind in [
             "opens",
@@ -407,7 +567,7 @@ mod tests {
                     "stale" => (s.min(12), 0),
                     _ => (s, 0),
                 };
-                let expired = h.stalled(sent + Duration::from_secs(s), 1, demand, false);
+                let expired = h.stalled(sent + Duration::from_secs(s), 1, demand, false, true);
                 assert_eq!(
                     expired,
                     s == 32 && matches!(kind, "opens" | "data"),
@@ -442,7 +602,7 @@ mod tests {
                 }
                 let frames = 1 + u64::from(kind == "frame" && s >= 20);
                 assert!(
-                    !h.stalled(now, frames, (s, 0), kind == "pressure" && s == 24),
+                    !h.stalled(now, frames, (s, 0), kind == "pressure" && s == 24, true),
                     "{kind} {s}"
                 );
             }

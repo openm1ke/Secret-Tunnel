@@ -1353,10 +1353,19 @@ pub enum UdpFailure {
 async fn read_loop<R: AsyncRead + Unpin>(reader: R, inner: Arc<Inner>) {
     let mut reader = BufReader::with_capacity(65536, reader);
     let mut closed = inner.closed.subscribe();
+    // Credit and Delivered are consumed synchronously. Keep their eight-byte
+    // buffer across reads. Only owned payloads leave this task.
+    let mut credit = Vec::new();
     loop {
-        let frame = tokio::select! { frame = wire::read(&mut reader) => match frame { Ok(frame) => frame, Err(e) => { inner.fail(format!("Transport read: {e}")); return; } }, _ = closed.changed() => return };
+        let mut frame = tokio::select! {
+            result = wire::read_reusing(&mut reader, &mut credit) => match result {
+                Ok(frame) => frame,
+                Err(e) => { inner.fail(format!("Transport read: {e}")); return; }
+            },
+            _ = closed.changed() => return,
+        };
         let received = inner.counters.frames_rx.fetch_add(1, Ordering::Relaxed) + 1;
-        if let Err(error) = dispatch(frame, &inner) {
+        if let Err(error) = dispatch_frame(&mut frame, &inner) {
             inner
                 .counters
                 .protocol_errors
@@ -1364,20 +1373,28 @@ async fn read_loop<R: AsyncRead + Unpin>(reader: R, inner: Arc<Inner>) {
             inner.fail(error);
             return;
         }
+        if matches!(frame.kind, Kind::Credit | Kind::Delivered) && frame.data.len() == 8 {
+            credit = frame.data;
+        }
         if received % 32 == 0 {
             tokio::task::yield_now().await;
         }
     }
 }
-fn dispatch(frame: Frame, inner: &Arc<Inner>) -> Result<()> {
-    let Frame { kind, id, data } = frame;
+#[cfg(test)]
+fn dispatch(mut frame: Frame, inner: &Arc<Inner>) -> Result<()> {
+    dispatch_frame(&mut frame, inner)
+}
+
+fn dispatch_frame(frame: &mut Frame, inner: &Arc<Inner>) -> Result<()> {
+    let (kind, id, data) = (frame.kind, frame.id, &mut frame.data);
     if matches!(kind, Kind::Ping | Kind::Pong) {
         if id != 0 || data.len() != 8 { return Err("Invalid heartbeat frame".into()); }
         if kind == Kind::Ping {
             inner.heartbeat.lock().unwrap().activate();
-            inner.control(Frame { kind: Kind::Pong, id: 0, data })?;
+            inner.control(Frame { kind: Kind::Pong, id: 0, data: std::mem::take(data) })?;
         } else {
-            inner.heartbeat.lock().unwrap().acknowledge(u64::from_be_bytes(data.try_into().unwrap()), Instant::now());
+            inner.heartbeat.lock().unwrap().acknowledge(u64::from_be_bytes(data.as_slice().try_into().unwrap()), Instant::now());
         }
         return Ok(());
     }
@@ -1430,12 +1447,12 @@ fn dispatch(frame: Frame, inner: &Arc<Inner>) -> Result<()> {
             Kind::OpenUdp => FlowKind::Udp,
             _ => FlowKind::Tcp,
         };
-        let probe = kind == Kind::ProbeTcp || (kind == Kind::OpenUdp && data == UDP_PROBE);
+        let probe = kind == Kind::ProbeTcp || (kind == Kind::OpenUdp && data.as_slice() == UDP_PROBE);
         match inner.state(id, flow_kind, probe, None) {
             Ok((state, receiver)) => {
                 let incoming = Incoming {
                     kind: flow_kind,
-                    target: data,
+                    target: std::mem::take(data),
                     flow: Flow {
                         state,
                         receiver,
@@ -1496,7 +1513,7 @@ fn dispatch(frame: Frame, inner: &Arc<Inner>) -> Result<()> {
         }
         Kind::Rejected => {
             if let Some(ack) = state.opening.lock().unwrap().take() {
-                let _ = ack.send(Err(String::from_utf8_lossy(&data).into_owned()));
+                let _ = ack.send(Err(String::from_utf8_lossy(data).into_owned()));
             }
             state.cancel();
         }
@@ -1593,7 +1610,7 @@ fn dispatch(frame: Frame, inner: &Arc<Inner>) -> Result<()> {
                 .bytes_rx
                 .fetch_add(data.len() as u64, Ordering::Relaxed);
             if state.kind == FlowKind::Udp {
-                inner.note_datagram(&state, &data, false);
+                inner.note_datagram(&state, data, false);
                 if !state.probe {
                     inner.counters.diagnostics.udp_received.fetch_add(1, Ordering::Relaxed);
                 }
@@ -1605,7 +1622,7 @@ fn dispatch(frame: Frame, inner: &Arc<Inner>) -> Result<()> {
             );
             let delivered_bytes = data.len();
             let received = Received {
-                data,
+                data: std::mem::take(data),
                 state: state.clone(),
                 arrived_at: Instant::now(),
             };

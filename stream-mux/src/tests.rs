@@ -1215,3 +1215,24 @@ async fn idle_server_batches_udp_credit_with_a_prompt_reply() {
     assert_eq!(after.write_batches - before.write_batches, 1);
     assert_eq!(client.snapshot().diagnostics.udp_credit_return.samples, 1);
 }
+
+#[tokio::test]
+async fn credit_scratch_survives_interleaved_payloads_and_never_escapes_into_data() {
+    let mut encoded = Vec::new();
+    for (kind, byte) in [(Kind::Credit, 1), (Kind::Data, 2), (Kind::Delivered, 3)] {
+        Frame { kind, id: 1, data: vec![byte; 8] }.encode(&mut encoded).unwrap();
+    }
+    let mut reader = encoded.as_slice();
+    let mut scratch = vec![0; 8];
+    let ptr = scratch.as_ptr();
+    let first = wire::read_reusing(&mut reader, &mut scratch).await.unwrap();
+    assert_eq!(first.data.as_ptr(), ptr);
+    assert_eq!(first.data, [1; 8]);
+    scratch = first.data;
+    let payload = wire::read_reusing(&mut reader, &mut scratch).await.unwrap();
+    assert_ne!(payload.data.as_ptr(), ptr);
+    let last = wire::read_reusing(&mut reader, &mut scratch).await.unwrap();
+    assert_eq!(last.data.as_ptr(), ptr);
+    assert_eq!(last.data, [3; 8]);
+    assert_eq!(payload.data, [2; 8]);
+}

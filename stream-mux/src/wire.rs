@@ -75,7 +75,15 @@ impl Frame {
     }
 }
 
+#[cfg(test)]
 pub async fn read<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Frame> {
+    read_reusing(reader, &mut Vec::new()).await
+}
+
+pub(super) async fn read_reusing<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    credit: &mut Vec<u8>,
+) -> io::Result<Frame> {
     let mut header = [0; HEADER];
     reader.read_exact(&mut header[..1]).await?;
     reader
@@ -91,7 +99,12 @@ pub async fn read<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Frame> {
     if (id == 0) != session_frame(kind) {
         return Err(invalid("Reserved flow ID"));
     }
-    let mut data = vec![0; length - 5];
+    let mut data = if length - 5 == 8 && matches!(kind, Kind::Credit | Kind::Delivered) {
+        credit.resize(8, 0);
+        std::mem::take(credit)
+    } else {
+        vec![0; length - 5]
+    };
     reader
         .read_exact(&mut data)
         .await

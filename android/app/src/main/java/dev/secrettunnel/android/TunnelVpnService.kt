@@ -215,9 +215,12 @@ class TunnelVpnService : VpnService() {
     // exit event for SSH and retain a bounded watchdog for the packet engine.
     private var exitEvents: CoreSessionEvents? = null
     private var checkAfterPoll = false // Main handler only.
+    private val failureNotified = AtomicBoolean()
+    private var pausedInIdle = false // Recovery worker only.
 
     private fun onCoreFailure() {
         if (!prepared || stopping.get() || !interceptionActive) return
+        failureNotified.set(true)
         if (polling) {
             checkAfterPoll = true
         } else {
@@ -232,7 +235,8 @@ class TunnelVpnService : VpnService() {
                 power.isInteractive, session?.backupRoute != null) || stopping.get()) {
             exitEvents?.close()
             exitEvents = null
-            return delay
+            // A paused engine needs no faster polling than a healthy screen-off session.
+            return if (pausedInIdle && delay == 1000L) 2500L else delay
         }
         if (exitEvents == null) {
             exitEvents = runCatching {
@@ -306,9 +310,24 @@ class TunnelVpnService : VpnService() {
         val idle = power.isDeviceIdleMode
         val canResume = power.isInteractive || battery.isCharging
         val wake = resume.observe(now, idle, canResume)
-        // Let Android sleep. Keep the existing VPN routes, including protection;
-        // attempting SSH during Doze only burns retries against a blocked network.
-        if (idle && !canResume) return
+        val verifyFailure = failureNotified.getAndSet(false)
+        if (idle && !canResume) {
+            // Doze can outlive the SSH session. Retire a dead reader without
+            // replacing the UID routes or spending a retry in a blocked network.
+            // Recheck delayed callbacks against the current session on the worker.
+            if (!pausedInIdle && sessionId != null && !recovery.needsUser && transportLink != null) {
+                val changed = transportLink !== link
+                val checkSsh = verifyFailure || exitEvents == null
+                if (changed || !TProxyIsRunning() || (checkSsh && !TunnelApi.status(monitor = true).running)) {
+                    pausedInIdle = true
+                    beginRecovery(if (changed) "network" else "resume")
+                    pauseForwarding("Туннель возобновляется после сна. Запустите тест после восстановления.")
+                    setState("Восстановление", "Возобновляем туннель после сна Android.", blocked = true)
+                }
+            }
+            return
+        }
+        pausedInIdle = false
         if (wake != null && !recovery.needsUser && transportLink != null) {
             val previousError = TunnelApi.status().details.optString("error")
             beginRecovery("resume", wake, previousError)
@@ -869,6 +888,8 @@ class TunnelVpnService : VpnService() {
                 recoveryLink = null
                 underlying = UnderlyingNetworkTracker()
                 resume = ResumePolicy()
+                pausedInIdle = false
+                failureNotified.set(false)
                 sampling = Executors.newSingleThreadScheduledExecutor()
                 samplingStarted = false
                 started.set(false)

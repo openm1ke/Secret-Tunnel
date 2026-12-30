@@ -562,20 +562,24 @@ impl TcpFlight {
         })
     }
     fn give_back(&self, state: &mut State, permit: Permit) {
+        Self::release(&mut state.debt, permit);
+    }
+    fn release(debt: &mut usize, permit: Permit) {
         let Permit { mut permit, light } = permit;
         if light {
             return;
         }
-        let remove = state.debt.min(permit.num_permits());
+        let remove = (*debt).min(permit.num_permits());
         if remove > 0 {
             permit.split(remove).unwrap().forget();
-            state.debt -= remove;
+            *debt -= remove;
         }
         drop(permit);
     }
     pub(super) fn acknowledge(&self, id: u32, bytes: usize, slots: usize) -> Result<()> {
         let mut state = self.state.lock().unwrap();
-        let Some(packets) = state.held.get(&id) else {
+        let State { held, debt, .. } = &mut *state;
+        let Some(packets) = held.get_mut(&id) else {
             return Ok(());
         };
         if slots == 0
@@ -584,18 +588,19 @@ impl TcpFlight {
         {
             return Err("Invalid session TCP credit".into());
         }
-        let mut returned = Vec::with_capacity(slots);
-        let packets = state.held.get_mut(&id).unwrap();
+        // A normal Delivered returns one packet. Release in place after
+        // validating the whole prefix, without allocating a temporary list.
         let sent_at = packets.front().map(|packet| packet.sent_at);
+        let mut charged = 0;
         for _ in 0..slots {
-            returned.push(packets.pop_front().unwrap().permit);
+            let permit = packets.pop_front().unwrap().permit;
+            if !permit.light {
+                charged += permit.bytes();
+            }
+            Self::release(debt, permit);
         }
         if packets.is_empty() {
-            state.held.remove(&id);
-        }
-        let charged = returned.iter().filter(|permit| !permit.light).map(Permit::bytes).sum();
-        for permit in returned {
-            self.give_back(&mut state, permit);
+            held.remove(&id);
         }
         // Light packets still report the path delay; they charge nothing.
         if let Some(sent_at) = sent_at {

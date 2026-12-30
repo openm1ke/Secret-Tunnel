@@ -1898,16 +1898,24 @@ fn start_session_workers(app: tauri::AppHandle) {
             let mut failure = None;
             let mut cause = None;
             let mut healthy_generation = None;
+            #[cfg(windows)]
+            let mut route_retry = false;
+            #[cfg(not(windows))]
+            let route_retry = false;
             let retired = {
                 let mut slot = state.runtime.lock().unwrap();
                 #[cfg(windows)]
                 {
                     if snapshot.plan.is_some() {
                         let runtime = slot.as_ref().filter(|runtime| runtime.generation == snapshot.generation);
-                        let recovery = recovery_monitor
-                            .update(snapshot.generation, snapshot.phase, runtime)
-                            .map(|report| (snapshot.generation, report));
-                        *state.recovery.lock().unwrap() = recovery;
+                        let (report, retry) = recovery_monitor.update(
+                            snapshot.generation,
+                            snapshot.phase,
+                            runtime,
+                            snapshot.plan.as_ref().is_some_and(|p| p.settings.auto_reconnect),
+                        );
+                        route_retry = retry;
+                        *state.recovery.lock().unwrap() = report.map(|r| (snapshot.generation, r));
                     } else {
                         *state.recovery.lock().unwrap() = None;
                     }
@@ -1934,6 +1942,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                             })
                         };
                         match outcome {
+                            None if route_retry => slot.take(),
                             None => {
                                 healthy_generation = Some(runtime.generation);
                                 #[cfg(any(target_os = "macos", windows))]
@@ -1955,6 +1964,9 @@ fn start_session_workers(app: tauri::AppHandle) {
                                 None
                             }
                             Some(error) => {
+                                // Terminal errors always take precedence over a route change.
+                                #[cfg(windows)]
+                                { route_retry = false; }
                                 failure = Some(error);
                                 slot.take()
                             }
@@ -1972,7 +1984,13 @@ fn start_session_workers(app: tauri::AppHandle) {
             if let Some(runtime) = retired {
                 #[cfg(target_os = "macos")]
                 retry_capture.retired(runtime.generation);
-                if let Some(error) = failure {
+                if route_retry {
+                    // Retry the same plan once, without counting a local route change
+                    // against the server or releasing the interception rules.
+                    let reason = "Нет ответа SSH после смены маршрута. Переподключаемся.";
+                    log_line(&state.logs, reason);
+                    state.control.failed(runtime.generation, reason.into(), Some(Duration::ZERO), Instant::now());
+                } else if let Some(error) = failure {
                     let retryable = cause.filter(|code| !matches!(code, secret_tunnel_core::session_api::ErrorCode::DnsFailed | secret_tunnel_core::session_api::ErrorCode::RecoveryFailed))
                         .map_or_else(|| secret_tunnel_session_control::retryable(&error), |code| code.retryable());
                     let retry = snapshot.plan.as_ref()
@@ -1988,7 +2006,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                 finish_session(&state);
                 // Keep the installed proxy rules while changing SSH. Removing them
                 // here would send the selected processes directly during backoff.
-                if snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) {
+                if !route_retry && snapshot.plan.as_ref().is_none_or(|p| p.settings.backup_server_id.is_none()) {
                     #[cfg(windows)]
                     match state.redirect.lock() {
                         Ok(mut redirect) => redirect.stop_if_unprotected(),

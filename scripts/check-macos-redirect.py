@@ -28,6 +28,8 @@ def main():
                 sys.exit(0)
             signal.signal(signal.SIGTERM, stop)
             print('Redirecting traffic. Press Ctrl+C to stop.', flush=True)
+            if 'exit_code' in profile:
+                sys.exit(profile['exit_code'])
             while True: time.sleep(0.05)
         '''))
         cli.chmod(0o700)
@@ -63,6 +65,20 @@ def main():
         unconfirmed.stdin.close()
         assert unconfirmed.wait(timeout=10) != 0, 'exit 0 without cleanup ACK must fail'
         assert b'ERROR:' in unconfirmed.stderr.read()
+        # Keep the parent pipe open. The guardian must notice the CLI exit
+        # independently, including a zero exit without acknowledgement.
+        for code in (17, 0):
+            with subprocess.Popen([str(binary), '--macos-redirect-guardian', str(cli), '--keep-rules'],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as lost:
+                try:
+                    lost.stdin.write((json.dumps(dict(profile, exit_code=code)) + '\n').encode())
+                    lost.stdin.flush()
+                    assert lost.wait(timeout=4) == (code or 1)
+                    if code == 0:
+                        assert b'ERROR:' in lost.stderr.read()
+                finally:
+                    if lost.poll() is None:
+                        lost.kill()
         # The protected controller distinguishes a lost GUI from an explicit
         # release. Never clear retained extension rules just because stdin dies.
         for control, cleaned in [(b'', False), (b'handoff\n', False), (b'stop\n', True)]:
@@ -77,7 +93,7 @@ def main():
             protected.stdin.close()
             assert protected.wait(timeout=10) == 0, protected.stderr.read().decode()
             assert marker.exists() == cleaned, (control, 'unexpected rule cleanup')
-    print("PASS: CLI profile, legacy cleanup ACK, protected EOF/handoff retention, explicit Stop, missing ACK and invalid input")
+    print("PASS: CLI profile, legacy cleanup ACK, protected EOF/handoff retention, explicit Stop, independent CLI exit, missing ACK and invalid input")
 
 
 if __name__ == "__main__":

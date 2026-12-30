@@ -1220,7 +1220,32 @@ pub fn guardian_if_requested() -> bool {
         });
         // Protected EOF and handoff leave extension rules in place. Stop is
         // explicit; legacy EOF still clears rules for users who did not opt in.
+        enum Event {
+            Control { handoff: bool },
+            Exited,
+            WatchFailed,
+        }
         let (closed, rx) = mpsc::channel();
+        let exit = closed.clone();
+        let pid = cli.id();
+        // Keep Child as the sole owner of reaping and signalling. WNOWAIT
+        // prevents PID reuse between an exit notification and a control command.
+        let watcher = std::thread::Builder::new().name("proxy-exit".into()).spawn(move || {
+            let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+            loop {
+                let rc = unsafe {
+                    libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT)
+                };
+                if rc == 0 {
+                    let _ = exit.send(Event::Exited);
+                    break;
+                }
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    let _ = exit.send(Event::WatchFailed);
+                    break;
+                }
+            }
+        });
         std::thread::spawn(move || {
             let mut line = String::new();
             let received=input.read_line(&mut line);
@@ -1229,22 +1254,34 @@ pub fn guardian_if_requested() -> bool {
                 Ok(n) if n>0 && line.trim()==HANDOFF => true,
                 _ => keep_rules,
             };
-            let _ = closed.send(handoff);
+            let _ = closed.send(Event::Control { handoff });
         });
+        let mut polling = watcher.is_err();
         let outcome = loop {
-            if let Some(exit) = cli.try_wait().map_err(|e| e.to_string())? {
-                break Ok(exit.code().unwrap_or(1));
-            }
-            if let Ok(handoff) = rx.try_recv() {
-                if handoff {
+            let event = if polling {
+                // Only used if the exit watcher could not be installed.
+                if let Some(exit) = cli.try_wait().map_err(|e| e.to_string())? {
+                    break Ok(exit.code().unwrap_or(1));
+                }
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(event) => event,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(_) => Event::Control { handoff: keep_rules },
+                }
+            } else {
+                rx.recv().unwrap_or(Event::Control { handoff: keep_rules })
+            };
+            match event {
+                Event::WatchFailed => polling = true,
+                Event::Exited => break cli.wait().map(|s| s.code().unwrap_or(1)).map_err(|e| e.to_string()),
+                Event::Control { handoff: false } => break terminate_cli(&mut cli),
+                Event::Control { handoff: true } => {
                     let _ = cli.kill(); // SIGKILL: no cleanup, the rules stay.
                     let _ = cli.wait();
                     let _ = output_reader.join();
                     std::process::exit(0);
                 }
-                break terminate_cli(&mut cli);
             }
-            std::thread::sleep(Duration::from_millis(50));
         };
         let _ = output_reader.join();
         let state = observed.lock().map_err(|e| e.to_string())?;

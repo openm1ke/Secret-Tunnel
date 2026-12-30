@@ -720,13 +720,7 @@ impl RedirectState {
         self.plan = Some(plan);
         self.end_watch();
         if follow {
-            let watch = Arc::new(Watch::default());
-            watch.alive.store(true, std::sync::atomic::Ordering::Relaxed);
-            let (thread_watch, wake) = (watch.clone(), self.wake.clone());
-            std::thread::spawn(move || watch_processes(thread_watch, wake));
-            self.watch = Some(watch);
-        }
-        if follow {
+            self.begin_watch(Vec::new());
             // Programs followed earlier in this session, for applications
             // still selected, then the ones running now.
             let names: HashSet<&String> = self.selection.bundles.iter().map(|(name, _)| name).collect();
@@ -962,6 +956,43 @@ impl RedirectState {
             }
             self.followed.push(followed);
         }
+    }
+
+    fn begin_watch(&mut self, roots: Vec<Member>) {
+        let watch = Arc::new(Watch::default());
+        if let Ok(mut watched) = watch.roots.lock() {
+            watched.extend(roots.into_iter().map(|m| (m.pid, m.app)));
+        }
+        watch.alive.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (thread_watch, wake) = (watch.clone(), self.wake.clone());
+        std::thread::spawn(move || watch_processes(thread_watch, wake));
+        self.watch = Some(watch);
+    }
+
+    // Restore the exact persisted rules first. Bundle discovery can then run
+    // outside the redirect lock without delaying protection or the UI.
+    pub fn restored_selection(&self, selected: &[String]) -> Option<(u64, Vec<String>)> {
+        let plan = self.plan.as_ref()?;
+        if !self.guard || self.child.is_none() || plan.follow { return None; }
+        let ids: Vec<_> = selected.iter()
+            .filter(|id| plan.ids.iter().any(|saved| saved.eq_ignore_ascii_case(id)))
+            .cloned().collect();
+        (!ids.is_empty()).then_some((self.generation, ids))
+    }
+
+    pub fn resume_following(&mut self, generation: u64, bundles: Vec<(String, PathBuf)>) -> bool {
+        if generation != self.generation || !self.guard || self.child.is_none()
+            || self.watch.is_some() || bundles.is_empty() { return false; }
+        let Some(plan) = self.plan.as_mut() else { return false };
+        if plan.follow { return false; }
+        plan.follow = true;
+        self.selection = Selection {
+            bundles,
+            covered: plan.ids.iter().map(|id| id.to_ascii_lowercase()).collect(),
+        };
+        // Observe forks even while the recovered CLI is awaiting readiness.
+        self.begin_watch(members(&self.selection.bundles));
+        true
     }
 
     fn end_watch(&mut self) {
@@ -1279,6 +1310,29 @@ mod tests {
         let mut bad=value.clone();bad.schema=2;assert!(bad.profile().is_err());
         let mut bad=value;bad.priority_udp_port=Some(1080);assert!(bad.profile().is_err());
     }
+    #[test]
+    fn restored_selection_resumes_only_saved_apps_and_rejects_stale_scans() {
+        let mut state = RedirectState::default();
+        state.guard = true;
+        state.plan = Some(saved_guard().plan());
+        let child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        state.child = Some(child);
+        let (generation, ids) = state.restored_selection(&["org.example.chat".into(), "other".into()]).unwrap();
+        assert_eq!(ids, ["org.example.chat"]);
+        let bundles = vec![("Chat".into(), std::env::current_exe().unwrap())];
+        assert!(!state.resume_following(generation+1, bundles.clone()));
+        assert!(state.resume_following(generation, bundles.clone()));
+        assert!(!state.resume_following(generation, bundles));
+        assert!(state.selection.covered.contains("org.example.chat"));
+        assert!(state.plan.as_ref().unwrap().follow);
+        assert_eq!(state.watch.as_ref().unwrap().roots.lock().unwrap()
+            .get(&std::process::id()).map(String::as_str), Some("Chat"));
+        state.end_watch();
+        let mut child = state.child.take().unwrap();
+        let _ = child.kill();
+        child.wait().unwrap();
+    }
+
     #[test]
     fn guard_lock_and_file_do_not_trust_symlinks_or_loose_permissions() {
         use std::os::unix::fs::{symlink,PermissionsExt};

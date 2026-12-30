@@ -2590,6 +2590,28 @@ fn redirect_leaks(state: State<'_, AppState>) -> Result<Vec<serde_json::Value>, 
     }
 }
 
+#[cfg(target_os = "macos")]
+fn follow_macos_apps(app: tauri::AppHandle, generation: u64) {
+    let state = app.state::<AppState>();
+    let Ok(wake) = state.redirect.lock().map(|r| r.waker()) else { return };
+    loop {
+        // Look every second, or right away when a connection went
+        // direct: the program that made it is usually still running.
+        {
+            let (flag, signal) = &*wake;
+            let Ok(guard) = flag.lock() else { break };
+            let Ok((mut guard, _)) = signal.wait_timeout_while(guard, std::time::Duration::from_secs(1), |woken| !*woken) else { break };
+            *guard = false;
+        }
+        let Ok(mut redirect) = state.redirect.lock() else { break };
+        if redirect.follow(generation).is_none() {
+            break;
+        }
+        drop(redirect);
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 #[tauri::command(async)]
 fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
     let config = load_config()?;
@@ -2700,26 +2722,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             &state.logs,
             format!("Запрошен запуск перехвата macOS: {} приложений, {} правил; ожидаем подтверждение расширения", apps.len(), rules),
         );
-        // Follow the applications: programs they start get a rule within a
-        // couple of seconds, without dropping connections.
-        let wake = state.redirect.lock().map_err(|e| e.to_string())?.waker();
-        std::thread::spawn(move || loop {
-            // Look every second, or right away when a connection went
-            // direct: the program that made it is usually still running.
-            {
-                let (flag, signal) = &*wake;
-                let Ok(guard) = flag.lock() else { break };
-                let Ok((mut guard, _)) = signal.wait_timeout_while(guard, std::time::Duration::from_secs(1), |woken| !*woken) else { break };
-                *guard = false;
-            }
-            let state = app.state::<AppState>();
-            let Ok(mut redirect) = state.redirect.lock() else { break };
-            if redirect.follow(generation).is_none() {
-                break;
-            }
-            drop(redirect);
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        });
+        std::thread::spawn(move || follow_macos_apps(app, generation));
         Ok("Запускаем расширение ProxyBridge. При первом запуске разрешите расширение и сетевую конфигурацию в настройках macOS".into())
     }
     #[cfg(not(target_os = "macos"))]
@@ -2895,9 +2898,25 @@ pub fn run() {
             {
                 let state=app.state::<AppState>();
                 let executable=if initial.settings.redirect_cli_path.is_empty(){default_redirect_cli()}else{initial.settings.redirect_cli_path.clone()};
-                if let Err(error)=state.redirect.lock().map_err(|e|e.to_string())
-                    .and_then(|mut r|r.recover_guard(Path::new(&executable),state.logs.clone(),Some(state.observations.clone()))) {
-                    log_line(&state.logs,format!("Восстановление защиты macOS: {error}"));
+                let restored = state.redirect.lock().map_err(|e| e.to_string()).and_then(|mut r| {
+                    let active = r.recover_guard(Path::new(&executable), state.logs.clone(), Some(state.observations.clone()))?;
+                    Ok(if active && initial.settings.follow_child_processes {
+                        r.restored_selection(&initial.settings.redirect_processes)
+                    } else { None })
+                });
+                match restored {
+                    Ok(Some((generation, ids))) => {
+                        let handle = app.handle().clone();
+                        std::thread::spawn(move || {
+                            let bundles = macos_apps::selected(&ids).into_iter()
+                                .map(|app| (app.name, PathBuf::from(app.executable))).collect();
+                            let resumed = handle.state::<AppState>().redirect.lock()
+                                .is_ok_and(|mut r| r.resume_following(generation, bundles));
+                            if resumed { follow_macos_apps(handle, generation); }
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(error) => log_line(&state.logs, format!("Восстановление защиты macOS: {error}")),
                 }
             }
             start_session_workers(app.handle().clone());

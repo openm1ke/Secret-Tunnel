@@ -317,6 +317,7 @@ pub struct RedirectState {
     started: Option<Instant>,
     error: String,
     selection: Selection,
+    scans: ScanGate,
     /// Connections the engine let go direct, by process name.
     direct: Arc<Mutex<HashMap<String, u64>>>,
     /// Running programs of the selected applications: process name → app.
@@ -360,54 +361,80 @@ struct Member {
     path: PathBuf,
 }
 
-/// Every process with its parent and executable, read from the kernel
-/// without starting `ps`, so following can look often.
-fn processes() -> HashMap<u32, (u32, PathBuf)> {
+#[derive(Default)]
+struct ScanGate {
+    // Cache only negative decisions. Never create a rule from cached identity.
+    unrelated: HashSet<u32>,
+    last_full: Option<Instant>,
+}
+
+impl ScanGate {
+    fn scan(&mut self, bundles: &[(String, PathBuf)], ids: Vec<u32>, now: Instant, event: bool) -> Vec<Member> {
+        // Reconcile exec/reparenting without PID churn. A kernel event or a
+        // direct flow always gets a fresh lookup, including transient helpers.
+        if event || self.last_full.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(5)) {
+            self.unrelated.clear();
+            self.last_full = Some(now);
+        }
+        let mut next = HashSet::with_capacity(ids.len());
+        let mut live = HashMap::new();
+        let mut found = Vec::new();
+        let owner = |path: &Path| bundles.iter().find(|(_, bundle)| path.starts_with(bundle));
+        for pid in ids {
+            if self.unrelated.contains(&pid) {
+                next.insert(pid);
+                continue;
+            }
+            // Even a previously unrelated process may now parent a new app.
+            // Resolve ancestry live, sharing lookups only within this pass.
+            let mut current = pid;
+            let mut matched = None;
+            for _ in 0..=32 {
+                let Some((parent, path)) = live.entry(current).or_insert_with(|| process_info(current)) else { break };
+                if let Some((app, _)) = owner(path) {
+                    matched = Some(app.clone());
+                    break;
+                }
+                if *parent == 0 { break; }
+                current = *parent;
+            }
+            let Some(app) = matched else {
+                // A failed lookup during startup is not an identity decision.
+                if matches!(live.get(&pid), Some(Some(_))) { next.insert(pid); }
+                continue;
+            };
+            let Some(Some((_, path))) = live.get(&pid) else { continue };
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
+            found.push(Member { pid, app, name, path: path.clone() });
+        }
+        self.unrelated = next;
+        found
+    }
+}
+
+fn process_ids() -> Vec<u32> {
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     if count <= 0 {
-        return HashMap::new();
+        return Vec::new();
     }
     let mut pids = vec![0 as libc::pid_t; count as usize + 64];
     let size = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
     let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
     pids.truncate(count.max(0) as usize);
-    pids.into_iter()
-        .filter(|&pid| pid > 0)
-        .filter_map(|pid| {
-            let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-            let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-            let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
-            if read != size {
-                return None;
-            }
-            Some((pid as u32, (info.pbi_ppid, executable_path(pid as u32)?)))
-        })
-        .collect()
+    pids.into_iter().filter(|pid| *pid > 0).map(|pid| pid as u32).collect()
 }
 
-/// Every running program of the selected applications.
+fn process_info(pid: u32) -> Option<(u32, PathBuf)> {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let read = unsafe { libc::proc_pidinfo(pid as i32, libc::PROC_PIDTBSDINFO, 0,
+        (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+    if read != size { return None; }
+    Some((info.pbi_ppid, executable_path(pid)?))
+}
+
 fn members(bundles: &[(String, PathBuf)]) -> Vec<Member> {
-    let processes = processes();
-    let owner = |path: &Path| bundles.iter().find(|(_, bundle)| path.starts_with(bundle)).map(|(name, _)| name.clone());
-    let mut found = Vec::new();
-    for (pid, (_, path)) in &processes {
-        let mut app = owner(path);
-        let mut current = *pid;
-        for _ in 0..32 {
-            if app.is_some() {
-                break;
-            }
-            let Some((parent, _)) = processes.get(&current) else { break };
-            let Some((_, parent_path)) = processes.get(parent) else { break };
-            app = owner(parent_path);
-            current = *parent;
-        }
-        let Some(app) = app else { continue };
-        let path = path.clone();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
-        found.push(Member { pid: *pid, app, name, path });
-    }
-    found
+    ScanGate::default().scan(bundles, process_ids(), Instant::now(), true)
 }
 
 /// Kernel events report programs the selected applications start. Their paths
@@ -711,6 +738,7 @@ impl RedirectState {
             return Err("Перехват уже запущен или ожидает разрешения macOS".into());
         }
         self.executable = Some(component(executable)?);
+        self.scans = ScanGate::default();
         self.selection = selection;
         self.direct = Arc::default();
         self.followed.clear();
@@ -726,10 +754,10 @@ impl RedirectState {
             let names: HashSet<&String> = self.selection.bundles.iter().map(|(name, _)| name).collect();
             let learned: Vec<Followed> = self.learned.iter().filter(|f| names.contains(&f.app)).cloned().collect();
             self.adopt(learned);
-            let found = self.unfollowed();
+            let found = self.unfollowed(members(&self.selection.bundles));
             self.adopt(found);
         } else {
-            self.refresh_related();
+            self.refresh_related(members(&self.selection.bundles));
         }
         let value = self.profile()?;
         self.save_guard()?;
@@ -895,8 +923,7 @@ impl RedirectState {
     }
 
     /// Programs of the selected applications that no rule covers yet.
-    fn unfollowed(&mut self) -> Vec<Followed> {
-        let mut members = members(&self.selection.bundles);
+    fn unfollowed(&mut self, mut members: Vec<Member>) -> Vec<Followed> {
         if let Some(watch) = &self.watch {
             if let Ok(mut roots) = watch.roots.lock() {
                 roots.clear();
@@ -935,8 +962,7 @@ impl RedirectState {
         found
     }
 
-    fn refresh_related(&mut self) {
-        let members = members(&self.selection.bundles);
+    fn refresh_related(&mut self, members: Vec<Member>) {
         if let Ok(mut related) = self.related.lock() {
             related.clear();
             related.extend(members.into_iter().map(|m| (m.name, m.app)));
@@ -1008,16 +1034,24 @@ impl RedirectState {
 
     /// One pass of following the applications: give new programs a rule
     /// and apply it without dropping connections. Returns what was added.
-    pub fn follow(&mut self, generation: u64) -> Option<Vec<Followed>> {
+    pub fn follow(&mut self, generation: u64, event: bool) -> Option<Vec<Followed>> {
         if generation != self.generation || self.child.is_none() {
             return None;
         }
         let ready = self.progress.lock().map(|p| p.ready).unwrap_or(false);
-        if !ready || !self.plan.as_ref().is_some_and(|plan| plan.follow) {
-            self.refresh_related();
+        if !ready || self.selection.bundles.is_empty() {
             return Some(Vec::new());
         }
-        let found = self.unfollowed();
+        let ids = process_ids();
+        if ids.is_empty() {
+            return Some(Vec::new());
+        }
+        let live = self.scans.scan(&self.selection.bundles, ids, Instant::now(), event);
+        if !self.plan.as_ref().is_some_and(|plan| plan.follow) {
+            self.refresh_related(live);
+            return Some(Vec::new());
+        }
+        let found = self.unfollowed(live);
         if found.is_empty() {
             return Some(Vec::new());
         }
@@ -1329,6 +1363,39 @@ fn terminate_cli(cli: &mut Child) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_scan_never_delays_new_processes_events_or_reconciliation() {
+        let start = Instant::now();
+        let mut scans = ScanGate::default();
+        let pid = std::process::id();
+        let bundle = [("Test".to_owned(), executable_path(pid).unwrap())];
+        assert!(scans.scan(&[], vec![pid], start, false).is_empty());
+        assert!(scans.unrelated.contains(&pid));
+        assert_eq!(scans.scan(&bundle, vec![pid], start, true).len(), 1);
+        assert!(!scans.unrelated.contains(&pid));
+        assert_eq!(scans.scan(&bundle, vec![pid], start, false).len(), 1);
+        scans.scan(&[], vec![pid], start, true);
+        assert_eq!(scans.scan(&bundle, vec![pid], start + Duration::from_secs(5), false).len(), 1);
+        scans.scan(&[], vec![pid], start, true);
+        scans.scan(&[], vec![], start, false);
+        assert_eq!(scans.scan(&bundle, vec![pid], start, false).len(), 1);
+    }
+
+    #[test]
+    fn new_child_resolves_its_live_parent_on_an_incremental_pass() {
+        let start = Instant::now();
+        let pid = std::process::id();
+        let mut scans = ScanGate::default();
+        let bundles = [("Test".to_owned(), executable_path(pid).unwrap())];
+        scans.scan(&bundles, vec![pid], start, false);
+        let mut child = std::process::Command::new("/bin/sleep").arg("4").spawn().unwrap();
+        let found = scans.scan(&bundles, vec![pid, child.id()], start + Duration::from_secs(1), false);
+        let _ = child.kill();
+        child.wait().unwrap();
+        assert_eq!(scans.last_full, Some(start));
+        assert!(found.iter().any(|m| m.pid == child.id() && m.app == "Test"));
+    }
+
     fn saved_guard() -> SavedGuard {
         SavedGuard { schema:1,ids:vec!["org.example.Chat".into()],host:"127.0.0.1".into(),port:1080,
             udp:true,priority_udp_port:Some(1081),priority_udp_processes:vec!["org.example.Chat".into()] }
@@ -1465,10 +1532,10 @@ mod tests {
     }
     #[test]
     fn processes_are_read_from_the_kernel_with_their_parents() {
-        let all = processes();
-        let (parent, path) = all.get(&std::process::id()).expect("this test process");
+        assert!(process_ids().contains(&std::process::id()));
+        let (parent, path) = process_info(std::process::id()).expect("this test process");
         assert_eq!(Some(path.clone()), std::env::current_exe().ok());
-        assert_eq!(*parent, std::os::unix::process::parent_id());
+        assert_eq!(parent, std::os::unix::process::parent_id());
     }
 
     #[test]
@@ -1586,13 +1653,13 @@ mod tests {
         let name = me.file_name().unwrap().to_str().unwrap().to_owned();
         let mut state = RedirectState::default();
         state.selection = Selection { bundles: vec![("Test".into(), me.parent().unwrap().to_path_buf())], covered: HashSet::new() };
-        let found = state.unfollowed();
+        let found = state.unfollowed(members(&state.selection.bundles));
         let mine = found.iter().find(|f| f.process == name).expect("the running test binary");
         assert_eq!(mine.app, "Test");
         assert_eq!(state.related.lock().unwrap().get(&name).map(String::as_str), Some("Test"));
         // Once adopted it is covered and not found again.
         state.adopt(found);
-        assert!(state.unfollowed().iter().all(|f| f.process != name));
+        assert!(state.unfollowed(members(&state.selection.bundles)).iter().all(|f| f.process != name));
     }
 
     #[test]

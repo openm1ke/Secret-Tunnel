@@ -2597,14 +2597,14 @@ fn follow_macos_apps(app: tauri::AppHandle, generation: u64) {
     loop {
         // Look every second, or right away when a connection went
         // direct: the program that made it is usually still running.
-        {
+        let event = {
             let (flag, signal) = &*wake;
             let Ok(guard) = flag.lock() else { break };
             let Ok((mut guard, _)) = signal.wait_timeout_while(guard, std::time::Duration::from_secs(1), |woken| !*woken) else { break };
-            *guard = false;
-        }
+            std::mem::take(&mut *guard)
+        };
         let Ok(mut redirect) = state.redirect.lock() else { break };
-        if redirect.follow(generation).is_none() {
+        if redirect.follow(generation, event).is_none() {
             break;
         }
         drop(redirect);

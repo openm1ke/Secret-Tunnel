@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.30 — 2026-12-30
+
+- Android discards UDP packets queued during a VPN interruption when the TUN reader restarts. [Recovery tests](docs/benchmarks/android-vpn-recovery-2026-12-30/README.md) recorded no late UDP deliveries on Realme or the emulator.
+- Android can [switch to a backup route](docs/benchmarks/android-ssh-stall-2026-12-30/README.md) after a confirmed SSH heartbeat timeout even when TCP stays open. During [active traffic](docs/benchmarks/android-active-stall-2026-12-30/README.md), detection took 34–36 seconds in short tests. The idle heartbeat interval is unchanged.
+- After an SSH failure or a network change in [Android Doze](docs/benchmarks/android-doze-2026-12-30/README.md), the VPN keeps protected routes in place and shows recovery until forwarding resumes.
+- Update the applications and server agent together. No server configuration changes are required.
+
 ## 0.4.29 — 2026-12-30
 
 - Idle clients sleep until the next heartbeat deadline or the first new flow. The SSH keepalive and active traffic probe intervals are unchanged.

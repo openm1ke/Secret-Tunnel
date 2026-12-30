@@ -12,6 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "macos_capture.rs"]
+mod capture;
+
+const CHECK_EXTENSION: &str = "--check-extension";
+const VERIFYING: &str = "Guardian: verifying capture";
+const UNCONFIRMED: &str = "Guardian: capture unconfirmed";
 pub const EXECUTABLE: &str = "/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge";
 const GUARDIAN_ARG: &str = "--macos-redirect-guardian";
 const RECOVERING: &str = "Guardian: restarting ProxyBridge";
@@ -184,7 +190,12 @@ struct Progress {
 
 impl Progress {
     fn lifecycle(&mut self, line: &str) {
-        if line == RECOVERING {
+        if line == VERIFYING || line == UNCONFIRMED {
+            self.ready = false;
+            self.recovering = true;
+            self.message = if line == VERIFYING { "Проверяем перехват ProxyBridge" }
+                else { "Перехват ProxyBridge не подтверждён" }.into();
+        } else if line == RECOVERING {
             self.ready = false;
             self.recovering = true;
             self.message = "Восстанавливаем перехват ProxyBridge".into();
@@ -816,6 +827,7 @@ impl RedirectState {
         .arg(GUARDIAN_ARG)
         .arg(executable)
         .args(if self.guard { &[KEEP_RULES_ARG][..] } else { &[][..] })
+        .arg(CHECK_EXTENSION)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -846,6 +858,10 @@ impl RedirectState {
             let observations = self.plan.as_ref().and_then(|p|p.observations.clone());
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if line.contains(" -> 192.0.2.1:") && flow_line(&line)
+                        .is_some_and(|flow| matches!(flow.process, "secret-tunnel" | "dev.secrettunnel.desktop")) {
+                        continue;
+                    }
                     crate::embedded_ssh::app_usage::note_route(&line);
                     if let Some(flow) = flow_line(&line) {
                         #[cfg(feature = "macos-discord-udp-test")]
@@ -873,7 +889,7 @@ impl RedirectState {
                         super::log_line(&logs, describe_flow(&flow, app.as_deref()));
                         continue;
                     }
-                    let lifecycle = line == RECOVERING || line.starts_with("Extension:")
+                    let lifecycle = matches!(line.as_str(), RECOVERING | VERIFYING | UNCONFIRMED) || line.starts_with("Extension:")
                         || line.starts_with("Network configuration:")
                         || line == READY
                         || line == "Rules cleared, tunnel stopped.";
@@ -1228,7 +1244,12 @@ pub fn guardian_if_requested() -> bool {
         if !payload.ends_with('\n') {
             return Err("Профиль отсутствует или слишком большой".into());
         }
-        let _: Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let mut profile: Value = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let probe = if args.iter().skip(3).any(|arg| arg == CHECK_EXTENSION) {
+            let probe = capture::Probe::install(&mut profile)?;
+            payload = serde_json::to_string(&profile).map_err(|e| e.to_string())? + "\n";
+            Some(Arc::new(probe))
+        } else { None };
         let (tx, rx) = mpsc::channel();
         let closed = tx.clone();
         std::thread::spawn(move || {
@@ -1241,7 +1262,7 @@ pub fn guardian_if_requested() -> bool {
             };
             let _ = closed.send(GuardianEvent::Control { handoff });
         });
-        supervise_cli(executable.to_str().ok_or("Некорректный путь ProxyBridge")?, payload.as_bytes(), tx, rx)
+        supervise_cli(executable.to_str().ok_or("Некорректный путь ProxyBridge")?, payload.as_bytes(), tx, rx, probe)
     })();
     match result {
         Ok(code) => std::process::exit(code),
@@ -1254,8 +1275,10 @@ pub fn guardian_if_requested() -> bool {
 
 enum GuardianEvent {
     Control { handoff: bool },
-    Changed,
-    WatchFailed,
+    Changed(u32),
+    WatchFailed(u32),
+    Verify(u32),
+    Checked(u32, Option<bool>),
 }
 
 fn watch_cli(pid: u32, tx: mpsc::Sender<GuardianEvent>) -> bool {
@@ -1269,11 +1292,11 @@ fn watch_cli(pid: u32, tx: mpsc::Sender<GuardianEvent>) -> bool {
                     libc::WEXITED | libc::WSTOPPED | libc::WNOWAIT)
             };
             if rc == 0 {
-                let _ = tx.send(GuardianEvent::Changed);
+                let _ = tx.send(GuardianEvent::Changed(pid));
                 break;
             }
             if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                let _ = tx.send(GuardianEvent::WatchFailed);
+                let _ = tx.send(GuardianEvent::WatchFailed(pid));
                 break;
             }
         }
@@ -1289,10 +1312,11 @@ fn cli_stopped(pid: u32) -> bool {
 }
 
 fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEvent>,
-                 rx: mpsc::Receiver<GuardianEvent>) -> Result<i32, String> {
+                 rx: mpsc::Receiver<GuardianEvent>, probe: Option<Arc<capture::Probe>>) -> Result<i32, String> {
     use GuardianEvent::*;
     use std::os::unix::process::ExitStatusExt;
     let mut attempts = std::collections::VecDeque::new();
+    let mut health = capture::Health::default();
     loop {
         let mut cli =
             super::background_command(executable)
@@ -1313,9 +1337,11 @@ fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEven
         let observed = Arc::new(Mutex::new((false, false)));
         let output_state = observed.clone();
         let output = cli.stdout.take().ok_or("Не открыт stdout ProxyBridge")?;
+        let notify = tx.clone();
+        let pid = cli.id();
+        let verify = probe.is_some();
         let output_reader = std::thread::spawn(move || {
-            let stdout = std::io::stdout();
-            let mut writer = stdout.lock();
+            let mut writer = std::io::stdout();
             for line in BufReader::new(output).lines().map_while(Result::ok) {
                 if let Ok(mut state) = output_state.lock() {
                     if line == READY {
@@ -1327,6 +1353,11 @@ fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEven
                 }
                 // A dead GUI closes stdout too. Continue draining until CLI
                 // cleanup completes instead of exiting on a broken parent pipe.
+                if verify && line == READY {
+                    let _ = writeln!(writer, "{VERIFYING}");
+                    let _ = notify.send(Verify(pid));
+                    continue;
+                }
                 let _ = writeln!(writer, "{line}");
                 let _ = writer.flush();
             }
@@ -1334,10 +1365,12 @@ fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEven
         let mut polling = !watch_cli(cli.id(), tx.clone());
         let mut stopped_at = None;
         let mut ready_by = (!attempts.is_empty()).then(|| Instant::now() + Duration::from_secs(12));
+        let mut check_at = None;
+        let mut confirmed = false;
         let mut unexpected = false;
         let outcome = loop {
             let now = Instant::now();
-            let timeout = [stopped_at, ready_by, polling.then(|| now + Duration::from_millis(50))]
+            let timeout = [stopped_at, ready_by, check_at.filter(|_| stopped_at.is_none()), polling.then(|| now + Duration::from_millis(50))]
                 .into_iter().flatten().min();
             let event = match timeout {
                 Some(deadline) => rx.recv_timeout(deadline.saturating_duration_since(now)).ok(),
@@ -1356,15 +1389,44 @@ fn supervise_cli(executable: &str, payload: &[u8], tx: mpsc::Sender<GuardianEven
                     }
                     break terminate_cli(&mut cli);
                 }
-                Some(WatchFailed) => polling = true,
-                Some(Changed) => stopped_at = Some(Instant::now() + Duration::from_secs(2)),
-                None => {}
+                Some(WatchFailed(id)) if id == pid => polling = true,
+                Some(Changed(id)) if id == pid => stopped_at = Some(Instant::now() + Duration::from_secs(2)),
+                Some(Verify(id)) if id == pid => check_at = Some(Instant::now()),
+                Some(Checked(id, result)) if id == pid => {
+                    let repair = health.observe(result);
+                    if result == Some(true) {
+                        if !confirmed { let _ = writeln!(std::io::stdout(), "{READY}"); }
+                        confirmed = true;
+                    } else {
+                        let _ = writeln!(std::io::stdout(), "{UNCONFIRMED}");
+                        confirmed = false;
+                    }
+                    if repair {
+                        let _ = cli.kill();
+                        cli.wait().map_err(|e| e.to_string())?;
+                        unexpected = true;
+                        break Ok(1);
+                    }
+                    check_at = Some(Instant::now() + health.delay(result));
+                }
+                _ => {}
             }
             if let Some(exit) = cli.try_wait().map_err(|e| e.to_string())? {
                 unexpected = exit.signal().is_some();
                 break Ok(exit.code().unwrap_or(1));
             }
             let now = Instant::now();
+            if check_at.is_some_and(|deadline| deadline <= now) && stopped_at.is_none() {
+                check_at = None;
+                if let Some(probe) = probe.clone() {
+                    let result_tx = tx.clone();
+                    if std::thread::Builder::new().name("capture-check".into()).spawn(move || {
+                        let _ = result_tx.send(Checked(pid, probe.check()));
+                    }).is_err() {
+                        check_at = Some(now + Duration::from_secs(10));
+                    }
+                }
+            }
             if ready_by.is_some_and(|deadline| deadline <= now) {
                 if !observed.lock().map_err(|e| e.to_string())?.0 {
                     let _ = cli.kill();

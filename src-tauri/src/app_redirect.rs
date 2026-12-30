@@ -395,10 +395,10 @@ impl RedirectState {
         }
         #[cfg(windows)]
         match secret_tunnel_windows_guard::probe() {
-            Ok(Some(guard)) if guard.active => {
+            Ok(Some(guard)) if guard.holds_filters() => {
                 self.service_mode=true;
                 return RedirectStatus{running:guard.ready,starting:!guard.ready,platform:"windows".into(),requires_administrator:true,
-                    supports_domains:true,setup_message:"Защита работает в системной службе".into(),pid:guard.pid,
+                    supports_domains:true,setup_message:if guard.dns_only {guard.error.clone()} else {"Защита работает в системной службе".into()},pid:guard.pid,
                     administrator:administrator(),last_error:guard.error.clone(),error_code:(!guard.ready && !guard.error.is_empty()).then_some(secret_tunnel_core::session_api::ErrorCode::OsCaptureFailed),component_available:true,tun_available:false,
                     domain_stats:DomainStats::default(),system_dns_protected:true,system_dns_blocking:!guard.ready,
                     application_guard:serde_json::to_value(guard).ok()};
@@ -691,7 +691,7 @@ impl RedirectState {
     }
     pub fn disable_guard(&mut self)->Result<(),String> {
         #[cfg(windows)]
-        if self.service_mode || secret_tunnel_windows_guard::configured() || secret_tunnel_windows_guard::probe().ok().flatten().is_some_and(|s|s.active) {
+        if self.service_mode || secret_tunnel_windows_guard::configured() || secret_tunnel_windows_guard::probe().ok().flatten().is_some_and(|s|s.holds_filters()) {
             secret_tunnel_windows_guard::release()?;
             self.service_mode=false;
         }

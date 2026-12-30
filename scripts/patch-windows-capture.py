@@ -4,14 +4,15 @@ import shutil
 from pathlib import Path
 
 
-def replace(source, old, new):
+def replace(source, old, new, count=1):
     actual = source.count(old)
-    if actual != 1:
-        raise ValueError(f"Upstream capture hook changed ({actual}, expected 1): {old[:90]}")
+    if actual != count:
+        raise ValueError(f"Upstream capture hook changed ({actual}, expected {count}): {old[:90]}")
     return source.replace(old, new)
 
 
 def core(root):
+    shutil.copyfile(Path(__file__).with_name('native') / 'windows_tcp_batch.h', root / 'st_tcp_batch.h')
     shutil.copyfile(Path(__file__).with_name('native') / 'windows_capture_owner.h', root / 'st_capture_owner.h')
     path = root / 'ProxyBridge.c'
     source = path.read_text(encoding='utf-8-sig')

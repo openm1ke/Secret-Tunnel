@@ -252,7 +252,7 @@ pub fn install(component: &Path, hashes: &str) -> Result<(), String> {
     }
     if service_pid()?.is_some() {
         let status = request(&Request::Status {})?;
-        if status.active {
+        if status.holds_filters() {
             return Err("Сначала явно остановите защиту приложений, затем обновите службу".into());
         }
         stop_service()?;
@@ -443,7 +443,7 @@ pub fn prepare_app_update() -> Result<(), String> {
     };
     if policy
         || !records(&root)?.is_empty()
-        || probe()?.is_some_and(|s| s.active || s.pid.is_some())
+        || probe()?.is_some_and(|s| s.holds_filters() || s.pid.is_some())
     {
         return Err("Перед обновлением явно остановите защиту приложений в Secret Tunnel. Закрытие окна не снимает защиту.".into());
     }
@@ -764,12 +764,21 @@ impl Session {
         atomic_json(&self.root.join("policy.json"), &profile)?;
         if self.capture.is_none() {
             let api = Divert::load(&self.root)?;
-            self.dns = Some(api.lease(DNS, -1000, 2)?);
-            self.capture = Some(api.lease(CAPTURE, 123, 0)?);
+            if self.dns.is_none() {
+                self.dns = Some(api.lease(DNS, -1000, 2)?);
+            }
+            self.capture = Some(api.lease(CAPTURE, 123, 0).inspect_err(|error| {
+                // DNS still blocks port 53. Keep it through retries, but never
+                // claim that application capture has been established.
+                let mut status = self.status.lock().unwrap();
+                status.dns_only = true;
+                status.error.clone_from(error);
+            })?);
         }
         {
             let mut s = self.status.lock().unwrap();
             s.active = true;
+            s.dns_only = false;
             s.ready = false;
             s.worker_started_at_ms = None;
             s.worker_ready_at_ms = None;
@@ -1346,9 +1355,9 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
             if FAIL.load(Ordering::SeqCst) {
                 return Err("QA: controlled service failure".into());
             }
-            if root.join("release.json").exists()
-                && (desired.is_some() || session.capture.is_some() || session.child.is_some())
+            if (desired.is_some() || session.dns.is_some() || session.capture.is_some() || session.child.is_some())
                 && Instant::now() >= retry
+                && root.join("release.json").exists()
             {
                 match session.stop(true) {
                     Ok(()) => desired = None,
@@ -1359,7 +1368,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
             match rx.try_recv() {
                 Ok(Control::Start(profile, reply)) => {
                     let result = session.start(profile.clone(), true);
-                    if result.is_ok() || session.capture.is_some() {
+                    if result.is_ok() || session.capture.is_some() || session.dns.is_some() {
                         desired = Some(profile)
                     }
                     if let Err(e) = &result {

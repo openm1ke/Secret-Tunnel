@@ -1,0 +1,176 @@
+[
+  {
+    "label": "A1",
+    "sha256": "e18e6ce6fd4bf66d50d8a9d91b32f022950309c639c3ba3211bf6e90c4b3a04e",
+    "positive": 1,
+    "original": 16525,
+    "relay_syn": 3,
+    "leaks": 0,
+    "outer": 29903,
+    "rows": [
+      {
+        "direction": "down",
+        "bytes": 25000000,
+        "seconds": 6.91742,
+        "mbps": 28.913,
+        "ttfb_ms": 259.8,
+        "worker_cpu_s": 5.82812,
+        "ssh_packets": 22356
+      },
+      {
+        "direction": "up",
+        "bytes": 10000000,
+        "seconds": 9.152691,
+        "mbps": 8.741,
+        "ttfb_ms": 222.9,
+        "worker_cpu_s": 1.92188,
+        "ssh_packets": 7528
+      }
+    ]
+  },
+  {
+    "label": "B1",
+    "sha256": "431e4076e203f247025eb167fdc9df25d9090b18accd023598e2da8c4ebe31af",
+    "positive": 1,
+    "original": 16521,
+    "relay_syn": 3,
+    "leaks": 0,
+    "outer": 42774,
+    "rows": [
+      {
+        "direction": "down",
+        "bytes": 25000000,
+        "seconds": 3.450141,
+        "mbps": 57.969,
+        "ttfb_ms": 278.5,
+        "worker_cpu_s": 2.46875,
+        "ssh_packets": 35179
+      },
+      {
+        "direction": "up",
+        "bytes": 10000000,
+        "seconds": 9.97573,
+        "mbps": 8.019,
+        "ttfb_ms": 220.6,
+        "worker_cpu_s": 0.5,
+        "ssh_packets": 7576
+      }
+    ]
+  },
+  {
+    "label": "A2",
+    "sha256": "e18e6ce6fd4bf66d50d8a9d91b32f022950309c639c3ba3211bf6e90c4b3a04e",
+    "positive": 1,
+    "original": 16538,
+    "relay_syn": 3,
+    "leaks": 0,
+    "outer": 30657,
+    "rows": [
+      {
+        "direction": "down",
+        "bytes": 25000000,
+        "seconds": 4.398814,
+        "mbps": 45.467,
+        "ttfb_ms": 243.0,
+        "worker_cpu_s": 3.54688,
+        "ssh_packets": 23113
+      },
+      {
+        "direction": "up",
+        "bytes": 10000000,
+        "seconds": 10.798536,
+        "mbps": 7.408,
+        "ttfb_ms": 221.1,
+        "worker_cpu_s": 1.29688,
+        "ssh_packets": 7523
+      }
+    ]
+  },
+  {
+    "label": "B2",
+    "sha256": "431e4076e203f247025eb167fdc9df25d9090b18accd023598e2da8c4ebe31af",
+    "positive": 1,
+    "original": 16541,
+    "relay_syn": 3,
+    "leaks": 0,
+    "outer": 39028,
+    "rows": [
+      {
+        "direction": "down",
+        "bytes": 25000000,
+        "seconds": 3.959858,
+        "mbps": 50.507,
+        "ttfb_ms": 242.8,
+        "worker_cpu_s": 2.73438,
+        "ssh_packets": 31470
+      },
+      {
+        "direction": "up",
+        "bytes": 10000000,
+        "seconds": 8.267454,
+        "mbps": 9.676,
+        "ttfb_ms": 224.7,
+        "worker_cpu_s": 0.57812,
+        "ssh_packets": 7537
+      }
+    ]
+  },
+  {
+    "label": "A3",
+    "sha256": "e18e6ce6fd4bf66d50d8a9d91b32f022950309c639c3ba3211bf6e90c4b3a04e",
+    "positive": 1,
+    "original": 16529,
+    "relay_syn": 3,
+    "leaks": 0,
+    "outer": 29779,
+    "rows": [
+      {
+        "direction": "down",
+        "bytes": 25000000,
+        "seconds": 4.566605,
+        "mbps": 43.796,
+        "ttfb_ms": 250.9,
+        "worker_cpu_s": 3.78125,
+        "ssh_packets": 22258
+      },
+      {
+        "direction": "up",
+        "bytes": 10000000,
+        "seconds": 6.808187,
+        "mbps": 11.751,
+        "ttfb_ms": 218.9,
+        "worker_cpu_s": 1.53125,
+        "ssh_packets": 7498
+      }
+    ]
+  },
+  {
+    "label": "B3",
+    "sha256": "431e4076e203f247025eb167fdc9df25d9090b18accd023598e2da8c4ebe31af",
+    "positive": 1,
+    "original": 16527,
+    "relay_syn": 3,
+    "leaks": 0,
+    "outer": 39223,
+    "rows": [
+      {
+        "direction": "down",
+        "bytes": 25000000,
+        "seconds": 3.594992,
+        "mbps": 55.633,
+        "ttfb_ms": 240.8,
+        "worker_cpu_s": 2.5,
+        "ssh_packets": 31628
+      },
+      {
+        "direction": "up",
+        "bytes": 10000000,
+        "seconds": 6.960399,
+        "mbps": 11.494,
+        "ttfb_ms": 222.5,
+        "worker_cpu_s": 0.53125,
+        "ssh_packets": 7573
+      }
+    ]
+  }
+]

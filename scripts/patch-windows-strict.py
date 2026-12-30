@@ -97,7 +97,44 @@ static BOOL pb_divert_send(HANDLE h, PVOID pkt, UINT len, const WINDIVERT_ADDRES
     source = replace(source, '    if (st_system_dns_blocks_send(pkt, len, addr)) return TRUE;',
                      '    if (st_system_dns_blocks_send(pkt, len, addr) || st_guard_blocks_direct(pkt, len, addr)) return TRUE;')
     source = replace(source, 'DWORD WINAPI packet_processor(LPVOID arg)',
-                     'static LARGE_INTEGER st_guard_epoch = {0};\nDWORD WINAPI packet_processor(LPVOID arg)')
+                     '''static LARGE_INTEGER st_guard_epoch = {0};
+
+static BOOL st_send_direct_group(ST_PACKET_BATCH *batch)
+{
+    if (!st_guard_enabled || batch->next >= batch->count) return FALSE;
+    UINT end = st_tcp_group_end(batch, st_guard_epoch.QuadPart);
+    if (end == batch->next) return FALSE;
+    UINT start = batch->next - 1;
+    batch->next = end;
+    unsigned char *first = batch->bytes + batch->offset[start];
+    UINT first_length = batch->offset[start+1] - batch->offset[start];
+    // The port bitmap is only a hint. Authorize the exact tuple after the
+    // whole group has arrived. Never retry a rejected group as individual DIRECT.
+    if (st_system_dns_blocks_send(first, first_length, &batch->addr[start]) ||
+        st_guard_blocks_direct(first, first_length, &batch->addr[start])) return TRUE;
+    UINT bytes = batch->offset[end] - batch->offset[start], sent = 0;
+    if (!WinDivertSendEx(windivert_handle, first, bytes, &sent, 0,
+                         &batch->addr[start], (end - start) * sizeof(batch->addr[0]), NULL) ||
+        sent != bytes) {
+        LONG n = InterlockedIncrement(&g_send_fail);
+        if (n <= 10 || n % 500 == 0)
+            log_message("WinDivertSendEx incomplete (%u/%u bytes, %ld failures)", sent, bytes, n);
+    }
+    return TRUE;
+}
+
+DWORD WINAPI packet_processor(LPVOID arg)''')
+    # Both address families have already applied the SYN/FIN/RST bookkeeping.
+    source = replace(source, '''                    if (was_direct)
+                    {
+                        WinDivertSend''', '''                    if (was_direct)
+                    {
+                        if (st_send_direct_group(&capture_reader.batch)) continue;
+                        WinDivertSend''', count=2)
+    source = replace(source, '            if (recv_fail_streak > 10)',
+                     '''            // A live thread stuck retrying must not keep acknowledging Guard.
+            if (st_guard_enabled && recv_fail_streak >= 1000) break;
+            if (recv_fail_streak > 10)''')
     source = replace(source, '        recv_fail_streak = 0;',
                      '''        recv_fail_streak = 0;
         // A retained capture queue can outlive both its NAT table and the

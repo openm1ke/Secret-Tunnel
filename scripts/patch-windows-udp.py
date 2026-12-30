@@ -15,6 +15,11 @@ def core(root):
     source+='\nextern volatile LONG64 st_udp_pulse;\n'
     path.write_text(source,encoding='utf-8')
     path=root/'pb_conntrack.c';source=path.read_text(encoding='utf-8-sig')
+    # A different peer may have a different routing rule. Evict before
+    # classification so replies from the old association lose their generation.
+    source=replace(source, '    if (c->last_activity < now && now - c->last_activity > UDP_REEVAL_IDLE_MS)\n    {',
+        '''    if (!same || (c->last_activity < now && now - c->last_activity > UDP_REEVAL_IDLE_MS))
+    {''')
     source=replace(source,'// Connection tracking:','__declspec(align(8)) static volatile LONG64 st_generation = 0;\n\n// Connection tracking:')
     source=replace(source,'    conn->src_port = src_port;','    conn->st_generation = (UINT64)InterlockedIncrement64(&st_generation);\n    conn->src_port = src_port;',count=2)
     source=replace(source,'            existing->is_ipv6 = FALSE;', '''            if (existing->pid != pid || existing->src_ip != src_ip || existing->orig_dest_ip != dest_ip ||

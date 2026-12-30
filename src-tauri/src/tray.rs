@@ -171,18 +171,22 @@ fn refresh(app: &AppHandle) {
             *language = Some(english);
         }
     }
-    let Ok(status) = crate::tunnel_status(app.state::<crate::AppState>()) else { return };
-    let place = if status.ssh_route.len() > 1 { status.ssh_route.join(" → ") } else { status.server_name.clone() };
-    let text = match status.state.as_str() {
-        "running" if place.is_empty() => text("Подключено"),
-        "running" => format!("{} · {place}", text("Подключено")),
+    // Animation ticks need neither runtime diagnostics nor a fresh probe.
+    let state = app.state::<crate::AppState>();
+    let phase = state.control.snapshot().phase.label();
+    let text = match phase {
+        "running" => {
+            let Ok(status) = state.cached_status.lock() else { return };
+            let place = if status.ssh_route.len() > 1 { status.ssh_route.join(" → ") } else { status.server_name.clone() };
+            if place.is_empty() { text("Подключено") } else { format!("{} · {place}", text("Подключено")) }
+        }
         "starting" => text("Подключаемся…"),
         "reconnecting" => text("Переподключаемся…"),
         "stopping" => text("Отключаемся…"),
         "failed" => text("Не удалось подключиться"),
         _ => text("Отключено"),
     };
-    let look = match status.state.as_str() {
+    let look = match phase {
         "running" => Look::On,
         "starting" | "reconnecting" | "unknown" => Look::Connecting,
         _ => Look::Off,
@@ -198,7 +202,7 @@ fn refresh(app: &AppHandle) {
     if *shown == text {
         return;
     }
-    let idle = matches!(status.state.as_str(), "stopped" | "failed" | "");
+    let idle = matches!(phase, "stopped" | "failed" | "");
     let _ = items.status.set_text(&text);
     let _ = items.connect.set_enabled(idle);
     let _ = items.disconnect.set_enabled(!idle);

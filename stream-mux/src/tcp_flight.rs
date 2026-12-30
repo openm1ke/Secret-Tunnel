@@ -536,8 +536,16 @@ impl TcpFlight {
             if state.bulk.empty_since.is_some() && state.active_until.is_none() && state.held.is_empty() {
                 self.restart_bulk(&mut state, Instant::now());
             }
-            let in_flight: usize = state.held.get(&id).map_or(0, |packets| packets.iter().map(|p| p.permit.bytes()).sum());
-            in_flight + charge <= LIGHT_FLOW
+            // The common bulk path only needs to know when the light-flow
+            // allowance is exceeded. Avoid scanning the whole queue under
+            // the session lock, especially on high-bandwidth, long paths.
+            let mut used = charge;
+            charge <= LIGHT_FLOW && state.held.get(&id).is_none_or(|packets| {
+                packets.iter().all(|p| {
+                    used += p.permit.bytes();
+                    used <= LIGHT_FLOW
+                })
+            })
         };
         if light {
             if let Ok(permit) = self.light.clone().try_acquire_many_owned(charge as u32) {
@@ -1120,6 +1128,25 @@ mod tests {
         assert_eq!(recent.observe(ms(120), now + ms(22_000)), ms(120));
         // After a long silence nothing old is kept.
         assert_eq!(recent.observe(ms(300), now + ms(60_000)), ms(300));
+    }
+    #[tokio::test]
+    async fn partial_credit_reopens_the_light_allowance_only_after_valid_delivery() {
+        let budget = TcpFlight::new(MAX, Some(65536));
+        let closed = AtomicBool::new(false);
+        for size in [16384, 16383, 1] {
+            budget.reserve(1, size).await.unwrap().commit(1, &closed, || Ok(())).unwrap();
+        }
+        // The last byte crossed the light boundary due to KiB rounding.
+        assert_eq!(budget.light.available_permits(), LIGHT_RESERVE - LIGHT_FLOW);
+        assert!(budget.acknowledge(1, 32768, 2).is_err());
+        assert_eq!(budget.snapshot().held_bytes, LIGHT_FLOW + 1024);
+        budget.acknowledge(1, 32767, 2).unwrap();
+        let next = budget.reserve(1, 16384).await.unwrap();
+        assert_eq!(budget.light.available_permits(), LIGHT_RESERVE - 16384);
+        drop(next);
+        budget.acknowledge(1, 1, 1).unwrap();
+        assert_eq!(budget.snapshot().held_bytes, 0);
+        assert_eq!(budget.light.available_permits(), LIGHT_RESERVE);
     }
     #[tokio::test]
     async fn a_light_flow_passes_a_full_budget() {

@@ -1,0 +1,34 @@
+--- a/src/hev-socks5-tunnel.c
++++ b/src/hev-socks5-tunnel.c
+@@ -419,6 +419,17 @@
+     return p;
+ }
+
++/* The scheduler and its tasks run on the calling thread. */
++static _Thread_local void (*st_ready_callback) (void *);
++static _Thread_local void *st_ready_context;
++
++void
++st_hev_on_ready (void (*callback) (void *), void *context)
++{
++    st_ready_callback = callback;
++    st_ready_context = context;
++}
++
+ static void
+ lwip_io_task_entry (void *data)
+ {
+@@ -427,7 +438,12 @@
+
+     LOG_D ("socks5 tunnel lwip task run");
+
+-    hev_tunnel_add_task (tun_fd, task_lwip_io);
++    if (hev_tunnel_add_task (tun_fd, task_lwip_io) < 0) {
++        hev_socks5_tunnel_stop ();
++        return;
++    }
++    if (st_ready_callback && READ_ONCE (run))
++        st_ready_callback (st_ready_context);
+
+     for (i = 0; READ_ONCE (run);) {
+         struct pbuf *buf;

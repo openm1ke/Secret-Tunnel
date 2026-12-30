@@ -38,11 +38,12 @@ fi
 
 build_hev() { # sdk out_dir
   local sdk=$1 out=$2 src="$WORK/hev-build-$1"
-  if [[ -f "$out/libhev-socks5-tunnel.a" && "$out/libhev-socks5-tunnel.a" -nt "$hev/.git/HEAD" ]]; then
+  if [[ -f "$out/libhev-socks5-tunnel.a" && "$out/libhev-socks5-tunnel.a" -nt "$hev/.git/HEAD" && "$out/libhev-socks5-tunnel.a" -nt "$IOS_DIR/patches/hev-ready.patch" ]]; then
     return
   fi
   rm -rf "$src" && mkdir -p "$src"
   tar --exclude=.git -cf - -C "$hev" . | tar -xf - -C "$src"
+  patch --fuzz=0 -p1 -d "$src" < "$IOS_DIR/patches/hev-ready.patch"
   local min="-m${sdk}-version-min=15.0"
   [[ $sdk == iphonesimulator ]] && min="-mios-simulator-version-min=15.0"
   make -C "$src" -j"$(sysctl -n hw.ncpu)" \

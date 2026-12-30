@@ -7,8 +7,8 @@ import os.log
 /// Sockets opened by this extension (the SSH connection) bypass its own tunnel.
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let log = OSLog(subsystem: "dev.secrettunnel.ios", category: "tunnel")
-    private var hevThread: Thread?
-    private let engineLock=NSLock()
+    // Engine operations are serialized by ProviderRecoveryLoop.
+    private var engine: HevEngine?
     private let lifecycleLock=NSLock()
     private var recoveryLoop:ProviderRecoveryLoop?
     private var pathMonitor:NWPathMonitor?
@@ -125,37 +125,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler?(try? JSONSerialization.data(withJSONObject: status))
     }
 
-    private func engineRunning()->Bool {engineLock.lock();defer{engineLock.unlock()};return hevThread.map{!$0.isFinished} ?? false}
-    private func stopHev()->Bool {
-        let deadline=Self.monotonicMs()+3000
-        while true {
-            engineLock.lock();let thread=hevThread
-            if thread == nil || thread!.isFinished {hevThread=nil;engineLock.unlock();return true}
-            engineLock.unlock()
-            // Quit can arrive before C has initialized its event pipe on startup.
-            // Repeat until the owned thread actually exits; never overlap engines.
-            hev_socks5_tunnel_quit()
-            if Self.monotonicMs()>=deadline{return false}
-            Thread.sleep(forTimeInterval:0.025)
-        }
+    private func engineRunning() -> Bool { engine?.running ?? false }
+
+    private func stopHev() -> Bool {
+        guard engine?.stop() ?? true else { return false }
+        engine = nil
+        return true
     }
-    private func startHev(fd: Int32, socksPort: Int)throws {
-        engineLock.lock();defer{engineLock.unlock()}
-        guard hevThread.map({$0.isFinished}) ?? true else{throw fail("Предыдущий обработчик пакетов ещё не остановлен.")}
+
+    private func startHev(fd: Int32, socksPort: Int) throws {
+        guard !engineRunning(), stopHev() else {
+            throw fail("Предыдущий обработчик пакетов ещё не остановлен.")
+        }
         try? Data().write(to: Shared.hevLogURL)
         let config = TunnelNetworkPolicy.hevConfiguration(socksPort: socksPort, logPath: Shared.hevLogURL.path)
-        let thread = Thread { [log,weak self] in
-            let bytes = Array(config.utf8)
-            let code = bytes.withUnsafeBufferPointer {
-                hev_socks5_tunnel_main_from_str($0.baseAddress, UInt32($0.count), fd)
-            }
+        let next = HevEngine()
+        engine = next
+        try next.start(fd: fd, config: config) { [log, weak self] code in
             os_log("hev-socks5-tunnel exited with %d", log: log, code)
             self?.loop()?.coreChanged()
         }
-        thread.name = "hev-socks5-tunnel"
-        thread.stackSize = 1 << 20
-        hevThread = thread
-        thread.start()
     }
 
     private func fail(_ message: String) -> NSError {

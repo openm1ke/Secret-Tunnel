@@ -255,7 +255,9 @@ struct ContentView: View {
                 case .servers: servers
                 case .proxies: proxies
                 case .settings: settings
-                case .logs: logs
+                case .logs:
+                    logs.onAppear { c.setLogsVisible(true) }
+                        .onDisappear { c.setLogsVisible(false) }
                 case .about: about
                 }
             } else {

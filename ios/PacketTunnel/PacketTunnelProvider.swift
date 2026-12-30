@@ -121,6 +121,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// The app polls status (traffic totals, errors, log tail) through provider messages.
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+        if let counters = TunnelApi.trafficReply(for: messageData, monitor: { try TunnelApi.status(monitor: true) }) {
+            completionHandler?(counters)
+            return
+        }
         var status = RustCore.statusValue()
         status["recovery"]=loop()?.snapshot()
         var tx = 0, txBytes = 0, rx = 0, rxBytes = 0

@@ -2,6 +2,14 @@ import Foundation
 
 struct CoreStatus {let snapshot:CoreSnapshot;let details:[String:Any];var running:Bool{snapshot.phase == .connected}}
 enum TunnelApi {
+    static let trafficRequest = Data("traffic".utf8)
+
+    // Fall back to the diagnostic response whenever the core needs attention.
+    static func trafficReply(for request: Data, monitor: () throws -> CoreStatus) -> Data? {
+        guard request == trafficRequest, let status = try? monitor(), status.running else { return nil }
+        return try? JSONSerialization.data(withJSONObject: ["rx": status.snapshot.rx, "tx": status.snapshot.tx])
+    }
+
     static var decoder:JSONDecoder {CoreWire.decoder}
     static func decode(_ raw:String)throws->[String:Any] {
         guard let response=try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [String:Any] else{throw DriveFailure(.internalFailure,"Не удалось обработать ответ ядра.")}

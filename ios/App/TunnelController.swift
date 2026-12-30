@@ -52,6 +52,7 @@ final class TunnelController: ObservableObject {
 
     private var manager: NETunnelProviderManager?
     private var statusObserver: NSObjectProtocol?
+    private var logsVisible = false
     private var foreground = false
     private var polling = StatusPolling()
     private var pollTimer: Timer?
@@ -315,6 +316,7 @@ final class TunnelController: ObservableObject {
         guard let manager else { return }
         let wasActive=isActive
         vpnStatus = manager.connection.status
+        if !wasActive && isActive { logs = [] }
         if wasActive && !isActive {SSHKeyAccess.endSession()}
         if !isConnected {
             lastCounters = nil
@@ -357,20 +359,27 @@ final class TunnelController: ObservableObject {
         poll()
     }
 
+    func setLogsVisible(_ visible: Bool) {
+        logsVisible = visible
+        if visible { poll() }
+    }
+
     private func poll() {
         if currentTraffic?.isFresh == false { currentTraffic = nil }
         guard let session = manager?.connection as? NETunnelProviderSession,
               let request = polling.begin(at: ProcessInfo.processInfo.systemUptime) else { return }
         do {
-            try session.sendProviderMessage(Data("status".utf8)) { [weak self] data in
+            let command = logsVisible || !isConnected ? Data("status".utf8) : TunnelApi.trafficRequest
+            try session.sendProviderMessage(command) { [weak self] data in
                 Task { @MainActor in
                     guard let self, self.polling.finish(request), self.isActive,
                           let data, let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
                     if self.isConnected, let rx = value["rx"] as? NSNumber, let tx = value["tx"] as? NSNumber {
                         self.sampleTraffic(rx: rx.int64Value, tx: tx.int64Value)
                     }
-                    self.logs = value["logs"] as? [String] ?? []
-                    self.tunnelError = value["error"] as? String ?? ""
+                    if let lines = value["logs"] as? [String], self.logs != lines { self.logs = lines }
+                    let error = value["error"] as? String ?? ""
+                    if self.tunnelError != error { self.tunnelError = error }
                 }
             }
         } catch {
@@ -382,8 +391,8 @@ final class TunnelController: ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         let previous = lastCounters
         lastCounters = (now, rx, tx)
-        self.rx = rx
-        self.tx = tx
+        if self.rx != rx { self.rx = rx }
+        if self.tx != tx { self.tx = tx }
         guard let sample = TrafficSample.measure(previous: previous, time: now, rx: rx, tx: tx) else {
             currentTraffic = nil
             traffic.removeAll()

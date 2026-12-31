@@ -167,4 +167,56 @@ class Coverage(unittest.TestCase):
                 with self.assertRaises(ValueError): dev.changed('--bad-option')
 
 
+class NavigationTopics(unittest.TestCase):
+    def setUp(self):
+        self.repo = dev.Repository()
+
+    def test_topics_are_reachable_and_missing_history_fails(self):
+        for key in self.repo.topics:
+            self.assertEqual(dev.find_topic(self.repo, key), key)
+            text = dev.investigate(self.repo, key, None, full=True)
+            self.assertIn('QA ', text)
+            self.assertLess(len(text), 5000)
+        self.repo.experiments['rate']['report'] = 'missing.md'
+        self.assertIn('rate: stale experiment record', dev.validate_topics(self.repo))
+
+    def test_localized_queries_ambiguity_and_exact_symbol(self):
+        for query, key in [('задержка TCP на отдаче', 'tcp-window'), ('DeliveryRate','tcp-window'),
+                           ('энергопотребление', 'idle'), ('macOS guardian', 'mac-guardian'),
+                           ('UDP priority', 'udp-qos'), ('Windows guard', 'windows-guard')]:
+            self.assertEqual(dev.find_topic(self.repo, query), key)
+        with self.assertRaisesRegex(ValueError, 'narrower'):
+            dev.find_topic(self.repo, 'TCP')
+        with self.assertRaises(ValueError):
+            dev.investigate(self.repo, 'nonexistent-nonsense', None)
+
+    def test_review_detects_source_change_without_moving_anchor(self):
+        topic = self.repo.topics['tcp-window']
+        topic['reviewed'] = dev.fingerprint(self.repo, topic)
+        self.assertFalse(dev.review(self.repo, ['tcp-window']))
+        source = self.repo.source
+        with patch.object(self.repo, 'source', side_effect=lambda p: source(p).replace('fn rollback(', 'fn rollback( ')):
+            self.assertIn('tcp-window', dev.review(self.repo, ['tcp-window']))
+            self.assertIn('REVIEW', dev.investigate(self.repo, 'tcp-window', None))
+
+    def test_platform_scope_and_manual_scenarios(self):
+        shared = dev.impact(self.repo, ['stream-mux/src/tcp_flight.rs'], None)
+        self.assertIn('Linux-agent', shared['platforms'])
+        self.assertIn('iOS', shared['platforms'])
+        self.assertIn('tcp-window', shared['topics'])
+        self.assertTrue(shared['manual'])
+        ios = dev.impact(self.repo, ['ios/PacketTunnel/PacketTunnelProvider.swift'], None)
+        self.assertEqual(ios['platforms'], ['iOS'])
+
+    def test_edges_match_path_and_line_not_shared_method_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            graph = Path(tmp)/'graph.json'
+            nodes = [dict(id=i, label='start', source_file=p, source_location='L5')
+                     for i,p in enumerate(['a.kt','b.kt','c.kt'])]
+            graph.write_text(json.dumps(dict(nodes=nodes, edges=[
+                dict(source=0, target=1, relation='calls'), dict(source=0, target=2, relation='calls')])))
+            self.assertEqual(dev.calls(graph, {'b.kt'}, {('b.kt','L5')}), ['a.kt:L5 start → b.kt:L5 start'])
+            self.assertEqual(dev.calls(graph, {'b.kt'}, {('b.kt','L4')}), [])
+
+
 if __name__ == '__main__': unittest.main()

@@ -1,5 +1,18 @@
 {
   "schema": 1,
+  "consumers": {
+    "stream-mux/**": ["Android", "iOS", "macOS", "Windows", "Linux-agent"],
+    "tunnel-core/**": ["Android", "iOS", "macOS", "Windows"],
+    "udp-agent/**": ["Linux-agent"],
+    "android/**": ["Android"],
+    "ios/**": ["iOS"],
+    "src-tauri/src/macos*": ["macOS"],
+    "src-tauri/src/windows*": ["Windows"],
+    "src-tauri/src/app_redirect.rs": ["Windows"],
+    "windows-guard/**": ["Windows"],
+    "src/**": ["macOS", "Windows"],
+    "session-control/**": ["Android", "iOS", "macOS", "Windows"]
+  },
   "checks": {
     "navigation": "python3 scripts/dev.py check && python3 -m unittest discover -s scripts/tests -p test_dev_navigation.py -v",
     "ui": "npm ci (once), then npm run build; npm run test:localization",
@@ -809,6 +822,8 @@
       "summary": "Bounded navigation, local AST graph, Rust skills and isolated native QA",
       "entry": [
         "scripts/dev.py#main",
+        "scripts/dev.py#investigate",
+        "scripts/dev-topics.json",
         "scripts/dev-map.json",
         "scripts/tests/test_dev_navigation.py",
         "docs/development/README.md",
@@ -821,6 +836,8 @@
       "flow": "Feature map → bounded AST graph/semantic references → relevant source → scoped checks. QA WebDriver exists only in isolated debug builds.",
       "watch": [
         "scripts/dev.py",
+        "scripts/dev-topics.json",
+        "scripts/bench-navigation.py",
         "scripts/dev-map.json",
         "scripts/tests/test_dev_navigation.py",
         "docs/development/*",
@@ -839,6 +856,7 @@
         "scripts/check-rust-skills.py",
         "scripts/tests/test_codegraph.py",
         ".graphifyignore",
+        ".gitignore",
         "scripts/configure-dev-tools.py",
         "scripts/tests/test_dev_tool_config.py",
         "scripts/check-core-boundary.py",

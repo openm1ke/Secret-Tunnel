@@ -1,0 +1,384 @@
+{
+  "topics": {
+    "tcp-window": {
+      "area": "mux",
+      "keywords": "tcp upload latency congestion rollback окно окна задержка отдаче отдача скорость просадка p50 p95 p99",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Windows",
+        "Linux-agent"
+      ],
+      "flow": "Delivered → RTT раунда → проба окна → откат при снижении скорости",
+      "entry": [
+        "stream-mux/src/tcp_flight.rs#DeliveryRate",
+        "stream-mux/src/tcp_flight.rs#record",
+        "stream-mux/src/tcp_flight.rs#rollback",
+        "stream-mux/src/tcp_flight.rs#follow_delay",
+        "stream-mux/src/tcp_flight.rs#reset_idle_upload",
+        "stream-mux/src/tcp_flight.rs#upload_rollback_uses_only_new_payload_and_suppresses_another_cut"
+      ],
+      "qa": "2 SSH, TCP upload + UDP, 4/8 Мбит/с, пауза и падение скорости",
+      "history": [
+        "rate",
+        "trim",
+        "reads"
+      ],
+      "reviewed": "47ef84ebaa3e07a8"
+    },
+    "udp-qos": {
+      "area": "mux",
+      "keywords": "udp priority приоритет очередь приоритизация датаграммы qos",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Windows",
+        "Linux-agent"
+      ],
+      "flow": "UDP → очередь потока → выбор очереди → SSH → агент",
+      "entry": [
+        "stream-mux/src/scheduler.rs#Scheduler",
+        "stream-mux/src/scheduler.rs#interactive",
+        "stream-mux/src/scheduler.rs#next",
+        "stream-mux/src/scheduler.rs#complete",
+        "stream-mux/src/lib.rs#write_loop",
+        "udp-agent/src/multiplex.rs#udp_association"
+      ],
+      "qa": "Проверить хвост RTT UDP и прогресс TCP под нагрузкой",
+      "history": [
+        "reads",
+        "rate"
+      ],
+      "reviewed": "8bdad29409dde9b9"
+    },
+    "tcp-credit": {
+      "area": "mux",
+      "keywords": "tcp delivery credit delivered подтверждения кредит кредиты доставка ack",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Windows",
+        "Linux-agent"
+      ],
+      "flow": "SSH → разбор Delivered → возврат разрешений → новые отправки",
+      "entry": [
+        "stream-mux/src/lib.rs#dispatch_frame",
+        "stream-mux/src/tcp_flight.rs#TcpFlight",
+        "stream-mux/src/tcp_flight.rs#acknowledge",
+        "stream-mux/src/tcp_flight.rs#release",
+        "stream-mux/src/tcp_flight.rs#reserve",
+        "udp-agent/src/multiplex.rs#tcp_with"
+      ],
+      "qa": "Проверить отмену, EOF и выдачу кредита на двух переходах",
+      "history": [
+        "buffers",
+        "reads"
+      ],
+      "reviewed": "f07cce7fc237fbdc"
+    },
+    "relay": {
+      "area": "mux",
+      "keywords": "tcp relay buffers memory allocations буферы память выделения памяти копирования",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Windows",
+        "Linux-agent"
+      ],
+      "flow": "Сокет ↔ relay ↔ STMUX ↔ агент. Буфер квитанций не должен стать данными потока",
+      "entry": [
+        "stream-mux/src/relay.rs#relay",
+        "stream-mux/src/relay.rs#alternating_reads_return_all_credits_and_keep_reverse_half_open",
+        "stream-mux/src/wire.rs#read_reusing",
+        "stream-mux/src/lib.rs#read_loop",
+        "udp-agent/src/multiplex.rs#tcp_with"
+      ],
+      "qa": "copy_cost, RSS после отмены и закрытия потоков",
+      "history": [
+        "buffers",
+        "small"
+      ],
+      "reviewed": "ae745658f76bd823"
+    },
+    "ssh-stall": {
+      "area": "mux",
+      "keywords": "ssh stall зависание зависания зависший heartbeat ping timeout таймаут",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Windows",
+        "Linux-agent"
+      ],
+      "flow": "Спрос и прогресс → отправка ping → подтверждение или таймаут → решение о маршруте",
+      "entry": [
+        "stream-mux/src/heartbeat.rs#Heartbeat",
+        "stream-mux/src/heartbeat.rs#payload_progress",
+        "stream-mux/src/heartbeat.rs#flushed",
+        "stream-mux/src/heartbeat.rs#stalled",
+        "stream-mux/src/heartbeat.rs#step",
+        "session-control/src/failover.rs#established_heartbeat_timeout"
+      ],
+      "qa": "Приостановить тестовый SSH под нагрузкой, проверить тихое соединение",
+      "history": [
+        "stall"
+      ],
+      "reviewed": "dd94fef6e5375b75"
+    },
+    "ssh-jump": {
+      "area": "ssh",
+      "keywords": "ssh jump route direct-tcpip переходы переходах перехода цепочка маршрут проброс",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Windows",
+        "Linux-agent"
+      ],
+      "flow": "SOCKS → маршрут SSH → вложенный канал → выходной агент",
+      "entry": [
+        "tunnel-core/src/embedded_ssh.rs#handle_socks_client",
+        "tunnel-core/src/embedded_ssh.rs#connect_route_startup",
+        "tunnel-core/src/embedded_ssh.rs#route_handshake_observed",
+        "tunnel-core/src/embedded_ssh.rs#handshake_via",
+        "tunnel-core/src/jump_stream.rs#poll_write",
+        "tunnel-core/src/jump_stream.rs#poll_flush"
+      ],
+      "qa": "Проверить прямой и двойной SSH, обрыв промежуточного узла",
+      "history": [
+        "reads"
+      ],
+      "reviewed": "ea1b721a4fd2b54f"
+    },
+    "dns-resolver": {
+      "area": "dns",
+      "keywords": "dns resolver dot adguard днс резолвер",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Windows",
+        "Linux-agent"
+      ],
+      "flow": "DNS-политика → подмена адреса UDP → резолвер агента → восстановление источника",
+      "entry": [
+        "stream-mux/src/dns.rs#DnsPolicy",
+        "tunnel-core/src/dns_policy.rs#outgoing",
+        "tunnel-core/src/dns_policy.rs#incoming",
+        "udp-agent/src/dns.rs#Resolver",
+        "udp-agent/src/dns.rs#lookup"
+      ],
+      "qa": "Отдельно проверить DNS и IPv6 через выходной узел",
+      "history": [],
+      "reviewed": "9a98b2ee98153932"
+    },
+    "android-vpn": {
+      "area": "mobile",
+      "keywords": "android vpn vpnservice tun hev андроид перехват захват",
+      "platforms": [
+        "Android"
+      ],
+      "flow": "VpnService → TUN → HEV → SOCKS → SSH → агент",
+      "entry": [
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#TunnelVpnService",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#establishRoutes",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#startPacketEngine",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#connectSsh",
+        "tunnel-core/src/embedded_ssh.rs#handle_socks_client",
+        "udp-agent/src/multiplex.rs#tcp_with"
+      ],
+      "qa": "Устройство с системным VPN, смена сети и контроль прямого трафика",
+      "history": [
+        "doze"
+      ],
+      "reviewed": "f7abba9d6c23c5ea"
+    },
+    "ios-packet": {
+      "area": "mobile",
+      "keywords": "ios packet tunnel hev tun айос захват перехват",
+      "platforms": [
+        "iOS"
+      ],
+      "flow": "PacketTunnelProvider → HEV → SOCKS → SSH → агент",
+      "entry": [
+        "ios/PacketTunnel/PacketTunnelProvider.swift#PacketTunnelProvider",
+        "ios/PacketTunnel/PacketTunnelProvider.swift#startTunnel",
+        "ios/PacketTunnel/PacketTunnelProvider.swift#startHev",
+        "ios/PacketTunnel/PacketTunnelProvider.swift#monitorPath",
+        "tunnel-core/src/embedded_ssh.rs#handle_socks_client",
+        "udp-agent/src/multiplex.rs#tcp_with"
+      ],
+      "qa": "Проверить на iPhone с активным Packet Tunnel, симулятор покрывает только логику",
+      "history": [
+        "hev"
+      ],
+      "reviewed": "96a648511a2c31d5"
+    },
+    "mac-guardian": {
+      "area": "interception",
+      "keywords": "macos guardian proxybridge макос перехват процессы захват",
+      "platforms": [
+        "macOS"
+      ],
+      "flow": "Правила приложений → ProxyBridge → локальный SOCKS → SSH. Guardian следит за CLI",
+      "entry": [
+        "src-tauri/src/macos_redirect.rs#guardian_if_requested",
+        "src-tauri/src/macos_redirect.rs#supervise_cli",
+        "src-tauri/src/macos_redirect.rs#watch_processes",
+        "src-tauri/src/macos_redirect.rs#recheck_capture",
+        "src-tauri/src/macos_redirect.rs#profile_with_priority_udp",
+        "tunnel-core/src/embedded_ssh.rs#handle_socks_client"
+      ],
+      "qa": "Проверить зависание, handoff и фактический перехват дочернего процесса",
+      "history": [
+        "guardian"
+      ],
+      "reviewed": "6bf1c773977ddae5"
+    },
+    "windows-guard": {
+      "area": "interception",
+      "keywords": "windows guard windivert виндовс перехват захват",
+      "platforms": [
+        "Windows"
+      ],
+      "flow": "Профиль приложений → правила Guard и перенаправление → SOCKS → SSH",
+      "entry": [
+        "src-tauri/src/app_redirect.rs#guard_profile",
+        "src-tauri/src/app_redirect.rs#route_all_apps",
+        "src-tauri/src/app_redirect.rs#domain_profile_with_priority_udp",
+        "windows-guard/src/lib.rs#validate_policy",
+        "windows-guard/src/lib.rs#holds_filters",
+        "tunnel-core/src/embedded_ssh.rs#handle_socks_client"
+      ],
+      "qa": "Нативная проверка блокировки и владельца пакетов на Windows",
+      "history": [
+        "guard"
+      ],
+      "reviewed": "a648a428980eaa4f"
+    },
+    "wake": {
+      "area": "recovery",
+      "keywords": "sleep recovery wake doze сон сна пробуждение восстановление смена сети",
+      "platforms": [
+        "Android",
+        "iOS"
+      ],
+      "flow": "Событие пробуждения → проверка пути и состояния → повтор подключения",
+      "entry": [
+        "tunnel-core/src/recovery_policy.rs#WakeState",
+        "tunnel-core/src/recovery_policy.rs#RetryState",
+        "tunnel-core/src/recovery_policy.rs#dispatch",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#wakeRecovery",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#recoverTunnel",
+        "ios/PacketTunnel/PacketTunnelProvider.swift#wake"
+      ],
+      "qa": "Doze, смена сети с погашенным экраном, возврат из сна",
+      "history": [
+        "doze"
+      ],
+      "reviewed": "3e9ec9145e874e71"
+    },
+    "failover": {
+      "area": "recovery",
+      "keywords": "failover fallback backup резерв резервный переключение возврат",
+      "platforms": [
+        "Android",
+        "iOS",
+        "macOS",
+        "Windows"
+      ],
+      "flow": "Отказ SSH → классификация → выбор резерва → проверка восстановления",
+      "entry": [
+        "session-control/src/failover.rs#failed",
+        "session-control/src/failover.rs#established_heartbeat_timeout",
+        "session-control/src/failover.rs#route_failure",
+        "session-control/src/failover.rs#healthy",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#selectRoute",
+        "tunnel-core/src/recovery_policy.rs#RetryState"
+      ],
+      "qa": "Проверить отказ основного и резерва, возврат, ошибки доверия",
+      "history": [
+        "stall"
+      ],
+      "reviewed": "1f7359d9d598bdb3"
+    },
+    "idle": {
+      "area": "mobile",
+      "keywords": "battery idle power background energy энергопотребление энергия фон пробуждения таймеры",
+      "platforms": [
+        "Android",
+        "iOS"
+      ],
+      "flow": "Событие ядра → пауза мониторинга → проверка состояния и поддержание сессии",
+      "entry": [
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#monitorDelay",
+        "android/app/src/main/java/dev/secrettunnel/android/TunnelVpnService.kt#wakeRecovery",
+        "ios/PacketTunnel/PacketTunnelProvider.swift#observeCore",
+        "stream-mux/src/heartbeat.rs#interval",
+        "stream-mux/src/heartbeat.rs#idle_deadline"
+      ],
+      "qa": "Сравнить пробуждения в простое и реакцию на обрыв, экран выключен",
+      "history": [
+        "doze",
+        "hev"
+      ],
+      "reviewed": "4d147b11f0891e57"
+    }
+  },
+  "experiments": {
+    "rate": {
+      "report": "docs/benchmarks/upload-delivery-0432/README.md",
+      "decision": "v0.4.33",
+      "result": "Mac 4 Мбит/с p95 270→237 мс, при 8 Мбит/с скорость −3,4%"
+    },
+    "trim": {
+      "report": "docs/benchmarks/upload-p50-0432/README.md",
+      "decision": "отклонено",
+      "result": "Окно 80 КиБ снижало скорость на Mac при 4 Мбит/с"
+    },
+    "small": {
+      "report": "docs/benchmarks/upload-p50-0432/README.md",
+      "decision": "отклонено",
+      "result": "Чтение 4 КиБ дало нестабильный результат"
+    },
+    "reads": {
+      "report": "docs/benchmarks/ssh-drain-0432/README.md",
+      "decision": "v0.4.33",
+      "result": "Чтение 8 КиБ с цельным кадром улучшило отдачу"
+    },
+    "buffers": {
+      "report": "docs/benchmarks/mixed-load-0432/README.md",
+      "decision": "v0.4.33",
+      "result": "4096 кадров по 16 КиБ, вызовов аллокатора −42,8%, байтов −0,12%"
+    },
+    "stall": {
+      "report": "docs/benchmarks/android-active-stall-2026-12-30/README.md",
+      "decision": "проверено",
+      "result": "Realme, основной маршрут, обнаружение 40,55→34,37 с"
+    },
+    "doze": {
+      "report": "docs/benchmarks/android-doze-2026-12-30/README.md",
+      "decision": "проверено",
+      "result": "В Doze пересылка приостанавливается с сохранением VPN-маршрутов"
+    },
+    "hev": {
+      "report": "docs/benchmarks/apple-recovery-2026-12-30/README.md",
+      "decision": "проверено",
+      "result": "Смена пути при запуске HEV отменяет старый старт, проверено на симуляторе"
+    },
+    "guardian": {
+      "report": "docs/benchmarks/apple-recovery-2026-12-30/README.md",
+      "decision": "проверено",
+      "result": "Ожидание CLI через waitid, опрос оставлен как резерв"
+    },
+    "guard": {
+      "report": "docs/benchmarks/windows-interception-2026-12-30/GUARD.md",
+      "decision": "v0.4.32",
+      "result": "Проверка владельца группы сегментов уменьшила CPU обработчика"
+    }
+  }
+}

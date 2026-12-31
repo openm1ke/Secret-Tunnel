@@ -59,8 +59,12 @@ def status():
         old = json.loads(MANIFEST.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         old = {}
+    if not isinstance(old, dict):
+        old = {}
     fresh = (GRAPH.is_file() and old.get('inputs') == current
              and old.get('root') == str(ROOT) and old.get('schema') == 1)
+    if fresh and old.get('digest'):
+        fresh = hashlib.sha256(GRAPH.read_bytes()).hexdigest() == old['digest']
     changed = sorted(name for name in set(current) | set(old.get('inputs', {}))
                      if current.get(name) != old.get('inputs', {}).get(name))
     return {'fresh': fresh, 'tracked_inputs': len(current), 'changed_count': len(changed),
@@ -100,23 +104,83 @@ def build_lock():
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def ensure_graph(force=False):
+def sibling_graph(snapshot):
+    """Only reuse identical snapshots in linked worktrees of this Git repository."""
+    listing = subprocess.check_output(['git', 'worktree', 'list', '--porcelain', '-z'], cwd=ROOT)
+    for field in listing.decode('utf-8', 'surrogateescape').split('\0'):
+        if not field.startswith('worktree '):
+            continue
+        root = Path(field[9:]).resolve()
+        cache = root / '.codegraph'
+        if root == ROOT or not cache.is_dir():
+            continue
+        try:
+            manifest = cache / 'inputs.json'
+            path = cache / 'graphify-out/graph.json'
+            if not all(p.resolve().is_relative_to(root) for p in (manifest, path)):
+                continue
+            receipt = json.loads(manifest.read_bytes())
+            if (not isinstance(receipt.get('build'), dict) or receipt.get('root') != str(root) or receipt.get('schema') != 1
+                    or receipt.get('inputs') != snapshot):
+                continue
+            data = path.read_bytes()
+            if hashlib.sha256(data).hexdigest() != receipt.get('digest'):
+                continue
+            graph = json.loads(data)
+            if (not isinstance(graph.get('nodes'), list) or not isinstance(graph.get('edges'), list)
+                    or graph.get('input_tokens') or graph.get('output_tokens')):
+                continue
+            return data, receipt
+        except (OSError, ValueError, AttributeError):
+            continue
+
+
+def publish(receipt):
+    temporary = MANIFEST.with_suffix('.tmp')
+    temporary.write_text(json.dumps(receipt, ensure_ascii=False), encoding='utf-8')
+    temporary.replace(MANIFEST)
+
+
+def ensure_graph(force=False, offline=False):
     if not force and status()['fresh']:
         return
     with build_lock():
         if not force and status()['fresh']:
             return
-        previous = json.loads(MANIFEST.read_text(encoding='utf-8')) if MANIFEST.exists() else {}
+        try:
+            previous = json.loads(MANIFEST.read_bytes())
+        except (OSError, ValueError):
+            previous = {}
+        if not isinstance(previous, dict):
+            previous = {}
         # A failed forced rebuild must not leave the old receipt certifying partial output.
         MANIFEST.unlink(missing_ok=True)
         before = inputs()
         started = time.monotonic()
+        shared = None if force else sibling_graph(before)
+        if shared:
+            data, receipt = shared
+            if inputs() != before:
+                raise ValueError('Sources changed while copying the graph')
+            GRAPH.parent.mkdir(parents=True, exist_ok=True)
+            temporary = GRAPH.with_suffix('.tmp')
+            temporary.write_bytes(data)
+            temporary.replace(GRAPH)
+            receipt['root'] = str(ROOT)
+            receipt['build'] = dict(receipt['build'], reused=True,
+                                    seconds=round(time.monotonic() - started, 3))
+            publish(receipt)
+            return
         args = ['extract', str(ROOT), '--code-only', '--no-dedup', '--no-cluster',
                 '--max-workers', '4', '--out', str(CACHE)]
-        if force:
+        # A copied graph has no corresponding extractor cache in this checkout.
+        if force or (previous.get('build') or {}).get('reused'):
             args.append('--force')
+        env = environment()
+        if offline:
+            env['UV_OFFLINE'] = '1'
         with (CACHE/'build.log').open('w', encoding='utf-8') as log:
-            result = subprocess.run(command(*args), cwd=ROOT, env=environment(),
+            result = subprocess.run(command(*args), cwd=ROOT, env=env,
                                     stdout=log, stderr=subprocess.STDOUT, timeout=300)
         if result.returncode:
             raise ValueError('Graph build failed; inspect .codegraph/build.log')
@@ -132,9 +196,8 @@ def ensure_graph(force=False):
         record = {'coverage_warnings': coverage_warnings, 'schema': 1, 'root': str(ROOT), 'inputs': after, 'build': {
             'seconds': round(time.monotonic()-started, 3), 'nodes': len(graph['nodes']),
             'edges': len(graph['edges']), 'warnings': warnings}}
-        temporary = MANIFEST.with_suffix('.tmp')
-        temporary.write_text(json.dumps(record, ensure_ascii=False), encoding='utf-8')
-        temporary.replace(MANIFEST)
+        record['digest'] = hashlib.sha256(GRAPH.read_bytes()).hexdigest()
+        publish(record)
 
 
 def bounded(text, limit=5000):

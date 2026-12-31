@@ -4,6 +4,7 @@ For installing/configuring the app, use [docs/SETUP-FOR-AI.md](docs/SETUP-FOR-AI
 For development, start with the local map instead of reading whole large files:
 
 ```sh
+python3 scripts/dev.py investigate "TCP upload latency"  # topic or symptom, --full for history
 python3 scripts/dev.py areas
 python3 scripts/dev.py context dns
 python3 scripts/codegraph.py query "DnsPolicy stream-mux"
@@ -15,7 +16,11 @@ python3 scripts/dev.py checks --changed
 Windows: `py -3 scripts/dev.py …`. Python 3.11+, Git; no navigation dependencies
 or network access. The map resolves current lines from working-tree source.
 Read the nearest directory `AGENTS.md` listed in `context` before editing.
-The optional local Graphify graph refreshes by source hash; output is capped.
+Start with investigate or context. Finish with checks --changed and dev.py check.
+These commands refresh Graphify offline by content hash when available.
+Use dev.py experiments before repeating a measurement. For REVIEW warnings,
+verify flow and evidence in scripts/dev-topics.json before accepting the new
+fingerprint from dev.py review. See docs/development/NAVIGATION.md.
 Use its AST relationships for navigation, Serena/LSP for exact references.
 For Rust choose the relevant project skill/section via
 [the Rust workflow](docs/development/RUST-WORKFLOW.md); avoid loading both handbooks.

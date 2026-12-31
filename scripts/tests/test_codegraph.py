@@ -101,4 +101,37 @@ class GraphCache(unittest.TestCase):
         self.assertFalse(self.manifest.exists())
 
 
+    def test_reuse_needs_exact_inputs_and_intact_graph(self):
+        import hashlib
+        other = self.root/'sibling'
+        directory = other/'.codegraph'
+        (directory/'graphify-out').mkdir(parents=True)
+        snapshot = graph.inputs()
+        data = self.file.read_bytes()
+        dest = directory/'graphify-out/graph.json'
+        dest.write_bytes(data)
+        receipt = dict(schema=1, root=str(other.resolve()), inputs=snapshot, build={},
+                       digest=hashlib.sha256(data).hexdigest())
+        (directory/'inputs.json').write_text(json.dumps(receipt), encoding='utf-8')
+        listing = ('worktree ' + str(other) + '\0').encode()
+        with patch.object(graph.subprocess, 'check_output', return_value=listing), patch.object(graph, 'inputs', return_value=snapshot):
+            self.assertIsNone(graph.sibling_graph({}))
+            graph.ensure_graph()
+            self.assertTrue(graph.status()['fresh'])
+            self.assertTrue(graph.status()['last_build']['reused'])
+            dest.write_bytes(data+b' ')
+            self.assertIsNone(graph.sibling_graph(snapshot))
+            self.file.write_bytes(data+b' ')
+            self.assertFalse(graph.status()['fresh'])
+
+    def test_offline_build_and_no_work_on_second_request(self):
+        def fake_build(*args, **kwargs):
+            self.assertEqual(kwargs['env']['UV_OFFLINE'], '1')
+            return subprocess.CompletedProcess(args, 0)
+        with patch.object(graph, 'sibling_graph', return_value=None), patch.object(graph,'command',return_value=['fixture']), patch.object(graph,'inputs',return_value={'file':'v1'}), patch.object(graph.subprocess,'run',side_effect=fake_build) as run:
+            graph.ensure_graph(offline=True)
+            graph.ensure_graph(offline=True)
+            self.assertEqual(run.call_count, 1)
+
+
 if __name__ == '__main__': unittest.main()

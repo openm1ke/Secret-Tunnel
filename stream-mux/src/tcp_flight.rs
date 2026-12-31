@@ -116,6 +116,7 @@ fn delay(base: Duration, sample: Duration) -> Delay {
     }
 }
 
+#[cfg(any(test, feature = "experimental-udp-trim"))]
 /// Estimate the bytes this round delivered in one unloaded RTT plus a
 /// small queue. Round up to whole writes, with at most two chunks of
 /// reduction below the negotiated starting window.
@@ -289,6 +290,76 @@ impl Permit {
         self.permit.num_permits()
     }
 }
+#[cfg(feature = "experimental-udp-trim")]
+/// Payload acknowledged by the peer, independent of rounded semaphore charges.
+/// The first receipt starts the clock and belongs to the preceding interval.
+#[derive(Default)]
+struct DeliveryRate {
+    start: Option<Instant>,
+    last: Option<Instant>,
+    bytes: u64,
+    trial: Option<(Instant, u64)>,
+    blocked: bool,
+}
+#[cfg(feature = "experimental-udp-trim")]
+impl DeliveryRate {
+    fn record(&mut self, sent_at: Instant, now: Instant, bytes: usize, base: Duration) {
+        // Old-window receipts can mask a slowdown. Ignore the whole batch
+        // if its first packet predates the cut, then start a fresh interval.
+        if self.trial.is_some_and(|(cut, _)| sent_at < cut) {
+            return;
+        }
+        if self.last.is_some_and(|t| now.saturating_duration_since(t) > (base * 4).max(Duration::from_secs(1))) {
+            *self = Self::default();
+        }
+        self.last = Some(now);
+        // Long-running calls should compare against recent traffic.
+        if self.trial.is_none() && self.start.is_some_and(|start|
+            now.saturating_duration_since(start) > (base * 8).max(Duration::from_secs(1)))
+        {
+            self.restart(now);
+            return;
+        }
+        if self.start.is_some() {
+            self.bytes = self.bytes.saturating_add(bytes as u64);
+        } else {
+            self.start = Some(now);
+        }
+    }
+
+    fn rate(&self, now: Instant, span: Duration) -> Option<u64> {
+        let elapsed = now.saturating_duration_since(self.start?);
+        (elapsed >= span).then(|| (self.bytes as u128 * 1_000_000_000 / elapsed.as_nanos()) as u64)
+    }
+
+    fn restart(&mut self, now: Instant) {
+        self.start = Some(now);
+        self.bytes = 0;
+    }
+
+    fn begin(&mut self, now: Instant, base: Duration) -> bool {
+        if self.blocked || self.trial.is_some() || self.bytes < LIGHT_FLOW as u64 {
+            return false;
+        }
+        let Some(rate) = self.rate(now, base) else { return false };
+        self.trial = Some((now, rate));
+        self.start = None;
+        self.bytes = 0;
+        true
+    }
+
+    fn rollback(&mut self, now: Instant, base: Duration) -> bool {
+        let Some((_, before)) = self.trial else { return false };
+        let Some(after) = self.rate(now, base * 3) else { return false };
+        self.trial = None;
+        self.restart(now);
+        // Do not oscillate between budgets on a throughput-limited path.
+        // Another call or a gap in TCP delivery allows a fresh trial.
+        self.blocked = u128::from(after) * 100 < u128::from(before) * 97;
+        self.blocked
+    }
+}
+
 struct State {
     limit: usize,
     debt: usize,
@@ -307,6 +378,8 @@ struct State {
     last_dns: Option<Instant>,
     /// Rounds while a call is active.
     call: Round,
+    #[cfg(feature = "experimental-udp-trim")]
+    rate: DeliveryRate,
 }
 pub(super) struct TcpFlight {
     available: Arc<Semaphore>,
@@ -315,6 +388,7 @@ pub(super) struct TcpFlight {
     normal: usize,
     target: Option<usize>,
     restart_after_idle: bool,
+    #[cfg(any(test, feature = "experimental-udp-trim"))]
     trim_floor: usize,
 }
 pub(super) struct Reservation {
@@ -340,6 +414,7 @@ impl TcpFlight {
             normal,
             target,
             // Uploads over SSH need more headroom for delayed peer receipts.
+            #[cfg(any(test, feature = "experimental-udp-trim"))]
             trim_floor: target.unwrap_or(normal).min(normal)
                 .saturating_sub(if matches!(role, Role::Client) { crate::TCP_CHUNK } else { 2 * crate::TCP_CHUNK })
                 .max(crate::BASE_TCP_WINDOW),
@@ -356,6 +431,8 @@ impl TcpFlight {
                 bulk: Bulk::default(),
                 last_dns: None,
                 call: Round::default(),
+                #[cfg(feature = "experimental-udp-trim")]
+                rate: DeliveryRate::default(),
             }),
         })
     }
@@ -388,6 +465,8 @@ impl TcpFlight {
         if state.active_until.replace(now + HOLD).is_none() {
             state.reduced_at = None;
             state.call = Round::default();
+            #[cfg(feature = "experimental-udp-trim")]
+            { state.rate = DeliveryRate::default(); }
             self.resize(&mut state, self.floor());
         }
     }
@@ -425,10 +504,15 @@ impl TcpFlight {
         // judging every sample halved the budget on each delay spike of a
         // jittery Wi-Fi path and held it at the floor. Light packets were
         // not charged, so they report delay but take no part.
-        let Some((mean, delivered)) = state.call.add(sample, bytes, now, base.max(ROUND)) else {
+        let Some((mean, _delivered)) = state.call.add(sample, bytes, now, base.max(ROUND)) else {
             return;
         };
         let target = self.floor();
+        #[cfg(feature = "experimental-udp-trim")]
+        if state.rate.rollback(now, base.max(ROUND)) {
+            self.resize(state, state.limit.max(target));
+            return;
+        }
         match delay(base, mean) {
             Delay::Clear => {
                 let limit = (state.limit + crate::TCP_CHUNK).min(self.normal);
@@ -439,22 +523,26 @@ impl TcpFlight {
                 let limit = (state.limit / 2).max(target);
                 self.resize(state, limit);
             }
-            Delay::Queued if cfg!(feature = "experimental-udp-trim") => {
+            #[cfg(feature = "experimental-udp-trim")]
+            Delay::Queued => {
                 // On a slow link even the starting window can leave a standing
                 // queue. Only trim a busy window, after the last cut has drained.
                 let queue = mean.saturating_sub(base);
                 // The first short round can include TCP startup delay. Require
                 // more evidence unless even this round took a long time.
-                let enough = delivered > LIGHT_FLOW as u128 || mean >= Duration::from_millis(180);
+                let enough = _delivered > LIGHT_FLOW as u128 || mean >= Duration::from_millis(180);
                 if enough
                     && state.debt == 0
                     && self.available.available_permits() <= state.limit / 2
                     && queue >= (base / 2).max(BULK_CUT)
                 {
                     let limit = interactive_limit(self.trim_floor, state.limit, base, mean);
-                    self.resize(state, limit);
+                    if limit < state.limit && state.rate.begin(now, base.max(ROUND)) {
+                        self.resize(state, limit);
+                    }
                 }
             }
+            #[cfg(not(feature = "experimental-udp-trim"))]
             Delay::Queued => {}
         }
     }
@@ -644,6 +732,11 @@ impl TcpFlight {
         // Light packets still report the path delay; they charge nothing.
         if let Some(sent_at) = sent_at {
             let now = Instant::now();
+            #[cfg(feature = "experimental-udp-trim")]
+            if state.active_until.is_some() {
+                let base = state.base.unwrap_or(ROUND);
+                state.rate.record(sent_at, now, bytes, base);
+            }
             self.follow_delay(&mut state, now.duration_since(sent_at), charged, now);
             if self.restart_after_idle && state.active_until.is_none() {
                 // A light receipt may be the last one after a charged packet.
@@ -935,6 +1028,11 @@ mod tests {
         let spare = budget.available.available_permits();
         let taken = (spare > 0).then(|| budget.available.clone().try_acquire_many_owned(spare as u32).unwrap());
         let mut state = budget.state.lock().unwrap();
+        #[cfg(feature = "experimental-udp-trim")]
+        if state.active_until.is_some() {
+            let base = state.base.unwrap_or(ROUND);
+            state.rate.record(now - rtt, now, bytes, base);
+        }
         budget.follow_delay(&mut state, rtt, bytes, now);
         if let Some(permit) = taken {
             budget.give_back(&mut state, Permit { permit, light: false });
@@ -955,12 +1053,18 @@ mod tests {
             let low = if matches!(role, Role::Client) { 80 } else { 64 };
             for (at, delay, kib) in [
                 (200, 155, 80),
-                (300, 200, low),
-                (400, 400, low),
-                (500, 101, low + 16),
-                (600, 101, low + 32),
-                (700, 101, low + 48),
-                (800, 200, 96),
+                // Wait for receipts from the new window and three RTTs
+                // of delivery before considering a second reduction.
+                (300, 200, 80),
+                (400, 200, 80),
+                (500, 200, 80),
+                (600, 200, 80),
+                (700, 200, 80),
+                (800, 200, low),
+                (900, 101, low + 16),
+                (1000, 101, low + 32),
+                (1100, 101, low + 48),
+                (1200, 200, 96),
             ] {
                 acknowledged(&budget, ms(delay), start + ms(at), 3 * crate::TCP_CHUNK);
                 assert_eq!(budget.snapshot().effective_bytes, kib * 1024);
@@ -1016,6 +1120,53 @@ mod tests {
         assert_eq!(budget.snapshot().effective_bytes, 96 * 1024);
         acknowledged(&budget, ms(185), start + ms(182), 2 * crate::TCP_CHUNK);
         assert_eq!(budget.snapshot().effective_bytes, 64 * 1024);
+    }
+
+    #[cfg(feature = "experimental-udp-trim")]
+    #[test]
+    fn slow_delivery_restores_the_window_and_suppresses_repeated_cuts() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        for role in [Role::Client, Role::Server] {
+            let budget = TcpFlight::for_role(role, MAX, Some(96 * 1024));
+            budget.activate(start);
+            acknowledged(&budget, ms(100), start, 0);
+            acknowledged(&budget, ms(200), start + ms(100), 48 * 1024);
+            assert!(budget.snapshot().effective_bytes < 96 * 1024);
+            // A large acknowledgement for old data must not hide a slowdown.
+            acknowledged(&budget, ms(200), start + ms(200), 96 * 1024);
+            for at in [300, 400, 500] {
+                acknowledged(&budget, ms(200), start + ms(at), 32 * 1024);
+                assert!(budget.snapshot().effective_bytes < 96 * 1024);
+            }
+            for at in [600, 700, 800] {
+                acknowledged(&budget, ms(200), start + ms(at), 32 * 1024);
+                assert_eq!(budget.snapshot().effective_bytes, 96 * 1024);
+                assert_eq!(budget.available.available_permits(), 96 * 1024);
+            }
+            acknowledged(&budget, ms(200), start + ms(2000), 32 * 1024);
+            acknowledged(&budget, ms(200), start + ms(2100), 32 * 1024);
+            assert!(budget.snapshot().effective_bytes < 96 * 1024);
+        }
+    }
+
+    #[cfg(feature = "experimental-udp-trim")]
+    #[test]
+    fn delivery_rate_counts_payload_over_elapsed_time_and_tolerates_three_percent() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let mut rate = DeliveryRate::default();
+        rate.record(t, t, 64000, ms(100));
+        rate.record(t, t + ms(100), 40000, ms(100));
+        assert_eq!(rate.rate(t + ms(100), ms(100)), Some(400000));
+        assert!(rate.begin(t + ms(100), ms(100)));
+        rate.record(t, t + ms(200), 50000, ms(100));
+        assert!(rate.start.is_none());
+        rate.record(t + ms(110), t + ms(210), 123, ms(100));
+        rate.record(t + ms(300), t + ms(610), 155200, ms(100));
+        assert!(!rate.rollback(t + ms(610), ms(100)));
+        assert!(rate.trial.is_none());
+        assert!(!rate.blocked);
     }
 
     #[test]

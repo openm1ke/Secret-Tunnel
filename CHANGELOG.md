@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.33 — 2026-12-31
+
+- The shared tunnel engine and server agent reuse buffers for delivery acknowledgements and release TCP credit with fewer temporary allocations.
+- During interactive UDP traffic, the tunnel returns upload credit sooner and avoids small trailing SSH writes. When a busy upload builds a persistent queue, the client can temporarily reduce the TCP window and restore it if confirmed delivery slows.
+- In [short two-hop trials](docs/benchmarks/upload-delivery-0432/README.md), the final window adjustment reduced UDP p95 at 4 Mbit/s. At 8 Mbit/s on Mac, median TCP upload speed fell by 3.4% compared with the build before that adjustment.
+- Update the applications and server agent together. No server configuration changes are required.
+
 ## 0.4.32 — 2026-12-31
 
 - Windows Guard checks the owner once per eligible group of consecutive TCP segments. In [short Windows trials](docs/benchmarks/windows-interception-2026-12-30/GUARD.md), median handler CPU time fell by 34% during downloads and 65% during uploads. The desktop app also reduces idle polling.

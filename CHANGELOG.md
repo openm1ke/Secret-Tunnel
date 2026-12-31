@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.34 — 2026-12-31
+
+- The server agent uses recent TCP delivery measurements to resume segmented downloads after short pauses. This reduces repeated slow ramps when streaming over SOCKS5. The restart window stays within the current limit and never exceeds 1 MiB.
+- Added a [SOCKS5 video and audio probe and short trial results](docs/benchmarks/video-0434/README.md). In one two-hop test over the internet, simulated playback waited 635 ms instead of 1098 ms. Actual Windows browser playback remains unverified.
+- Update the applications and server agent together. No server configuration changes are required.
+
 ## 0.4.33 — 2026-12-31
 
 - The shared tunnel engine and server agent reuse buffers for delivery acknowledgements and release TCP credit with fewer temporary allocations.

@@ -265,6 +265,8 @@ impl Round {
 #[derive(Default)]
 struct Bulk {
     round_start: Option<Instant>,
+    /// Short-lived peak delivery estimate for one subsequent download burst.
+    restart_window: Option<(Instant, usize)>,
     /// Light-only preflight traffic has no bulk history to restart.
     used: bool,
     /// Last peer receipt that drained the entire TCP session.
@@ -503,6 +505,7 @@ impl TcpFlight {
             return;
         }
         let mut state = self.state.lock().unwrap();
+        state.bulk.restart_window = None;
         let repeated = state.last_dns.replace(now)
             .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_secs(1));
         if repeated && state.active_until.is_none() && state.slow_start
@@ -646,6 +649,19 @@ impl TcpFlight {
         let mean = Duration::from_nanos((delay_bytes / acknowledged) as u64);
         let queue = mean.saturating_sub(base);
         let keep = (base / 8).max(BULK_KEEP);
+        if self.restart_after_idle() && !dns {
+            // A full reset after every segment costs several RTTs. Allow
+            // half a round of headroom for batched Delivered frames, never
+            // more than a new session or the current congestion limit.
+            let elapsed = now.saturating_duration_since(started);
+            let bdp = acknowledged.saturating_mul(base.as_nanos()) / elapsed.as_nanos();
+            let cap = (bdp.min(BULK_START as u128) as usize * 3 / 2).min(BULK_START);
+            if bulk.restart_window.is_none_or(|(at, peak)| {
+                now.saturating_duration_since(at) >= BASE_WINDOW || cap >= peak
+            }) {
+                bulk.restart_window = Some((now, cap));
+            }
+        }
         if queue <= keep {
             // Only a budget that limits the sender earns more; an idle one
             // would otherwise reach 8 MiB and release it in one burst.
@@ -705,6 +721,7 @@ impl TcpFlight {
         // At the floor a restart cannot reduce the next burst. Keep the
         // measured feedback unless a pending drain could reopen the window.
         if state.limit <= BULK_FLOOR && state.bulk.drain_until.is_none() {
+            state.bulk.restart_window = None;
             return;
         }
         let rtt = state.recent.current.unwrap_or_default();
@@ -714,9 +731,13 @@ impl TcpFlight {
         }
         // Discard the unfinished round and any pending drain restore. Neither
         // should grow a fresh window using measurements from the old burst.
+        let cap = state.bulk.restart_window
+            .filter(|(at, _)| state.bulk.drain_until.is_none()
+                && now.saturating_duration_since(*at) < BASE_WINDOW)
+            .map_or(BULK_FLOOR, |(_, peak)| peak.max(BULK_FLOOR));
         state.bulk = Bulk::default();
         state.slow_start = false;
-        self.resize(state, state.limit.min(BULK_FLOOR));
+        self.resize(state, state.limit.min(cap));
     }
     /// Charge `payload` bytes of flow `id`.
     pub(super) async fn reserve(self: &Arc<Self>, id: u32, payload: usize) -> Result<Reservation> {
@@ -1465,6 +1486,57 @@ mod tests {
         assert!(!state.slow_start);
         assert!(state.bulk.empty_since.is_none());
     }
+    #[test]
+    fn segmented_download_reuses_one_bounded_delivery_estimate() {
+        let rtt = Duration::from_millis(100);
+        for (bytes, limit, expected) in [
+            (32, 1024, 256),
+            (384, 1024, 576),
+            (768, 2048, 1024),
+            (512, 640, 640),
+        ] {
+            let budget = TcpFlight::new(MAX, Some(65536));
+            let now = Instant::now();
+            let mut state = budget.state.lock().unwrap();
+            budget.follow_delay(&mut state, rtt, bytes * 512, now);
+            budget.follow_delay(&mut state, rtt, bytes * 512, now + rtt);
+            budget.resize(&mut state, limit * 1024);
+            state.bulk.empty_since = Some(now + rtt);
+            budget.restart_bulk(&mut state, now + Duration::from_secs(2));
+            assert_eq!(state.limit, expected * 1024);
+            assert_eq!(budget.available.available_permits(), state.limit);
+            assert!(state.bulk.restart_window.is_none());
+            state.bulk.empty_since = Some(now + Duration::from_secs(2));
+            budget.restart_bulk(&mut state, now + Duration::from_secs(4));
+            assert_eq!(state.limit, BULK_FLOOR);
+        }
+    }
+
+    #[test]
+    fn stale_delivery_pending_drain_and_dns_force_conservative_restart() {
+        let now = Instant::now();
+        for (age, drain, dns) in [
+            (BASE_WINDOW, false, false),
+            (Duration::from_secs(2), true, false),
+            (Duration::from_secs(2), false, true),
+        ] {
+            let budget = TcpFlight::new(MAX, Some(65536));
+            let mut state = budget.state.lock().unwrap();
+            state.bulk.restart_window = Some((now, BULK_START));
+            state.bulk.empty_since = Some(now);
+            state.bulk.drain_until = drain.then_some(now + age);
+            state.bulk.restore = MAX;
+            drop(state);
+            if dns {
+                budget.dns_reply(now + age);
+            }
+            let mut state = budget.state.lock().unwrap();
+            budget.restart_bulk(&mut state, now + age);
+            assert_eq!(state.limit, BULK_FLOOR);
+            assert_eq!(state.bulk.restore, 0);
+        }
+    }
+
     #[tokio::test]
     async fn idle_restart_respects_voice_and_outstanding_reservations() {
         let budget = TcpFlight::with_reserve(Role::Server, MAX, Some(65536), 0);

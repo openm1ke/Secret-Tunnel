@@ -16,8 +16,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 34
-        versionCode = System.getenv("ST_VERSION_CODE")?.toIntOrNull() ?: 43300
-        versionName = System.getenv("ST_VERSION_NAME") ?: "0.4.33"
+        versionCode = System.getenv("ST_VERSION_CODE")?.toIntOrNull() ?: 43400
+        versionName = System.getenv("ST_VERSION_NAME") ?: "0.4.34"
         manifestPlaceholders["appLabel"] = "Secret Tunnel"
         ndk { abiFilters += supportedAbis }
     }

@@ -103,6 +103,7 @@
         "scripts/fault_lab/recovery.py#experiment",
         "scripts/fault_lab/recovery_report.py#summarize",
         "scripts/fault_lab/series.py#run",
+        "scripts/fault_lab/video.py#measure",
         "scripts/fault_lab/performance.py#run",
         "scripts/fault_lab/soak.py#run",
         "scripts/fault_lab/performance_report.py#report",

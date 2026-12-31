@@ -463,3 +463,49 @@ class TransportDiagnostics(unittest.TestCase):
         self.assertEqual(protection(rows), "PASS")
         rows.insert(10, dict(event="auth_ok"))
         self.assertEqual(protection(rows), "FAIL")
+
+
+class VideoLab(unittest.IsolatedAsyncioTestCase):
+    def test_deadlines_charge_only_unbuffered_time(self):
+        from fault_lab.video import playback
+        self.assertEqual(playback(2, 1, 2), (3, 0))
+        self.assertEqual(playback(3, 3, 2), (2, 0))
+        self.assertEqual(playback(2, 2.25, 2), (2, .25))
+
+    async def test_video_and_audio_reuse_independent_socks_streams(self):
+        import asyncio
+        from fault_lab import video
+        requests = []
+
+        async def socks(reader, writer):
+            requests.append(await reader.readexactly(3))
+            writer.write(b'\x05\x00')
+            requests.append(await reader.readexactly(10))
+            writer.write(b'\x05\x00\x00\x01' + bytes(6))
+            await video.serve_track(reader, writer)
+
+        async with await asyncio.start_server(socks, video.LOOP, 0) as proxy:
+            rows = await asyncio.wait_for(video.measure(
+                proxy.sockets[0].getsockname()[1], 1234, 65537, 2, 0, 3, 600), 5)
+        self.assertEqual(requests, [b'\x05\x01\x00', b'\x05\x01\x00\x01\x7f\x00\x00\x01\x04\xd2'] * 2)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]['stall_ms'], 0)
+        self.assertTrue(all(row['audio_ms'] is not None for row in rows))
+
+    async def test_incomplete_segment_fails_instead_of_reporting_a_fast_download(self):
+        import asyncio
+        from fault_lab import video
+
+        async def truncated(reader, writer):
+            await reader.readexactly(4)
+            writer.write(b'V')
+            writer.close()
+
+        async with await asyncio.start_server(truncated, video.LOOP, 0) as server:
+            track = await asyncio.open_connection(video.LOOP, server.sockets[0].getsockname()[1])
+            try:
+                with self.assertRaisesRegex(ConnectionError, 'Truncated'):
+                    await asyncio.wait_for(video.segment(track, 2), 3)
+            finally:
+                track[1].close()
+                await track[1].wait_closed()

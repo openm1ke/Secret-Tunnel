@@ -34,12 +34,11 @@
 //! session let six DNS lookups (twelve short datagrams on a dozen flows) cap all
 //! TCP for the whole hold time on every page load.
 //!
-//! While active, the budget follows queueing delay instead of staying at the
-//! configured size. It starts there, so a call is protected at once as before,
-//! grows by about one TCP chunk per round trip while `Delivered` returns near
-//! the uncongested path delay and halves when a queue builds up, never below
-//! the configured size. Like the budget without a call it decides once per
-//! round trip on the mean delay of its own bytes. Growth is additive because the delay signal arrives a
+//! During a call the budget starts at the negotiated size and grows by
+//! one TCP chunk per clear round. A queue halves it towards the starting
+//! size. With experimental-udp-trim a busy sender may trim up to two more chunks on a slow
+//! link. Each decision uses the byte-weighted mean delivery time for
+//! one round. Growth is additive because the delay signal arrives a
 //! round trip late: doubling overran a 2 Mbit/s, 300 ms path before the queue
 //! showed and doubled voice p95. A fixed 96 KiB
 //! capped every download at 96 KiB per round trip (14.8 Mbit/s at 53 ms) and
@@ -115,6 +114,16 @@ fn delay(base: Duration, sample: Duration) -> Delay {
     } else {
         Delay::Hold
     }
+}
+
+/// Estimate the bytes this round delivered in one unloaded RTT plus a
+/// small queue. Round up to whole writes, with at most two chunks of
+/// reduction below the negotiated starting window.
+fn interactive_limit(minimum: usize, current: usize, base: Duration, mean: Duration) -> usize {
+    let keep = (base / 8).max(Duration::from_millis(10));
+    let bytes = (current as u128 * (base + keep).as_nanos()).div_ceil(mean.as_nanos()) as usize;
+    let chunk = crate::TCP_CHUNK;
+    (bytes.div_ceil(chunk) * chunk).max(minimum).min(current)
 }
 
 /// Datagrams sent and received on one flow within the current window.
@@ -234,8 +243,8 @@ struct Round {
 }
 impl Round {
     /// Add one `Delivered`; at the end of a round, the byte-weighted mean
-    /// delay of its charged bytes, if any were acknowledged.
-    fn add(&mut self, sample: Duration, bytes: usize, now: Instant, length: Duration) -> Option<Duration> {
+    /// delay and the number of charged bytes, if any were acknowledged.
+    fn add(&mut self, sample: Duration, bytes: usize, now: Instant, length: Duration) -> Option<(Duration, u128)> {
         self.delay_bytes += sample.as_nanos() * bytes as u128;
         self.bytes += bytes as u128;
         let start = *self.start.get_or_insert(now);
@@ -244,7 +253,7 @@ impl Round {
         }
         let (delay_bytes, bytes) = (std::mem::take(&mut self.delay_bytes), std::mem::take(&mut self.bytes));
         self.start = Some(now);
-        (bytes > 0).then(|| Duration::from_nanos((delay_bytes / bytes) as u64))
+        (bytes > 0).then(|| (Duration::from_nanos((delay_bytes / bytes) as u64), bytes))
     }
 }
 /// Per-round state of the budget without a call.
@@ -306,6 +315,7 @@ pub(super) struct TcpFlight {
     normal: usize,
     target: Option<usize>,
     restart_after_idle: bool,
+    trim_floor: usize,
 }
 pub(super) struct Reservation {
     budget: Arc<TcpFlight>,
@@ -329,6 +339,10 @@ impl TcpFlight {
             light: Arc::new(Semaphore::new(light)),
             normal,
             target,
+            // Uploads over SSH need more headroom for delayed peer receipts.
+            trim_floor: target.unwrap_or(normal).min(normal)
+                .saturating_sub(if matches!(role, Role::Client) { crate::TCP_CHUNK } else { 2 * crate::TCP_CHUNK })
+                .max(crate::BASE_TCP_WINDOW),
             restart_after_idle: matches!(role, Role::Server) && target.is_some(),
             state: Mutex::new(State {
                 limit,
@@ -411,20 +425,37 @@ impl TcpFlight {
         // judging every sample halved the budget on each delay spike of a
         // jittery Wi-Fi path and held it at the floor. Light packets were
         // not charged, so they report delay but take no part.
-        let Some(mean) = state.call.add(sample, bytes, now, base.max(ROUND)) else {
+        let Some((mean, delivered)) = state.call.add(sample, bytes, now, base.max(ROUND)) else {
             return;
         };
+        let target = self.floor();
         match delay(base, mean) {
-            // Additive: about one TCP chunk per round trip.
             Delay::Clear => {
                 let limit = (state.limit + crate::TCP_CHUNK).min(self.normal);
                 self.resize(state, limit);
             }
             Delay::Hold => {}
-            Delay::Queued => {
-                let limit = (state.limit / 2).max(self.floor());
+            Delay::Queued if state.limit > target => {
+                let limit = (state.limit / 2).max(target);
                 self.resize(state, limit);
             }
+            Delay::Queued if cfg!(feature = "experimental-udp-trim") => {
+                // On a slow link even the starting window can leave a standing
+                // queue. Only trim a busy window, after the last cut has drained.
+                let queue = mean.saturating_sub(base);
+                // The first short round can include TCP startup delay. Require
+                // more evidence unless even this round took a long time.
+                let enough = delivered > LIGHT_FLOW as u128 || mean >= Duration::from_millis(180);
+                if enough
+                    && state.debt == 0
+                    && self.available.available_permits() <= state.limit / 2
+                    && queue >= (base / 2).max(BULK_CUT)
+                {
+                    let limit = interactive_limit(self.trim_floor, state.limit, base, mean);
+                    self.resize(state, limit);
+                }
+            }
+            Delay::Queued => {}
         }
     }
     /// Without a call, follow the byte-weighted mean delay of each round.
@@ -876,7 +907,7 @@ mod tests {
             round(&budget, 1, 16384, now + ms(410 + 5 * index), ms(52)).await;
         }
         assert_eq!(budget.snapshot().effective_bytes, grown);
-        // A queue halves it, once per round trip, never below the floor.
+        // A queue halves it once per round trip. A lightly used window stays at the floor.
         round(&budget, 1, 16384, now + ms(500), ms(150)).await;
         assert_eq!(budget.snapshot().effective_bytes, grown / 2);
         round(&budget, 1, 16384, now + ms(510), ms(150)).await;
@@ -909,6 +940,96 @@ mod tests {
             budget.give_back(&mut state, Permit { permit, light: false });
         }
     }
+    #[cfg(feature = "experimental-udp-trim")]
+    #[test]
+    fn busy_call_can_trim_a_standing_queue_and_grow_back() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        for role in [Role::Client, Role::Server] {
+            let budget = TcpFlight::for_role(role, MAX, Some(96 * 1024));
+            budget.activate(start);
+            // Light traffic can establish the baseline but cannot trigger a cut.
+            acknowledged(&budget, ms(100), start, 0);
+            acknowledged(&budget, ms(200), start + ms(100), 0);
+            assert_eq!(budget.snapshot().effective_bytes, 96 * 1024);
+            let low = if matches!(role, Role::Client) { 80 } else { 64 };
+            for (at, delay, kib) in [
+                (200, 155, 80),
+                (300, 200, low),
+                (400, 400, low),
+                (500, 101, low + 16),
+                (600, 101, low + 32),
+                (700, 101, low + 48),
+                (800, 200, 96),
+            ] {
+                acknowledged(&budget, ms(delay), start + ms(at), 3 * crate::TCP_CHUNK);
+                assert_eq!(budget.snapshot().effective_bytes, kib * 1024);
+                assert_eq!(budget.available.available_permits(), kib * 1024);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "experimental-udp-trim"))]
+    #[test]
+    fn default_build_keeps_the_negotiated_floor_under_load() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        for role in [Role::Client, Role::Server] {
+            let budget = TcpFlight::for_role(role, MAX, Some(96 * 1024));
+            budget.activate(start);
+            acknowledged(&budget, ms(100), start, 0);
+            for i in 1..=4 {
+                acknowledged(&budget, ms(240), start + ms(100 * i), 3 * crate::TCP_CHUNK);
+                assert_eq!(budget.snapshot().effective_bytes, 96 * 1024);
+            }
+        }
+    }
+
+    #[test]
+    fn moderate_queue_or_spare_capacity_keeps_the_starting_window() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        for (base, mean) in [(100, 145), (200, 280)] {
+            let budget = TcpFlight::new(MAX, Some(96 * 1024));
+            budget.activate(start);
+            acknowledged(&budget, ms(base), start, 0);
+            acknowledged(&budget, ms(mean), start + ms(base), 3 * crate::TCP_CHUNK);
+            assert_eq!(budget.snapshot().effective_bytes, 96 * 1024);
+            // Even a long delay on a lightly used connection is insufficient.
+            {
+                let mut state = budget.state.lock().unwrap();
+                budget.follow_delay(&mut state, ms(500), crate::TCP_CHUNK, start + ms(2 * base));
+            }
+            assert_eq!(budget.snapshot().effective_bytes, 96 * 1024);
+        }
+    }
+
+    #[cfg(feature = "experimental-udp-trim")]
+    #[test]
+    fn short_startup_sample_needs_more_evidence_before_a_cut() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let budget = TcpFlight::new(MAX, Some(96 * 1024));
+        budget.activate(start);
+        acknowledged(&budget, ms(87), start, 0);
+        acknowledged(&budget, ms(171), start + ms(91), 2 * crate::TCP_CHUNK);
+        assert_eq!(budget.snapshot().effective_bytes, 96 * 1024);
+        acknowledged(&budget, ms(185), start + ms(182), 2 * crate::TCP_CHUNK);
+        assert_eq!(budget.snapshot().effective_bytes, 64 * 1024);
+    }
+
+    #[test]
+    fn interactive_trim_respects_small_and_custom_budgets() {
+        let ms = Duration::from_millis;
+        for (start, expected) in [(64, 64), (80, 64), (96, 64), (256, 224)] {
+            let budget = TcpFlight::new(MAX, Some(start * 1024));
+            assert_eq!(
+                interactive_limit(budget.trim_floor, start * 1024, ms(70), ms(300)),
+                expected * 1024
+            );
+        }
+    }
+
     #[test]
     fn dns_and_bulk_share_a_bounded_long_path_without_activating_voice() {
         let now = Instant::now();

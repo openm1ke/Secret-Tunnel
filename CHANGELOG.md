@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.35 — 2026-12-31
+
+- The server agent resumes recently fast downloads with up to 128 KiB per flow on high-latency routes. It also checks for persistent congestion before reducing the session window after a small first round.
+- The macOS route probe verifies that the connected SSH socket was bound to the requested physical interface. This corrects misleading measurements when a system VPN is active. The app keeps the user's routing preference.
+- Added fixed-rate UDP echoes to the SOCKS5 video probe. See [measurements and limitations](docs/benchmarks/video-route-0435/README.md). Browser playback on Windows still needs verification.
+- Update the applications and server agent together. No server configuration changes are required.
+
 ## 0.4.34 — 2026-12-31
 
 - The server agent uses recent TCP delivery measurements to resume segmented downloads after short pauses. This reduces repeated slow ramps when streaming over SOCKS5. The restart window stays within the current limit and never exceeds 1 MiB.

@@ -85,6 +85,12 @@ fn main() {
         options.clone(),
     )
     .expect("SSH startup");
+    #[cfg(target_os = "macos")]
+    if config.bind_physical_interface {
+        assert!(tunnel.ssh_stats().physical_bound, "first SSH socket did not bind to the physical interface");
+    } else {
+        eprintln!("Using the system route for SSH. It may include another VPN.");
+    }
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let priority = options.priority_udp.clone().map(|router| {
         let handle =

@@ -341,6 +341,7 @@
       "flow": "SOCKS5 → сегменты аудио и видео → Delivered → окно после паузы",
       "entry": [
         "scripts/fault_lab/video.py#measure",
+        "scripts/fault_lab/video.py#udp_series",
         "scripts/fault_lab/video.py#playback",
         "stream-mux/src/elastic.rs#admits",
         "stream-mux/src/tcp_flight.rs#only_a_sparse_first_download_round_can_defer_a_cut",
@@ -350,10 +351,11 @@
       ],
       "qa": "1 и 2 SSH, пауза между сегментами и непрерывная передача, сверить stall_ms и gap_ms",
       "history": [
+        "route-video",
         "resume",
         "segments"
       ],
-      "reviewed": "df59622f5177b1de"
+      "reviewed": "2ac28a9545a945a5"
     }
   },
   "experiments": {
@@ -406,6 +408,11 @@
       "report": "docs/benchmarks/windows-interception-2026-12-30/GUARD.md",
       "decision": "v0.4.32",
       "result": "Проверка владельца группы сегментов уменьшила CPU обработчика"
+    },
+    "route-video": {
+      "report": "docs/benchmarks/video-route-0435/README.md",
+      "decision": "контроль маршрута и фиксированные пробы UDP",
+      "result": "На Mac сверять physical_requested и ssh.physical_bound. 60 проб UDP с шагом 125 мс"
     },
     "resume": {
       "report": "docs/benchmarks/video-resume/README.md",

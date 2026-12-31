@@ -208,7 +208,12 @@ impl EmbeddedTunnelHandle {
         self.transport.snapshot()
     }
     pub fn ssh_stats(&self) -> SshSnapshot {
-        SshSnapshot { tuning: self.ssh_tuning.clone(), outer_tcp: self.outer_tcp.snapshot() }
+        SshSnapshot {
+            tuning: self.ssh_tuning.clone(),
+            outer_tcp: self.outer_tcp.snapshot(),
+            #[cfg(target_os = "macos")]
+            physical_bound: self.outer_tcp.physical_bound.load(std::sync::atomic::Ordering::Relaxed),
+        }
     }
     pub fn ipv6_supported(&self) -> Option<bool> {
         self.ipv6.map(Ipv6Support::enabled)
@@ -2084,6 +2089,9 @@ async fn handshake<A: ToSocketAddrs>(
             tokio::net::TcpSocket::new_v6()
         }
         .map_err(|e| e.to_string())?;
+        // An unsuccessful address may have bound a different socket.
+        #[cfg(target_os = "macos")]
+        { bound_to = None; }
         #[cfg(target_os = "macos")]
         if options.bind_physical_interface {
             if let Some((name, _)) = &primary {
@@ -2138,6 +2146,8 @@ async fn handshake<A: ToSocketAddrs>(
             *slot = text;
         }
     }
+    #[cfg(target_os = "macos")]
+    observer.physical_bound.store(bound_to.is_some(), std::sync::atomic::Ordering::Relaxed);
     let stream = ObservedStream::new(stream, observer);
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let stream = if progress.is_some_and(|route| route.total > 1) {

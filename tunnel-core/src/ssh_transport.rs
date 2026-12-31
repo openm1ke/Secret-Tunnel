@@ -99,6 +99,9 @@ pub struct TcpSnapshot {
 pub struct SshSnapshot {
     pub tuning: SshTuning,
     pub outer_tcp: TcpSnapshot,
+    /// Whether the connected socket was explicitly bound, independent of the requested policy.
+    #[cfg(target_os = "macos")]
+    pub physical_bound: bool,
 }
 
 #[cfg(unix)]
@@ -109,6 +112,8 @@ type Socket = std::os::windows::io::RawSocket;
 #[derive(Debug, Default)]
 pub(super) struct TcpObserver {
     socket: Mutex<Option<Socket>>,
+    #[cfg(target_os = "macos")]
+    pub(super) physical_bound: std::sync::atomic::AtomicBool,
     #[cfg(windows)]
     peer: Mutex<Option<std::net::SocketAddr>>,
 }

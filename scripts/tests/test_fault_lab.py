@@ -509,3 +509,45 @@ class VideoLab(unittest.IsolatedAsyncioTestCase):
             finally:
                 track[1].close()
                 await track[1].wait_closed()
+
+    async def test_fixed_udp_schedule_does_not_wait_for_prior_replies(self):
+        import asyncio
+        from fault_lab import video
+        requests = []
+        packets = []
+
+        class Relay(asyncio.DatagramProtocol):
+            def connection_made(self, transport):
+                self.transport = transport
+
+            def datagram_received(self, data, addr):
+                packets.append(data)
+                # With stop-and-wait sampling this would time out on packet one.
+                if len(packets) == 3:
+                    for packet in reversed(packets):
+                        self.transport.sendto(packet, addr)
+
+        udp, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            Relay, local_addr=(video.LOOP, 0))
+        port = udp.get_extra_info('sockname')[1]
+
+        async def socks(reader, writer):
+            try:
+                requests.append(await reader.readexactly(3))
+                writer.write(b'\x05\x00')
+                requests.append(await reader.readexactly(10))
+                writer.write(b'\x05\x00\x00\x01\x7f\x00\x00\x01' + port.to_bytes(2, 'big'))
+                await reader.read()
+            finally:
+                writer.close()
+
+        try:
+            async with await asyncio.start_server(socks, video.LOOP, 0) as proxy:
+                times = await asyncio.wait_for(video.udp_series(
+                    proxy.sockets[0].getsockname()[1], 1234, count=3, interval=.01), 3)
+        finally:
+            udp.close()
+        self.assertEqual(requests, [b'\x05\x01\x00', b'\x05\x03\x00\x01\x7f\x00\x00\x01\x00\x00'])
+        self.assertEqual(len(times), 3)
+        self.assertEqual([int.from_bytes(p[-4:], 'big') for p in packets], [0, 1, 2])
+        self.assertTrue(all(len(p) == 106 and p[8:10] == b'\x04\xd2' for p in packets))

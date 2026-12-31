@@ -13,10 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Limit a flow starts from, returns to after idling, and never goes below.
+/// Minimum limit and initial credit for every flow.
 pub(super) const FLOOR: usize = crate::BASE_TCP_WINDOW;
 /// A resumed flow re-earns its limit: the path may have filled meanwhile.
 pub(super) const IDLE_RESET: Duration = Duration::from_secs(1);
+/// Saving two rounds only justified a larger restart on long paths.
+pub(super) const LONG_RTT: Duration = Duration::from_millis(100);
+const RESUME_FOR: Duration = Duration::from_secs(5);
+const RESUME_LIMIT: usize = 2 * FLOOR;
 
 /// Lowest credit round trip seen on this transport.
 ///
@@ -62,25 +66,37 @@ pub(super) struct Sending {
     sent: std::collections::VecDeque<(Instant, usize)>,
     reduced_at: Option<Instant>,
     idle_since: Option<Instant>,
+    can_resume: bool,
 }
 
 impl Sending {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(paced_download: bool) -> Self {
         Self {
             limit: FLOOR,
             sent: Default::default(),
             reduced_at: None,
             idle_since: None,
+            can_resume: paced_download,
         }
     }
 
     /// Whether `bytes` more may be sent with `in_flight` bytes unacknowledged.
     pub(super) fn admits(&mut self, in_flight: usize, bytes: usize, now: Instant) -> bool {
-        if self
-            .idle_since
-            .is_some_and(|since| now.duration_since(since) >= IDLE_RESET)
-        {
-            self.limit = FLOOR;
+        if let Some(idle) = self.idle_since.map(|since| now.duration_since(since)) {
+            if idle >= IDLE_RESET {
+                // A proven download should not pay the full startup cost per
+                // segment. The session budget still caps all flows together.
+                // A small request cannot keep this allowance alive on its own.
+                self.limit = if self.can_resume
+                    && idle < RESUME_FOR
+                    && self.limit >= 8 * FLOOR
+                    && self.reduced_at.is_none_or(|at| now.duration_since(at) >= RESUME_FOR)
+                {
+                    RESUME_LIMIT
+                } else {
+                    FLOOR
+                };
+            }
         }
         in_flight + bytes <= self.limit
     }
@@ -120,7 +136,11 @@ impl Sending {
         }
         let Some(sent_at) = oldest else { return };
         let sample = now.duration_since(sent_at);
-        match step(path.observe(sample), sample) {
+        let base = path.observe(sample);
+        // Path tracks a lifetime minimum. A later queue cannot qualify a
+        // short path for a larger burst.
+        self.can_resume &= base >= LONG_RTT;
+        match step(base, sample) {
             // One window of fast credit doubles the limit, as in TCP slow start.
             Step::Grow => self.limit = (self.limit + bytes).min(window),
             Step::Hold => {}
@@ -189,7 +209,7 @@ mod tests {
 
     #[test]
     fn fast_credit_doubles_the_limit_up_to_the_peer_window() {
-        let (mut sending, path, start) = (Sending::new(), Path::default(), Instant::now());
+        let (mut sending, path, start) = (Sending::new(false), Path::default(), Instant::now());
         let mut limits = vec![sending.limit];
         for index in 0..4 {
             round(&mut sending, &path, start + ms(50) * index, ms(50));
@@ -200,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_standing_queue_stops_growth_and_a_long_one_halves_once_per_round_trip() {
-        let (mut sending, path, start) = (Sending::new(), Path::default(), Instant::now());
+        let (mut sending, path, start) = (Sending::new(false), Path::default(), Instant::now());
         round(&mut sending, &path, start, ms(50));
         round(&mut sending, &path, start + ms(50), ms(50));
         assert_eq!(sending.limit, WINDOW);
@@ -223,7 +243,7 @@ mod tests {
         // packets of the session return near the path delay.
         let (path, start) = (Path::default(), Instant::now());
         assert_eq!(path.observe(ms(364)), ms(364));
-        let mut sending = Sending::new();
+        let mut sending = Sending::new(false);
         for index in 0..4 {
             sending.sent(CHUNK, start);
             let _ = index;
@@ -235,8 +255,66 @@ mod tests {
     }
 
     #[test]
+    fn only_a_recently_fast_paced_download_keeps_partial_credit() {
+        let now = Instant::now();
+        for (paced, earned, idle, reduced, expected) in [
+            (true, 8, 999, false, 8),
+            (true, 8, 1000, false, 2),
+            (true, 16, 4999, false, 2),
+            (true, 16, 5000, false, 1),
+            (false, 16, 1400, false, 1),
+            (true, 7, 1400, false, 1),
+            (true, 8, 1400, true, 1),
+        ] {
+            let mut flow = Sending::new(paced);
+            flow.limit = earned * FLOOR;
+            flow.idle_since = Some(now);
+            flow.reduced_at = reduced.then_some(now);
+            assert!(flow.admits(0, CHUNK, now + ms(idle)));
+            assert_eq!(flow.limit, expected * FLOOR);
+        }
+    }
+
+    fn earned_download(start: Instant, rtt: Duration) -> (Sending, Path) {
+        let mut flow = Sending::new(true);
+        let path = Path::default();
+        for n in 0..3 {
+            let at = start + ms(100 * n);
+            let bytes = flow.limit;
+            for _ in 0..bytes / CHUNK {
+                flow.sent(CHUNK, at);
+            }
+            flow.credited(bytes, bytes / CHUNK, 16 * FLOOR, &path, at + rtt);
+        }
+        assert_eq!(flow.limit, 8 * FLOOR);
+        (flow, path)
+    }
+
+    #[test]
+    fn short_requests_do_not_keep_a_resumed_download_warm() {
+        let start = Instant::now();
+        let (mut flow, path) = earned_download(start, ms(100));
+        assert!(flow.admits(0, CHUNK, start + ms(1700)));
+        assert_eq!(flow.limit, 2 * FLOOR);
+        flow.sent(CHUNK, start + ms(1700));
+        flow.credited(CHUNK, 1, 16 * FLOOR, &path, start + ms(1800));
+        assert!(flow.admits(0, CHUNK, start + ms(3200)));
+        assert_eq!(flow.limit, FLOOR);
+    }
+
+    #[test]
+    fn short_path_keeps_the_baseline_even_after_a_slow_credit() {
+        let start = Instant::now();
+        let (mut flow, path) = earned_download(start, ms(80));
+        flow.sent(CHUNK, start + ms(300));
+        flow.credited(CHUNK, 1, 16 * FLOOR, &path, start + ms(430));
+        assert!(flow.admits(0, CHUNK, start + ms(1800)));
+        assert_eq!(flow.limit, FLOOR);
+    }
+
+    #[test]
     fn an_idle_flow_restarts_from_the_floor_and_unsent_reservations_do_not_count() {
-        let (mut sending, path, start) = (Sending::new(), Path::default(), Instant::now());
+        let (mut sending, path, start) = (Sending::new(false), Path::default(), Instant::now());
         round(&mut sending, &path, start, ms(50));
         round(&mut sending, &path, start + ms(50), ms(50));
         assert_eq!(sending.limit, WINDOW);

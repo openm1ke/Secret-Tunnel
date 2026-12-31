@@ -330,7 +330,7 @@
     },
     "video": {
       "area": "mux",
-      "keywords": "video youtube foxyproxy socks5 buffering streaming видео подвисание буферизация сегменты restart_bulk DRAIN_AFTER",
+      "keywords": "video youtube foxyproxy socks5 buffering streaming видео подвисание буферизация сегменты restart_bulk DRAIN_AFTER IDLE_RESET",
       "platforms": [
         "Android",
         "iOS",
@@ -342,15 +342,18 @@
       "entry": [
         "scripts/fault_lab/video.py#measure",
         "scripts/fault_lab/video.py#playback",
+        "stream-mux/src/elastic.rs#admits",
+        "stream-mux/src/tcp_flight.rs#only_a_sparse_first_download_round_can_defer_a_cut",
         "stream-mux/src/tcp_flight.rs#restart_bulk",
         "stream-mux/src/tcp_flight.rs#follow_bulk",
         "stream-mux/src/tcp_flight.rs#segmented_download_reuses_one_bounded_delivery_estimate"
       ],
       "qa": "1 и 2 SSH, пауза между сегментами и непрерывная передача, сверить stall_ms и gap_ms",
       "history": [
+        "resume",
         "segments"
       ],
-      "reviewed": "03cc4fdd02977989"
+      "reviewed": "df59622f5177b1de"
     }
   },
   "experiments": {
@@ -403,6 +406,11 @@
       "report": "docs/benchmarks/windows-interception-2026-12-30/GUARD.md",
       "decision": "v0.4.32",
       "result": "Проверка владельца группы сегментов уменьшила CPU обработчика"
+    },
+    "resume": {
+      "report": "docs/benchmarks/video-resume/README.md",
+      "decision": "ветка",
+      "result": "Два SSH, возобновление со 128 КиБ. На стенде в mixY нет пауз, p95 UDP вырос на 2–11 мс"
     },
     "segments": {
       "report": "docs/benchmarks/video-0434/README.md",

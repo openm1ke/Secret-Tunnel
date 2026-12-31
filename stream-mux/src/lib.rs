@@ -270,7 +270,7 @@ struct CreditTiming {
 }
 
 impl Window {
-    fn new(window: FlowWindow, elastic: bool) -> Arc<Self> {
+    fn new(window: FlowWindow, elastic: bool, paced_download: bool) -> Arc<Self> {
         let FlowWindow { bytes, slots } = window;
         Arc::new(Self {
             counts: Mutex::new(WindowCredit {
@@ -278,7 +278,7 @@ impl Window {
                 slots,
                 udp_sample: None,
                 shortage_sample: None,
-                sending: elastic.then(elastic::Sending::new),
+                sending: elastic.then(|| elastic::Sending::new(paced_download)),
             }),
             max: (bytes, slots),
             ready: Notify::new(),
@@ -541,7 +541,11 @@ impl Inner {
             window: {
                 let window = self.peer_limits.window(kind);
                 // UDP never waits for credit, and a baseline window has no room to grow.
-                Window::new(window, kind == FlowKind::Tcp && window.bytes > BASE_TCP_WINDOW)
+                Window::new(
+                    window,
+                    kind == FlowKind::Tcp && window.bytes > BASE_TCP_WINDOW,
+                    self.remote_odd && self.tcp_flight.enabled(),
+                )
             },
             packets,
             opening: Mutex::new(opening),

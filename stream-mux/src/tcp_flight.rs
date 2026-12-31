@@ -265,6 +265,7 @@ impl Round {
 #[derive(Default)]
 struct Bulk {
     round_start: Option<Instant>,
+    checked_first_round: bool,
     /// Short-lived peak delivery estimate for one subsequent download burst.
     restart_window: Option<(Instant, usize)>,
     /// Light-only preflight traffic has no bulk history to restart.
@@ -662,6 +663,15 @@ impl TcpFlight {
                 bulk.restart_window = Some((now, cap));
             }
         }
+        // The first receipts after opening or resuming a flow can include
+        // SSH startup delay. Do not infer a full session queue from one
+        // baseline window while most of the budget is still unused.
+        let first = !std::mem::replace(&mut bulk.checked_first_round, true);
+        // On shorter paths the saved round is cheap and a full window
+        // can cost more in queue delay than a conservative restart.
+        let startup = first && self.restart_after_idle() && !dns
+            && base >= crate::elastic::LONG_RTT
+            && acknowledged <= crate::BASE_TCP_WINDOW as u128 && flight <= BULK_FLOOR;
         if queue <= keep {
             // Only a budget that limits the sender earns more; an idle one
             // would otherwise reach 8 MiB and release it in one burst.
@@ -670,7 +680,7 @@ impl TcpFlight {
                 let limit = (state.limit + growth.max(1024)).min(self.normal);
                 self.resize(state, limit);
             }
-        } else if queue > (base / 4).max(BULK_CUT) {
+        } else if !startup && queue > (base / 4).max(BULK_CUT) {
             // Leave `keep` of queue: what the path carried, plus that much.
             let target = (flight as u128 * (base + keep).as_nanos() / mean.as_nanos().max(1)) as usize;
             let limit = target.clamp(floor, self.normal).min(state.limit);
@@ -1486,6 +1496,31 @@ mod tests {
         assert!(!state.slow_start);
         assert!(state.bulk.empty_since.is_none());
     }
+    #[test]
+    fn only_a_sparse_first_download_round_can_defer_a_cut() {
+        let start = Instant::now();
+        let late = Duration::from_millis(300);
+        for (role, dns, bytes, rtt, expected) in [
+            (Role::Server, false, 65536, 100, BULK_START),
+            (Role::Server, false, 65536, 99, BULK_FLOOR),
+            (Role::Server, false, 65537, 120, BULK_FLOOR),
+            (Role::Client, false, 65536, 120, BULK_FLOOR),
+            (Role::Server, true, 65536, 120, 128 * 1024),
+        ] {
+            let base = Duration::from_millis(rtt);
+            let budget = TcpFlight::for_role(role, MAX, Some(65536));
+            if dns {
+                budget.dns_reply(start);
+            }
+            let mut state = budget.state.lock().unwrap();
+            budget.follow_bulk(&mut state, base, late, bytes, start);
+            budget.follow_bulk(&mut state, base, base, 0, start + base);
+            assert_eq!(state.limit, expected);
+            budget.follow_bulk(&mut state, base, late, bytes, start + base * 2);
+            assert!(state.limit <= BULK_FLOOR);
+        }
+    }
+
     #[test]
     fn segmented_download_reuses_one_bounded_delivery_estimate() {
         let rtt = Duration::from_millis(100);

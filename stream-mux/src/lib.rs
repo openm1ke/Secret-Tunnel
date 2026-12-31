@@ -1666,6 +1666,21 @@ fn next_ready(
     }
     scheduled.next().or_else(|| control.try_recv().ok())
 }
+
+// Bound what ChannelStream can enqueue. A flush alone does not confirm delivery.
+const BATCH_TARGET: usize = TCP_CHUNK + wire::HEADER;
+const WRITE_SLICE: usize = TCP_CHUNK / 2;
+
+// Keep the tail of a TCP frame in the same write when a small window
+// makes the next packet depend on a prompt Delivered receipt.
+fn tcp_write_slice(server: bool, len: usize) -> usize {
+    if server || len == WRITE_SLICE + wire::HEADER {
+        BATCH_TARGET
+    } else {
+        WRITE_SLICE
+    }
+}
+
 async fn write_loop<W: AsyncWrite + Unpin>(
     mut writer: W,
     mut data: mpsc::UnboundedReceiver<Queued>,
@@ -1678,10 +1693,6 @@ async fn write_loop<W: AsyncWrite + Unpin>(
     let mut buffer = Vec::with_capacity(65536);
     let mut batch = Vec::new();
     let mut last_udp_credit = None;
-    // Short writes also bound what ChannelStream can enqueue per message.
-    // flush() alone does not confirm network delivery in russh.
-    const BATCH_TARGET: usize = TCP_CHUNK + wire::HEADER;
-    const WRITE_SLICE: usize = 8192;
     loop {
         if *closed.borrow() {
             return;
@@ -1808,7 +1819,17 @@ async fn write_loop<W: AsyncWrite + Unpin>(
             .write_batch_peak_bytes
             .fetch_max(buffer.len() as u64, Ordering::Relaxed);
         let result = tokio::time::timeout(Duration::from_secs(15), async {
-            for chunk in buffer.chunks(WRITE_SLICE) {
+            let slice = if has_data
+                && !has_udp_data
+                && buffer.len() > WRITE_SLICE
+                && buffer.len() <= BATCH_TARGET
+                && inner.tcp_flight.tight_window()
+            {
+                tcp_write_slice(inner.remote_odd, buffer.len())
+            } else {
+                WRITE_SLICE
+            };
+            for chunk in buffer.chunks(slice) {
                 writer.write_all(chunk).await?;
             }
             writer.flush().await

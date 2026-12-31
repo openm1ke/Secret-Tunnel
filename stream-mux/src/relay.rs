@@ -15,12 +15,27 @@ where
     F: Fn(Direction, usize) + Sync,
 {
     let sender = flow.sender();
+    // More frequent delivery receipts keep a small upload window moving
+    // without reducing the amount of TCP data allowed in flight.
+    let budget = flow
+        .state
+        .inner
+        .upgrade()
+        .filter(|inner| !inner.remote_odd && inner.tcp_flight.enabled())
+        .map(|inner| inner.tcp_flight.clone());
     let (mut read, mut write) = tokio::io::split(stream);
     let upload = async {
         let mut buffer = Vec::with_capacity(TCP_CHUNK);
         loop {
+            let chunk = if budget.as_ref().is_some_and(|b| b.tight_window()) {
+                TCP_CHUNK / 2
+            } else {
+                TCP_CHUNK
+            };
+            // A call can end with a smaller buffer still in the relay.
+            buffer.reserve(chunk);
             let count = (&mut read)
-                .take(TCP_CHUNK as u64)
+                .take(chunk as u64)
                 .read_buf(&mut buffer)
                 .await
                 .map_err(|e| format!("socket read: {e}"))?;
@@ -29,9 +44,9 @@ where
                 return Ok::<_, String>(());
             }
             // A short read must not pin 16 KiB against a tiny byte reservation.
-            if count == TCP_CHUNK {
+            if count == chunk {
                 sender.send(buffer).await?;
-                buffer = Vec::with_capacity(TCP_CHUNK);
+                buffer = Vec::with_capacity(chunk);
             } else {
                 sender.send(buffer.clone()).await?;
                 buffer.clear();

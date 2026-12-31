@@ -382,6 +382,8 @@ struct State {
     rate: DeliveryRate,
 }
 pub(super) struct TcpFlight {
+    /// This hint controls I/O granularity only. Credit remains protected by the lock.
+    tight_window: AtomicBool,
     available: Arc<Semaphore>,
     light: Arc<Semaphore>,
     state: Mutex<State>,
@@ -409,6 +411,7 @@ impl TcpFlight {
         // Without a negotiated budget TCP is not charged here at all.
         let limit = if target.is_some() { BULK_START.min(normal) } else { normal };
         Arc::new(Self {
+            tight_window: AtomicBool::new(false),
             available: Arc::new(Semaphore::new(limit)),
             light: Arc::new(Semaphore::new(light)),
             normal,
@@ -447,7 +450,15 @@ impl TcpFlight {
             self.available.add_permits(amount - cancel);
         }
         state.limit = limit;
+        if state.active_until.is_some() {
+            // Resume normal packet sizes as soon as the path earns more credit.
+            self.tight_window.store(limit <= self.floor(), Ordering::Relaxed);
+        }
     }
+    pub(super) fn tight_window(&self) -> bool {
+        self.tight_window.load(Ordering::Relaxed)
+    }
+
     /// Whether a TCP budget was negotiated for this session at all.
     pub(super) fn enabled(&self) -> bool {
         self.target.is_some()
@@ -618,6 +629,7 @@ impl TcpFlight {
         if state.active_until.is_some_and(|until| now >= until) {
             // Keep the call's budget and earn the rest back by delay: the queue
             // a jump to the full budget built is what the call was spared from.
+            self.tight_window.store(false, Ordering::Relaxed);
             state.active_until = None;
             state.slow_start = true;
             state.reduced_at = None;
@@ -981,15 +993,18 @@ mod tests {
         // Without a call an idle sender earns nothing, whatever the delay.
         round(&budget, 1, 16384, now, ms(50)).await;
         assert_eq!(budget.snapshot().effective_bytes, BULK_START);
+        assert!(!budget.tight_window());
         // Activation starts at the configured size, as the fixed budget did.
         budget.activate(now);
         assert_eq!(budget.snapshot().effective_bytes, floor);
+        assert!(budget.tight_window());
         // Fast delivery: each round trip adds one chunk.
         for index in 1..=8 {
             round(&budget, 1, 16384, now + ms(50 * index), ms(52)).await;
         }
         let grown = budget.snapshot().effective_bytes;
         assert_eq!(grown, floor + 7 * 16384);
+        assert!(!budget.tight_window());
         // A continuing call does not reset what the delay has earned.
         budget.activate(now + ms(100));
         assert_eq!(budget.snapshot().effective_bytes, grown);
@@ -1009,8 +1024,10 @@ mod tests {
             round(&budget, 1, 16384, now + ms(600 + 160 * index), ms(150)).await;
         }
         assert_eq!(budget.snapshot().effective_bytes, floor);
+        assert!(budget.tight_window());
         // Expiry keeps the floor and slow-starts from it.
         budget.tick(now + ms(100) + HOLD);
+        assert!(!budget.tight_window());
         assert_eq!(budget.snapshot().effective_bytes, floor);
         assert!(!budget.snapshot().interactive);
         for index in 0..3 {

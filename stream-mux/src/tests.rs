@@ -1236,3 +1236,50 @@ async fn credit_scratch_survives_interleaved_payloads_and_never_escapes_into_dat
     assert_eq!(last.data, [3; 8]);
     assert_eq!(payload.data, [2; 8]);
 }
+
+#[tokio::test]
+async fn constrained_upload_resumes_full_reads_after_udp_expires() {
+    use tokio::io::AsyncWriteExt;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (client, server) = pair(Config {
+            tcp_interactive_bytes: Some(96 * 1024),
+            ..Config::default()
+        }).await;
+        let (flow, mut peer) = tokio::join!(client.open(FlowKind::Tcp, vec![]), async {
+            let flow = server.accept().await.unwrap().flow;
+            flow.accept().unwrap();
+            flow
+        });
+        let mut flow = flow.unwrap();
+        let now = Instant::now();
+        client.inner.tcp_flight.activate(now);
+        let (mut app, mut socket) = tokio::io::duplex(TCP_CHUNK);
+        let task = tokio::spawn(async move {
+            relay(&mut flow, &mut socket, |_, _| {}).await
+        });
+        app.write_all(&vec![1; TCP_CHUNK]).await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(&*peer.recv().await.unwrap().unwrap(), &vec![1; TCP_CHUNK / 2]);
+        }
+        client.inner.tcp_flight.tick(now + Duration::from_secs(60));
+        // Complete any read that was already pending at the previous size.
+        app.write_all(&[2]).await.unwrap();
+        assert_eq!(&*peer.recv().await.unwrap().unwrap(), &[2]);
+        app.write_all(&vec![3; TCP_CHUNK]).await.unwrap();
+        assert_eq!(&*peer.recv().await.unwrap().unwrap(), &vec![3; TCP_CHUNK]);
+        app.shutdown().await.unwrap();
+        assert!(peer.recv().await.unwrap().is_none());
+        peer.sender().eof().await.unwrap();
+        task.await.unwrap().unwrap();
+    }).await.unwrap();
+}
+
+#[test]
+fn tight_window_writes_keep_the_tcp_header_with_the_payload() {
+    let upload = TCP_CHUNK / 2 + wire::HEADER;
+    let download = TCP_CHUNK + wire::HEADER;
+    assert!(tcp_write_slice(false, upload) >= upload);
+    assert!(tcp_write_slice(true, download) >= download);
+    // A client read already in progress when the call started can be larger.
+    assert_eq!(tcp_write_slice(false, download), WRITE_SLICE);
+}

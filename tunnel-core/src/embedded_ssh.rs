@@ -130,6 +130,8 @@ pub struct EmbeddedOptions {
     /// Interactive shells use SSH keepalive failure detection without a short idle timeout.
     pub terminal_session: bool,
     #[doc(hidden)]
+    pub app_keys: Option<Arc<std::collections::HashMap<String, ssh_key::PrivateKey>>>,
+    #[doc(hidden)]
     pub security_observer: Option<Arc<ssh_security::HopObserver>>,
     pub dns: DnsPolicy,
     pub host_key_sha256: Option<String>,
@@ -2470,6 +2472,13 @@ async fn connect_ssh<A: ToSocketAddrs>(
     Ok(session)
 }
 
+fn route_identity(server: &EmbeddedServer, options: &EmbeddedOptions) -> Result<ssh_key::PrivateKey, String> {
+    match &options.app_keys {
+        Some(keys) => keys.get(&server.key_path).cloned().ok_or_else(|| "Ключ маршрута недоступен".into()),
+        None => load_identity(server),
+    }
+}
+
 fn load_identity(server: &EmbeddedServer) -> Result<ssh_key::PrivateKey, String> {
     identity::load(std::path::Path::new(&server.key_path))
 }
@@ -2739,7 +2748,7 @@ async fn route_handshake_observed(server: &EmbeddedServer, mut options: Embedded
         };
         let result = async {
             progress.enter(index + 1, &jump.server.name, "route_key_load");
-            let identity = load_identity(&jump.server).inspect_err(|_| { progress.failed(CommandErrorKind::KeyUnavailable); })?;
+            let identity = route_identity(&jump.server, &options).inspect_err(|_| { progress.failed(CommandErrorKind::KeyUnavailable); })?;
             let mut session = handshake_via(fixed_relay, &jump.server, hop_options, sessions.last(), outer_tcp.clone(), progress, index + 1).await?;
             progress.enter(index + 1, &jump.server.name, "route_authentication");
             fixed_relay = identity.comment().as_bytes() == secret_tunnel_mux::agent::devices::RELAY.as_bytes();
@@ -2762,7 +2771,7 @@ async fn connect_route(server: &EmbeddedServer, options: EmbeddedOptions) -> Res
 
 async fn connect_route_observed(server: &EmbeddedServer, options: EmbeddedOptions, progress: &RouteProgress) -> Result<SshRoute, String> {
     progress.enter(options.jumps.len() + 1, &server.name, "route_key_load");
-    let identity = load_identity(server).inspect_err(|_| { progress.failed(CommandErrorKind::KeyUnavailable); })?;
+    let identity = route_identity(server, &options).inspect_err(|_| { progress.failed(CommandErrorKind::KeyUnavailable); })?;
     let mut route = route_handshake_observed(server, options, progress).await?;
     progress.enter(progress.total, &server.name, "route_authentication");
     authenticate_ssh_observed(server, &mut route.destination, identity, Some(progress)).await?;

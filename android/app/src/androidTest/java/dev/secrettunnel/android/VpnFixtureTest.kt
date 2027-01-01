@@ -227,7 +227,7 @@ class VpnFixtureTest {
         val previousGames = store.gamePackages
         val previousPackages = store.packages
         val multi = InstrumentationRegistry.getArguments().getString("twoAppProbe") == "true"
-        assumeTrue(!multi || context.packageName.endsWith(".testbuild"))
+        assumeTrue(!multi || context.packageName.endsWith(".testbuild") || context.packageName.endsWith(".protectionlab"))
         val previousTuning = store.tuning
         val protect = InstrumentationRegistry.getArguments().getString("protectProbe") == "true"
         val priority = multi || InstrumentationRegistry.getArguments().getString("priorityProbe") == "true"

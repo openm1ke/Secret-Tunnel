@@ -334,7 +334,7 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),se
             } else {
                 cfg.max_connections.clamp(64, 2048)
             },
-            priority_udp: priority_router.clone(),
+            priority_udp: priority_router.clone(), app_keys: None,
         };
         let cancelled = || GENERATION.load(Ordering::SeqCst) != generation;
         let primary = embedded_ssh::start_typed_cancellable(
@@ -434,7 +434,7 @@ fn status_value(monitor: bool)->serde_json::Value {
         s.error = error.message;
     }
     if let Some(tunnel) = s.tunnel.as_mut() {
-        if tunnel.priority_error.is_none() {
+        if tunnel.priority.as_ref().and_then(embedded_ssh::AppSessions::try_wait).is_none() { tunnel.priority_error=None; } else if tunnel.priority_error.is_none() {
             if let Some(error) = tunnel.priority.as_ref().and_then(embedded_ssh::AppSessions::try_wait) {
                 secret_tunnel_core::log_line(&logs(), format!("Отдельный SSH недоступен. UDP приложения через основной SSH: {error}"));
                 tunnel.priority_error = Some(error);
@@ -481,7 +481,7 @@ fn status_value(monitor: bool)->serde_json::Value {
     transport["ssh"] = json!(s.tunnel.as_ref().map(|t| t.primary.ssh_stats()));
     let priority_status = priority.map(|t| {
         let (rx, tx) = t.priority.as_ref().map(embedded_ssh::AppSessions::traffic_totals).unwrap_or_default();
-        json!({"connected":connected,"separate":separate,"error":t.priority_error,"port":t.primary.priority_udp_port(),"ports":t.priority.as_ref().map(|p|&p.ports),"rx":rx,"tx":tx,"health":t.priority.as_ref().and_then(|p|p.handles.iter().find(|h|h.try_wait().is_none())).map(EmbeddedTunnelHandle::transport_health),"security":t.priority.as_ref().and_then(|p|p.handles.iter().find(|h|h.try_wait().is_none())).map(EmbeddedTunnelHandle::ssh_security)})
+        json!({"connected":connected,"separate":separate,"error":t.priority_error,"port":t.primary.priority_udp_port(),"ports":t.priority.as_ref().map(|p|&p.ports),"rx":rx,"tx":tx,"health":t.priority.as_ref().and_then(|p|p.with_active(EmbeddedTunnelHandle::transport_health)),"security":t.priority.as_ref().and_then(|p|p.with_active(EmbeddedTunnelHandle::ssh_security))})
     });
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
     json!({"ssh_security":s.tunnel.as_ref().filter(|_|running).map(|t|t.primary.ssh_security()),"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()})

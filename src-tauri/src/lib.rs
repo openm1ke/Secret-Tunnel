@@ -404,7 +404,7 @@ impl TunnelRuntime {
 
     #[cfg(any(target_os = "macos", windows))]
     fn check_priority_udp(&mut self, logs: &Arc<Mutex<Vec<String>>>) {
-        if self.priority_udp_error.is_none() {
+        if self.priority_udp.as_ref().and_then(|g|g.try_wait()).is_none() { self.priority_udp_error=None; } else if self.priority_udp_error.is_none() {
             if let Some(error) = self.priority_udp.as_ref().and_then(|handle| handle.try_wait()) {
                 // Keep the handle for shutdown. Its endpoint is already closed
                 // and new UDP associations use the main SSH via the same SOCKS.
@@ -419,8 +419,8 @@ impl TunnelRuntime {
         #[cfg(all(target_os = "macos", feature = "macos-discord-udp-test"))]
         if self.priority_udp.is_some() || macos_redirect::discord_trace_enabled() {
             self.log_discord_sample("main", self.proxy.port, handle);
-            if let Some((port, udp)) = handle.priority_udp_port().zip(self.priority_udp.as_ref().and_then(|g|g.handles.first())) {
-                self.log_discord_sample("discord-udp", port, udp);
+            if let Some((port, group)) = handle.priority_udp_port().zip(self.priority_udp.as_ref()) {
+                group.with_active(|udp|self.log_discord_sample("discord-udp", port, udp));
             }
         }
         #[cfg(any(target_os = "macos", windows))]
@@ -1481,14 +1481,14 @@ fn build_status(
         ssh_security: runtime.map(|r| r.handle.ssh_security()),
         priority_udp_security: {
             #[cfg(any(target_os = "macos", windows))]
-            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).and_then(|g|g.handles.first()).map(|t| t.ssh_security()) }
+            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).and_then(|g|g.with_active(|t| t.ssh_security())) }
             #[cfg(not(any(target_os = "macos", windows)))]
             { None }
         },
         transport_health: runtime.map(|r| r.handle.transport_health()),
         priority_udp_health: {
             #[cfg(any(target_os = "macos", windows))]
-            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).and_then(|g|g.handles.first()).map(|t| t.transport_health()) }
+            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).and_then(|g|g.with_active(|t| t.transport_health())) }
             #[cfg(not(any(target_os = "macos", windows)))]
             { None }
         },

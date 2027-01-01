@@ -1,7 +1,31 @@
 //! One local UDP-only SOCKS entry and independent SSH route per marked app.
 //! Listener order is stable across failures. Never shift a UID to its neighbour.
 use super::*;
-use std::sync::atomic::AtomicU16;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU16},
+    Mutex,
+};
+use std::time::Instant;
+
+#[derive(Default)]
+struct State {
+    handle: Option<EmbeddedTunnelHandle>,
+    retired: (u64, u64),
+    error: Option<String>,
+}
+impl State {
+    fn totals(&self) -> (u64, u64) {
+        let (rx, tx) = self
+            .handle
+            .as_ref()
+            .map(EmbeddedTunnelHandle::traffic_totals)
+            .unwrap_or_default();
+        (
+            self.retired.0.saturating_add(rx),
+            self.retired.1.saturating_add(tx),
+        )
+    }
+}
 
 pub const MAX_APP_SESSIONS: usize = 8;
 
@@ -9,6 +33,8 @@ pub const MAX_APP_SESSIONS: usize = 8;
 struct Slot {
     port: AtomicU16,
     game: bool,
+    state: Mutex<State>,
+    stopped: AtomicBool,
     endpoint: std::sync::Mutex<Option<(Endpoint, Arc<TrafficCounters>)>>,
 }
 
@@ -100,52 +126,103 @@ impl PriorityUdpRouter {
         options: &EmbeddedOptions,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> AppSessions {
-        let mut group = AppSessions::default();
-        // Keep the fan-out below typical SSH unauthenticated connection limits.
-        for batch in self.0.chunks(3) {
+        let mut group = AppSessions {
+            router: self.clone(),
+            ports: vec![],
+            workers: vec![],
+        };
+        let mut app = options.clone();
+        app.priority_udp = None;
+        app.on_exit = None;
+        // Mobile removes decrypted key files as soon as the primary VPN starts.
+        let mut keys = std::collections::HashMap::new();
+        for hop in std::iter::once(server).chain(options.jumps.iter().map(|j| &j.server)) {
+            if let Ok(key) = load_identity(hop) {
+                keys.insert(hop.key_path.clone(), key);
+            }
+        }
+        app.app_keys = Some(Arc::new(keys));
+        for (index, slot) in self.0.iter().enumerate() {
             if cancelled() {
                 break;
             }
-            std::thread::scope(|scope| {
-                let jobs = batch
-                    .iter()
-                    .map(|slot| {
-                        let logs = logs.clone();
-                        scope.spawn(move || {
-                            let mut app = options.clone();
-                            app.on_exit = None;
-                            app.priority_udp = None;
-                            slot.tune(&mut app);
-                            start_priority_udp_transport(server.clone(), logs, app, cancelled)
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                for (slot, job) in batch.iter().zip(jobs) {
-                    group.ports.push(slot.port.load(Ordering::Relaxed));
-                    match job
-                        .join()
-                        .unwrap_or_else(|_| Err("Ошибка запуска SSH приложения".into()))
-                    {
-                        Ok(handle) => {
-                            slot.attach(&handle);
-                            group.handles.push(handle);
-                        }
-                        Err(e) => {
-                            super::super::log_line(
-                                &logs,
-                                format!("UDP приложения через основной SSH: {e}"),
-                            );
-                            group.error.get_or_insert(e);
-                        }
-                    }
-                }
-            });
+            group.ports.push(slot.port.load(Ordering::Relaxed));
+            let (router, server, logs, mut app) =
+                (self.clone(), server.clone(), logs.clone(), app.clone());
+            slot.tune(&mut app);
+            group.workers.push(thread::spawn(move || {
+                router.0[index].supervise(server, logs, app);
+            }));
         }
         group
     }
 }
 
 impl Slot {
+    fn supervise(
+        &self,
+        server: EmbeddedServer,
+        logs: Arc<Mutex<Vec<String>>>,
+        mut options: EmbeddedOptions,
+    ) {
+        let stopped = || self.stopped.load(Ordering::Acquire);
+        let mut delay = Duration::from_secs(1);
+        while !stopped() {
+            // Exit runs just before the terminal outcome is sent. Give each
+            // attempt its own flag so a late callback cannot retire a successor.
+            let exited = Arc::new(AtomicBool::new(false));
+            let signal = exited.clone();
+            let worker = thread::current();
+            options.on_exit = Some(Arc::new(move |_| {
+                signal.store(true, Ordering::Release);
+                worker.unpark();
+            }));
+            let error = match start_priority_udp_transport(
+                server.clone(),
+                logs.clone(),
+                options.clone(),
+                &stopped,
+            ) {
+                Ok(handle) => {
+                    let since = Instant::now();
+                    self.attach(&handle);
+                    {
+                        let mut state = self.state.lock().unwrap();
+                        state.handle = Some(handle);
+                        state.error = None;
+                    }
+                    while !stopped() && !exited.load(Ordering::Acquire) {
+                        thread::park();
+                    }
+                    *self.endpoint.lock().unwrap() = None;
+                    let handle = {
+                        let mut state = self.state.lock().unwrap();
+                        state.retired = state.totals();
+                        state.handle.take().unwrap()
+                    };
+                    let reason = handle
+                        .try_wait()
+                        .unwrap_or_else(|| "Соединение прервано".into());
+                    handle.stop();
+                    if since.elapsed() >= Duration::from_secs(30) {
+                        delay = Duration::from_secs(1);
+                    }
+                    reason
+                }
+                Err(error) => error,
+            };
+            if stopped() {
+                break;
+            }
+            self.state.lock().unwrap().error = Some(error);
+            let retry = Instant::now() + delay;
+            while !stopped() && Instant::now() < retry {
+                thread::park_timeout(retry.saturating_duration_since(Instant::now()));
+            }
+            delay = (delay * 2).min(Duration::from_secs(15));
+        }
+    }
+
     fn attach(&self, handle: &EmbeddedTunnelHandle) {
         *self.endpoint.lock().unwrap() = Some((handle.transport.clone(), handle.counters.clone()));
     }
@@ -161,39 +238,64 @@ impl Slot {
     }
 }
 
-#[derive(Default)]
 pub struct AppSessions {
     pub ports: Vec<u16>,
-    pub handles: Vec<EmbeddedTunnelHandle>,
-    pub error: Option<String>,
+    router: PriorityUdpRouter,
+    workers: Vec<thread::JoinHandle<()>>,
 }
-
 impl AppSessions {
     pub fn connected(&self) -> usize {
-        self.handles
+        self.router
+            .0
             .iter()
-            .filter(|h| h.try_wait().is_none())
+            .filter(|s| s.state.lock().unwrap().handle.is_some())
             .count()
     }
+    pub fn with_active<T>(&self, f: impl FnOnce(&EmbeddedTunnelHandle) -> T) -> Option<T> {
+        for slot in self.router.0.iter() {
+            let state = slot.state.lock().unwrap();
+            if let Some(h) = &state.handle {
+                return Some(f(h));
+            }
+        }
+        None
+    }
     pub fn try_wait(&self) -> Option<String> {
-        self.error
-            .clone()
-            .or_else(|| self.handles.iter().find_map(EmbeddedTunnelHandle::try_wait))
+        self.router
+            .0
+            .iter()
+            .find_map(|s| s.state.lock().unwrap().error.clone())
+    }
+    pub fn app_bytes(&self) -> Vec<(u64, u64)> {
+        self.router
+            .0
+            .iter()
+            .map(|s| s.state.lock().unwrap().totals())
+            .collect()
     }
     pub fn traffic_totals(&self) -> (u64, u64) {
-        self.handles
+        self.router
+            .0
             .iter()
-            .map(EmbeddedTunnelHandle::traffic_totals)
+            .map(|s| s.state.lock().unwrap().totals())
             .fold((0, 0), |(a, b), (x, y)| {
                 (a.saturating_add(x), b.saturating_add(y))
             })
     }
     pub fn stop(self) {
-        for h in &self.handles {
-            let _ = h.stop_tx.send(true);
+        drop(self);
+    }
+}
+impl Drop for AppSessions {
+    fn drop(&mut self) {
+        for slot in self.router.0.iter() {
+            slot.stopped.store(true, Ordering::Release);
         }
-        for h in self.handles {
-            h.stop();
+        for worker in &self.workers {
+            worker.thread().unpark();
+        }
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
         }
     }
 }

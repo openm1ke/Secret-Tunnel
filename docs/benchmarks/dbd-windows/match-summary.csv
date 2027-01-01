@@ -1,0 +1,3 @@
+build,window,start_s,end_s,tcp_opened_dedicated,tcp_opened_main,udp_queued_dedicated,udp_queued_main,udp_eligible,udp_dropped_client,udp_dropped_peer,ssh_ack_samples,ssh_rtt_p50_ms,ssh_rtt_p95_ms,ssh_rtt_p99_ms,ssh_rtt_max_ms,ssh_timeouts,credit_samples,credit_p50_us,credit_p95_us,credit_p99_us,credit_max_us,protection_samples,download_waits,log_lost
+225ce7e,session,0,1550,53,0,60971,0,60615,0,0,256,70,91,108,114,0,13572,72248,88079,109616,272222,11792,73,0
+225ce7e,active_estimate,370,1320,12,0,56439,0,56155,0,0,168,72,85,94,100,0,11435,72937,86374,96509,213871,11146,10,0

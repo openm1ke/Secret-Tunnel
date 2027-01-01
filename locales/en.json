@@ -2777,5 +2777,13 @@
   "Проверьте подключение к Wi-Fi или мобильной сети, затем повторите подключение.": "Check Wi-Fi or mobile data, then retry.",
   "Не удалось запустить перехват": "Couldn’t start interception",
   "Проверьте системное разрешение на перехват и сообщение приложения. До запуска перехвата маршрут программ не подтверждён.": "Check the system permission and the app’s error message. Routing is unconfirmed until interception starts.",
-  "Нужно подтверждение": "Confirmation needed"
+  "Нужно подтверждение": "Confirmation needed",
+  "Каналы SSH": "SSH channels",
+  "Канал": "Channel",
+  "Текущий сеанс": "Current session",
+  "Приём сейчас": "Download rate",
+  "Отправка сейчас": "Upload rate",
+  "Трафик по каналам SSH": "Traffic by SSH channel",
+  "Прямой SOCKS или неизвестная программа": "Direct SOCKS or unidentified app",
+  "При сбое выделенного канала трафик программы учитывается в основном SSH. В общих итогах каждый байт учтён один раз.": "If a dedicated channel fails, the app’s traffic goes through the main SSH connection. Totals count each byte once."
 }

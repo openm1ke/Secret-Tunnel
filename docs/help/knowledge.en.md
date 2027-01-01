@@ -54,7 +54,9 @@ On Android TV, copy the .stprofile file to a USB drive and choose **Servers → 
 
 ## Connection profiles
 
-**Balanced** is the default traffic profile. **Voice** prioritizes calls. The optional second SSH connection separates selected apps' UDP traffic from background traffic; it does not guarantee higher throughput or eliminate congestion.
+**Balanced** is the default traffic profile. **Voice** prioritizes calls. On Windows and macOS, select **Voice and video** or **Game** for an app and reconnect the tunnel. Each marked app gets a dedicated SSH connection for TCP and UDP.
+
+Open **Diagnostics → Statistics → SSH channels** to see current download and upload rates and the volume transferred during this session. If a dedicated channel fails, traffic sent through the main SSH connection still counts toward the app’s totals. Both views cover the same traffic. Expand **Traffic by SSH channel** in a finished session to see its breakdown.
 
 UDP windows and SSH queues are advanced settings. Larger windows can improve distant routes but use more memory. Start with defaults and compare measurements before changing them.
 

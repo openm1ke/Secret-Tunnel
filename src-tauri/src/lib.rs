@@ -341,6 +341,7 @@ struct FailoverStatus {
 #[cfg(any(target_os = "macos", windows))]
 #[derive(Clone, Debug, Serialize)]
 struct PriorityUdpStatus {
+    channels: Vec<stats::LiveChannel>,
     connected: usize,
     requested: usize,
     separate: bool,
@@ -357,9 +358,9 @@ struct TrafficPoint {
     latency_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default)]
 struct TrafficSample {
-    ts: u64,
+    sampled_at: Instant,
+    channels: Vec<stats::LiveChannel>,
     rx_total: u64,
     tx_total: u64,
 }
@@ -413,7 +414,7 @@ impl TunnelRuntime {
         self.priority_udp_error = error;
     }
 
-    fn traffic_totals(&self) -> Result<Option<(u64, u64)>, String> {
+    fn traffic_channels(&self) -> Vec<stats::Channel> {
         let handle = &self.handle;
         #[cfg(all(debug_assertions, feature = "dbd-qa", any(windows, target_os = "macos")))]
         {
@@ -431,13 +432,16 @@ impl TunnelRuntime {
                 group.with_active(|udp|self.log_discord_sample("discord-udp", port, udp));
             }
         }
+        let (rx, tx) = handle.traffic_totals();
+        #[allow(unused_mut)]
+        let mut channels = vec![stats::Channel { app: None, rx, tx }];
         #[cfg(any(target_os = "macos", windows))]
-        if let Some(udp) = &self.priority_udp {
-            let (rx, tx) = handle.traffic_totals();
-            let (udp_rx, udp_tx) = udp.traffic_totals();
-            return Ok(Some((rx.saturating_add(udp_rx), tx.saturating_add(udp_tx))));
+        if let Some(group) = &self.priority_udp {
+            for ((_, patterns), (rx, tx)) in self.app_ports.iter().zip(group.app_bytes()) {
+                channels.push(stats::Channel { app: Some(stats::app_name(patterns)), rx, tx });
+            }
         }
-        Ok(Some(handle.traffic_totals()))
+        channels
     }
 
     #[cfg(all(target_os = "macos", feature = "macos-discord-udp-test"))]
@@ -471,6 +475,7 @@ impl TunnelRuntime {
     fn priority_udp_status(&self) -> Option<PriorityUdpStatus> {
         if self.priority_udp.is_some() || self.priority_udp_error.is_some() {
             return Some(PriorityUdpStatus {
+                channels: self.last_traffic.as_ref().map(|sample| sample.channels.clone()).unwrap_or_default(),
                 connected: self.priority_udp.as_ref().map_or(0, |g|g.connected()),
                 requested: self.app_ports.len(),
                 separate: self.priority_udp.as_ref().is_some_and(|g|g.connected()>0),
@@ -1218,51 +1223,56 @@ fn attach_log_reader(label: &'static str, reader: impl Read + Send + 'static, lo
 
 fn update_traffic(state: &AppState, runtime: &mut TunnelRuntime) {
     let now = now_epoch();
-    match runtime.traffic_totals() {
-        Ok(Some((rx_total, tx_total))) => {
-            if let Some(previous) = &runtime.last_traffic {
-                let elapsed = now.saturating_sub(previous.ts).max(1);
-                let rx_bps = rx_total.saturating_sub(previous.rx_total) / elapsed;
-                let tx_bps = tx_total.saturating_sub(previous.tx_total) / elapsed;
-                let latency_ms = state.latency.lock().ok().and_then(|value| *value);
-                if let Ok(mut traffic) = state.traffic.lock() {
-                    traffic.push(TrafficPoint {
-                        ts: now,
-                        rx_bps,
-                        tx_bps,
-                        rx_total,
-                        tx_total,
-                        latency_ms,
-                    });
-                    if traffic.len() > 120 {
-                        let overflow = traffic.len() - 120;
-                        traffic.drain(0..overflow);
-                    }
-                }
-            }
-            runtime.last_traffic = Some(TrafficSample {
+    let sampled_at = Instant::now();
+    let channels = runtime.traffic_channels();
+    // Count each transport once. App usage is a different view of these bytes.
+    let (rx_total, tx_total) = stats::channel_totals(&channels);
+    let last = runtime.last_traffic.as_ref();
+    let seconds = last.map_or(0.0, |p| sampled_at.duration_since(p.sampled_at).as_secs_f64());
+    if let Some(previous) = last.filter(|_| seconds > 0.0) {
+        let rate = |bytes: u64| (bytes as f64 / seconds).round() as u64;
+        let latency_ms = state.latency.lock().ok().and_then(|value| *value);
+        if let Ok(mut traffic) = state.traffic.lock() {
+            traffic.push(TrafficPoint {
                 ts: now,
+                rx_bps: rate(rx_total.saturating_sub(previous.rx_total)),
+                tx_bps: rate(tx_total.saturating_sub(previous.tx_total)),
                 rx_total,
                 tx_total,
+                latency_ms,
             });
-            record_session(state, runtime, rx_total, tx_total, now);
-        }
-        Ok(None) => {}
-        Err(error) => {
-            if runtime.last_error != error {
-                runtime.last_error = error.clone();
-                log_line(&state.logs, format!("Traffic sampler: {error}"));
+            if traffic.len() > 120 {
+                let overflow = traffic.len() - 120;
+                traffic.drain(0..overflow);
             }
         }
     }
+    let live = channels.iter().enumerate().map(|(i, row)| {
+        let before = last.and_then(|p| p.channels.get(i)).map(|c| &c.totals);
+        row.live(before, seconds)
+    }).collect();
+    runtime.last_traffic = Some(TrafficSample { sampled_at, channels: live, rx_total, tx_total });
+    record_session(state, runtime, channels, now);
 }
 
 /// Keep the running session's totals and per-application traffic in history.
-fn record_session(state: &AppState, runtime: &TunnelRuntime, rx: u64, tx: u64, now: u64) {
-    let apps = embedded_ssh::app_usage::snapshot()
+fn record_session(state: &AppState, runtime: &TunnelRuntime, mut channels: Vec<stats::Channel>, now: u64) {
+    let (rx, tx) = stats::channel_totals(&channels);
+    #[allow(unused_mut)]
+    let mut apps: Vec<_> = embedded_ssh::app_usage::snapshot()
         .into_iter()
         .map(|(name, rx, tx, flows)| stats::AppUsage { name, rx, tx, flows })
         .collect();
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(group) = &runtime.priority_udp {
+        for (channel, (rx, tx, flows)) in channels.iter().skip(1).zip(group.listener_usage()) {
+            if let Some(name) = &channel.app {
+                apps.push(stats::AppUsage { name: name.clone(), rx, tx, flows });
+            }
+        }
+    }
+    // A session without app routes already stores its single pair of totals.
+    if channels.len() == 1 { channels.clear(); }
     let (route, country) = state
         .cached_status
         .lock()
@@ -1271,7 +1281,7 @@ fn record_session(state: &AppState, runtime: &TunnelRuntime, rx: u64, tx: u64, n
     let id = format!("{}-{}", runtime.started_at, runtime.generation);
     if let Ok(mut sessions) = state.sessions.lock() {
         sessions.observe(
-            stats::Observation { id: &id, started_at: runtime.started_at, server: &runtime.server.name, route: &route, country: &country, rx, tx, apps },
+            stats::Observation { id: &id, started_at: runtime.started_at, server: &runtime.server.name, route: &route, country: &country, rx, tx, apps, channels },
             now,
         );
     }
@@ -1720,7 +1730,9 @@ fn reset_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
     {
         let mut runtime_guard = state.runtime.lock().map_err(|error| error.to_string())?;
         if let Some(runtime) = runtime_guard.take() {
+            record_session(&state, &runtime, runtime.traffic_channels(), now_epoch());
             runtime.stop(&state.logs);
+            finish_session(&state);
         }
     }
     redirect_result?;
@@ -2034,6 +2046,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                     record_route_failure(&state, runtime.generation, &error, retryable, chain_timeout);
                     state.control.failed_with_code(runtime.generation, error, cause, retry, Instant::now());
                 }
+                record_session(&state, &runtime, runtime.traffic_channels(), now_epoch());
                 runtime.stop(&state.logs);
                 finish_session(&state);
                 // Keep the installed proxy rules while changing SSH. Removing them
@@ -3264,6 +3277,7 @@ fn shutdown(state: &AppState) {
         Err(_) => None,
     };
     if let Some(runtime) = runtime {
+        record_session(state, &runtime, runtime.traffic_channels(), now_epoch());
         runtime.stop(&state.logs);
     }
     finish_session(state);

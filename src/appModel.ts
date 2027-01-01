@@ -3,6 +3,7 @@ import type { DnsPolicy } from "./DnsSettings";
 import type { WindowsRecoveryStatus } from "./RecoveryStatus";
 import type { ConnectionChecks } from "./ConnectionHealth";
 import type { TransportHealthSnapshot } from "./TransportHealth";
+import type { LiveChannel } from "./StatsPanel";
 
 export type ServerProfile = {
   id: string;
@@ -102,7 +103,7 @@ export type TunnelStatus = {
   recovery?: WindowsRecoveryStatus | null;
   transport_health?: TransportHealthSnapshot | null;
   priority_udp_health?: TransportHealthSnapshot | null;
-  priority_udp_ssh?: { separate: boolean; connected?: number; requested?: number; error: string | null } | null;
+  priority_udp_ssh?: { separate: boolean; connected?: number; requested?: number; error: string | null; channels?: LiveChannel[] } | null;
 };
 
 /** A program started by a selected application that went around the tunnel. */

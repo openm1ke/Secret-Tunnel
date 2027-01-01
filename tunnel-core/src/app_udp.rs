@@ -33,6 +33,9 @@ pub const MAX_APP_SESSIONS: usize = 8;
 
 #[derive(Default)]
 struct Slot {
+    // The local listener outlives each individual SSH and its fallback flows.
+    #[cfg(any(windows, target_os = "macos"))]
+    usage: Arc<app_usage::Counter>,
     persistent: bool,
     activity: Mutex<Option<Instant>>,
     worker: std::sync::OnceLock<thread::Thread>,
@@ -55,6 +58,11 @@ impl Default for PriorityUdpRouter {
 }
 
 impl PriorityUdpRouter {
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(super) fn usage(&self, index: usize) -> Arc<app_usage::Counter> {
+        self.0[index].usage.clone()
+    }
+
     pub(super) fn activity(&self, index: usize) {
         let slot = &self.0[index];
         if !slot.persistent {
@@ -368,6 +376,13 @@ pub struct AppSessions {
     workers: Vec<thread::JoinHandle<()>>,
 }
 impl AppSessions {
+    /// Application payload (including main-SSH fallback) and flow count,
+    /// in listener order. Never add these to transport totals.
+    #[cfg(any(windows, target_os = "macos"))]
+    pub fn listener_usage(&self) -> Vec<(u64, u64, u64)> {
+        self.router.0.iter().map(|slot| slot.usage.totals()).collect()
+    }
+
     pub fn connected(&self) -> usize {
         self.router
             .0

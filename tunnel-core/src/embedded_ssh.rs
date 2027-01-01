@@ -370,14 +370,8 @@ impl TrafficCounters {
     }
 }
 
-/// Which application each tunnelled connection belongs to, and how much it
-/// carried. The interception engine (ProxyBridge) prints a line per new
-/// connection, `TCP Telegram -> 149.154.167.51:443 via SOCKS5 ...`, and then
-/// connects to the local SOCKS port itself; the connection to the same
-/// destination right after such a line is that application's. Connections
-/// without a line come from programs that use the proxy directly.
-/// Host names applications looked up through the tunnel, so the journal can
-/// say "api.telegram.org" instead of an address.
+/// Desktop app listeners identify the owner before choosing a transport.
+/// Only shared SOCKS connections need best-effort matching to ProxyBridge logs.
 pub mod app_usage {
     use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -396,6 +390,13 @@ pub mod app_usage {
         rx: AtomicU64,
         tx: AtomicU64,
         flows: AtomicU64,
+    }
+
+    impl Counter {
+        pub(super) fn totals(&self) -> (u64, u64, u64) {
+            (self.rx.load(Ordering::Relaxed), self.tx.load(Ordering::Relaxed),
+             self.flows.load(Ordering::Relaxed))
+        }
     }
 
     struct Route {
@@ -422,8 +423,18 @@ pub mod app_usage {
 
     /// Parse one engine line; lines for direct routes or of other kinds are ignored.
     pub fn note_route(line: &str) {
+        note_shared_route(line, None);
+    }
+
+    /// Do not let an app listener's route claim a shared flow to the same host.
+    pub fn note_shared_route(line: &str, main_port: Option<u16>) {
         let Some((left, right)) = line.split_once(" -> ") else { return };
         if !right.contains("SOCKS") {
+            return;
+        }
+        let reported_port = right.split_once(" via SOCKS")
+            .and_then(|(_, via)| via.split_whitespace().find_map(|s| s.rsplit_once(':')?.1.parse::<u16>().ok()));
+        if main_port.zip(reported_port).is_some_and(|(main, port)| main != port) {
             return;
         }
         let Some(destination) = right.split_whitespace().next().filter(|d| !d.contains("unknown")) else { return };
@@ -458,7 +469,8 @@ pub mod app_usage {
     fn claim(udp: bool, destination: &str) -> Option<String> {
         let destination = normalize(destination);
         let mut registry = registry().lock().unwrap();
-        let index = registry.routes.iter().position(|route| route.udp == udp && route.destination == destination)?;
+        let index = registry.routes.iter().position(|route| route.udp == udp
+            && route.destination == destination && route.at.elapsed() <= ROUTE_TTL)?;
         registry.routes.remove(index).map(|route| route.app)
     }
 
@@ -476,7 +488,10 @@ pub mod app_usage {
     /// Bytes received and sent and connections per application this session.
     pub fn snapshot() -> Vec<(String, u64, u64, u64)> {
         registry().lock().unwrap().apps.iter()
-            .map(|(name, c)| (name.clone(), c.rx.load(Ordering::Relaxed), c.tx.load(Ordering::Relaxed), c.flows.load(Ordering::Relaxed)))
+            .map(|(name, c)| {
+                let (rx, tx, flows) = c.totals();
+                (name.clone(), rx, tx, flows)
+            })
             .collect()
     }
 
@@ -489,6 +504,22 @@ pub mod app_usage {
     }
 
     impl FlowUsage {
+        pub(super) fn for_listener(route: Option<&super::AppRoute>, udp: bool, destination: &str) -> Arc<Self> {
+            #[cfg(any(windows, target_os = "macos"))]
+            if let Some((router, index)) = route {
+                let counter = router.usage(*index);
+                counter.flows.fetch_add(1, Ordering::Relaxed);
+                return Arc::new(Self {
+                    app: OnceLock::from(counter),
+                    rx: AtomicU64::new(0),
+                    tx: AtomicU64::new(0),
+                });
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let _ = route;
+            Self::start(udp, destination)
+        }
+
         pub fn start(udp: bool, destination: &str) -> Arc<Self> {
             let flow = Arc::new(Self { app: OnceLock::new(), rx: AtomicU64::new(0), tx: AtomicU64::new(0) });
             if let Some(app) = claim(udp, destination) {
@@ -548,6 +579,8 @@ pub mod app_usage {
         #[tokio::test]
         async fn connections_are_attributed_to_the_engine_lines() {
             reset();
+            note_shared_route("[CONN] TCP Game.exe (7) -> 192.0.2.4:443 via SOCKS5 127.0.0.1:1081", Some(1080));
+            assert!(claim(false, "192.0.2.4:443").is_none());
             note_route("[11:13:48] TCP Telegram -> 149.154.167.51:443 via SOCKS5 127.0.0.1:1080");
             note_route("[11:13:48] UDP Discord Helper (Renderer) -> [2606:4700::1]:50001 via SOCKS5");
             note_route("[11:13:48] UDP DirectProbe -> unknown:unknown via Direct");
@@ -2932,7 +2965,8 @@ async fn handle_socks_client(
     if !fake_ip {
         write_socks5_reply(&mut stream, 0x00).await?;
     }
-    let usage = app_usage::FlowUsage::start(false, &format!("{}:{}", request.host, request.port));
+    let usage = app_usage::FlowUsage::for_listener(app_route.as_ref().filter(|_| !probe), false,
+        &format!("{}:{}", request.host, request.port));
     if !preface.is_empty() {
         for chunk in preface.chunks(secret_tunnel_mux::TCP_CHUNK) {
             flow.sender().send(chunk.to_vec()).await?;
@@ -3293,7 +3327,8 @@ async fn relay_udp_association(
                                 udp_protocol::PacketAddress::Socket(address) => address.to_string(),
                                 udp_protocol::PacketAddress::Domain(host, port) => format!("{host}:{port}"),
                             };
-                            usage = Some(app_usage::FlowUsage::start(true, &destination));
+                            usage = Some(app_usage::FlowUsage::for_listener(
+                                app_route.as_ref().filter(|_| !probe), true, &destination));
                         }
                         let index=observed.packet(parsed.address,true);
                         (parsed.payload.len(), parsed.address.port(), index)
@@ -3552,6 +3587,7 @@ mod udp_association_tests {
             assert_eq!(tcp_echo(&main, None).await, (4, 4));
             assert_eq!(tcp_echo(&main, Some((router.clone(), 1))).await, (0, 0));
             assert_eq!(router.active(1).unwrap().1.totals(), (4, 4));
+            assert_eq!(router.usage(1).totals(), (4, 4, 1));
             assert_eq!(router.active(0).unwrap().1.totals(), (0, 0));
             game.transport.shutdown();
             assert_eq!(tcp_echo(&main, Some((router.clone(), 1))).await, (4, 4));
@@ -3561,6 +3597,8 @@ mod udp_association_tests {
             router.mock_route(1, restored.transport.clone());
             assert_eq!(tcp_echo(&main, Some((router.clone(), 1))).await, (0, 0));
             assert_eq!(router.active(1).unwrap().1.totals(), (4, 4));
+            assert_eq!(router.usage(1).totals(), (12, 12, 3));
+            assert_eq!(router.usage(0).totals(), (4, 4, 1));
         }).await.expect("TCP route transition stalled");
     }
 
@@ -3599,6 +3637,9 @@ mod udp_association_tests {
             while client.transport.snapshot().active > 0 { tokio::task::yield_now().await; }
         }).await.expect("main relay not retired after recovery");
         exchange(&client, 445).await;
+        let expected = 4 * crate::connection_checks::dns_probe_query([1, 1]).len() as u64;
+        assert_eq!(router.usage(0).totals(), (expected, expected, 1));
+        assert_eq!(router.active(0).unwrap().1.totals(), (expected / 4, expected / 4));
         let fallback: Vec<_> = client.targets.lock().unwrap().iter().map(SocketAddr::port).collect();
         assert_eq!(fallback, [444, 446]);
         for (path, port) in [(&dedicated, 443), (&restored, 445)] {

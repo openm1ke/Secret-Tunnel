@@ -346,17 +346,20 @@ function App() {
     picked={(selectedApps.length > 0 || windowsRouteMode !== "selected") && appApplyState !== "saving" && appApplyState !== "error"}
     onNext={() => setActiveTab(activeTab === "applications" ? "connect" : "privacy")}
     onClose={() => setSetupServer("")}/>;
-  // Installed applications that appear in the session history, for icons.
+  // Include idle channels before their first flow appears in history.
+  const liveChannels = connected ? status.priority_udp_ssh?.channels : undefined;
   const statsKnownApps = useMemo(() => {
-    const match = knownAppMatcher(installedApps);
+    const match = knownAppMatcher(appChoices);
     const names = new Set(sessions.flatMap((session) => session.apps.map((app) => app.name)));
+    liveChannels?.forEach(({ app }) => { if (app) names.add(app); });
     const found = new Map<string, InstalledApp>();
     names.forEach((name) => {
       const app = match(name);
       if (app) found.set(app.executable, app);
     });
     return [...found.values()];
-  }, [installedApps, sessions]);
+  }, [appChoices, sessions, liveChannels?.map(c => c.app).join("|")]);
+  const statsApps = useMemo(() => statsKnownApps.map(app => ({ ...app, icon: appIcons[app.executable] })), [statsKnownApps, appIcons]);
 
   const scanApplications = useCallback(async (manual = false) => {
     if (appScanInFlightRef.current) {
@@ -1146,8 +1149,7 @@ function App() {
           )}
 
           {activeTab === "stats" && (
-            <StatsPanel sessions={sessions}
-              known={statsKnownApps.map((app) => ({ name: app.name, executable: app.executable, icon: appIcons[app.executable], patterns: app.patterns }))}
+            <StatsPanel sessions={sessions} known={statsApps} channels={liveChannels}
               onClear={() => runAction("save", async () => {
                 setSessions(await invoke<SessionRecord[]>("clear_session_history"));
                 return t("История сеансов очищена");

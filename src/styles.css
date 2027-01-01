@@ -651,6 +651,14 @@ input.switch:checked::after { transform: translateX(14px); }
 /* Statistics */
 .statsPage { display: grid; gap: 14px; align-content: start; }
 .statsPage > .panelHead { align-items: flex-end; }
+.statsPage, .sshChannels { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.channelScroll { overflow-x: auto; }
+.sshChannels .statsTable { min-width: 590px; table-layout: fixed; }
+.sshChannels .statsTable th:first-child { width: 30%; }
+.sshChannels .panelIntro { max-width: none; margin: 6px 0 0; font-size: 12px; }
+.sessionChannels { color: var(--ink-soft); font-size: 12.5px; }
+.sessionChannels summary { cursor: pointer; padding: 3px 0; }
+.sessionChannels > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; padding: 3px 0; font-variant-numeric: tabular-nums; }
 .metrics.statsTotals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .statsTotals .metric > strong { font-size: 20px; }
 .statsColumns { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }

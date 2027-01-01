@@ -884,13 +884,14 @@ impl RedirectState {
             let related = self.related.clone();
             let wake = self.wake.clone();
             let observations = self.plan.as_ref().and_then(|p|p.observations.clone());
+            let main_port = self.plan.as_ref().map(|p| p.port);
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     if line.contains(" -> 192.0.2.1:") && flow_line(&line)
                         .is_some_and(|flow| matches!(flow.process, "secret-tunnel" | "dev.secrettunnel.desktop")) {
                         continue;
                     }
-                    crate::embedded_ssh::app_usage::note_route(&line);
+                    crate::embedded_ssh::app_usage::note_shared_route(&line, main_port);
                     if let Some(flow) = flow_line(&line) {
                         #[cfg(feature = "macos-discord-udp-test")]
                         if trace_discord && is_discord_process(flow.process) {

@@ -16,6 +16,47 @@ pub struct AppUsage {
     pub flows: u64,
 }
 
+/// One SSH transport. The main SSH has no application name. The other
+/// entries keep their listener order for the lifetime of a tunnel.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct Channel {
+    pub app: Option<String>,
+    pub rx: u64,
+    pub tx: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LiveChannel {
+    #[serde(flatten)]
+    pub totals: Channel,
+    pub rx_bps: Option<u64>,
+    pub tx_bps: Option<u64>,
+}
+
+pub fn channel_totals(channels: &[Channel]) -> (u64, u64) {
+    channels.iter().fold((0u64, 0u64), |(rx, tx), channel| {
+        (rx.saturating_add(channel.rx), tx.saturating_add(channel.tx))
+    })
+}
+
+impl Channel {
+    pub fn live(&self, previous: Option<&Self>, seconds: f64) -> LiveChannel {
+        let last = previous.filter(|p| p.app == self.app && seconds > 0.0);
+        let rate = |now: u64, old: u64| now.checked_sub(old).map(|n| (n as f64 / seconds).round() as u64);
+        LiveChannel {
+            totals: self.clone(),
+            rx_bps: last.and_then(|p| rate(self.rx, p.rx)),
+            tx_bps: last.and_then(|p| rate(self.tx, p.tx)),
+        }
+    }
+}
+
+/// Keep only the executable name or bundle ID, never its install path.
+pub fn app_name(patterns: &[String]) -> String {
+    patterns.iter().filter_map(|s| s.rsplit(['/', '\\']).next())
+        .find(|s| !s.is_empty()).unwrap_or_default().to_owned()
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct SessionRecord {
@@ -29,6 +70,8 @@ pub struct SessionRecord {
     pub rx: u64,
     pub tx: u64,
     pub apps: Vec<AppUsage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<Channel>,
     pub active: bool,
 }
 
@@ -48,6 +91,7 @@ pub struct Observation<'a> {
     pub rx: u64,
     pub tx: u64,
     pub apps: Vec<AppUsage>,
+    pub channels: Vec<Channel>,
 }
 
 impl SessionStore {
@@ -97,6 +141,7 @@ impl SessionStore {
         apps.retain(|app| app.rx + app.tx > 0 || app.flows > 0);
         apps.sort_by(|a, b| (b.rx + b.tx).cmp(&(a.rx + a.tx)));
         session.apps = apps;
+        session.channels = seen.channels;
         if now.saturating_sub(self.saved_at) >= SAVE_EVERY {
             self.save(now);
         }
@@ -137,7 +182,33 @@ mod tests {
     use super::*;
 
     fn seen<'a>(id: &'a str, route: &'a [String], rx: u64, apps: Vec<AppUsage>) -> Observation<'a> {
-        Observation { id, started_at: 100, server: "France", route, country: "FR", rx, tx: rx / 2, apps }
+        Observation { id, started_at: 100, server: "France", route, country: "FR", rx, tx: rx / 2, apps, channels: vec![] }
+    }
+
+    #[test]
+    fn channel_rates_do_not_carry_over_and_history_does_not_double_count() {
+        let name = app_name(&[r"C:\Apps\Discord\Discord.exe".into()]);
+        assert_eq!(name, "Discord.exe");
+        assert_eq!(app_name(&["org.example.Voice".into()]), "org.example.Voice");
+        let channel = Channel { app: Some(name.clone()), rx: 120, tx: 50 };
+        let old = Channel { app: Some(name.clone()), rx: 60, tx: 20 };
+        let live = channel.live(Some(&old), 1.5);
+        assert_eq!((live.rx_bps, live.tx_bps), (Some(40), Some(20)));
+        assert_eq!(channel.live(Some(&channel), 1.0).rx_bps, Some(0));
+        assert_eq!(channel.live(None, 1.0).rx_bps, None);
+        assert_eq!(old.live(Some(&channel), 1.0).rx_bps, None);
+        let mut store = SessionStore::default();
+        let mut sample = seen("a", &[], 200, vec![AppUsage { name, rx: 140, tx: 60, flows: 2 }]);
+        sample.channels = vec![Channel { app: None, rx: 80, tx: 50 }, channel];
+        assert_eq!(channel_totals(&sample.channels), (200, 100));
+        store.observe(sample, 120);
+        let row = &store.list()[0];
+        assert_eq!((row.rx, row.tx), (200, 100));
+        assert_eq!(row.apps[0].rx, 140); // Includes 20 bytes via fallback.
+        let json = serde_json::to_string(row).unwrap();
+        assert!(!json.contains("bps") && !json.contains("Apps"));
+        assert_eq!(serde_json::from_str::<SessionRecord>(&json).unwrap(), *row);
+        assert!(serde_json::from_str::<SessionRecord>(r#"{"id":"old"}"#).unwrap().channels.is_empty());
     }
 
     #[test]

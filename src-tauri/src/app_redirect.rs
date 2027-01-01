@@ -513,9 +513,10 @@ impl RedirectState {
             let logs = logs.clone();
             let stats = self.stats.clone();
             let rules = value["ProxyRules"].as_array().cloned().unwrap_or_default();
+            let main_port = value["ProxyConfigs"][0]["Port"].as_str().and_then(|p| p.parse().ok());
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    crate::embedded_ssh::app_usage::note_route(&line);
+                    crate::embedded_ssh::app_usage::note_shared_route(&line, main_port);
                     if line.contains("ProxyBridge is running.") {
                         let _ = ready.send(());
                     }

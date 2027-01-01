@@ -1,8 +1,10 @@
 import { t, formatLocale } from "./i18n";
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
-import { Flag, countryName, formatBytes } from "./components";
+import { Flag, countryName, formatBitRate, formatBytes } from "./components";
 
+type ChannelTraffic = { app: string | null; rx: number; tx: number };
+export type LiveChannel = ChannelTraffic & { rx_bps: number | null; tx_bps: number | null };
 export type AppUsage = { name: string; rx: number; tx: number; flows: number };
 export type SessionRecord = {
   id: string;
@@ -14,6 +16,7 @@ export type SessionRecord = {
   rx: number;
   tx: number;
   apps: AppUsage[];
+  channels?: ChannelTraffic[];
   active: boolean;
 };
 export type KnownApp = { name: string; executable: string; icon?: string; patterns?: string[] };
@@ -57,14 +60,20 @@ function sessionWhen(session: SessionRecord) {
 /** Engine process names ("Discord Helper (Renderer)", "firefox") matched to
  * the installed application they belong to, the longest name first. */
 export function knownAppMatcher<T extends KnownApp>(known: T[]) {
+  const normalize = (pattern: string) => (pattern.split(/[\\/]/).pop() || "").toLowerCase().replace(/\.(app|exe)$/, "");
   const entries = known
-    .map((app) => ({ app, keys: [app.name.toLowerCase(), (app.executable.split(/[\\/]/).pop() || "").replace(/\.(app|exe)$/i, "").toLowerCase()] }))
+    .map((app) => ({ app, keys: [app.name.toLowerCase(), normalize(app.executable)] }))
     .sort((a, b) => b.app.name.length - a.app.name.length);
+  const exact = new Map<string, T>();
+  for (const { app, keys } of entries) {
+    for (const key of [...keys, ...(app.patterns ?? []).map(normalize)]) {
+      if (key && !exact.has(key)) exact.set(key, app);
+    }
+  }
   const find = (name: string) => {
-    const lower = name.toLowerCase().replace(/\.exe$/, "");
-    return entries.find(({ keys }) => keys.some((key) => key && (lower === key || lower.startsWith(`${key} `) || lower.startsWith(`${key}.`))))?.app
-      // A program inside the app signed under its own name: ChatGPT's `codex`.
-      ?? entries.find(({ app }) => app.patterns?.some((pattern) => pattern.toLowerCase() === lower))?.app;
+    const lower = normalize(name);
+    return exact.get(lower) ?? entries.find(({ keys }) => keys.some((key) =>
+      key && (lower.startsWith(`${key} `) || lower.startsWith(`${key}.`))))?.app;
   };
   return (name: string): T | undefined => find(name) ?? find(parentName(name));
 }
@@ -78,7 +87,7 @@ function useAppResolver(known: KnownApp[]) {
   return useMemo(() => {
     const match = knownAppMatcher(known);
     return (name: string): { label: string; icon?: string } => {
-      if (name === UNATTRIBUTED) return { label: t("Без перехвата") };
+      if (name === UNATTRIBUTED) return { label: t("Без привязки к приложению") };
       const app = match(name);
       return app ? { label: app.name, icon: app.icon } : { label: parentName(name) };
     };
@@ -90,7 +99,45 @@ function AppGlyph({ label, icon }: { label: string; icon?: string }) {
   return <span className="appIcon small letter" aria-hidden="true">{label.slice(0, 1).toUpperCase()}</span>;
 }
 
-export default function StatsPanel({ sessions, known, onClear }: { sessions: SessionRecord[]; known: KnownApp[]; onClear: () => void }) {
+function ChannelTable({ channels, resolve }: { channels: LiveChannel[]; resolve: ReturnType<typeof useAppResolver> }) {
+  const rate = (value: number | null) => value == null ? "—" : formatBitRate(value);
+  return (
+    <section className="panel sshChannels">
+      <header className="panelHead">
+        <h3>{t("Каналы SSH")}</h3>
+        <span className="chip">{t("Текущий сеанс")}</span>
+      </header>
+      <div className="channelScroll">
+        <table className="statsTable">
+          <thead><tr>
+            <th>{t("Канал")}</th>
+            <th className="num">{t("Приём сейчас")}</th><th className="num">{t("Отправка сейчас")}</th>
+            <th className="num">{t("Скачано")}</th><th className="num">{t("Отправлено")}</th>
+          </tr></thead>
+          <tbody>
+            {channels.map(({ app, rx, tx, rx_bps, tx_bps }, i) => {
+              const { label, icon } = app ? resolve(app) : { label: t("Основной SSH"), icon: undefined };
+              return (
+                <tr key={i} title={app ?? label}>
+                  <td><span className="statsApp">
+                    <AppGlyph label={label} icon={icon} />
+                    <span className="statsAppText"><strong>{label}</strong></span>
+                  </span></td>
+                  <td className={rx_bps ? "num rx" : "num"}>{rate(rx_bps)}</td>
+                  <td className={tx_bps ? "num tx" : "num"}>{rate(tx_bps)}</td>
+                  <td className="num">{formatBytes(rx)}</td><td className="num">{formatBytes(tx)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="panelIntro">{t("При сбое выделенного канала трафик программы учитывается в основном SSH. В общих итогах каждый байт учтён один раз.")}</p>
+    </section>
+  );
+}
+
+export default function StatsPanel({ sessions, known, channels, onClear }: { sessions: SessionRecord[]; known: KnownApp[]; channels?: LiveChannel[]; onClear: () => void }) {
   const [period, setPeriod] = useState<Period>("week");
   const [confirming, setConfirming] = useState(false);
   const resolve = useAppResolver(known);
@@ -118,7 +165,7 @@ export default function StatsPanel({ sessions, known, onClear }: { sessions: Ses
     }
     return [...byApp.values()].sort((a, b) => b.rx + b.tx - (a.rx + a.tx));
   }, [shown.map((s) => `${s.id}:${s.rx}:${s.tx}`).join("|"), resolve]);
-  const topApp = apps.find((app) => app.label !== t("Без перехвата"));
+  const topApp = apps.find((app) => !app.raw.has(UNATTRIBUTED));
   const maxApp = Math.max(1, ...apps.map((app) => app.rx + app.tx));
 
   return (
@@ -141,6 +188,8 @@ export default function StatsPanel({ sessions, known, onClear }: { sessions: Ses
         <div className="metric"><span>{t("Время в туннеле")}</span><strong>{formatDuration(totals.time)}</strong></div>
       </div>
 
+      {channels && channels.length > 1 && <ChannelTable channels={channels} resolve={resolve} />}
+
       <div className="statsColumns">
         <section className="panel">
           <header className="panelHead">
@@ -161,7 +210,7 @@ export default function StatsPanel({ sessions, known, onClear }: { sessions: Ses
                         <span className="statsAppText">
                           <strong>{app.label}</strong>
                           <i className="share" style={{ width: `${Math.max(2, ((app.rx + app.tx) / maxApp) * 100)}%` }} aria-hidden="true" />
-                          {app.label === t("Без перехвата") && <small>{t("программы с прокси в своих настройках: браузер, curl")}</small>}
+                          {app.raw.has(UNATTRIBUTED) && <small>{t("Прямой SOCKS или неизвестная программа")}</small>}
                         </span>
                       </span>
                     </td>
@@ -225,6 +274,18 @@ export default function StatsPanel({ sessions, known, onClear }: { sessions: Ses
                         ))}
                       </span>
                     </div>
+                    {!session.active && session.channels && session.channels.length > 1 && (
+                      <details className="sessionChannels">
+                        <summary>{t("Трафик по каналам SSH")}</summary>
+                        {session.channels.map(({ app, rx, tx }, i) => (
+                          <div key={i}>
+                            <span>{app ? resolve(app).label : t("Основной SSH")}</span>
+                            <span className="rx">↓ {formatBytes(rx)}</span>
+                            <span className="tx">↑ {formatBytes(tx)}</span>
+                          </div>
+                        ))}
+                      </details>
+                    )}
                   </li>
                 );
               })}

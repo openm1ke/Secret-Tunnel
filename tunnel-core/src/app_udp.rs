@@ -1,4 +1,6 @@
-//! One local UDP-only SOCKS entry and independent SSH route per marked app.
+//! One local SOCKS entry and independent SSH route per marked app.
+//! Desktop routes carry TCP and UDP for the life of the tunnel. Android's
+//! UDP-only adapter keeps its on-demand lifecycle.
 //! Listener order is stable across failures. Never shift a UID to its neighbour.
 use super::*;
 use std::sync::{
@@ -31,6 +33,7 @@ pub const MAX_APP_SESSIONS: usize = 8;
 
 #[derive(Default)]
 struct Slot {
+    persistent: bool,
     activity: Mutex<Option<Instant>>,
     worker: std::sync::OnceLock<thread::Thread>,
     changed: tokio::sync::Notify,
@@ -53,25 +56,55 @@ impl Default for PriorityUdpRouter {
 
 impl PriorityUdpRouter {
     pub(super) fn activity(&self, index: usize) {
-        self.0[index].touch();
+        let slot = &self.0[index];
+        if !slot.persistent {
+            slot.touch();
+        }
     }
     pub(super) async fn acquire(&self, index: usize) -> Option<(Endpoint, Arc<TrafficCounters>)> {
         let slot = &self.0[index];
-        slot.touch();
+        self.activity(index);
         let changed = slot.changed.notified();
-        if let Some(route) = self.active(index) {
-            return Some(route);
+        if let Some(route) = slot.endpoint.lock().unwrap().as_ref() {
+            // A failed endpoint may still be awaiting retirement by the worker.
+            return route.0.error().is_none().then(|| route.clone());
         }
         if slot.state.lock().unwrap().error.is_none() {
-            // Bound first-packet latency even for a black-holed route.
+            // Bound the first request even for a black-holed route.
             let _ = tokio::time::timeout(Duration::from_secs(3), changed).await;
         }
         self.active(index)
     }
 
+    // Polled alongside the main relay. Keep forwarding over the main SSH
+    // until the peer actually accepts a replacement UDP flow.
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(super) async fn recover_udp(
+        &self,
+        index: usize,
+    ) -> ((Endpoint, Arc<TrafficCounters>), secret_tunnel_mux::Flow) {
+        let mut delay = Duration::from_secs(1);
+        loop {
+            let changed = self.0[index].changed.notified();
+            if let Some(route) = self.active(index) {
+                if let Ok(flow) = route.0.open(FlowKind::Udp, Vec::new()).await {
+                    return (route, flow);
+                }
+                tokio::select! {
+                    _ = changed => {},
+                    _ = tokio::time::sleep(delay) => {},
+                }
+                delay = (delay * 2).min(Duration::from_secs(15));
+            } else {
+                changed.await;
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn mock_route(&self, index: usize, ep: Endpoint) {
         *self.0[index].endpoint.lock().unwrap() = Some((ep, Arc::new(TrafficCounters::default())));
+        self.0[index].changed.notify_waiters();
     }
     #[cfg(test)]
     pub(super) fn demanded(&self, index: usize) -> bool {
@@ -83,6 +116,10 @@ impl PriorityUdpRouter {
     }
 
     pub fn new(games: &[bool], ports: &[u16]) -> Result<Self, String> {
+        Self::build(games, ports, cfg!(any(windows, target_os = "macos")))
+    }
+
+    pub(super) fn build(games: &[bool], ports: &[u16], persistent: bool) -> Result<Self, String> {
         if games.is_empty() || games.len() > MAX_APP_SESSIONS {
             return Err(format!(
                 "Выберите от 1 до {MAX_APP_SESSIONS} приложений для отдельных SSH."
@@ -94,6 +131,7 @@ impl PriorityUdpRouter {
                 .iter()
                 .enumerate()
                 .map(|(i, &game)| Slot {
+                    persistent,
                     game,
                     queue: queue.clone(),
                     port: AtomicU16::new(ports.get(i).copied().unwrap_or_default()),
@@ -120,7 +158,7 @@ impl PriorityUdpRouter {
             .map(|slot| {
                 let port = slot.port.load(Ordering::Relaxed);
                 let listener = reserve_socks((ip, port).into(), startup.socket(port, None, None))
-                    .map_err(|e| format!("SOCKS UDP приложения: {e}"))?;
+                    .map_err(|e| format!("SOCKS приложения: {e}"))?;
                 slot.port.store(
                     listener
                         .socket
@@ -198,6 +236,9 @@ const APP_IDLE: Duration = Duration::from_secs(60);
 
 impl Slot {
     fn remaining(&self) -> Duration {
+        if self.persistent {
+            return Duration::MAX;
+        }
         self.activity
             .lock()
             .unwrap()
@@ -260,15 +301,24 @@ impl Slot {
                         if remaining.is_zero() {
                             break;
                         }
-                        thread::park_timeout(remaining);
+                        if self.persistent {
+                            // Only shutdown or a transport exit needs to wake us.
+                            thread::park();
+                        } else {
+                            thread::park_timeout(remaining);
+                        }
                     }
                     let idle = !exited.load(Ordering::Acquire);
                     *self.endpoint.lock().unwrap() = None;
                     let handle = {
                         let mut state = self.state.lock().unwrap();
+                        if !idle {
+                            state.error = Some("Соединение прервано".into());
+                        }
                         state.retired = state.totals();
                         state.handle.take().unwrap()
                     };
+                    self.changed.notify_waiters();
                     let reason = handle
                         .try_wait()
                         .unwrap_or_else(|| "Соединение прервано".into());
@@ -446,8 +496,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recent_failure_falls_back_without_waiting_and_activity_expires() {
-        let router = PriorityUdpRouter::default();
+    async fn on_demand_failure_falls_back_without_waiting_and_activity_expires() {
+        let router = PriorityUdpRouter::build(&[false], &[], false).unwrap();
         let slot = &router.0[0];
         slot.state.lock().unwrap().error = Some("offline".into());
         assert!(
@@ -461,6 +511,19 @@ mod tests {
         assert!(!router.demanded(0));
         router.activity(0);
         assert!(router.demanded(0));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[tokio::test]
+    async fn desktop_routes_are_demanded_before_traffic_and_after_idle_or_failure() {
+        let router = PriorityUdpRouter::new(&[false, true], &[]).unwrap();
+        for (i, slot) in router.0.iter().enumerate() {
+            assert!(router.demanded(i));
+            *slot.activity.lock().unwrap() = Some(Instant::now() - APP_IDLE);
+            slot.state.lock().unwrap().error = Some("offline".into());
+            assert!(router.acquire(i).await.is_none());
+            assert!(router.demanded(i));
+        }
     }
 
     #[test]

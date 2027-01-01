@@ -13,7 +13,7 @@ type Event = {
 };
 type Snapshot = { capturing: boolean; session: number; redacted: boolean; evicted: number; dropped: number; limit: number; events: Event[] };
 const source = (value: string) => value === "socks" ? t("Движок SOCKS") : value === "interceptor" ? t("Перехватчик") : value === "vpn" ? t("Пакеты VPN") : t("Событие правила");
-const channel = (value: string) => value === "main" ? t("Основной SSH") : value === "priority_udp" ? t("Отдельный SSH для UDP") : t("SSH не подтверждён");
+const channel = (value: string) => value === "main" ? t("Основной SSH") : value === "priority_udp" ? t("Отдельный SSH приложения") : t("SSH не подтверждён");
 const action = (value: string) => value === "tunnel" ? t("В туннель") : value === "direct" ? t("Напрямую") : value === "block" ? t("Блокировка") : value === "captured" ? t("Захвачено VPN") : t("Неизвестно");
 function outcome(value: string) {
   switch (value) {

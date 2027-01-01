@@ -240,7 +240,7 @@ pub fn profile(
     )
 }
 /// Selected applications take precedence over domain DIRECT exceptions in guard
-/// mode. Keep the transport exemption first and UDP's second channel before TCP.
+/// mode. Keep the transport exemption first and dedicated app rules before shared ones.
 pub fn guard_profile(mut value:Value)->Result<Value,String> {
     if value["SecretTunnelSystemDns"]!=true{return Err("Защита приложений требует системный DNS через SSH".into());}
     let all = value["SecretTunnelAllApps"] == true;
@@ -311,26 +311,25 @@ pub fn domain_profile_with_app_routes(
         }
         let normalize = |name: &str| name.trim().replace('/', "\\").to_lowercase();
         let marked: std::collections::HashSet<_> = marked.iter().map(|name| normalize(name)).collect();
-        // Generate UDP rules only from validated application rules. Explicit
-        // domain exceptions retain their earlier position in the profile.
+        // Only validated application names may select a dedicated SOCKS.
+        // Both protocols take precedence over wildcard domain and main rules.
         let mut priority_rules = Vec::new();
         for rule in original.iter().skip(domains.len() + 1).filter(|r| r["Action"] == "PROXY") {
             let names = rule["ProcessName"].as_str().unwrap_or_default().split(';')
                 .filter(|name| marked.contains(*name)).collect::<Vec<_>>().join(";");
             if names.is_empty() { continue; }
-            let mut udp_rule = rule.clone();
-            udp_rule["Name"] = json!("UDP via second SSH");
-            udp_rule["ProcessName"] = json!(names);
-            udp_rule["Protocol"] = json!("UDP");
-            udp_rule["ProxyConfigId"] = json!(proxy_id);
-            priority_rules.push(udp_rule);
+            let mut app_rule = rule.clone();
+            app_rule["Name"] = json!("Dedicated app SSH");
+            app_rule["ProcessName"] = json!(names);
+            app_rule["ProxyConfigId"] = json!(proxy_id);
+            priority_rules.push(app_rule);
         }
         if !priority_rules.is_empty() {
-            value["ProxyRules"].as_array_mut().unwrap().splice(domains.len() + 1..domains.len() + 1, priority_rules);
+            value["ProxyRules"].as_array_mut().unwrap().splice(1..1, priority_rules);
             let proxies = value["ProxyConfigs"].as_array_mut().unwrap();
             let mut second = proxies[0].clone();
             second["Id"] = json!(proxy_id);
-            second["Name"] = json!("UDP");
+            second["Name"] = json!(format!("App SSH {proxy_id}"));
             second["Port"] = json!(secondary.to_string());
             proxies.push(second);
         }
@@ -771,17 +770,17 @@ impl Drop for RedirectState {
 mod tests {
     use super::*;
     #[test]
-    fn game_and_voice_have_distinct_udp_ports() {
+    fn game_and_voice_have_distinct_tcp_and_udp_ports() {
         let apps = ["Discord.exe","DeadByDaylight-Win64-Shipping.exe","Steam.exe"].map(String::from);
         let profile = domain_profile_with_app_routes(&apps,&[],"127.0.0.1",1080,"client.exe",
             &[(1081,apps[..1].to_vec()),(1082,apps[1..2].to_vec())]).unwrap();
         for (i,name) in apps[..2].iter().enumerate() {
             let rule = profile["ProxyRules"].as_array().unwrap().iter().find(|r|r["ProcessName"]==name.to_lowercase()).unwrap();
-            assert_eq!(rule["Protocol"],"UDP");
+            assert_eq!(rule["Protocol"],"BOTH");
             assert_eq!(rule["ProxyConfigId"],i+2);
             assert_eq!(profile["ProxyConfigs"][i+1]["Port"],(1081+i).to_string());
         }
-        assert!(!profile["ProxyRules"].as_array().unwrap().iter().any(|r|r["Protocol"]=="UDP" && r["ProcessName"].as_str().unwrap().contains("steam.exe")));
+        assert!(!profile["ProxyRules"].as_array().unwrap().iter().any(|r|r["ProxyConfigId"]!=1 && r["ProcessName"].as_str().unwrap().contains("steam.exe")));
     }
 
     #[test]
@@ -792,7 +791,7 @@ mod tests {
         profile["SecretTunnelSystemDns"]=true.into();
         let guard=guard_profile(profile).unwrap();let rules=guard["ProxyRules"].as_array().unwrap();
         assert_eq!(rules[0]["Action"],"DIRECT"); // Own SSH transport.
-        assert_eq!(rules[1]["Protocol"],"UDP");assert_eq!(rules[1]["ProxyConfigId"],2);
+        assert_eq!(rules[1]["Protocol"],"BOTH");assert_eq!(rules[1]["ProxyConfigId"],2);
         assert_eq!(rules[2]["ProcessName"],"dorion.exe");assert_eq!(rules[2]["Action"],"PROXY");
         assert_eq!(rules[3]["Name"],"Domain direct");
     }
@@ -973,7 +972,7 @@ mod tests {
         assert!(domain_profile(&[], &rules, "127.0.0.1", 1080, "client.exe").is_ok());
     }
     #[test]
-    fn marked_windows_app_gets_only_a_udp_override_after_domain_rules() {
+    fn marked_windows_app_uses_its_own_route_before_domain_rules() {
         let apps = ["Dorion.exe", "Firefox.exe"].map(str::to_owned);
         let marked = ["dorion.EXE", "unselected.exe"].map(str::to_owned);
         let domains = [DomainRule {
@@ -981,10 +980,11 @@ mod tests {
             enabled: true, action: DomainAction::Direct,
         }];
         let p = domain_profile_with_priority_udp(&apps, &domains, "127.0.0.1", 1080, "client.exe", Some((1081, &marked))).unwrap();
-        assert_eq!(p["ProxyRules"][1]["Action"], "DIRECT");
-        assert_eq!(p["ProxyRules"][2]["ProcessName"], "dorion.exe");
-        assert_eq!(p["ProxyRules"][2]["Protocol"], "UDP");
-        assert_eq!(p["ProxyRules"][2]["ProxyConfigId"], 2);
+        assert_eq!(p["ProxyRules"][0]["Name"], "Transport bypass");
+        assert_eq!(p["ProxyRules"][1]["ProcessName"], "dorion.exe");
+        assert_eq!(p["ProxyRules"][1]["Protocol"], "BOTH");
+        assert_eq!(p["ProxyRules"][1]["ProxyConfigId"], 2);
+        assert_eq!(p["ProxyRules"][2]["Action"], "DIRECT");
         assert_eq!(p["ProxyRules"][3]["ProcessName"], "dorion.exe;firefox.exe");
         assert_eq!(p["ProxyRules"][3]["Protocol"], "BOTH");
         assert_eq!(p["ProxyRules"][3]["ProxyConfigId"], 1);

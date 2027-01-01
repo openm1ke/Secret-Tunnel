@@ -202,6 +202,7 @@ function App() {
   const [appEditEpoch, setAppEditEpoch] = useState(0);
   const [appApplyState, setAppApplyState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [appApplyError, setAppApplyError] = useState("");
+  const [routeEditSession, setRouteEditSession] = useState<number | null>(null);
   const latestAppEdit = useRef(0);
   function applicationChanged() { setAppApplyState("saving"); setAppEditEpoch(value => value + 1); }
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
@@ -241,6 +242,7 @@ function App() {
   const { phase, title: connectionTitle } = connectionView(status, busy, fresh);
   const { target } = connectionRoute(status, config);
   const connected = fresh && status.state === "running";
+  const pendingRoutes = connected && routeEditSession === (status.started_at ?? 0);
   const sessionActive = sessionInProgress(status.state);
   const isMac = redirect.platform === "macos";
   // Before the first status arrives the browser's guess names the device.
@@ -422,6 +424,7 @@ function App() {
       remaining.push({ patterns: app.patterns, game });
     }
     applicationChanged();
+    setRouteEditSession(connected ? status.started_at ?? 0 : null);
     updateSettings("priority_udp_processes", []);
     updateSettings("app_udp_routes", remaining);
   }
@@ -990,15 +993,16 @@ function App() {
               {appsError && <div className="notice bad" role="alert">{translateMessage(appsError)}</div>}
               <div className="appApplyState" data-state={appApplyState} role="status">
                 <span>{appApplyState === "saving" ? t("Применяем изменения…") : appApplyState === "error" ? t("Не удалось применить изменения")
+                  : pendingRoutes ? t("Правила сохранены. Для смены SSH переподключите туннель.")
                   : appApplyState === "saved" ? t("Изменения применены") : t("Выбор применяется автоматически")}</span>
                 {appApplyState === "error" ? <>
                   <span>{displayMessage(appApplyError)}</span>
                   <button disabled={busy !== null} onClick={applicationChanged}>{t("Повторить применение")}</button>
-                </> : redirect.running && <span>{t("Правила действуют для новых соединений.")}</span>}
+                </> : redirect.running && !pendingRoutes && <span>{t("Правила действуют для новых соединений.")}</span>}
               </div>
 
               {showPriorityChoices && (
-                <p className="fieldNote">{t("Для каждого отмеченного приложения создаётся отдельный SSH для UDP. Выберите «Голос и видео» или «Игра». До 8 приложений. После изменения перезапустите туннель.")}</p>
+                <p className="fieldNote">{t("«Голос и видео» и «Игра» выделяют каждому приложению свой SSH для TCP и UDP. До 8 приложений. После изменения переподключите туннель.")}</p>
               )}
               </div>
               {appView === "table" ? (

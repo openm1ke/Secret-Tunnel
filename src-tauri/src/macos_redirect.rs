@@ -156,8 +156,7 @@ pub(crate) fn profile_with_app_routes(
     let mut seen = std::collections::HashSet::new();
     for id in ids.iter().filter(|id| seen.insert(id.to_ascii_lowercase())) {
         if let Some(index) = routes.iter().position(|(_, ids)| ids.iter().any(|marked| marked.eq_ignore_ascii_case(id))) {
-            rules.push(rule(id, "UDP", &proxy_id(index)));
-            rules.push(rule(id, "TCP", PROXY_ID));
+            rules.push(rule(id, "BOTH", &proxy_id(index)));
         } else {
             rules.push(rule(id, if udp { "BOTH" } else { "TCP" }, PROXY_ID));
         }
@@ -171,7 +170,7 @@ pub(crate) fn profile_with_app_routes(
         "host": host, "port": port, "sendDomain": false});
     let mut proxies = vec![proxy(PROXY_ID, "SSH SOCKS", port)];
     for (i,(port,_)) in routes.iter().enumerate() {
-        proxies.push(proxy(&proxy_id(i), "UDP", *port));
+        proxies.push(proxy(&proxy_id(i), "App SSH", *port));
     }
     Ok(json!({"name": "Secret Tunnel", "dnsEnabled": false,
         "proxyConfigs": proxies, "proxyRules": rules}))
@@ -1636,10 +1635,10 @@ mod tests {
         let rules = &value["proxyRules"];
         assert_eq!(proxies.as_array().unwrap().len(),3);
         assert_eq!(rules[1]["action"],proxies[1]["id"]);
-        assert_eq!(rules[3]["action"],proxies[1]["id"]);
-        assert_eq!(rules[5]["action"],proxies[2]["id"]);
-        assert_eq!(rules[7]["action"],proxies[0]["id"]);
-        assert_eq!(rules[7]["protocol"],"BOTH");
+        assert_eq!(rules[2]["action"],proxies[1]["id"]);
+        assert_eq!(rules[3]["action"],proxies[2]["id"]);
+        assert_eq!(rules[4]["action"],proxies[0]["id"]);
+        for i in 1..=4 { assert_eq!(rules[i]["protocol"],"BOTH"); }
         assert!(profile_with_app_routes(&ids,&[],"127.0.0.1",1080,true,&[routes[0].clone(),routes[0].clone()]).is_err());
     }
 
@@ -1651,7 +1650,7 @@ mod tests {
     fn saved_guard_reconstructs_only_local_proxies_and_exact_rules() {
         let value=saved_guard();
         let profile=value.profile().unwrap();
-        assert_eq!(profile["proxyRules"][1]["protocol"],"UDP");
+        assert_eq!(profile["proxyRules"][1]["protocol"],"BOTH");
         assert_eq!(profile["proxyConfigs"][1]["port"],1081);
         assert_eq!(profile["dnsEnabled"],false,"upstream DNS proxy is not DNS-over-SSH");
         let encoded=serde_json::to_string(&value).unwrap();
@@ -1729,19 +1728,16 @@ mod tests {
         assert_eq!(embedded["proxyRules"].as_array().unwrap().len(), 3);
     }
     #[test]
-    fn only_marked_udp_uses_the_second_proxy() {
+    fn marked_tcp_and_udp_use_the_second_proxy() {
         let ids = ["com.hnc.Discord", "com.hnc.Discord.helper.Renderer", "org.example.App"].map(str::to_owned);
         let p = profile_with_priority_udp(&ids, &[], "127.0.0.1", 1080, true, Some((1081, &ids[..2]))).unwrap();
         let rules = p["proxyRules"].as_array().unwrap();
-        for pair in rules[1..5].chunks_exact(2) {
-            assert_eq!(pair[0]["processNames"], pair[1]["processNames"]);
-            assert_eq!(pair[0]["protocol"], "UDP");
-            assert_eq!(pair[0]["action"], PRIORITY_UDP_PROXY_ID);
-            assert_eq!(pair[1]["protocol"], "TCP");
-            assert_eq!(pair[1]["action"], PROXY_ID);
+        for rule in &rules[1..3] {
+            assert_eq!(rule["protocol"], "BOTH");
+            assert_eq!(rule["action"], PRIORITY_UDP_PROXY_ID);
         }
-        assert_eq!(rules[5]["protocol"], "BOTH");
-        assert_eq!(rules[5]["action"], PROXY_ID);
+        assert_eq!(rules[3]["protocol"], "BOTH");
+        assert_eq!(rules[3]["action"], PROXY_ID);
         assert_eq!(p["proxyConfigs"][1]["port"], 1081);
         assert!(profile_with_priority_udp(&ids, &[], "127.0.0.1", 1080, false, Some((1081, &ids[..2]))).is_err());
         assert!(profile_with_priority_udp(&ids, &[], "127.0.0.1", 1080, true, Some((1080, &ids[..2]))).is_err());

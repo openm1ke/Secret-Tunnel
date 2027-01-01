@@ -55,6 +55,8 @@ pub enum Channel {
     #[default]
     Unknown,
     Main,
+    // Keep the existing serialized channel ID for older clients. On desktop
+    // this identifies the application's dedicated SSH for either protocol.
     PriorityUdp,
 }
 
@@ -459,6 +461,17 @@ pub struct Observation {
     finished: bool,
 }
 impl Observation {
+    pub(crate) fn set_channel(&self, channel: Channel) {
+        let mut state = self.journal.state.lock().unwrap();
+        if state.session == self.session && state.capture == self.capture && state.active
+            && self.journal.enabled.load(Ordering::Relaxed)
+        {
+            if let Some(event) = state.events.iter_mut().find(|e| e.id == self.id) {
+                event.channel = channel;
+            }
+        }
+    }
+
     pub fn target(&self, destination: &str, requested: Option<&str>, name: Option<NameEvidence>) {
         let mut state = self.journal.state.lock().unwrap();
         if state.session != self.session

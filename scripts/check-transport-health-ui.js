@@ -30,13 +30,13 @@ async page => {
   await detail.getByText('Маршрут сеанса: Entry → Exit',{exact:true}).waitFor();
   if ((await detail.innerText()).includes('Edited profile')) throw new Error('Configured profile replaced the running route');
   await detail.getByText('7200 с назад',{exact:true}).waitFor();
-  await page.getByRole('heading',{name:'Отдельный SSH для UDP',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Отдельный SSH приложения',exact:true}).waitFor();
   await detail.getByText('Нет данных в этом сеансе',{exact:true}).waitFor();
   await detail.screenshot({path:'output/playwright/transport-health-light.png'});
   await page.evaluate(() => {window.__transportFixture.transport_health.heartbeat='stale';window.__transportFixture.transport_health.rtt_ms=null;});
   await detail.getByText('Нет свежего подтверждения',{exact:true}).waitFor();
   await page.evaluate(() => {window.__transportFixture.priority_udp_health=null;window.__transportFixture.priority_udp_ssh={separate:false,error:'Fixture failure'};});
-  await page.getByRole('heading',{name:'Отдельный SSH для UDP',exact:true}).waitFor({state:'detached'});
+  await page.getByRole('heading',{name:'Отдельный SSH приложения',exact:true}).waitFor({state:'detached'});
   await page.evaluate(() => {window.__transportFixture.state='stopped';});
   await detail.waitFor({state:'detached'});
   await page.evaluate(() => localStorage.setItem('secret-tunnel.appearance','dark'));
@@ -51,5 +51,5 @@ async page => {
   await detail.getByText('No data in this session',{exact:true}).waitFor();
   await detail.screenshot({path:'output/playwright/transport-health-en.png'});
   if(errors.length) throw new Error(errors.join('\n'));
-  return 'PASS: actual session route, idle payload, independent UDP channel, stale heartbeat/agent telemetry, fallback, stop, light/dark and English; native IPC mocked.';
+  return 'PASS: actual session route, idle payload, dedicated app SSH, stale heartbeat/agent telemetry, fallback, stop, light/dark and English; native IPC mocked.';
 }

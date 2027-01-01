@@ -48,7 +48,7 @@ export default function TransportHealth({ main, priority, route }: {
     {route.length > 0 && <p className="fieldNote">{t("Маршрут сеанса: {0}", route.join(" → "))}</p>}
     <div className="transportChannels">
       <Channel label={t("Основной SSH")} snapshot={main} />
-      {priority && <Channel label={t("Отдельный SSH для UDP")} snapshot={priority} />}
+      {priority && <Channel label={t("Отдельный SSH приложения")} snapshot={priority} />}
     </div>
     <p className="fieldNote">{t("Heartbeat проверяет ответ агента, а не доступность сайтов. Время данных учитывает все потоки туннеля, включая проверки. Простой без данных — нормальное состояние.")}</p>
   </details>;

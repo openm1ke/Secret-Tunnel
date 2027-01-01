@@ -58,13 +58,13 @@ export default function ConnectionHealth({
       <div className="connectionLayers" role="status">
         <span>SSH <strong>{ssh}</strong></span>
         <span>{t("Перехват ")}<strong>{interception}</strong></span>
-        {priorityUdp && <span>{t("UDP отмеченных приложений ")}<strong>{!interceptionRunning ? t("Включите перехват")
-          : !priorityUdp.separate && !priorityUdp.error ? t("Ожидание UDP")
+        {priorityUdp && <span>{t("TCP и UDP приложений ")}<strong>{!interceptionRunning ? t("Включите перехват")
+          : !priorityUdp.separate && !priorityUdp.error ? t("Подключаем отдельный SSH…")
           : (priorityUdp.requested ?? 0) > 1 ? t("Отдельные SSH · {0} из {1}", priorityUdp.connected ?? 0, priorityUdp.requested ?? 0)
           : priorityUdp.separate ? t("Отдельный SSH") : t("Основной SSH")}</strong></span>}
       </div>
       <RecoveryStatus recovery={recovery}/>
-      {priorityUdp?.error && <p className="fieldNote" title={priorityUdp.error}>{(priorityUdp.requested ?? 0) > 1 ? t("Для части приложений отдельный SSH недоступен. Их новые UDP-соединения идут через основной SSH.") : t("Второй SSH недоступен. При включённом перехвате новые UDP-соединения отмеченных приложений используют основной туннель.")}</p>}
+      {priorityUdp?.error && <p className="fieldNote" title={priorityUdp.error}>{(priorityUdp.requested ?? 0) > 1 ? t("У части приложений новые TCP-соединения и UDP временно идут через основной SSH. Восстанавливаем отдельные соединения.") : t("Восстанавливаем отдельный SSH. Новые TCP-соединения и UDP временно идут через основной SSH.")}</p>}
       {interceptionError && <p className="connectionError">{translateMessage(interceptionError)}</p>}
       {directWarning && <p className="fieldNote">{translateMessage(directWarning)}</p>}
       {connected && transportHealth && <TransportHealth main={transportHealth} priority={priorityHealth} route={route || []} />}

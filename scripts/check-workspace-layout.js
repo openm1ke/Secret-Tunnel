@@ -104,6 +104,9 @@ async page => {
               assert(!await modes.nth(0).isChecked(),'game replaces media');
               await modes.nth(2).check();
               await page.waitForFunction(()=>window.__editorFixture.config.settings.app_udp_routes?.length===2);
+              await page.getByText('Правила сохранены. Для смены SSH переподключите туннель.', {exact:true}).waitFor();
+              await page.evaluate(()=>{window.__editorFixture.statusOverride.started_at+=1;});
+              await page.getByText('Правила действуют для новых соединений.', {exact:true}).waitFor();
             }
             const gap=await page.locator('.appGrid').evaluate(el=>el.getBoundingClientRect().top-el.previousElementSibling.getBoundingClientRect().bottom);
             assert(gap<45,'unused vertical space above apps: '+gap);

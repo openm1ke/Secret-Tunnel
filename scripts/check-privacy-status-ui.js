@@ -40,7 +40,7 @@ async page => {
   await panel.getByText('Ключ хоста не проверен',{exact:true}).waitFor();
   const udpCipher = panel.getByText('aes128-gcm@openssh.com',{exact:true});
   if (await udpCipher.isVisible()) throw new Error('Cipher details initially expanded');
-  await panel.getByRole('region',{name:'Параметры второго SSH'}).getByText('Алгоритмы SSH',{exact:true}).click();
+  await panel.getByRole('region',{name:'Параметры отдельного SSH'}).getByText('Алгоритмы SSH',{exact:true}).click();
   await panel.getByText('aes128-gcm@openssh.com',{exact:true}).waitFor();
   await panel.getByText('fixture UDP timeout',{exact:true}).waitFor();
   await panel.getByText('Имя первого SSH-сервера разрешается на устройстве до подключения туннеля.',{exact:true}).waitFor();

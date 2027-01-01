@@ -123,9 +123,9 @@ export default function PrivacyPanel({ status, redirect, sampledAt, latest, onCh
     </section>
     <div className="privacyGrid">
       <section className="privacyCard"><Encryption label={t("Основной SSH")} security={security}/></section>
-      <section className="privacyCard"><h3>{t("Отдельный SSH для UDP")}</h3><p className="privacyValue">{!connected ? t("Нет данных в этом сеансе") : status.priority_udp_ssh?.separate ? t("Работает") : status.priority_udp_ssh && !status.priority_udp_ssh.error ? t("Ожидание UDP") : t("Основной SSH")}</p>
-        {connected && status.priority_udp_ssh?.separate && <Encryption label={t("Параметры второго SSH")} security={status.priority_udp_security}/>}
-        {connected && status.priority_udp_ssh?.error && <p className="privacyCaution">{t("Второй SSH недоступен. UDP использует основной туннель.")}</p>}
+      <section className="privacyCard"><h3>{t("Отдельный SSH приложения")}</h3><p className="privacyValue">{!connected ? t("Нет данных в этом сеансе") : status.priority_udp_ssh?.separate ? t("Работает") : status.priority_udp_ssh && !status.priority_udp_ssh.error ? t("Подключаем отдельный SSH…") : t("Основной SSH")}</p>
+        {connected && status.priority_udp_ssh?.separate && <Encryption label={t("Параметры отдельного SSH")} security={status.priority_udp_security}/>}
+        {connected && status.priority_udp_ssh?.error && <p className="privacyCaution">{t("При сбое отдельного SSH новые TCP-соединения и UDP временно идут через основной SSH.")}</p>}
       </section>
     </div>
     <footer><button className="ghost" onClick={onApplications}>{t("Приложения")}</button><button className="ghost" onClick={onSettings}>{t("Настройки")}</button></footer>

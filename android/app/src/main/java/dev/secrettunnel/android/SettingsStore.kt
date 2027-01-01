@@ -50,7 +50,7 @@ data class UdpWindow(val kib: Int, val slots: Int) {
 data class SshSettings(
     val cipher: String = "auto",
     val smallQueue: Boolean = false,
-    val qos: String = "balanced",
+    val qos: String = "throughput",
     val priorityUdpSsh: Boolean = false,
 ) {
     init {
@@ -70,7 +70,7 @@ data class SshSettings(
     companion object {
         fun fromJson(value: JSONObject) = SshSettings(
             value.optString("cipher", "auto"), value.optBoolean("smallQueue", false),
-            value.optString("qos", "balanced"), value.optBoolean("priorityUdpSsh", false),
+            value.optString("qos", "throughput"), value.optBoolean("priorityUdpSsh", false),
         )
     }
 }
@@ -90,6 +90,7 @@ data class ProxyProfile(val id:String, val name:String, val serverId:String, val
 data class TunnelSession(val route:List<SshEndpoint>, val socksPort:Int, val packages:Set<String>,
     val udpReceive:UdpWindow?, val udpAgentReceive:UdpWindow?, val ssh:SshSettings,
     val priorityUdpPackages:Set<String> = emptySet(),
+    val gamePackages:Set<String> = emptySet(),
     val protectedPackages:Set<String> = emptySet(),
     val backupRoute:List<SshEndpoint>? = null, val dnsResolver:String = DEFAULT_DNS_RESOLVER, val dnsDomainsSelected:Boolean = false, val dnsTlsName:String = "", val dnsTlsPort:Int = 853)
 
@@ -171,6 +172,9 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
     var protectedPackages: Set<String>
         get() = prefs.getStringSet("protected_packages", emptySet())!!.toSet()
         set(value) { prefs.edit().putStringSet("protected_packages", value.toSet()).apply() }
+    var gamePackages: Set<String>
+        get() = prefs.getStringSet("game_packages", emptySet())!!.toSet()
+        set(value) { prefs.edit().putStringSet("game_packages", value.toSet()).apply() }
     var priorityUdpPackages: Set<String>
         get() = prefs.getStringSet("priority_udp_packages", emptySet())!!.toSet()
         set(value) { prefs.edit().putStringSet("priority_udp_packages", value.toSet()).apply() }
@@ -300,6 +304,7 @@ class SettingsStore(private val context:Context, private val profileId:String?=n
         val tuning=tuning
         return TunnelSession(route,proxy.port,selected,tuning.udpReceive,tuning.udpAgentReceive,tuning.ssh,
             priorityUdpPackages = priorityUdpPackages.intersect(selected),
+            gamePackages = gamePackages.intersect(selected),
             protectedPackages = protectedPackages.intersect(selected), backupRoute = backup, dnsResolver=normalizeDnsResolver(dnsResolver), dnsDomainsSelected=dnsDomainsSelected, dnsTlsName=dnsTlsName, dnsTlsPort=dnsTlsPort)
     }
     fun hasKey()=prefs.contains(scoped("key_cipher"))

@@ -224,9 +224,13 @@ class VpnFixtureTest {
         val store = SettingsStore(context)
         val previousProtection = store.protectedPackages
         val previousPriority = store.priorityUdpPackages
+        val previousGames = store.gamePackages
+        val previousPackages = store.packages
+        val multi = InstrumentationRegistry.getArguments().getString("twoAppProbe") == "true"
+        assumeTrue(!multi || context.packageName.endsWith(".testbuild"))
         val previousTuning = store.tuning
         val protect = InstrumentationRegistry.getArguments().getString("protectProbe") == "true"
-        val priority = InstrumentationRegistry.getArguments().getString("priorityProbe") == "true"
+        val priority = multi || InstrumentationRegistry.getArguments().getString("priorityProbe") == "true"
         assumeTrue(!priority || android.os.Build.VERSION.SDK_INT >= 29)
         store.snapshot() // fail with an actionable fixture error
         val recordObservations=InstrumentationRegistry.getArguments().getString("recordObservations")=="true"
@@ -239,8 +243,10 @@ class VpnFixtureTest {
         try {
             if (protect) store.protectedPackages = store.packages
             if (priority) {
-                store.priorityUdpPackages = store.packages
-                store.tuning = previousTuning.copy(ssh = previousTuning.ssh.copy(qos = "voice", priorityUdpSsh = true))
+                if (multi) store.packages = setOf("dev.secrettunnel.probe","dev.secrettunnel.directprobe")
+                store.gamePackages = if (multi) setOf("dev.secrettunnel.directprobe") else emptySet()
+                store.priorityUdpPackages = store.packages - store.gamePackages
+                store.tuning = Tuning()
             }
             instrumentation.runOnMainSync {
                 views(activity.window.decorView).filterIsInstance<Button>().first { it.text.toString() == "Подключить" }.performClick()
@@ -256,6 +262,13 @@ class VpnFixtureTest {
             if (protect) assertEquals(store.packages.size, TunnelVpnService.protectedCount)
             if (priority) assertTrue("Second SSH failed to start",
                 JSONObject(NativeBridge.status()).optJSONObject("priority_udp_ssh")?.optBoolean("separate") == true)
+            if (multi) {
+                val status = JSONObject(NativeBridge.status())
+                val ports = status.getJSONObject("priority_udp_ssh").getJSONArray("ports")
+                assertEquals(2, ports.length())
+                assertNotEquals(ports.getInt(0), ports.getInt(1))
+                assertEquals(3, status.getJSONObject("transport").getInt("ssh_channels"))
+            }
             if(InstrumentationRegistry.getArguments().getString("injectEngineCrash")=="true"){
                 val engine=TunnelVpnService()
                 assertTrue(engine.TProxyIsRunning())
@@ -290,6 +303,8 @@ class VpnFixtureTest {
             if (protect) store.protectedPackages = previousProtection
             if (priority) {
                 store.priorityUdpPackages = previousPriority
+                store.gamePackages = previousGames
+                if (multi) store.packages = previousPackages
                 store.tuning = previousTuning
             }
             instrumentation.runOnMainSync { activity.finish() }

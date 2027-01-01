@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, Eye, EyeOff, Globe, Laptop, Palette, RefreshCcw, Save, Shield, Waypoints } from "lucide-react";
-import { AppSettings, SshTuning, balancedTcpBudget, voiceTcpBudget, defaultSshTuning } from "./appModel";
+import { AppSettings, SshTuning, defaultSshTuning } from "./appModel";
 import DnsSettings, { DnsSupportCheck, validDnsPolicy, windowsSystemDnsStatus } from "./DnsSettings";
 import { SettingLabel, UdpWindowField } from "./SettingsFields";
 import type { useDesktopState } from "./hooks/useDesktopState";
@@ -20,7 +20,6 @@ export default function SettingsPanel({ desktop, appearance, setAppearance, acce
   const isMac = redirect.platform === "macos";
   const redirectSupported = isMac || redirect.platform === "windows";
   const windowsRouteMode = settingsDraft.windows_route_mode ?? "selected";
-  const callPriority = settingsDraft.ssh_tuning?.tcp_interactive_bytes;
   const valid = validDnsPolicy(settingsDraft.dns);
 
   return <section className="panel settingsPanel">
@@ -149,24 +148,7 @@ export default function SettingsPanel({ desktop, appearance, setAppearance, acce
                 <option value="small">{t("Уменьшенная · 1 МиБ · для тестов")}</option>
               </select>
             </label>
-            <label>
-              <SettingLabel hint={t("Во время звонков туннель придерживает загрузки, чтобы голос не прерывался. «Голос» придерживает сильнее, «Максимальная скорость» не придерживает и отключает контроль очереди.")}>{t("Приоритет звонков")}</SettingLabel>
-              <select value={callPriority === undefined ? balancedTcpBudget : callPriority ?? 0} onChange={(event) => updateSettings("ssh_tuning", { ...defaultSshTuning, ...settingsDraft.ssh_tuning, tcp_interactive_bytes: Number(event.target.value) || null })}>
-                <option value={balancedTcpBudget}>{t("Сбалансированный (рекомендуется)")}</option>
-                <option value={voiceTcpBudget}>{t("Голос")}</option>
-                <option value={0}>{t("Максимальная скорость")}</option>
-              </select>
-            </label>
-            {redirectSupported && callPriority === voiceTcpBudget && (
-              <>
-                <label className="checkboxLine">
-                  <input type="checkbox" checked={settingsDraft.priority_udp_ssh ?? false}
-                    onChange={(event) => updateSettings("priority_udp_ssh", event.target.checked)} />
-                  <span>{t("Отдельный SSH для UDP")}</span>
-                </label>
-                <p className="fieldNote">{t("Отделяет UDP отмеченных приложений от фонового трафика. Выберите приложения во вкладке «Приложения», затем переподключите туннель.")}</p>
-              </>
-            )}
+            <p className="fieldNote">{t("Основной SSH работает на максимальной скорости. Для звонков и игр выберите приложения во вкладке «Приложения».")}</p>
             <UdpWindowField title={t("UDP · загрузка")} value={settingsDraft.udp_receive_window}
               hint={t("Сколько UDP-данных одного соединения туннель принимает без подтверждения. Больше окно — быстрее видео, звонки и QUIC на дальних маршрутах, но больше памяти. «По умолчанию» — 1 МиБ, у старого агента меньше.")}
               onChange={(value) => updateSettings("udp_receive_window", value)} />

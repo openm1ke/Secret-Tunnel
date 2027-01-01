@@ -118,6 +118,14 @@ pub(crate) fn profile_with_priority_udp(
     udp: bool,
     priority_udp: Option<(u16, &[String])>,
 ) -> Result<Value, String> {
+    let routes = priority_udp.map(|(p, ids)|vec![(p,ids.to_vec())]).unwrap_or_default();
+    profile_with_app_routes(ids, domains, host, port, udp, &routes)
+}
+
+pub(crate) fn profile_with_app_routes(
+    ids: &[String], domains: &[secret_tunnel_routing::DomainRule], host: &str,
+    port: u16, udp: bool, routes: &[(u16,Vec<String>)],
+) -> Result<Value,String> {
     validate_ids(ids)?;
     if ids.is_empty() {
         return Err("Выберите хотя бы одно приложение".into());
@@ -132,7 +140,10 @@ pub(crate) fn profile_with_priority_udp(
     {
         return Err("Перехват требует локальный SOCKS на loopback-адресе".into());
     }
-    if priority_udp.is_some_and(|(secondary, _)| !udp || secondary == 0 || secondary == port) {
+    let mut ports = HashSet::from([port]);
+    for (_, patterns) in routes { validate_ids(patterns)?; }
+    let proxy_id = |index:usize| if index==0 { PRIORITY_UDP_PROXY_ID.to_owned() } else { format!("secret-tunnel-udp-{index}") };
+    if routes.len()>8 || routes.iter().any(|(secondary, _)| !udp || *secondary == 0 || !ports.insert(*secondary)) {
         return Err("Для второго SSH нужен отдельный локальный SOCKS".into());
     }
     let rule = |process: &str, protocol: &str, action: &str| {
@@ -144,8 +155,8 @@ pub(crate) fn profile_with_priority_udp(
     let mut rules = vec![rule(&BYPASS.join(";"), "BOTH", "DIRECT")];
     let mut seen = std::collections::HashSet::new();
     for id in ids.iter().filter(|id| seen.insert(id.to_ascii_lowercase())) {
-        if priority_udp.is_some_and(|(_, ids)| ids.iter().any(|marked| marked.eq_ignore_ascii_case(id))) {
-            rules.push(rule(id, "UDP", PRIORITY_UDP_PROXY_ID));
+        if let Some(index) = routes.iter().position(|(_, ids)| ids.iter().any(|marked| marked.eq_ignore_ascii_case(id))) {
+            rules.push(rule(id, "UDP", &proxy_id(index)));
             rules.push(rule(id, "TCP", PROXY_ID));
         } else {
             rules.push(rule(id, if udp { "BOTH" } else { "TCP" }, PROXY_ID));
@@ -156,11 +167,11 @@ pub(crate) fn profile_with_priority_udp(
         }
     }
     rules.push(rule("*", "BOTH", "DIRECT"));
-    let proxy = |id, name, port| json!({"id": id, "name": name, "type": "socks5",
+    let proxy = |id: &str, name: &str, port: u16| json!({"id": id, "name": name, "type": "socks5",
         "host": host, "port": port, "sendDomain": false});
     let mut proxies = vec![proxy(PROXY_ID, "SSH SOCKS", port)];
-    if let Some((port, _)) = priority_udp {
-        proxies.push(proxy(PRIORITY_UDP_PROXY_ID, "UDP", port));
+    for (i,(port,_)) in routes.iter().enumerate() {
+        proxies.push(proxy(&proxy_id(i), "UDP", *port));
     }
     Ok(json!({"name": "Secret Tunnel", "dnsEnabled": false,
         "proxyConfigs": proxies, "proxyRules": rules}))
@@ -230,8 +241,7 @@ pub struct Plan {
     pub host: String,
     pub port: u16,
     pub udp: bool,
-    pub priority_udp_port: Option<u16>,
-    pub priority_udp_processes: Vec<String>,
+    pub app_routes: Vec<(u16,Vec<String>)>,
     /// Add programs the selected applications start, while running.
     pub follow: bool,
     /// Keep extension rules when the owning GUI disappears. System DNS is separate.
@@ -250,17 +260,22 @@ struct SavedGuard {
     udp: bool,
     priority_udp_port: Option<u16>,
     priority_udp_processes: Vec<String>,
+    #[serde(default)]
+    app_routes: Vec<(u16, Vec<String>)>,
 }
 impl SavedGuard {
+    fn routes(&self) -> Vec<(u16, Vec<String>)> {
+        if self.app_routes.is_empty() {
+            self.priority_udp_port.map(|port|vec![(port,self.priority_udp_processes.clone())]).unwrap_or_default()
+        } else { self.app_routes.clone() }
+    }
     fn profile(&self) -> Result<Value, String> {
         if self.schema != 1 { return Err("Неизвестный формат сохранённой защиты macOS".into()); }
         validate_ids(&self.priority_udp_processes)?;
-        profile_with_priority_udp(&self.ids, &[], &self.host, self.port, self.udp,
-            self.priority_udp_port.map(|port| (port, self.priority_udp_processes.as_slice())))
+        profile_with_app_routes(&self.ids, &[], &self.host, self.port, self.udp, &self.routes())
     }
     fn plan(self) -> Plan {
-        Plan { ids:self.ids, host:self.host, port:self.port, udp:self.udp,
-            priority_udp_port:self.priority_udp_port, priority_udp_processes:self.priority_udp_processes,
+        Plan { app_routes:self.routes(), ids:self.ids, host:self.host, port:self.port, udp:self.udp,
             follow:false, preserve_on_exit:true, observations:None }
     }
 }
@@ -638,7 +653,7 @@ impl RedirectState {
         let mut ids=plan.ids.clone();
         ids.extend(self.followed.iter().map(|f|f.rule.clone()));
         let record=SavedGuard { schema:1, ids, host:plan.host.clone(),port:plan.port,udp:plan.udp,
-            priority_udp_port:plan.priority_udp_port,priority_udp_processes:plan.priority_udp_processes.clone() };
+            priority_udp_port:None,priority_udp_processes:vec![],app_routes:plan.app_routes.clone() };
         record.profile()?;
         secret_tunnel_session_control::storage::replace(&path,&serde_json::to_vec(&record).map_err(|e|e.to_string())?)
             .map_err(|e|format!("Не удалось сохранить защиту macOS: {e}"))
@@ -659,13 +674,13 @@ impl RedirectState {
     }
 
     /// Replace stale local ports without clearing extension rules between sessions.
-    pub fn refresh_transport(&mut self,host:&str,port:u16,priority:Option<u16>) -> Result<(),String> {
+    pub fn refresh_transport(&mut self,host:&str,port:u16,routes:Vec<(u16,Vec<String>)>) -> Result<(),String> {
         if !self.guard && self.child.is_none() { return Ok(()); }
         let plan=self.plan.as_mut().ok_or("Не найден сохранённый план перехвата")?;
-        if self.child.is_some() && plan.host == host && plan.port == port && plan.priority_udp_port == priority {
+        if self.child.is_some() && plan.host == host && plan.port == port && plan.app_routes == routes {
             return self.recheck_capture().map_err(|e| e.to_string());
         }
-        plan.host=host.into();plan.port=port;plan.priority_udp_port=priority;
+        plan.host=host.into();plan.port=port;plan.app_routes=routes;
         if self.child.is_none() {
             let value=self.profile()?;
             self.save_guard()?;
@@ -822,9 +837,8 @@ impl RedirectState {
         let plan = self.plan.as_ref().ok_or("Перехват не настроен")?;
         let mut ids = plan.ids.clone();
         ids.extend(self.followed.iter().map(|f| f.rule.clone()));
-        profile_with_priority_udp(
-            &ids, &[], &plan.host, plan.port, plan.udp,
-            plan.priority_udp_port.map(|port| (port, plan.priority_udp_processes.as_slice())),
+        profile_with_app_routes(
+            &ids, &[], &plan.host, plan.port, plan.udp, &plan.app_routes,
         )
     }
 
@@ -864,7 +878,7 @@ impl RedirectState {
         if let Some(stdout) = child.stdout.take() {
             #[cfg(feature = "macos-discord-udp-test")]
             let trace_discord = discord_trace_enabled()
-                || self.plan.as_ref().is_some_and(|p| p.priority_udp_port.is_some());
+                || self.plan.as_ref().is_some_and(|p| !p.app_routes.is_empty());
             let progress = self.progress.clone();
             let logs = logs.clone();
             let direct = self.direct.clone();
@@ -1579,11 +1593,11 @@ mod tests {
         state.child = Some(std::process::Command::new("/bin/cat")
             .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
         let pid = state.child.as_ref().unwrap().id();
-        state.refresh_transport("127.0.0.1", 1080, Some(1081)).unwrap();
+        state.refresh_transport("127.0.0.1", 1080, saved_guard().routes()).unwrap();
         let child = state.child.take().unwrap();
         assert_eq!(child.id(), pid);
         assert_eq!(child.wait_with_output().unwrap().stdout, b"verify\n");
-        state.refresh_transport("127.0.0.1", 1080, Some(1081)).unwrap();
+        state.refresh_transport("127.0.0.1", 1080, saved_guard().routes()).unwrap();
         assert!(state.child.is_none());
     }
 
@@ -1613,9 +1627,25 @@ mod tests {
         assert!(progress.ready && !progress.recovering);
     }
 
+    #[test]
+    fn separate_media_and_game_keep_background_on_main() {
+        let ids = ["org.chat","org.chat.helper","org.game","org.steam"].map(String::from);
+        let routes = vec![(1081,ids[..2].to_vec()),(1082,ids[2..3].to_vec())];
+        let value = profile_with_app_routes(&ids,&[],"127.0.0.1",1080,true,&routes).unwrap();
+        let proxies = &value["proxyConfigs"];
+        let rules = &value["proxyRules"];
+        assert_eq!(proxies.as_array().unwrap().len(),3);
+        assert_eq!(rules[1]["action"],proxies[1]["id"]);
+        assert_eq!(rules[3]["action"],proxies[1]["id"]);
+        assert_eq!(rules[5]["action"],proxies[2]["id"]);
+        assert_eq!(rules[7]["action"],proxies[0]["id"]);
+        assert_eq!(rules[7]["protocol"],"BOTH");
+        assert!(profile_with_app_routes(&ids,&[],"127.0.0.1",1080,true,&[routes[0].clone(),routes[0].clone()]).is_err());
+    }
+
     fn saved_guard() -> SavedGuard {
         SavedGuard { schema:1,ids:vec!["org.example.Chat".into()],host:"127.0.0.1".into(),port:1080,
-            udp:true,priority_udp_port:Some(1081),priority_udp_processes:vec!["org.example.Chat".into()] }
+            udp:true,app_routes:vec![],priority_udp_port:Some(1081),priority_udp_processes:vec!["org.example.Chat".into()] }
     }
     #[test]
     fn saved_guard_reconstructs_only_local_proxies_and_exact_rules() {

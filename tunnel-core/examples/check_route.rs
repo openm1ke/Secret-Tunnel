@@ -36,6 +36,8 @@ struct Probe {
     udp_receive_window: Option<FlowWindow>,
     #[serde(default)]
     dual: bool,
+    #[serde(default)]
+    app_udp_games: Vec<bool>,
     /// Match the desktop first-hop setting. Never change host routing globally.
     #[serde(default)]
     bind_physical_interface: bool,
@@ -52,7 +54,7 @@ fn main() {
     config.ssh_tuning.validate().unwrap();
     let logs = Arc::new(Mutex::new(Vec::new()));
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
-    assert!(!config.dual, "priority UDP unavailable on this target");
+    assert!(!config.dual && config.app_udp_games.is_empty(), "priority UDP unavailable on this target");
     #[cfg(not(target_os = "macos"))]
     assert!(
         !config.bind_physical_interface,
@@ -72,7 +74,11 @@ fn main() {
         ssh_tuning: config.ssh_tuning,
         udp_receive_window: config.udp_receive_window,
         #[cfg(any(target_os = "macos", target_os = "android", windows))]
-        priority_udp: config.dual.then(PriorityUdpRouter::default),
+        priority_udp: if config.app_udp_games.is_empty() {
+            config.dual.then(PriorityUdpRouter::default)
+        } else {
+            Some(PriorityUdpRouter::new(&config.app_udp_games, &[]).unwrap())
+        },
         ..Default::default()
     };
     let tunnel = start_with_options(
@@ -93,13 +99,9 @@ fn main() {
     }
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let priority = options.priority_udp.clone().map(|router| {
-        let handle =
-            start_priority_udp_transport(config.server.endpoint(), logs.clone(), options, &|| {
-                false
-            })
-            .expect("priority SSH startup");
-        router.attach(&handle);
-        handle
+        let group = router.start(&config.server.endpoint(), logs.clone(), &options, &||false);
+        assert!(group.error.is_none(), "app SSH startup failed");
+        group
     });
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     let priority: Option<EmbeddedTunnelHandle> = None;
@@ -111,10 +113,14 @@ fn main() {
     };
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     let udp_port = config.socks_port;
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    let ports = priority.as_ref().map(|g|g.ports.clone()).unwrap_or_default();
+    #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+    let ports = Vec::<u16>::new();
     println!(
         "READY {}",
         json!({"physical_requested":config.bind_physical_interface, "jumps":config.jumps.len(),
-          "udp_port":udp_port,"ssh":tunnel.ssh_stats(),"agent":tunnel.agent_summary()})
+          "udp_port":udp_port,"app_ports":ports,"ssh":tunnel.ssh_stats(),"agent":tunnel.agent_summary()})
     );
     let (stop_tx, stop_rx) = std::sync::mpsc::channel();
     let _keepalive = if std::env::args().any(|arg| arg == "--interactive") {
@@ -138,10 +144,14 @@ fn main() {
             assert!(handle.try_wait().is_none(), "priority transport stopped");
             handle.traffic_totals()
         });
+        #[cfg(any(target_os = "macos", target_os = "android", windows))]
+        let app_bytes = priority.as_ref().map(|g|g.handles.iter().map(EmbeddedTunnelHandle::traffic_totals).collect::<Vec<_>>()).unwrap_or_default();
+        #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+        let app_bytes = Vec::<(u64,u64)>::new();
         let stats = tunnel.transport_stats();
         println!(
             "SAMPLE {}",
-            json!({"priority_bytes":priority_bytes,"ssh":tunnel.ssh_stats(),"client":stats.diagnostics,
+            json!({"priority_bytes":priority_bytes,"app_bytes":app_bytes,"ssh":tunnel.ssh_stats(),"client":stats.diagnostics,
             "server":stats.peer.as_ref().and_then(|p|p.diagnostics.clone()),"send_queue_bytes":stats.send_queue_bytes,
             "receive_queue_bytes":stats.receive_queue_bytes,"udp_drops":stats.udp_drops,
             "send_queue_peak":stats.send_queue_peak,"receive_queue_peak":stats.receive_queue_peak,

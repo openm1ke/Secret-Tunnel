@@ -812,7 +812,7 @@ input.switch:checked::after { transform: translateX(14px); }
 .appTable th:nth-child(1) { width: 22%; }
 .appTable th:nth-child(2) { width: 25%; }
 .appTable th:nth-child(3) { width: 105px; }
-.appTable th:last-child { width: 120px; }
+.appTable th:last-child { width: 145px; }
 .appTable td:last-child { text-align: right; }
 .appTable .appPriority { justify-content: flex-end; white-space: nowrap; }
 .appTable .appName strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

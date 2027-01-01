@@ -69,7 +69,7 @@ async page => {
       f.config.servers[0].jump_server_id='beta';
       f.config.servers.push(...Array.from({ length: 10 }, (_, i) => ({...f.config.servers[1], id:'test-'+i, name:'Test '+i})));
       f.apps=Array.from({length:24},(_,i)=>({id:'demo-'+i,name:'Demo application '+i,executable:'C:\\Programs\\Demo'+i+'.exe',patterns:['demo'+i+'.exe'],source:'manual'}));
-      f.config.settings={...f.config.settings,redirect_processes:f.apps.slice(0,8).flatMap(a=>a.patterns),windows_app_guard:true,windows_system_dns:true,priority_udp_ssh:true,ssh_tuning:{cipher:'auto',channel_buffer_messages:32,channel_receive_window_bytes:4194304,tcp_interactive_bytes:65536}};
+      f.config.settings={...f.config.settings,redirect_processes:f.apps.slice(0,8).flatMap(a=>a.patterns),windows_app_guard:true,windows_system_dns:true,priority_udp_ssh:false,ssh_tuning:{cipher:'auto',channel_buffer_messages:32,channel_receive_window_bytes:4194304,tcp_interactive_bytes:null}};
       f.statusOverride={state:'running',app_version:'0.4.1',server_id:'beta',server_name:'Demo exit',country_code:'',country_name:'',country_flag:'',last_error:'',proxy_id:'one',proxy_name:'Local',pid:null,proxy_host:'127.0.0.1',proxy_port:1080,ssh_engine:'embedded',ssh_route:['Relay','Exit'],ip:'203.0.113.8',rx_total:0,tx_total:0,started_at:Math.floor(Date.now()/1000)-120,dns:{resolver:'94.140.14.14',domains:'selected',tls:{server_name:'dns.adguard-dns.com',port:853}},checks:{running:false,report:null}};
       f.redirectOverride={running:true,starting:false,platform:'windows',administrator:true,component_available:true,application_guard:{active:true,ready:true},supports_domains:true};
     });
@@ -95,6 +95,16 @@ async page => {
             assert(await page.locator('.serverEditor > .formGrid').evaluate(el=>[...el.querySelectorAll('input,select')].every(input=>input.getBoundingClientRect().right<=el.getBoundingClientRect().right+1)),'server input exceeds form');
           }
           if(tab==='Приложения') {
+            if (width===819 && theme==='light') {
+              const modes = page.locator('.appPriority input');
+              await modes.nth(0).check();
+              await page.waitForFunction(()=>window.__editorFixture.config.settings.app_udp_routes?.[0]?.game===false);
+              await modes.nth(1).check();
+              await page.waitForFunction(()=>window.__editorFixture.config.settings.app_udp_routes?.[0]?.game===true);
+              assert(!await modes.nth(0).isChecked(),'game replaces media');
+              await modes.nth(2).check();
+              await page.waitForFunction(()=>window.__editorFixture.config.settings.app_udp_routes?.length===2);
+            }
             const gap=await page.locator('.appGrid').evaluate(el=>el.getBoundingClientRect().top-el.previousElementSibling.getBoundingClientRect().bottom);
             assert(gap<45,'unused vertical space above apps: '+gap);
             assert(await page.locator('.appPriority').first().evaluate(el=>el.scrollWidth<=el.clientWidth+1),'priority control overflows');

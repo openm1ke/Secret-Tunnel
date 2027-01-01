@@ -158,26 +158,10 @@ pub struct EmbeddedOptions {
 }
 
 #[cfg(any(target_os = "macos", target_os = "android", windows))]
-#[derive(Clone, Default)]
-pub struct PriorityUdpRouter {
-    port: u16,
-    transport: Arc<std::sync::Mutex<Option<(Endpoint, Arc<TrafficCounters>)>>>,
-}
-
+#[path = "app_udp.rs"]
+mod app_udp;
 #[cfg(any(target_os = "macos", target_os = "android", windows))]
-impl PriorityUdpRouter {
-    pub fn with_port(port: u16) -> Self {
-        Self { port, ..Self::default() }
-    }
-
-    pub fn attach(&self, handle: &EmbeddedTunnelHandle) {
-        *self.transport.lock().unwrap() = Some((handle.transport.clone(), handle.counters.clone()));
-    }
-
-    fn active(&self) -> Option<(Endpoint, Arc<TrafficCounters>)> {
-        self.transport.lock().unwrap().as_ref().filter(|(endpoint, _)| endpoint.error().is_none()).cloned()
-    }
-}
+pub use app_udp::{AppSessions, PriorityUdpRouter, MAX_APP_SESSIONS};
 
 #[derive(Debug)]
 pub struct EmbeddedTunnelHandle {
@@ -1331,18 +1315,9 @@ async fn run_embedded_tunnel(
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let priority_udp = options.priority_udp.clone();
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
-    let priority_listener = if let Some(router) = &priority_udp {
-        let addr = listener.as_ref().expect("Second SOCKS requires a main listener")
-            .socket.as_ref().expect("reserved socket").local_addr().map_err(|error| error.to_string())?;
-        match reserve_socks((addr.ip(), router.port).into(), startup.socket(router.port, None, None)) {
-            Ok(listener) => Some(listener),
-            Err(error) => {
-                super::log_line(&logs, format!("Локальный SOCKS для второго SSH недоступен: {error}"));
-                None
-            }
-        }
-    } else {
-        None
+    let reserved_apps = match &priority_udp {
+        Some(router) => router.reserve(listener.as_ref().expect("main listener"), &startup)?,
+        None => Vec::new(),
     };
     let observations = options.observations.clone();
     let dns = options.dns.clone();
@@ -1413,15 +1388,12 @@ async fn run_embedded_tunnel(
     // readiness. A bound, non-listening socket still reserves the chosen port.
     let listener = listener.map(listen_socks).transpose().map_err(|e| e.to_string())?;
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
-    let priority_listener = priority_listener.and_then(|socket| match listen_socks(socket) {
-        Ok(listener) => Some(listener),
-        Err(error) => {
-            super::log_line(&logs, format!("Локальный SOCKS для второго SSH недоступен: {error}"));
-            None
-        }
-    });
+    let app_listeners = reserved_apps.into_iter().map(listen_socks)
+        .collect::<std::io::Result<Vec<_>>>().map_err(|e| e.to_string())?;
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
-    let priority_udp_port = priority_listener.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
+    let priority_udp_port = app_listeners.first().and_then(|l| l.local_addr().ok()).map(|a| a.port());
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    let mut next_app = 0;
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     let priority_udp_port = None;
     startup.stage("socks_ready");
@@ -1475,14 +1447,15 @@ async fn run_embedded_tunnel(
                 #[cfg(any(target_os = "macos", target_os = "android", windows))]
                 {
                     tokio::select! {
-                        conn = accept_socks(listener.as_ref()) => (conn, false),
-                        conn = accept_socks(priority_listener.as_ref()) => (conn, true),
+                        conn = accept_socks(listener.as_ref()) => (conn, None),
+                        conn = app_udp::accept(&app_listeners, &mut next_app) => conn,
                     }
                 }
                 #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
-                { (accept_socks(listener.as_ref()).await, false) }
+                { (accept_socks(listener.as_ref()).await, None::<usize>) }
             } => {
-                let (conn, udp_only) = accepted;
+                let (conn, app_index) = accepted;
+                let udp_only = app_index.is_some();
                 let (stream, originator_addr, socket_trace) = conn.map_err(|error| StartupError::new(StartupCode::NetworkUnavailable,error.to_string()))?;
                 let permit = match Arc::clone(&connection_limit).try_acquire_owned() {
                     Ok(permit) => permit,
@@ -1492,7 +1465,7 @@ async fn run_embedded_tunnel(
                 let counters = counters.clone();
                 #[cfg(any(target_os = "macos", target_os = "android", windows))]
                 let (transport, counters, channel) = if udp_only {
-                    match priority_udp.as_ref().and_then(PriorityUdpRouter::active) {
+                    match priority_udp.as_ref().and_then(|r| r.active(app_index?)) {
                         Some((transport, counters)) => (transport, counters, crate::connection_observations::Channel::PriorityUdp),
                         None => (transport, counters, crate::connection_observations::Channel::Main),
                     }
@@ -1529,7 +1502,7 @@ async fn run_embedded_tunnel(
     }
     drop(listener);
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
-    drop(priority_listener);
+    drop(app_listeners);
     transport.shutdown();
     // A vanished physical path may have blocked the SSH writer. Do not spend
     // the whole diagnostic disconnect timeout before Android can reconnect.

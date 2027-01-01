@@ -110,13 +110,13 @@ pub fn validate_policy(value: &Value) -> Result<(), String> {
     let proxies = value["ProxyConfigs"]
         .as_array()
         .ok_or("Нет локального SOCKS")?;
-    if proxies.is_empty() || proxies.len() > 2 {
-        return Err("Допустимы один или два локальных SOCKS".into());
+    if proxies.is_empty() || proxies.len() > 9 {
+        return Err("Допустимы основной SOCKS и до восьми SOCKS приложений".into());
     }
     let mut ids = Vec::new();
     for proxy in proxies {
         let id = proxy["Id"].as_u64().ok_or("Нет ID SOCKS")?;
-        if !matches!(id, 1 | 2)
+        if !(1..=9).contains(&id)
             || ids.contains(&id)
             || proxy["Type"] != "SOCKS5"
             || proxy["Host"] != "127.0.0.1"
@@ -276,6 +276,20 @@ mod tests {
         let mut p = policy();
         assert!(validate_policy(&p).is_ok());
         p["ProxyConfigs"][0]["Host"] = "203.0.113.1".into();
+        assert!(validate_policy(&p).is_err());
+    }
+    #[test]
+    fn bounded_app_proxies_are_loopback_only() {
+        let mut p = policy();
+        for id in 2..=10 {
+            let mut extra = p["ProxyConfigs"][0].clone();
+            extra["Id"] = id.into();
+            extra["Port"] = (1080+id).to_string().into();
+            p["ProxyConfigs"].as_array_mut().unwrap().push(extra);
+            assert_eq!(validate_policy(&p).is_ok(),id<=9);
+        }
+        p["ProxyConfigs"].as_array_mut().unwrap().pop();
+        p["ProxyConfigs"][2]["Host"] = "203.0.113.1".into();
         assert!(validate_policy(&p).is_err());
     }
     #[test]

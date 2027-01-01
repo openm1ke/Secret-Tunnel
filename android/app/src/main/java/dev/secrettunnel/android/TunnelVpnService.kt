@@ -170,18 +170,20 @@ class TunnelVpnService : VpnService() {
     @Volatile private var observationSession=0L
     private var newSession = true
     private var verifyExit = false
-    @Volatile private var priorityUids: Set<Int> = emptySet()
+    private var appGames: Map<Int,Boolean> = emptyMap()
+    @Volatile private var appPorts: Map<Int,Int> = emptyMap()
 
     // Called by the packet engine while the UDP flow still has its original endpoints.
     @Suppress("unused")
-    fun isPriorityUdp(addresses: ByteArray, localPort: Int, remotePort: Int): Boolean {
-        if (Build.VERSION.SDK_INT < 29 || priorityUids.isEmpty()) return false
+    fun priorityUdpPort(addresses: ByteArray, localPort: Int, remotePort: Int): Int {
+        val ports = appPorts
+        if (Build.VERSION.SDK_INT < 29 || ports.isEmpty()) return 0
         val size = addresses.size / 2
         return runCatching {
             val local = InetSocketAddress(InetAddress.getByAddress(addresses.copyOfRange(0, size)), localPort)
             val remote = InetSocketAddress(InetAddress.getByAddress(addresses.copyOfRange(size, addresses.size)), remotePort)
-            connectivity.getConnectionOwnerUid(android.system.OsConstants.IPPROTO_UDP, local, remote) in priorityUids
-        }.getOrDefault(false)
+            ports[connectivity.getConnectionOwnerUid(android.system.OsConstants.IPPROTO_UDP, local, remote)] ?: 0
+        }.getOrDefault(0)
     }
     // Flows refused by either multiplexer end in the current SSH session.
     private var reportedRejections=0L
@@ -578,11 +580,11 @@ class TunnelVpnService : VpnService() {
                 backupActive=false
                 NativeBridge.configureFailover(snapshot.backupRoute!=null)
                 routeTarget=snapshot.route.map{it.profile.name}
-                if (Build.VERSION.SDK_INT >= 29 && snapshot.ssh.qos == "voice" && snapshot.ssh.priorityUdpSsh) {
-                    priorityUids = snapshot.priorityUdpPackages.intersect(installed).mapNotNull { pkg ->
-                        runCatching { packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()
-                    }.toSet()
-                }
+                // Shared UIDs are indistinguishable to Android's socket owner API.
+                appGames = if (Build.VERSION.SDK_INT < 29) emptyMap() else
+                    (snapshot.priorityUdpPackages + snapshot.gamePackages).intersect(installed).sorted().mapNotNull { pkg ->
+                        runCatching { packageManager.getApplicationInfo(pkg, 0).uid to (pkg in snapshot.gamePackages) }.getOrNull()
+                    }.toMap()
                 if (stopping.get()) return@execute
                 verifyExit = settings.verifyProxy
                 prepared = true
@@ -766,7 +768,11 @@ class TunnelVpnService : VpnService() {
         // Core rejects unsupported IPv6 destinations. Keep both families captured
         // so IPv6 capability changes never require replacing Android's VPN network.
         establishRoutes(current.packages, current.protectedPackages)
-        val priorityPort = status.optJSONObject("priority_udp_ssh")?.optInt("port") ?: 0
+        val ports = status.optJSONObject("priority_udp_ssh")?.optJSONArray("ports")
+        appPorts = appGames.keys.mapIndexedNotNull { index, uid ->
+            ports?.optInt(index)?.takeIf { it in 1..65535 }?.let { uid to it }
+        }.toMap()
+        val priorityPort = appPorts.values.firstOrNull() ?: 0
         ConnectionAttempt.mark(this, "Запуск обработчика TCP/UDP")
         if (!isCurrent(link)) return
         check(TProxyStartService(config.absolutePath, checkNotNull(tun).fd, priorityPort, tunStarted)) { "Не удалось запустить обработчик TCP/UDP" }
@@ -786,8 +792,8 @@ class TunnelVpnService : VpnService() {
                 .put("max_connections", connectionBudget())
                 .put("udp_receive_window", current.udpReceive?.toJson())
                 .put("agent_udp_receive_window", current.udpAgentReceive?.toJson())
-                .put("ssh_tuning",current.ssh.toNativeJson())
-                .put("priority_udp_ssh", priorityUids.isNotEmpty())
+                .put("ssh_tuning",current.ssh.copy(qos="throughput").toNativeJson())
+                .put("app_udp_games",org.json.JSONArray(appGames.values.toList()))
             transportLink = link
             if (tun != null) setUnderlyingNetworks(underlyingNetworks())
             ConnectionAttempt.mark(this, "Подключение SSH и запуск серверного агента")
@@ -882,7 +888,8 @@ class TunnelVpnService : VpnService() {
                 nextRouteAttemptAt = 0
                 session = null
                 newSession = true
-                priorityUids = emptySet()
+                appGames = emptyMap()
+                appPorts = emptyMap()
                 enginesReady = false
                 nativeStatusAvailable = false
                 recoveryLink = null

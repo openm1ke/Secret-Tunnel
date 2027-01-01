@@ -30,7 +30,7 @@ export type SshTuning = {
 };
 export const balancedTcpBudget = 96 * 1024;
 export const voiceTcpBudget = 64 * 1024;
-export const defaultSshTuning: SshTuning = { cipher: "auto", channel_buffer_messages: 32, channel_receive_window_bytes: 4194304, tcp_interactive_bytes: balancedTcpBudget };
+export const defaultSshTuning: SshTuning = { cipher: "auto", channel_buffer_messages: 32, channel_receive_window_bytes: 4194304, tcp_interactive_bytes: null };
 
 export type AppSettings = {
   dns?: DnsPolicy;
@@ -46,6 +46,7 @@ export type AppSettings = {
   ssh_tuning?: SshTuning | null;
   priority_udp_ssh?: boolean;
   priority_udp_processes?: string[];
+  app_udp_routes?: { patterns: string[]; game: boolean }[];
   hide_sensitive: boolean;
   verify_proxy_on_start: boolean;
   auto_reconnect: boolean;
@@ -101,7 +102,7 @@ export type TunnelStatus = {
   recovery?: WindowsRecoveryStatus | null;
   transport_health?: TransportHealthSnapshot | null;
   priority_udp_health?: TransportHealthSnapshot | null;
-  priority_udp_ssh?: { separate: boolean; error: string | null } | null;
+  priority_udp_ssh?: { separate: boolean; connected?: number; requested?: number; error: string | null } | null;
 };
 
 /** A program started by a selected application that went around the tunnel. */

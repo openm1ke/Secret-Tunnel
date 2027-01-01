@@ -1030,7 +1030,9 @@ class MainActivity:LocalizedActivity() {
         }
         val interception=if(TunnelVpnService.interceptionActive) tr("Включён") else tr("Выключен")
         val priority = lastStatus.optJSONObject("priority_udp_ssh")?.takeIf { TunnelVpnService.interceptionActive }
-        val priorityRoute = when (priority?.optBoolean("separate")) {
+        val count = priority?.optJSONArray("ports")?.length() ?: 0
+        val priorityRoute = if (count > 1) "\n" + tr("Отдельные SSH · {0} из {1}", priority?.optInt("connected") ?: 0, count)
+        else when (priority?.optBoolean("separate")) {
             true -> tr("\nUDP отмеченных приложений · Отдельный SSH")
             false -> tr("\nUDP отмеченных приложений · Основной SSH")
             null -> ""
@@ -1328,20 +1330,7 @@ class MainActivity:LocalizedActivity() {
         choice({tr("Шифрование · {0}", cipherNames[ciphers.indexOf(tuning.ssh.cipher)])},tr("Шифрование"),cipherNames,{ciphers.indexOf(tuning.ssh.cipher)}){save(tuning.copy(ssh=tuning.ssh.copy(cipher=ciphers[it])))}
         val queues=listOf(tr("Стандартная · 4 МиБ"),tr("Уменьшенная · 1 МиБ · для тестов"))
         choice({tr("Очередь SSH · {0}", queues[if(tuning.ssh.smallQueue)1 else 0])},tr("Очередь SSH"),queues,{if(tuning.ssh.smallQueue)1 else 0}){save(tuning.copy(ssh=tuning.ssh.copy(smallQueue=it==1)))}
-        val qos=listOf("balanced","voice","throughput");val qosNames=listOf(tr("Сбалансированный (рекомендуется)"),tr("Голос"),tr("Максимальная скорость"))
-        val prioritySettings = column()
-        choice({tr("Приоритет звонков · {0}", qosNames[qos.indexOf(tuning.ssh.qos)])},tr("Приоритет звонков"),qosNames,{qos.indexOf(tuning.ssh.qos)}){
-            save(tuning.copy(ssh=tuning.ssh.copy(qos=qos[it])))
-            prioritySettings.visibility = if (tuning.ssh.qos == "voice") View.VISIBLE else View.GONE
-        }
-        addView(label(tr("Во время звонков туннель придерживает загрузки, чтобы голос не прерывался. «Голос» придерживает сильнее, «Максимальная скорость» не придерживает. Уменьшенная очередь нужна для сравнения задержек и может ограничить скорость."),12,false,palette.muted),spaced(8))
-        if (Build.VERSION.SDK_INT >= 29) {
-            settingsToggle(prioritySettings, tr("Отдельный SSH для UDP"),
-                tr("Отметьте приложения во вкладке «Приложения», затем переподключите туннель."),
-                tuning.ssh.priorityUdpSsh) { save(tuning.copy(ssh = tuning.ssh.copy(priorityUdpSsh = it))) }
-            prioritySettings.visibility = if (tuning.ssh.qos == "voice") View.VISIBLE else View.GONE
-            addView(prioritySettings)
-        }
+        addView(label(tr("Основной SSH работает на максимальной скорости. Для звонков и игр выберите приложения во вкладке «Приложения»."),12,false,palette.muted),spaced(8))
         fun window(title:String,current:()->UdpWindow?,saveWindow:(UdpWindow?)->Unit){
             lateinit var view:Button
             view=button("$title · ${udpWindowLabel(current())}"){chooseUdpWindow(title,current()){saveWindow(it);view.text="$title · ${udpWindowLabel(it)}"}}
@@ -2206,9 +2195,8 @@ class MainActivity:LocalizedActivity() {
             }
         }
         if(TunnelVpnService.active)notices.addView(label(tr("Изменения вступят в силу при следующем ручном запуске туннеля."),12,false,palette.warning),spaced(8))
-        val priorityAvailable = Build.VERSION.SDK_INT >= 29 &&
-            store.tuning.ssh.let { it.qos == "voice" && it.priorityUdpSsh }
-        if (priorityAvailable) notices.addView(label(tr("Для приложений со звонками отметьте «UDP через второй SSH»."), 12, false, palette.muted), spaced(8))
+        val priorityAvailable = Build.VERSION.SDK_INT >= 29
+        if (priorityAvailable) notices.addView(label(tr("Для каждого отмеченного приложения создаётся отдельный SSH для UDP. Выберите «Голос и видео» или «Игра». До 8 приложений."), 12, false, palette.muted), spaced(8))
         val list=ListView(this).apply{
             divider=null;cacheColorHint=palette.background;setPadding(0,dp(6),0,dp(12));clipToPadding=false
             if (!isTv) {
@@ -2299,9 +2287,10 @@ class MainActivity:LocalizedActivity() {
         packageManager.getApplicationIcon(entry.pkg).also { iconCache.put(entry, it) }
     }.getOrNull()
 
-    private class AppHolder(val icon:ImageView,val name:TextView,val pkg:TextView,val toggle:Switch,val guard:CheckBox,val priority:CheckBox,val info:Button)
+    private class AppHolder(val icon:ImageView,val name:TextView,val pkg:TextView,val toggle:Switch,val guard:CheckBox,val priority:CheckBox,val game:CheckBox,val info:Button)
     private inner class ApplicationAdapter(private val priorityAvailable: Boolean):BaseAdapter(){
         private val priorityPackages = store.priorityUdpPackages.toMutableSet()
+        private val gamePackages = store.gamePackages.toMutableSet()
         private var visible=listOf<AppEntry>();var showSelected=false
         fun refresh(){visible=catalog.filter{(!showSelected||it.pkg in selected)&&(it.label.contains(searchQuery,true)||it.pkg.contains(searchQuery,true))};notifyDataSetChanged()}
         fun indexOfPackage(pkg: String) = visible.indexOfFirst { it.pkg == pkg }
@@ -2342,11 +2331,12 @@ class MainActivity:LocalizedActivity() {
                     tvOptionFocus(this)
                 }
                 val guard = option(tr("Блокировать при обрыве туннеля"))
-                val priority = option(tr("UDP через второй SSH"))
-                for (checkBox in listOf(guard, priority)) {
+                val priority = option(tr("Голос и видео"))
+                val game = option(tr("Игра"))
+                for (checkBox in listOf(guard, priority, game)) {
                     addView(checkBox, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(48) })
                 }
-                tag = AppHolder(icon, name, pkg, toggle, guard, priority, info)
+                tag = AppHolder(icon, name, pkg, toggle, guard, priority, game, info)
             }
             val item=visible[position];val holder=container.tag as AppHolder;holder.name.text=item.label;holder.pkg.text=item.pkg
             holder.icon.setImageDrawable(applicationIcon(item))
@@ -2357,14 +2347,28 @@ class MainActivity:LocalizedActivity() {
             holder.info.contentDescription = tr("Как работает {0}", item.label)
             holder.info.setOnClickListener { showAppStatus(item) }
             holder.toggle.setOnCheckedChangeListener(null);holder.toggle.isChecked=item.pkg in selected;holder.toggle.contentDescription=tr("Через туннель: {0}", item.label)
-            holder.priority.setOnCheckedChangeListener(null)
-            holder.priority.visibility = if (priorityAvailable && item.pkg in selected) View.VISIBLE else View.GONE
-            holder.priority.contentDescription = tr("UDP через второй SSH: {0}", item.label)
-            holder.priority.isChecked = item.pkg in priorityPackages
-            holder.priority.setOnCheckedChangeListener { _, enabled ->
-                if (enabled) priorityPackages.add(item.pkg) else priorityPackages.remove(item.pkg)
-                store.priorityUdpPackages = priorityPackages
+            fun bindMode(box: CheckBox, other: CheckBox, packages: MutableSet<String>, caption: String) {
+                box.setOnCheckedChangeListener(null)
+                box.visibility = if (priorityAvailable && item.pkg in selected) View.VISIBLE else View.GONE
+                box.contentDescription = caption
+                box.isChecked = item.pkg in packages
+                box.setOnCheckedChangeListener { _, enabled ->
+                    if (enabled) {
+                        val marked = (priorityPackages + gamePackages).intersect(selected)
+                        if (item.pkg !in marked && marked.size >= 8) {
+                            box.isChecked = false
+                            toast("Можно выбрать до 8 приложений с отдельным SSH.")
+                            return@setOnCheckedChangeListener
+                        }
+                        other.isChecked = false
+                        packages.add(item.pkg)
+                    } else packages.remove(item.pkg)
+                    store.priorityUdpPackages = priorityPackages
+                    store.gamePackages = gamePackages
+                }
             }
+            bindMode(holder.priority, holder.game, priorityPackages, tr("Голос и видео · {0}", item.label))
+            bindMode(holder.game, holder.priority, gamePackages, tr("Игра · {0}", item.label))
             holder.guard.setOnCheckedChangeListener(null)
             holder.guard.isChecked = item.pkg in protectedApps
             holder.guard.visibility = if (holder.toggle.isChecked) View.VISIBLE else View.GONE
@@ -2376,9 +2380,10 @@ class MainActivity:LocalizedActivity() {
             }
             holder.toggle.setOnCheckedChangeListener { _, enabled ->
                 if (enabled) selected.add(item.pkg) else selected.remove(item.pkg)
-                if (!enabled) holder.priority.isChecked = false
+                if (!enabled) { holder.priority.isChecked = false; holder.game.isChecked = false }
                 store.packages = selected
                 holder.priority.visibility = if (priorityAvailable && enabled) View.VISIBLE else View.GONE
+                holder.game.visibility = holder.priority.visibility
                 holder.guard.visibility = if (enabled) View.VISIBLE else View.GONE
                 updateAppCount()
                 if (!isTv && enabled) {

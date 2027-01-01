@@ -76,12 +76,12 @@
 +        if (route->stopping)
 +            break;
 +
-+        jboolean matches = JNI_FALSE;
++        jint matches = 0;
 +        jbyteArray addresses = (*env)->NewByteArray (env, route->size * 2);
 +        if (addresses) {
 +            (*env)->SetByteArrayRegion (env, addresses, 0, route->size * 2, route->addresses);
 +            if (!(*env)->ExceptionCheck (env))
-+                matches = (*env)->CallBooleanMethod (env, route->data->service,
++                matches = (*env)->CallIntMethod (env, route->data->service,
 +                    route->data->priority_owner, addresses, route->local_port, route->remote_port);
 +            (*env)->DeleteLocalRef (env, addresses);
 +        }
@@ -123,7 +123,7 @@
 +    pthread_cond_signal (&route->changed);
 +    while (route->pending)
 +        pthread_cond_wait (&route->changed, &route->mutex);
-+    int port = route->matched ? route->data->priority_port : 0;
++    int port = route->matched > 0 && route->matched <= 65535 ? route->matched : 0;
 +    pthread_mutex_unlock (&route->mutex);
 +    return port;
 +}
@@ -191,7 +191,7 @@
 +    if (priority_port > 0) {
 +        jclass klass = (*env)->GetObjectClass (env, thiz);
 +        if (klass) {
-+            tdata->priority_owner = (*env)->GetMethodID (env, klass, "isPriorityUdp", "([BII)Z");
++            tdata->priority_owner = (*env)->GetMethodID (env, klass, "priorityUdpPort", "([BII)I");
 +            (*env)->DeleteLocalRef (env, klass);
 +        }
 +        if (tdata->priority_owner)

@@ -97,6 +97,42 @@ pub struct AgentReport {
     pub installed: Option<String>,
 }
 
+// Paired tunnel keys permit the exact discovery command, not shell scripts.
+// Reading a version must also work before the agent supports our data protocol.
+fn discovered_version(status: u32, out: &str, err: &str) -> Result<Option<AgentReport>, ApiError> {
+    #[derive(Deserialize)]
+    struct Version {
+        agent_version: String,
+    }
+    let installed = match status {
+        0 => Some(
+            serde_json::from_str::<Version>(out)
+                .ok()
+                .filter(|v| valid_version(&v.agent_version))
+                .ok_or_else(|| ApiError {
+                    code: ErrorCode::Integrity,
+                    message: "Агент вернул неизвестную версию".into(),
+                })?
+                .agent_version,
+        ),
+        200 => None,
+        201 | 126 | 127 => return Err(ApiError {
+            code: ErrorCode::AgentIncompatible,
+            message: "Не удалось запустить агент. Проверьте права выполнения и архитектуру сервера.".into(),
+        }),
+        _ if err.contains("Device access denied") => return Err(ApiError {
+            code: ErrorCode::PermissionDenied,
+            message: "Сервер не разрешил проверить агент с этим ключом. Выберите профиль с доступом к туннелю.".into(),
+        }),
+        // Older agents may only support --version.
+        _ => return Ok(None),
+    };
+    Ok(Some(AgentReport {
+        stage: AgentStage::Complete,
+        installed,
+    }))
+}
+
 fn confirm(
     status: u32,
     stdout: &str,
@@ -170,6 +206,19 @@ pub async fn execute_with_limit(
         Some(_) => return Err(ErrorCode::InvalidRequest.into()),
         None => {
             progress(AgentStage::Check);
+            let (status, out, err) = ssh::run_on_server_typed(
+                server.clone(),
+                options.clone(),
+                secret_tunnel_mux::agent::QUERY_COMMAND,
+                Vec::new(),
+                std::time::Duration::from_secs(15),
+            )
+            .await?;
+            if let Some(report) = discovered_version(status, &out, &err)? {
+                progress(AgentStage::Confirm);
+                progress(report.stage);
+                return Ok((report, out));
+            }
             (AGENT_VERSION_COMMAND.into(), Vec::new(), 15, None)
         }
     };
@@ -191,6 +240,34 @@ pub async fn execute_with_limit(
 #[cfg(test)]
 mod report_tests {
     use super::*;
+    #[test]
+    fn read_version_with_scoped_access() {
+        let out = r#"{"agent_version":"0.4.33","protocols":[2]}"#;
+        let report = discovered_version(0, out, "").unwrap().unwrap();
+        assert_eq!(report.installed.as_deref(), Some("0.4.33"));
+        assert_eq!(report.stage, AgentStage::Complete);
+        assert!(discovered_version(200, "", "")
+            .unwrap()
+            .unwrap()
+            .installed
+            .is_none());
+        assert_eq!(
+            discovered_version(201, "", "").unwrap_err().code,
+            ErrorCode::AgentIncompatible
+        );
+        assert!(discovered_version(1, "", "Usage: secret-tunnel-agent")
+            .unwrap()
+            .is_none());
+        for malformed in ["", "{}", r#"{"agent_version":"private"}"#] {
+            let error = discovered_version(0, malformed, "").unwrap_err();
+            assert_eq!(error.code, ErrorCode::Integrity);
+            assert!(!error.message.contains("private"));
+        }
+        let denied = discovered_version(1, out, "Device access denied: private").unwrap_err();
+        assert_eq!(denied.code, ErrorCode::PermissionDenied);
+        assert!(!denied.message.contains("private"));
+    }
+
     #[test]
     fn verify_confirmation_and_redaction() {
         let output = "secret-tunnel-agent 1.2.3";

@@ -69,12 +69,14 @@ class NavigationTest {
         val store = SettingsStore(context)
         val packages = store.packages
         val priority = store.priorityUdpPackages
+        val games = store.gamePackages
         val protection = store.protectedPackages
         val tuning = store.tuning
         store.packages = packages + probe
         store.priorityUdpPackages = priority - probe
         store.protectedPackages = protection - probe
-        store.tuning = tuning.copy(ssh = tuning.ssh.copy(qos = "voice", priorityUdpSsh = true))
+        store.tuning = Tuning()
+        store.gamePackages = games - probe
         val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         fun views(root: View): List<View> =
@@ -82,7 +84,7 @@ class NavigationTest {
         fun all() = views(activity.window.decorView)
         fun option(caption: String) = all().filterIsInstance<CheckBox>()
             .first { it.isShown && it.text.toString() == caption }
-        val udpOption = tr("UDP через второй SSH")
+        val udpOption = tr("Голос и видео")
         val protectOption = tr("Блокировать при обрыве туннеля")
         try {
             instrumentation.runOnMainSync {
@@ -107,7 +109,12 @@ class NavigationTest {
             assertTrue(probe in store.priorityUdpPackages)
             assertTrue(probe in store.protectedPackages)
             instrumentation.runOnMainSync {
+                option(tr("Игра")).performClick()
+                assertFalse(option(udpOption).isChecked)
+                assertTrue(probe in store.gamePackages)
+                assertFalse(probe in store.priorityUdpPackages)
                 all().filterIsInstance<Switch>().first().performClick()
+                assertFalse(probe in store.gamePackages)
                 assertFalse(all().any { it is CheckBox && it.isShown })
             }
             assertFalse(probe in store.priorityUdpPackages)
@@ -115,6 +122,7 @@ class NavigationTest {
             instrumentation.runOnMainSync { activity.finish() }
             store.packages = packages
             store.priorityUdpPackages = priority
+            store.gamePackages = games
             store.protectedPackages = protection
             store.tuning = tuning
         }

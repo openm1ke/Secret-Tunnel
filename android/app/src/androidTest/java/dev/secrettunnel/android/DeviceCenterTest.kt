@@ -25,6 +25,10 @@ class DeviceCenterTest {
         val store = SettingsStore(ctx)
         check(store.servers().none { it.host.isNotBlank() })
         val roots = store.importTransferred(doc,false)
+        store.withSshConfig(store.route(roots.first())) { config ->
+            val report = ServerApi(NativeBridge).check(config.toString())
+            check(report.stage == CoreAgentStage.COMPLETE && !report.installed.isNullOrBlank())
+        }
         val session = DeviceAccessSession().apply { serverId=roots.first() }
         check(session.request(ctx,"list").has("invitation_block"))
         session.controls[0]=roots.last()

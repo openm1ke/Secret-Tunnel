@@ -45,7 +45,7 @@ struct State {
 
 struct Session {
     primary: EmbeddedTunnelHandle,
-    priority: Option<EmbeddedTunnelHandle>,
+    priority: Option<embedded_ssh::AppSessions>,
     priority_error: Option<String>,
 }
 
@@ -53,7 +53,7 @@ impl Session {
     fn totals(&self) -> (u64, u64) {
         let (rx, tx) = self.primary.traffic_totals();
         let (priority_rx, priority_tx) = self.priority.as_ref()
-            .map(EmbeddedTunnelHandle::traffic_totals).unwrap_or_default();
+            .map(embedded_ssh::AppSessions::traffic_totals).unwrap_or_default();
         (rx.saturating_add(priority_rx), tx.saturating_add(priority_tx))
     }
 
@@ -291,8 +291,11 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),se
                 .and_then(|v| v.z().ok())
                 .unwrap_or(false)
         });
-        let priority_router = (cfg.priority_udp_ssh && cfg.ssh_tuning.tcp_interactive_bytes == Some(64 * 1024))
-            .then(PriorityUdpRouter::default);
+        let games = if cfg.app_udp_games.is_empty() && cfg.priority_udp_ssh {
+            vec![false]
+        } else { cfg.app_udp_games };
+        let priority_router = (!games.is_empty()).then(|| PriorityUdpRouter::new(&games, &[]))
+            .transpose().map_err(|e|session_api::ApiError::new(session_api::ErrorCode::InvalidRequest,e))?;
         let server = EmbeddedServer {
                 name: cfg.name,
                 host: cfg.host,
@@ -344,28 +347,8 @@ fn start_config(env:&mut JNIEnv, mut cfg:Config, service:&JObject)->Result<(),se
             options.clone(),
             &cancelled,
         )?;
-        let mut session = Session { primary, priority: None, priority_error: None };
-        if let Some(router) = priority_router {
-            let result = if session.primary.priority_udp_port().is_some() {
-                {
-                    let mut priority_options=options;priority_options.on_exit=None;
-                    embedded_ssh::start_priority_udp_transport(server, logs(), priority_options, &cancelled)
-                }
-            } else {
-                Err("Локальный SOCKS для второго SSH недоступен".into())
-            };
-            match result {
-                Ok(priority) => {
-                    router.attach(&priority);
-                    secret_tunnel_core::log_line(&logs(), "Отдельный SSH для UDP подключён");
-                    session.priority = Some(priority);
-                }
-                Err(error) => {
-                    secret_tunnel_core::log_line(&logs(), format!("UDP отмеченных приложений через основной SSH: {error}"));
-                    session.priority_error = Some(error);
-                }
-            }
-        }
+        let priority = priority_router.map(|router| router.start(&server, logs(), &options, &cancelled));
+        let session = Session { primary, priority, priority_error: None };
         Ok::<_, session_api::ApiError>(session)
     })();
     let mut s = state().lock().map_err(|e| e.to_string())?;
@@ -452,8 +435,8 @@ fn status_value(monitor: bool)->serde_json::Value {
     }
     if let Some(tunnel) = s.tunnel.as_mut() {
         if tunnel.priority_error.is_none() {
-            if let Some(error) = tunnel.priority.as_ref().and_then(EmbeddedTunnelHandle::try_wait) {
-                secret_tunnel_core::log_line(&logs(), format!("UDP отмеченных приложений через основной SSH: {error}"));
+            if let Some(error) = tunnel.priority.as_ref().and_then(embedded_ssh::AppSessions::try_wait) {
+                secret_tunnel_core::log_line(&logs(), format!("Отдельный SSH недоступен. UDP приложения через основной SSH: {error}"));
                 tunnel.priority_error = Some(error);
             }
         }
@@ -488,16 +471,17 @@ fn status_value(monitor: bool)->serde_json::Value {
     let peer=stats.peer.as_ref().map(|p|json!({"active":p.active,"peak":p.peak,"limit":p.limit,"rejected":p.rejected,"udp_drops":p.udp_drops,"last_udp_error":p.last_udp_error,"protocol_errors":p.protocol_errors,"diagnostics":p.diagnostics,
         "receive_queue_bytes":p.receive_queue_bytes,"receive_queue_peak":p.receive_queue_peak,"receive_budget":p.receive_budget,"send_queue_bytes":p.send_queue_bytes,"send_queue_peak":p.send_queue_peak,"send_budget":p.send_budget}));
     let priority = s.tunnel.as_ref().filter(|t| running && (t.priority.is_some() || t.priority_error.is_some()));
-    let separate = priority.is_some_and(|t| t.priority.is_some() && t.priority_error.is_none());
-    let transport = json!({"version":3,"ssh_channels":u8::from(running)+u8::from(separate),"active":stats.active,"peak":stats.peak,"limit":stats.limit,"rejected":stats.rejected,"server":peer,"peer_udp_window":stats.peer_udp_window,
+    let connected = priority.and_then(|t|t.priority.as_ref()).map_or(0, |p|p.connected());
+    let separate = connected > 0;
+    let transport = json!({"version":3,"ssh_channels":usize::from(running)+connected,"active":stats.active,"peak":stats.peak,"limit":stats.limit,"rejected":stats.rejected,"server":peer,"peer_udp_window":stats.peer_udp_window,
         "receive_queue_bytes":stats.receive_queue_bytes,"receive_queue_peak":stats.receive_queue_peak,"receive_budget":stats.receive_budget,
         "send_queue_bytes":stats.send_queue_bytes,"send_queue_peak":stats.send_queue_peak,"send_budget":stats.send_budget,
         "frames_tx":stats.frames_tx,"frames_rx":stats.frames_rx,"write_batches":stats.write_batches,"udp_drops":stats.udp_drops,"protocol_errors":stats.protocol_errors,"diagnostics":stats.diagnostics});
     let mut transport = transport;
     transport["ssh"] = json!(s.tunnel.as_ref().map(|t| t.primary.ssh_stats()));
     let priority_status = priority.map(|t| {
-        let (rx, tx) = t.priority.as_ref().map(EmbeddedTunnelHandle::traffic_totals).unwrap_or_default();
-        json!({"separate":separate,"error":t.priority_error,"port":t.primary.priority_udp_port(),"rx":rx,"tx":tx,"health":t.priority.as_ref().filter(|_|separate).map(EmbeddedTunnelHandle::transport_health),"security":t.priority.as_ref().filter(|_|separate).map(EmbeddedTunnelHandle::ssh_security)})
+        let (rx, tx) = t.priority.as_ref().map(embedded_ssh::AppSessions::traffic_totals).unwrap_or_default();
+        json!({"connected":connected,"separate":separate,"error":t.priority_error,"port":t.primary.priority_udp_port(),"ports":t.priority.as_ref().map(|p|&p.ports),"rx":rx,"tx":tx,"health":t.priority.as_ref().and_then(|p|p.handles.iter().find(|h|h.try_wait().is_none())).map(EmbeddedTunnelHandle::transport_health),"security":t.priority.as_ref().and_then(|p|p.handles.iter().find(|h|h.try_wait().is_none())).map(EmbeddedTunnelHandle::ssh_security)})
     });
     let health = running.then(|| embedded_ssh::transport_health::TransportHealth::from(&stats));
     json!({"ssh_security":s.tunnel.as_ref().filter(|_|running).map(|t|t.primary.ssh_security()),"running":running,"starting":s.starting,"error":s.error,"rx":totals.0,"tx":totals.1,"transport":transport,"health":health,"observation_session":s.observations.session_id(),"failover":{"enabled":s.failover.enabled,"backup":s.failover.backup,"switches":s.failover.switches},"agent":s.tunnel.as_ref().map(|t|t.primary.agent_summary()),"ipv6_supported":running && s.tunnel.as_ref().and_then(|t|t.primary.ipv6_supported()).unwrap_or(false),"ipv6":s.tunnel.as_ref().and_then(|t|t.primary.ipv6_status()),"checks":checks,"dns":s.tunnel.as_ref().map(|t|t.primary.dns_policy()),"priority_udp_ssh":priority_status,"observed_host_key":*observed().lock().unwrap(),"logs":*logs().lock().unwrap()})

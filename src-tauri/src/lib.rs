@@ -155,6 +155,12 @@ enum WindowsRouteMode {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+struct AppUdpRoute {
+    patterns: Vec<String>,
+    game: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct AppSettings {
     #[serde(default)]
     dns: dns_policy::DnsPolicy,
@@ -181,6 +187,8 @@ struct AppSettings {
     priority_udp_ssh: bool,
     #[serde(default)]
     priority_udp_processes: Vec<String>,
+    #[serde(default)]
+    app_udp_routes: Vec<AppUdpRoute>,
     #[serde(default = "default_true")]
     hide_sensitive: bool,
     #[serde(default = "default_true")]
@@ -256,6 +264,7 @@ impl Default for AppSettings {
             ssh_tuning: None,
             priority_udp_ssh: false,
             priority_udp_processes: Vec::new(),
+            app_udp_routes: Vec::new(),
             hide_sensitive: true,
             verify_proxy_on_start: true,
             auto_reconnect: false,
@@ -332,6 +341,8 @@ struct FailoverStatus {
 #[cfg(any(target_os = "macos", windows))]
 #[derive(Clone, Debug, Serialize)]
 struct PriorityUdpStatus {
+    connected: usize,
+    requested: usize,
     separate: bool,
     error: Option<String>,
 }
@@ -373,7 +384,9 @@ struct TunnelRuntime {
     probe_failures: u32,
     next_probe: Instant,
     #[cfg(any(target_os = "macos", windows))]
-    priority_udp: Option<embedded_ssh::EmbeddedTunnelHandle>,
+    priority_udp: Option<embedded_ssh::AppSessions>,
+    #[cfg(any(target_os = "macos", windows))]
+    app_ports: Vec<(u16, Vec<String>)>,
     #[cfg(any(target_os = "macos", windows))]
     priority_udp_error: Option<String>,
 }
@@ -395,7 +408,7 @@ impl TunnelRuntime {
             if let Some(error) = self.priority_udp.as_ref().and_then(|handle| handle.try_wait()) {
                 // Keep the handle for shutdown. Its endpoint is already closed
                 // and new UDP associations use the main SSH via the same SOCKS.
-                log_line(logs, format!("Второй SSH завершился. Новые UDP-соединения отмеченных приложений через основной SSH: {error}"));
+                log_line(logs, format!("Отдельный SSH недоступен. Новые UDP-соединения этого приложения через основной SSH: {error}"));
                 self.priority_udp_error = Some(error);
             }
         }
@@ -406,7 +419,7 @@ impl TunnelRuntime {
         #[cfg(all(target_os = "macos", feature = "macos-discord-udp-test"))]
         if self.priority_udp.is_some() || macos_redirect::discord_trace_enabled() {
             self.log_discord_sample("main", self.proxy.port, handle);
-            if let Some((port, udp)) = handle.priority_udp_port().zip(self.priority_udp.as_ref()) {
+            if let Some((port, udp)) = handle.priority_udp_port().zip(self.priority_udp.as_ref().and_then(|g|g.handles.first())) {
                 self.log_discord_sample("discord-udp", port, udp);
             }
         }
@@ -450,7 +463,9 @@ impl TunnelRuntime {
     fn priority_udp_status(&self) -> Option<PriorityUdpStatus> {
         if self.priority_udp.is_some() || self.priority_udp_error.is_some() {
             return Some(PriorityUdpStatus {
-                separate: self.priority_udp.is_some() && self.priority_udp_error.is_none(),
+                connected: self.priority_udp.as_ref().map_or(0, |g|g.connected()),
+                requested: self.app_ports.len(),
+                separate: self.priority_udp.as_ref().is_some_and(|g|g.connected()>0),
                 error: self.priority_udp_error.clone(),
             });
         }
@@ -462,7 +477,7 @@ impl TunnelRuntime {
 struct FailoverSession {
     policy: secret_tunnel_session_control::failover::Failover,
     started: Option<Instant>,
-    priority_port: Option<u16>,
+    app_ports: Vec<u16>,
     reason: String,
     generation: u64,
 }
@@ -1062,12 +1077,21 @@ fn embedded_route(config: &AppConfig, destination: &ServerProfile) -> Result<emb
 }
 
 #[cfg(any(target_os = "macos", windows))]
-fn priority_udp_requested(settings: &AppSettings, tuning: &embedded_ssh::SshTuning) -> bool {
-    settings.priority_udp_ssh
-        && tuning.tcp_interactive_bytes == Some(64 * 1024)
-        && settings.priority_udp_processes.iter().any(|priority| {
-            settings.redirect_processes.iter().any(|id| id.eq_ignore_ascii_case(priority))
-        })
+fn app_routes(settings: &AppSettings) -> Vec<AppUdpRoute> {
+    if cfg!(windows) && settings.windows_route_mode == WindowsRouteMode::Tun { return vec![]; }
+    let mut routes = settings.app_udp_routes.clone();
+    if routes.is_empty() && settings.priority_udp_ssh {
+        routes.extend(settings.priority_udp_processes.iter().map(|p| AppUdpRoute {
+            patterns: vec![p.clone()], game: false,
+        }));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for route in &mut routes {
+        route.patterns.retain(|p| settings.redirect_processes.iter().any(|id| id.eq_ignore_ascii_case(p))
+            && seen.insert(p.to_ascii_lowercase()));
+    }
+    routes.retain(|r| !r.patterns.is_empty());
+    routes
 }
 
 fn validate_proxy(proxy: &ProxyProfile) -> Result<(), String> {
@@ -1457,14 +1481,14 @@ fn build_status(
         ssh_security: runtime.map(|r| r.handle.ssh_security()),
         priority_udp_security: {
             #[cfg(any(target_os = "macos", windows))]
-            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).map(|t| t.ssh_security()) }
+            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).and_then(|g|g.handles.first()).map(|t| t.ssh_security()) }
             #[cfg(not(any(target_os = "macos", windows)))]
             { None }
         },
         transport_health: runtime.map(|r| r.handle.transport_health()),
         priority_udp_health: {
             #[cfg(any(target_os = "macos", windows))]
-            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).map(|t| t.transport_health()) }
+            { runtime.filter(|r| r.priority_udp_error.is_none()).and_then(|r| r.priority_udp.as_ref()).and_then(|g|g.handles.first()).map(|t| t.transport_health()) }
             #[cfg(not(any(target_os = "macos", windows)))]
             { None }
         },
@@ -1657,7 +1681,7 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
 // Save only application-routing fields: a pending DNS/settings draft must not
 // be implicitly applied by a checkbox on another screen.
 fn application_settings_patch(current: &AppSettings, patch: serde_json::Value) -> Result<AppSettings, String> {
-    let allowed = ["redirect_processes", "priority_udp_processes", "app_added_at",
+    let allowed = ["redirect_processes", "priority_udp_processes", "app_udp_routes", "app_added_at",
         "windows_route_mode", "windows_app_guard", "macos_app_guard", "windows_system_dns", "ssh_engine"];
     let patch = patch.as_object().ok_or("Некорректные настройки приложений")?;
     let mut value = serde_json::to_value(current).map_err(|e| e.to_string())?;
@@ -1789,7 +1813,7 @@ fn start_tunnel(state: State<'_, AppState>) -> Result<String, String> {
     if !state.control.request(Arc::new(config)) {
         return Ok("Tunnel is already running or connecting".into());
     }
-    *failover = FailoverSession { policy: secret_tunnel_session_control::failover::Failover::new(enabled), generation: state.control.snapshot().generation, started: Some(Instant::now()), priority_port: failover.priority_port, ..Default::default() };
+    *failover = FailoverSession { policy: secret_tunnel_session_control::failover::Failover::new(enabled), generation: state.control.snapshot().generation, started: Some(Instant::now()), app_ports: failover.app_ports.clone(), ..Default::default() };
     drop(failover);
     *state.ip_cache.lock().unwrap() = None;
     *state.latency.lock().unwrap() = None;
@@ -2060,7 +2084,7 @@ fn start_session_workers(app: tauri::AppHandle) {
                         }
                         let mut runtime = Some(runtime);
                         #[cfg(target_os="macos")]
-                        let guard_ports=runtime.as_ref().map(|r| (r.proxy.host.clone(),r.proxy.port,r.handle.priority_udp_port())).unwrap();
+                        let guard_ports=runtime.as_ref().map(|r| (r.proxy.host.clone(),r.proxy.port,r.app_ports.clone())).unwrap();
                         if !state.control.publish(generation, || {
                             *state.runtime.lock().unwrap() = runtime.take();
                         }) {
@@ -2149,23 +2173,24 @@ fn start_embedded_ssh_tunnel(
     let observation_route = options.jumps.iter().map(|j|j.server.name.clone()).chain(std::iter::once(server.name.clone())).collect();
     options.observations = Some(state.observations.begin_session(observation_route, false));
     #[cfg(any(target_os = "macos", windows))]
-    let priority_router = {
-        let enabled = priority_udp_requested(&config.settings, &options.ssh_tuning);
+    let (priority_router, app_rules) = {
         #[allow(unused_mut)]
-        let mut test_port = None;
+        let mut rules = app_routes(&config.settings);
+        #[allow(unused_mut)]
+        let mut ports = state.failover.lock().unwrap().app_ports.clone();
         #[cfg(all(target_os = "macos", feature = "macos-discord-udp-test"))]
         if let Ok(value) = std::env::var("ST_MACOS_DISCORD_UDP_PORT") {
-            test_port = Some(value.parse::<u16>().ok().filter(|port| *port >= 1024 && *port != proxy.port)
-                .ok_or("Укажите отдельный тестовый порт UDP Discord от 1024 до 65535")?);
+            ports = vec![value.parse::<u16>().ok().filter(|port| *port >= 1024 && *port != proxy.port)
+                .ok_or("Укажите отдельный тестовый порт UDP Discord от 1024 до 65535")?];
+            rules = vec![AppUdpRoute { patterns: config.settings.redirect_processes.iter()
+                .filter(|id|macos_redirect::is_discord_process(id)).cloned().collect(), game:false }];
         }
-        if config.settings.backup_server_id.is_some() && test_port.is_none() {
-            test_port = state.failover.lock().unwrap().priority_port;
-        }
-        let router = (enabled || test_port.is_some())
-            .then(|| embedded_ssh::PriorityUdpRouter::with_port(test_port.unwrap_or_default()));
+        let games:Vec<_> = rules.iter().map(|r|r.game).collect();
+        let router = (!games.is_empty()).then(|| embedded_ssh::PriorityUdpRouter::new(&games, &ports)).transpose()?;
         options.priority_udp = router.clone();
-        router
+        (router, rules)
     };
+    options.ssh_tuning.tcp_interactive_bytes = None;
     let cancelled = || !state.control.current(generation) || state.closing.load(Ordering::SeqCst);
     let handle = embedded_ssh::start_typed_cancellable(
         embedded_server(&server),
@@ -2178,26 +2203,14 @@ fn start_embedded_ssh_tunnel(
         &cancelled,
     )?;
     #[cfg(any(target_os = "macos", windows))]
-    { let mut f=state.failover.lock().unwrap(); if f.generation==generation {f.priority_port=handle.priority_udp_port();} }
+    let priority_udp = priority_router.map(|router|router.start(&embedded_server(&server),state.logs.clone(),&options,&cancelled));
     #[cfg(any(target_os = "macos", windows))]
-    let (priority_udp, priority_udp_error) = match priority_router {
-        Some(router) if handle.priority_udp_port().is_some() => {
-            match embedded_ssh::start_priority_udp_transport(
-                embedded_server(&server), Arc::clone(&state.logs), options, &cancelled,
-            ) {
-                Ok(udp) => {
-                    router.attach(&udp);
-                    log_line(&state.logs, "Отдельный SSH для UDP подключён");
-                    (Some(udp), None)
-                }
-                Err(error) => {
-                    log_line(&state.logs, format!("Второй SSH недоступен. UDP отмеченных приложений через основной SSH: {error}"));
-                    (None, Some(error))
-                }
-            }
-        }
-        Some(_) => (None, Some("Локальный SOCKS для второго SSH недоступен".into())),
-        None => (None, None),
+    let app_ports = {
+        let ports = priority_udp.as_ref().map(|g|g.ports.clone()).unwrap_or_default();
+        let mut f = state.failover.lock().unwrap();
+        if f.generation == generation { f.app_ports = ports.clone(); }
+        drop(f);
+        ports.into_iter().zip(app_rules.into_iter().map(|r|r.patterns)).collect::<Vec<_>>()
     };
 
     Ok(TunnelRuntime {
@@ -2212,7 +2225,9 @@ fn start_embedded_ssh_tunnel(
         #[cfg(any(target_os = "macos", windows))]
         priority_udp,
         #[cfg(any(target_os = "macos", windows))]
-        priority_udp_error,
+        priority_udp_error: None,
+        #[cfg(any(target_os = "macos", windows))]
+        app_ports,
     })
 }
 
@@ -2777,12 +2792,12 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             return Err(format!("SSH-туннель уже завершился: {error}"));
         }
         #[cfg(any(target_os = "macos", windows))]
-        let priority_udp_port = runtime.handle.priority_udp_port();
+        let routes = runtime.app_ports.clone();
         #[cfg(not(any(target_os = "macos", windows)))]
-        let priority_udp_port = None::<u16>;
-        (runtime.proxy.clone(), true, priority_udp_port)
+        let routes = Vec::<(u16,Vec<String>)>::new();
+        (runtime.proxy.clone(), true, routes)
     };
-    let (proxy, udp, _priority_udp_port) = proxy;
+    let (proxy, udp, _routes) = proxy;
     #[cfg(target_os = "macos")]
     {
         // Rules come from the applications as installed now, so programs
@@ -2796,22 +2811,22 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
                 ids.push(pattern.clone());
             }
         }
-        let mut priority = config.settings.priority_udp_processes.clone();
-        #[cfg(feature = "macos-discord-udp-test")]
-        if std::env::var_os("ST_MACOS_DISCORD_UDP_PORT").is_some() {
-            priority.extend(ids.iter().filter(|id| macos_redirect::is_discord_process(id)).cloned());
+        let mut routes = _routes;
+        for (_, patterns) in &mut routes {
+            let helpers = apps.iter().filter(|app| patterns.iter().any(|id| app.patterns.iter().any(|p|p.eq_ignore_ascii_case(id))))
+                .flat_map(|app|app.patterns.iter().cloned()).collect::<Vec<_>>();
+            patterns.extend(helpers);
+            patterns.sort();
+            patterns.dedup();
         }
-        // Rescan the contents of marked bundles too, so an updated helper keeps its route.
-        priority.extend(macos_apps::selected(&config.settings.priority_udp_processes)
-            .into_iter().flat_map(|app| app.patterns));
         let selection = macos_redirect::Selection {
             bundles: apps.iter().map(|app| (app.name.clone(), PathBuf::from(&app.executable))).collect(),
             covered: seen,
         };
         // Checks the rules and refuses domain rules, which macOS lacks.
-        macos_redirect::profile_with_priority_udp(
+        macos_redirect::profile_with_app_routes(
             &ids, &config.settings.domain_rules, &proxy.host, proxy.port, udp,
-            _priority_udp_port.map(|port| (port, priority.as_slice())),
+            &routes,
         )?;
         let executable = if config.settings.redirect_cli_path.trim().is_empty() {
             default_redirect_cli()
@@ -2824,8 +2839,7 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
             host: proxy.host.clone(),
             port: proxy.port,
             udp,
-            priority_udp_port: _priority_udp_port,
-            priority_udp_processes: priority,
+            app_routes: routes,
             follow: config.settings.follow_child_processes,
             preserve_on_exit: config.settings.macos_app_guard,
             observations: Some(state.observations.clone()),
@@ -2862,13 +2876,13 @@ fn start_redirect(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<S
         );
         #[cfg(not(windows))]
         let processes = &config.settings.redirect_processes;
-        let mut value = app_redirect::domain_profile_with_priority_udp(
+        let mut value = app_redirect::domain_profile_with_app_routes(
             &processes,
             &config.settings.domain_rules,
             &proxy.host,
             proxy.port,
             own_exe,
-            _priority_udp_port.map(|port| (port, config.settings.priority_udp_processes.as_slice())),
+            &_routes,
         )?;
         value["SecretTunnelSystemDns"] = serde_json::json!(config.settings.windows_system_dns);
         #[cfg(windows)]
@@ -3453,22 +3467,20 @@ mod recovery_storage_tests {
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
-    fn second_ssh_requires_opt_in_voice_and_a_selected_priority_rule() {
+    fn independent_routes_require_selected_apps_and_group_helpers() {
         let mut settings = AppSettings::default();
-        settings.redirect_processes = vec!["Dorion.exe".into()];
-        settings.priority_udp_processes = vec!["dorion.exe".into()];
-        let mut tuning = embedded_ssh::SshTuning::default();
-        tuning.tcp_interactive_bytes = Some(64 * 1024);
-        assert!(!priority_udp_requested(&settings, &tuning));
-        settings.priority_udp_ssh = true;
-        assert!(priority_udp_requested(&settings, &tuning));
-        tuning.tcp_interactive_bytes = Some(96 * 1024);
-        assert!(!priority_udp_requested(&settings, &tuning));
-        tuning.tcp_interactive_bytes = None;
-        assert!(!priority_udp_requested(&settings, &tuning));
-        tuning.tcp_interactive_bytes = Some(64 * 1024);
-        settings.redirect_processes = vec!["org.example.other".into()];
-        assert!(!priority_udp_requested(&settings, &tuning));
+        settings.redirect_processes = vec!["Dorion.exe".into(),"helper".into(),"DeadByDaylight.exe".into(),"Steam.exe".into()];
+        settings.app_udp_routes = vec![
+            AppUdpRoute{patterns:vec!["dorion.exe".into(),"helper".into()],game:false},
+            AppUdpRoute{patterns:vec!["DeadByDaylight.exe".into()],game:true},
+            AppUdpRoute{patterns:vec!["removed.exe".into()],game:true},
+        ];
+        let routes = app_routes(&settings);
+        assert_eq!(routes.len(),2);
+        assert_eq!(routes[0].patterns.len(),2);
+        assert!(routes[1].game);
+        settings.redirect_processes.clear();
+        assert!(app_routes(&settings).is_empty());
     }
 
     #[test]

@@ -27,7 +27,7 @@ type Props = {
   recovery?: WindowsRecoveryStatus | null;
   dnsResolver?: string;
   dnsDomains?: "system" | "selected";
-  priorityUdp?: { separate: boolean; error: string | null } | null;
+  priorityUdp?: { separate: boolean; connected?: number; requested?: number; error: string | null } | null;
   interceptionRunning: boolean;
   onCheck: () => Promise<void>;
   transportHealth?: TransportHealthSnapshot | null;
@@ -59,10 +59,11 @@ export default function ConnectionHealth({
         <span>SSH <strong>{ssh}</strong></span>
         <span>{t("Перехват ")}<strong>{interception}</strong></span>
         {priorityUdp && <span>{t("UDP отмеченных приложений ")}<strong>{!interceptionRunning ? t("Включите перехват")
+          : (priorityUdp.requested ?? 0) > 1 ? t("Отдельные SSH · {0} из {1}", priorityUdp.connected ?? 0, priorityUdp.requested ?? 0)
           : priorityUdp.separate ? t("Отдельный SSH") : t("Основной SSH")}</strong></span>}
       </div>
       <RecoveryStatus recovery={recovery}/>
-      {priorityUdp?.error && <p className="fieldNote" title={priorityUdp.error}>{t("Второй SSH недоступен. При включённом перехвате новые UDP-соединения отмеченных приложений используют основной туннель.")}</p>}
+      {priorityUdp?.error && <p className="fieldNote" title={priorityUdp.error}>{(priorityUdp.requested ?? 0) > 1 ? t("Для части приложений отдельный SSH недоступен. Их новые UDP-соединения идут через основной SSH.") : t("Второй SSH недоступен. При включённом перехвате новые UDP-соединения отмеченных приложений используют основной туннель.")}</p>}
       {interceptionError && <p className="connectionError">{translateMessage(interceptionError)}</p>}
       {directWarning && <p className="fieldNote">{translateMessage(directWarning)}</p>}
       {connected && transportHealth && <TransportHealth main={transportHealth} priority={priorityHealth} route={route || []} />}

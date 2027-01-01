@@ -6,7 +6,7 @@ import org.junit.Test
 
 class SshRouteTest {
     @Test fun trafficPriorityDefaultsAndValidationAreExplicit() {
-        assertEquals("balanced", SshSettings().qos)
+        assertEquals("throughput", SshSettings().qos)
         assertEquals("voice", SshSettings(qos="voice").copy().qos)
         assertEquals("throughput", SshSettings(qos="throughput").qos)
         assertThrows(IllegalArgumentException::class.java) { SshSettings(qos="unknown") }

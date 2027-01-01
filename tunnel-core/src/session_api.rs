@@ -44,6 +44,8 @@ pub struct Config {
     pub ssh_tuning: embedded_ssh::SshTuning,
     #[serde(default)]
     pub priority_udp_ssh: bool,
+    #[serde(default)]
+    pub app_udp_games: Vec<bool>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

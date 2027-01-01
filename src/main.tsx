@@ -1,4 +1,4 @@
-import { AppSettings, InstalledApp, Leak, Followed, Tab, voiceTcpBudget, selectedServer, selectedProxy, serverChain, maskValue } from "./appModel";
+import { AppSettings, InstalledApp, Leak, Followed, Tab, selectedServer, selectedProxy, serverChain, maskValue } from "./appModel";
 import SettingsPanel, { type Appearance, type Accent } from "./SettingsPanel";
 import ServerProfilesPanel from "./ServerProfilesPanel";
 import { AppDetails, AppInfoButton, SetupProgress } from "./ApplicationStatus";
@@ -222,7 +222,6 @@ function App() {
   const connected = fresh && status.state === "running";
   const sessionActive = sessionInProgress(status.state);
   const isMac = redirect.platform === "macos";
-  const callPriority = settingsDraft.ssh_tuning?.tcp_interactive_bytes;
   // Before the first status arrives the browser's guess names the device.
   const deviceLabel = isMac || (redirect.platform === "unknown" && navigator.userAgent.includes("Mac")) ? t("Этот Mac")
     : redirect.platform === "windows" || navigator.userAgent.includes("Windows") ? t("Этот ПК") : t("Этот компьютер");
@@ -233,8 +232,7 @@ function App() {
   const systemDnsRequested = redirect.platform === "windows" && Boolean(settingsDraft.windows_system_dns);
   const systemDnsProtected = Boolean(redirect.system_dns_protected);
   const redirectSupported = isMac || redirect.platform === "windows";
-  const showPriorityChoices = redirectSupported && settingsDraft.priority_udp_ssh
-    && callPriority === voiceTcpBudget;
+  const showPriorityChoices = redirectSupported && !windowsTun;
   const canRedirect = redirectSupported && connected && !redirectActive && redirectComponentReady &&
     (!redirect.requires_administrator || redirect.administrator);
   const showSensitive = !config.settings.hide_sensitive;
@@ -261,8 +259,12 @@ function App() {
   const visibleApps = appChoices.filter(app => (!selectedAppsOnly || isAppSelected(app)) &&
     (!searchTerm || `${app.name} ${app.executable}`.toLowerCase().includes(searchTerm)));
   const selectedApps = appChoices.filter(isAppSelected);
-  const priorityPatterns = new Set((settingsDraft.priority_udp_processes ?? []).map(normalizeAppPattern));
-  const isPriorityApp = (app: InstalledApp) => appOwnKeys(app).some((pattern) => priorityPatterns.has(pattern));
+  const appRoutes = settingsDraft.app_udp_routes?.length ? settingsDraft.app_udp_routes :
+    (settingsDraft.priority_udp_ssh ? settingsDraft.priority_udp_processes ?? [] : []).map(pattern => ({ patterns: [pattern], game: false }));
+  const appMode = (app: InstalledApp) => {
+    const own = new Set(appOwnKeys(app));
+    return appRoutes.find(route => route.patterns.some(p => own.has(normalizeAppPattern(p))))?.game;
+  };
   const domainRulesOn = (settingsDraft.domain_rules || []).some((rule) => rule.enabled);
   const canStartInterception = busy === null && canRedirect && (windowsRouteMode !== "selected" || selectedApps.length > 0 || domainRulesOn || systemDnsRequested) && !(isMac && domainRulesOn);
   const emptyAppsHint = appsScanning ? t("Ищем установленные программы…") : selectedAppsOnly ? t("Пока ничего не выбрано. Переключитесь на «Все» и отметьте программы.") : t("Ничего не найдено. Измените запрос или добавьте {0} вручную.", isMac ? ".app" : ".exe");
@@ -376,26 +378,33 @@ function App() {
     const stillNeeded = new Set(appChoices.filter((other) => other.id !== app.id && isAppSelected(other)).flatMap(appAliases));
     const remove = new Set([...appAliases(app).filter((pattern) => !stillNeeded.has(pattern)), ...appOwnKeys(app)]);
     updateSettings("redirect_processes", current.filter((pattern) => !remove.has(normalizeAppPattern(pattern))));
-    if (isPriorityApp(app)) togglePriorityApplication(app, false);
+    if (appMode(app) !== undefined) togglePriorityApplication(app, undefined);
   }
 
-  function togglePriorityApplication(app: InstalledApp, checked: boolean) {
-    applicationChanged();
-    const current = settingsDraft.priority_udp_processes ?? [];
+  function togglePriorityApplication(app: InstalledApp, game: boolean | undefined) {
     const own = new Set(appOwnKeys(app));
-    const primaryKeys = app.patterns.filter((pattern) => own.has(normalizeAppPattern(pattern)));
-    updateSettings("priority_udp_processes", checked
-      ? dedupePatterns([...current, ...primaryKeys])
-      : current.filter((pattern) => !own.has(normalizeAppPattern(pattern))));
+    const remaining = appRoutes.filter(r => !r.patterns.some(p => own.has(normalizeAppPattern(p))));
+    if (game !== undefined) {
+      if (remaining.length >= 8) {
+        setMessage({ text: t("Можно выбрать до 8 приложений с отдельным SSH."), error: true });
+        return;
+      }
+      remaining.push({ patterns: app.patterns, game });
+    }
+    applicationChanged();
+    updateSettings("priority_udp_processes", []);
+    updateSettings("app_udp_routes", remaining);
   }
 
   function priorityCheckbox(app: InstalledApp) {
-    return <label className="checkboxLine appPriority" title={t("UDP этого приложения через второй SSH, если он включён в профиле «Голос».")}>
-      <input type="checkbox" checked={isPriorityApp(app)} disabled={busy !== null}
-        aria-label={t("UDP через второй SSH: {0}", app.name)}
-        onChange={(event) => togglePriorityApplication(app, event.target.checked)} />
-      <span>{t("Голос · UDP")}</span>
-    </label>;
+    return <>{[false, true].map(game => (
+      <label key={String(game)} className="checkboxLine appPriority">
+        <input type="checkbox" checked={appMode(app) === game} disabled={busy !== null}
+          aria-label={game ? t("Игра · {0}", app.name) : t("Голос и видео · {0}", app.name)}
+          onChange={event => togglePriorityApplication(app, event.target.checked ? game : undefined)} />
+        <span>{game ? t("Игра") : t("Голос и видео")}</span>
+      </label>
+    ))}</>;
   }
 
   function chooseAppView(view: AppView) {
@@ -482,11 +491,15 @@ function App() {
     const known = new Set(installedApps.flatMap(appAliases));
     const manual = settingsDraft.redirect_processes.filter((pattern) => pattern.trim() && !known.has(normalizeAppPattern(pattern)));
     const selected = installedApps.filter(isAppSelected).flatMap((app) => app.patterns);
-    const marked = installedApps.filter((app) => isAppSelected(app) && isPriorityApp(app)).flatMap((app) => app.patterns);
+    const routes = appChoices.filter(isAppSelected).flatMap(app => {
+      const game = appMode(app);
+      return game === undefined ? [] : [{ patterns: app.patterns, game }];
+    });
     return {
       ...settingsDraft,
       redirect_processes: dedupePatterns([...selected, ...manual]),
-      priority_udp_processes: dedupePatterns([...marked, ...manual.filter((pattern) => priorityPatterns.has(normalizeAppPattern(pattern)))]),
+      priority_udp_processes: [],
+      app_udp_routes: routes,
     };
   }
 
@@ -496,7 +509,7 @@ function App() {
     latestAppEdit.current = epoch;
     const request = settingsEditor.snapshot();
     const value = applicationSettings();
-    const keys = ["redirect_processes", "priority_udp_processes", "app_added_at", "windows_route_mode", "windows_app_guard", "macos_app_guard"] as const;
+    const keys = ["redirect_processes", "priority_udp_processes", "app_udp_routes", "app_added_at", "windows_route_mode", "windows_app_guard", "macos_app_guard"] as const;
     const patch: Partial<AppSettings> = Object.fromEntries(keys.map(key => [key, value[key]]));
     // These are derived requirements of the routing controls, not unrelated drafts.
     if (value.windows_app_guard || value.windows_route_mode === "all_apps") {
@@ -949,7 +962,7 @@ function App() {
               </div>
 
               {showPriorityChoices && (
-                <p className="fieldNote">{t("«Голос · UDP» начнёт использовать второй SSH после перезапуска туннеля.")}</p>
+                <p className="fieldNote">{t("Для каждого отмеченного приложения создаётся отдельный SSH для UDP. Выберите «Голос и видео» или «Игра». До 8 приложений. После изменения перезапустите туннель.")}</p>
               )}
               </div>
               {appView === "table" ? (

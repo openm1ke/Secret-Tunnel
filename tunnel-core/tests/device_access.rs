@@ -7,7 +7,8 @@ use russh::{
     Channel, ChannelId,
 };
 use secret_tunnel_core::{
-    embedded_ssh::{devices, EmbeddedJump, EmbeddedOptions, EmbeddedServer},
+    agent_update,
+    embedded_ssh::{devices, EmbeddedJump, EmbeddedOptions, EmbeddedServer, HostTrust},
     profile_exchange,
 };
 use secret_tunnel_mux::agent::{self, devices::MANAGE};
@@ -533,6 +534,17 @@ fn pair_approve_use_and_revoke() {
             .unwrap();
         assert!(bridge.wait().unwrap().success());
     }
+    // A paired phone can read the exit version without shell privileges.
+    let (report, _) = rt
+        .block_on(agent_update::execute(
+            phone_server.clone(),
+            route(&phone_keys[0]),
+            HostTrust::Pinned,
+            None,
+            |_| {},
+        ))
+        .unwrap();
+    assert!(report.installed.is_some());
     let phone_id = phone["device"]["id"].as_str().unwrap();
     let direct_id = direct["device"]["id"].as_str().unwrap();
     if std::env::var("ST_ROUTE_TEST_ANDROID").is_err() {
@@ -793,6 +805,19 @@ fn pair_approve_use_and_revoke() {
         .unwrap()
         .status
         .success());
+    for command in [
+        agent_update::AGENT_VERSION_COMMAND,
+        &agent_update::agent_install_command("1.2.3"),
+    ] {
+        assert_eq!(
+            process(id, command)
+                .wait_with_output()
+                .unwrap()
+                .status
+                .code(),
+            Some(1)
+        );
+    }
     assert!(!process(id, "sh")
         .wait_with_output()
         .unwrap()

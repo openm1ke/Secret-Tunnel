@@ -1283,3 +1283,26 @@ fn tight_window_writes_keep_the_tcp_header_with_the_payload() {
     // A client read already in progress when the call started can be larger.
     assert_eq!(tcp_write_slice(false, download), WRITE_SLICE);
 }
+
+#[tokio::test]
+async fn only_small_non_dns_datagrams_on_a_marked_endpoint_start_app_samples() {
+    let (client, server) = pair(Config::default()).await;
+    for (marked, port, size, sampled) in [
+        (false, 7777, 96, false),
+        (true, 53, 96, false),
+        (true, 7777, 1200, false),
+        (true, 7777, 96, true),
+    ] {
+        if marked {
+            client.monitor_app_udp(Arc::default(), true);
+        }
+        let (flow, mut peer) = udp_flow(&client, &server).await;
+        let data = datagram(port, size);
+        assert!(flow.sender().try_send_datagram(data.clone()).unwrap());
+        let held = peer.recv().await.unwrap().unwrap();
+        assert_eq!(&*held, &data);
+        // Keep the credit at the peer until the sample has been inspected.
+        let mut counts = flow.state.window.counts.lock().unwrap();
+        assert_eq!(counts.app_sample.credit(1).is_some(), sampled);
+    }
+}

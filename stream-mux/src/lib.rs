@@ -4,6 +4,8 @@ pub mod agent;
 pub mod udp_protocol;
 pub mod dns;
 pub mod dns_wire;
+mod app_queue;
+pub use app_queue::AppQueue;
 mod capacity;
 mod datagrams;
 mod diagnostics;
@@ -246,6 +248,7 @@ struct WindowCredit {
     bytes: usize,
     slots: usize,
     udp_sample: Option<Instant>,
+    app_sample: app_queue::Sample,
     shortage_sample: Option<Instant>,
     /// Present for a TCP flow whose peer window exceeds the baseline.
     sending: Option<elastic::Sending>,
@@ -265,20 +268,22 @@ struct WindowShortage {
 }
 #[derive(Default)]
 struct CreditTiming {
+    app_sent: Option<Instant>,
     since_enqueue: Option<Duration>,
     since_shortage: Option<Duration>,
 }
 
 impl Window {
-    fn new(window: FlowWindow, elastic: bool, paced_download: bool) -> Arc<Self> {
+    fn new(window: FlowWindow, sending: Option<elastic::Sending>) -> Arc<Self> {
         let FlowWindow { bytes, slots } = window;
         Arc::new(Self {
             counts: Mutex::new(WindowCredit {
                 bytes,
                 slots,
                 udp_sample: None,
+                app_sample: Default::default(),
                 shortage_sample: None,
-                sending: elastic.then(|| elastic::Sending::new(paced_download)),
+                sending,
             }),
             max: (bytes, slots),
             ready: Notify::new(),
@@ -316,12 +321,14 @@ impl Window {
             committed: false,
         })
     }
-    fn sample_udp_credit(&self) {
-        self.counts
-            .lock()
-            .unwrap()
-            .udp_sample
-            .get_or_insert_with(Instant::now);
+    fn sample_udp_credit(&self, marked: bool) {
+        let mut counts = self.counts.lock().unwrap();
+        let now = Instant::now();
+        counts.udp_sample.get_or_insert(now);
+        if marked {
+            let outstanding = self.max.1 - counts.slots;
+            counts.app_sample.start(now, outstanding);
+        }
     }
 
     /// Return credit: from the peer (timed against `path` for elastic flows)
@@ -353,6 +360,7 @@ impl Window {
         self.ready.notify_waiters();
         Ok(if from_peer {
             CreditTiming {
+                app_sent: counts.app_sample.credit(slots),
                 since_enqueue: counts.udp_sample.take().map(|t| t.elapsed()),
                 since_shortage: counts.shortage_sample.take().map(|t| t.elapsed()),
             }
@@ -395,6 +403,8 @@ impl Drop for Queued {
     }
 }
 struct Inner {
+    app_monitor: std::sync::OnceLock<app_queue::Monitor>,
+    app_queue: std::sync::OnceLock<Arc<AppQueue>>,
     udp_writes: std::sync::OnceLock<watch::Sender<()>>,
     config: Config,
     limit: usize,
@@ -541,11 +551,17 @@ impl Inner {
             window: {
                 let window = self.peer_limits.window(kind);
                 // UDP never waits for credit, and a baseline window has no room to grow.
-                Window::new(
-                    window,
-                    kind == FlowKind::Tcp && window.bytes > BASE_TCP_WINDOW,
-                    self.remote_odd && self.tcp_flight.enabled(),
-                )
+                let sending = (kind == FlowKind::Tcp && window.bytes > BASE_TCP_WINDOW).then(|| {
+                    let mode = if !self.remote_odd {
+                        elastic::Mode::Upload
+                    } else if self.tcp_flight.enabled() {
+                        elastic::Mode::PacedDownload
+                    } else {
+                        elastic::Mode::Download
+                    };
+                    elastic::Sending::new(mode)
+                });
+                Window::new(window, sending)
             },
             packets,
             opening: Mutex::new(opening),
@@ -603,6 +619,18 @@ impl std::error::Error for StartError {fn source(&self)->Option<&(dyn std::error
 const UDP_PROBE: &[u8] = b"st-udp-probe-v1";
 
 impl Endpoint {
+    /// Attach a fresh delay baseline to this dedicated app transport.
+    pub fn monitor_app_udp(&self, queue: Arc<AppQueue>, game: bool) {
+        self.inner
+            .app_monitor
+            .get_or_init(|| app_queue::Monitor::new(queue, game));
+    }
+
+    /// Bind the main transport before opening its TCP relays.
+    pub fn manage_downloads(&self, queue: Arc<AppQueue>) {
+        self.inner.app_queue.get_or_init(|| queue);
+    }
+
     /// Coalesced hints after successful batches containing UDP payloads.
     /// Only nested SSH routes need this channel.
     pub fn subscribe_udp_writes(&self) -> watch::Receiver<()> {
@@ -655,6 +683,8 @@ impl Endpoint {
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         let (closed, _) = watch::channel(false);
         let inner = Arc::new(Inner {
+            app_monitor: Default::default(),
+            app_queue: Default::default(),
             udp_writes: std::sync::OnceLock::new(),
             limit,
             receive_budget,
@@ -1172,7 +1202,10 @@ impl Sender {
             &inner.counters.tx_peak,
             data.len(),
         );
-        self.state.window.sample_udp_credit();
+        self.state.window.sample_udp_credit(
+            inner.app_monitor.get().is_some() && !self.state.probe
+                && data.len() <= 512 && tcp_flight::datagram_port(&data) != Some(53),
+        );
         inner
             .data
             .send(Queued {
@@ -1531,6 +1564,9 @@ fn dispatch_frame(frame: &mut Frame, inner: &Arc<Inner>) -> Result<()> {
                 true,
                 Some(&inner.path),
             )?;
+            if let (Some(sent), Some(monitor)) = (timing.app_sent, inner.app_monitor.get()) {
+                monitor.sample(sent, Instant::now());
+            }
             if let Some(elapsed) = timing.since_enqueue {
                 inner
                     .counters

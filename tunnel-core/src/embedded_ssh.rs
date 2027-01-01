@@ -1398,6 +1398,10 @@ async fn run_embedded_tunnel(
     let mut next_app = 0;
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     let priority_udp_port = None;
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    if let Some(router) = &priority_udp {
+        router.manage_downloads(&transport);
+    }
     startup.stage("socks_ready");
     startup.ready = true;
     let _ = ready.send((ipv6, transport.clone(), agent, route.outer_tcp.clone(), ssh_tuning, priority_udp_port, route.security.clone()));

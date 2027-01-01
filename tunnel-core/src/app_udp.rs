@@ -36,6 +36,7 @@ struct Slot {
     changed: tokio::sync::Notify,
     port: AtomicU16,
     game: bool,
+    queue: Arc<secret_tunnel_mux::AppQueue>,
     state: Mutex<State>,
     stopped: AtomicBool,
     endpoint: std::sync::Mutex<Option<(Endpoint, Arc<TrafficCounters>)>>,
@@ -87,12 +88,14 @@ impl PriorityUdpRouter {
                 "Выберите от 1 до {MAX_APP_SESSIONS} приложений для отдельных SSH."
             ));
         }
+        let queue = Arc::new(secret_tunnel_mux::AppQueue::default());
         Ok(Self(Arc::new(
             games
                 .iter()
                 .enumerate()
                 .map(|(i, &game)| Slot {
                     game,
+                    queue: queue.clone(),
                     port: AtomicU16::new(ports.get(i).copied().unwrap_or_default()),
                     ..Default::default()
                 })
@@ -131,6 +134,10 @@ impl PriorityUdpRouter {
                 Ok(listener)
             })
             .collect()
+    }
+
+    pub(super) fn manage_downloads(&self, transport: &Endpoint) {
+        transport.manage_downloads(self.0[0].queue.clone());
     }
 
     pub fn attach(&self, handle: &EmbeddedTunnelHandle) {
@@ -290,6 +297,7 @@ impl Slot {
     }
 
     fn attach(&self, handle: &EmbeddedTunnelHandle) {
+        handle.transport.monitor_app_udp(self.queue.clone(), self.game);
         *self.endpoint.lock().unwrap() = Some((handle.transport.clone(), handle.counters.clone()));
     }
 

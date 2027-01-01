@@ -54,13 +54,30 @@ where
             counted(Direction::Upload, count);
         }
     };
+    let downloads = flow
+        .state
+        .inner
+        .upgrade()
+        .and_then(|inner| inner.app_queue.get().cloned());
     let download = async {
+        // Leave short transfers and the start of each connection alone.
+        let mut warmup = 128 * 1024usize;
         while let Some(packet) = flow.recv().await? {
             write
                 .write_all(&packet)
                 .await
                 .map_err(|e| format!("socket write: {e}"))?;
             counted(Direction::Download, packet.len());
+            if let Some(queue) = &downloads {
+                if warmup > 0 {
+                    warmup = warmup.saturating_sub(packet.len());
+                } else {
+                    let wait = queue.pace(std::time::Instant::now(), packet.len());
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                    }
+                }
+            }
             // Drop/credit happens after write_all, never upon wire receipt.
             drop(packet);
         }

@@ -3567,12 +3567,19 @@ mod udp_association_tests {
     #[cfg(any(windows, target_os = "macos"))]
     #[tokio::test]
     async fn desktop_udp_returns_to_recovered_slot_on_the_same_socks_socket() {
-        let router = PriorityUdpRouter::new(&[true], &[]).unwrap();
-        let game = association(FAST, true).await;
-        router.mock_route(0, game.transport.clone());
+        for game in [false, true] {
+            check_desktop_udp_recovery(game).await;
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    async fn check_desktop_udp_recovery(game: bool) {
+        let router = PriorityUdpRouter::new(&[game], &[]).unwrap();
+        let dedicated = association(FAST, true).await;
+        router.mock_route(0, dedicated.transport.clone());
         let client = association_with_route(FAST, true, None, DnsPolicy::default(), Some((router.clone(), 0))).await;
         exchange(&client, 443).await;
-        game.transport.shutdown();
+        dedicated.transport.shutdown();
         exchange(&client, 444).await;
         // Even a connected SSH can temporarily have no free flow slots.
         // Keep the main relay live while waiting for OpenUdp to succeed.
@@ -3594,7 +3601,7 @@ mod udp_association_tests {
         exchange(&client, 445).await;
         let fallback: Vec<_> = client.targets.lock().unwrap().iter().map(SocketAddr::port).collect();
         assert_eq!(fallback, [444, 446]);
-        for (path, port) in [(&game, 443), (&restored, 445)] {
+        for (path, port) in [(&dedicated, 443), (&restored, 445)] {
             let targets = path.targets.lock().unwrap();
             assert_eq!(targets.len(), 1);
             assert_eq!(targets[0].port(), port);

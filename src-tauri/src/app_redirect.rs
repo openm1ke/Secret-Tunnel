@@ -770,6 +770,26 @@ impl Drop for RedirectState {
 mod tests {
     use super::*;
     #[test]
+    fn arbitrary_marked_executables_use_their_own_proxy_for_both_protocols() {
+        let mut apps: Vec<_> = (0..8).map(|i| format!("C:\\Apps\\Example {i}.exe")).collect();
+        let routes: Vec<_> = apps.iter().enumerate()
+            .map(|(i, name)| (1081 + i as u16, vec![name.clone()])).collect();
+        apps.push("ordinary.exe".into());
+        let profile = domain_profile_with_app_routes(&apps, &[], "127.0.0.1", 1080, "client.exe", &routes).unwrap();
+        let rules = profile["ProxyRules"].as_array().unwrap();
+        for (i, app) in apps.iter().enumerate() {
+            let first = rules.iter().find(|r| r["ProcessName"].as_str().unwrap()
+                .split(';').any(|name| name.eq_ignore_ascii_case(app))).unwrap();
+            let id = first["ProxyConfigId"].as_u64().unwrap() as usize;
+            assert_eq!(first["Protocol"], "BOTH");
+            assert_eq!(first["Action"], "PROXY");
+            assert_eq!(id, if i < routes.len() { i + 2 } else { 1 });
+            let port = routes.get(i).map_or(1080, |route| route.0);
+            assert_eq!(profile["ProxyConfigs"][id - 1]["Port"], port.to_string());
+        }
+    }
+
+    #[test]
     fn game_and_voice_have_distinct_tcp_and_udp_ports() {
         let apps = ["Discord.exe","DeadByDaylight-Win64-Shipping.exe","Steam.exe"].map(String::from);
         let profile = domain_profile_with_app_routes(&apps,&[],"127.0.0.1",1080,"client.exe",

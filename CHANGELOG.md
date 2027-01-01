@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.37 — 2027-01-01
+
+- Desktop Overview shows a compact count of selected apps by category. Open the counts to manage apps, or use Back to return from DNS details and restore your scroll position.
+- The desktop app remembers the main window size, position and maximized state between launches.
+- When small UDP packets on a dedicated game or voice SSH connection take longer to reach the agent and return credit, the client temporarily slows bulk TCP downloads. The limit expires after UDP activity stops. See [measurements and limitations](docs/benchmarks/app-ssh-0436/queue.md).
+- On short routes the agent can try a 96 KiB TCP download window and return to 64 KiB if delivery fails to improve or delays persist.
+- Update the apps and server agent together. No server configuration changes are required.
+
 ## 0.4.36 — 2027-01-01
 
 - Mark up to eight intercepted applications for voice and video or games on macOS, Windows process interception and Android 10+. Each gets an independent SSH connection for UDP. Games use a smaller SSH receive window. TCP and unmarked apps keep using the primary tunnel.

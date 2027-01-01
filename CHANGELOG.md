@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.39 — 2027-01-01
+
+- On Windows with WinDivert and on macOS, Diagnostics → Statistics now shows current download and upload rates and session totals for the main SSH connection and each dedicated game or voice channel. Expand a finished session to see the breakdown.
+- Fixed traffic from dedicated TCP and UDP listeners appearing as unattributed SOCKS traffic. When an app falls back to the main SSH connection, its usage stays with the app and each byte counts once toward the session total.
+- Older sessions retain their original totals. The new breakdown is available for sessions recorded after updating.
+- Update the apps and server agent together. No server configuration changes are required.
+
 ## 0.4.38 — 2027-01-01
 
 - On Windows with WinDivert and on macOS, each app marked Game or Voice and video gets a dedicated SSH connection for both TCP and UDP. This works for Discord, games and other selected apps, up to eight at once. On Windows these rules take precedence over domain exceptions.

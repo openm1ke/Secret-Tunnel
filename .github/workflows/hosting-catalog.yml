@@ -104,12 +104,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/checkout@v4
+        with:
           ref: gh-pages
+          path: published
       - uses: actions/download-artifact@v4
         with:
           name: hosting-catalog-candidate
           path: ${{ runner.temp }}/candidate
       - name: Publish only catalog data
+        working-directory: published
         env:
           BASE_SHA: ${{ needs.update.outputs.base_sha }}
           CANDIDATE: ${{ runner.temp }}/candidate/hosting-v1.json
@@ -127,43 +133,11 @@ jobs:
             git commit -m 'Update public hosting offers'
             git push origin HEAD:gh-pages
           fi
-      # GITHUB_TOKEN pushes do not trigger legacy Pages builds.
-      # Explicit build requests need no PAT and keep the site's settings.
-      - name: Build Pages and verify the public JSON
+      - name: Verify the public JSON and request a Pages build if needed
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ runner.temp }}/candidate/hosting-v1.json
-        run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" > /dev/null
-          python3 - <<'PY'
-          import hashlib, json, os, subprocess, time
-          from pathlib import Path
-          from urllib.request import Request, urlopen
-          expected = Path(os.environ["CANDIDATE"]).read_bytes()
-          digest = hashlib.sha256(expected).hexdigest()
-          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          repo = os.environ["GITHUB_REPOSITORY"]
-          url = f"https://{repo.split('/')[0]}.github.io/{repo.split('/')[1]}/catalog/hosting-v1.json"
-          deadline = time.monotonic() + 480
-          while time.monotonic() < deadline:
-              build = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/pages/builds/latest"], text=True))
-              if build.get("commit") == commit and build.get("status") == "errored":
-                  raise SystemExit("Pages build failed")
-              if build.get("commit") == commit and build.get("status") == "built":
-                  try:
-                      request = Request(url + "?run=" + os.environ["GITHUB_RUN_ID"], headers={"Cache-Control": "no-cache"})
-                      with urlopen(request, timeout=15) as response:
-                          actual = response.read(262145)
-                      if hashlib.sha256(actual).hexdigest() == digest:
-                          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-                              summary.write(f"Published and verified: [{url}]({url})\n\nSHA-256: {digest}\n")
-                          break
-                  except OSError:
-                      pass
-              time.sleep(10)
-          else:
-              raise SystemExit("Public catalog did not match the validated artifact within 8 minutes")
-          PY
+        run: python3 scripts/verify_hosting_pages.py "$(git -C published rev-parse HEAD)"
 
   source-health:
     if: always()

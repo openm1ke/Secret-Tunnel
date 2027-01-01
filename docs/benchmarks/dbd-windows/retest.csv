@@ -1,0 +1,3 @@
+build,window_s_before_image_file,game_tcp_opened_dedicated,game_tcp_opened_main,game_udp_queued_dedicated,game_udp_queued_main,game_udp_dropped_client,game_udp_dropped_peer,ssh_ack_samples,ssh_rtt_min_ms,ssh_rtt_median_ms,ssh_rtt_max_ms,ssh_timeouts,hud_tab_ms,player_reported_ms
+225ce7e,505.014,24,0,9671,0,0,0,70,59,64,114,0,94,99
+225ce7e,60,0,0,3624,0,0,0,11,63,75,82,0,94,

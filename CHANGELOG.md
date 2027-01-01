@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.38 — 2027-01-01
+
+- On Windows with WinDivert and on macOS, each app marked Game or Voice and video gets a dedicated SSH connection for both TCP and UDP. This works for Discord, games and other selected apps, up to eight at once. On Windows these rules take precedence over domain exceptions.
+- Dedicated connections start with the tunnel and stay open while idle. If one fails, new TCP connections and UDP use the main SSH while the client reconnects. UDP returns after the agent accepts a new flow. Existing TCP connections stay on the transport that opened them, and apps must reopen broken connections.
+- Reconnect the tunnel after changing the marks. Windows TUN and Android routing are unchanged. See the [Windows game test](docs/benchmarks/dbd-windows/README.md) for measurements and limitations.
+- Update the apps and server agent together. No server configuration changes are required.
+
 ## 0.4.37 — 2027-01-01
 
 - Desktop Overview shows a compact count of selected apps by category. Open the counts to manage apps, or use Back to return from DNS details and restore your scroll position.

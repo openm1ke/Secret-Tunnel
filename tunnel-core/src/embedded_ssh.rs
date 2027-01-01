@@ -3156,7 +3156,14 @@ async fn relay_udp_association(
                 first = Some((packet, source));
                 break;
             }
-            router.acquire(*index).await
+            #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+            let started = std::time::Instant::now();
+            let chosen = router.acquire(*index).await;
+            #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+            secret_tunnel_mux::dbd_qa::record("acquire", [
+                *index as u64 + 1, chosen.is_some() as u64, started.elapsed().as_micros() as u64, 0, 0, 0,
+            ]);
+            chosen
         } else {
             None
         };
@@ -3250,7 +3257,17 @@ async fn relay_udp_association(
                 };
                 sent = true;
                 last_activity = tokio::time::Instant::now();
-                if sender.try_send_datagram(packet)? {
+                #[cfg(all(debug_assertions, feature = "dbd-qa", any(target_os = "macos", windows)))]
+                let frame_len = packet.len();
+                let queued = sender.try_send_datagram(packet)?;
+                #[cfg(all(debug_assertions, feature = "dbd-qa", any(target_os = "macos", windows)))]
+                if let Some((_, index)) = &app_route {
+                    secret_tunnel_mux::dbd_qa::record("datagram", [
+                        *index as u64 + 1, selected as u64, queued as u64, frame_len as u64,
+                        payload as u64, (!probe && port != 53 && frame_len <= 512) as u64,
+                    ]);
+                }
+                if queued {
                     observed.queued(observation_index);
                     counters.add_tx(payload as u64);
                     if let Some(usage) = &usage { usage.add_tx(payload as u64); }

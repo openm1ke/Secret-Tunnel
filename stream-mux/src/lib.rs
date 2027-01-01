@@ -5,6 +5,8 @@ pub mod udp_protocol;
 pub mod dns;
 pub mod dns_wire;
 mod app_queue;
+#[cfg(all(debug_assertions, feature = "dbd-qa"))]
+pub mod dbd_qa;
 pub use app_queue::AppQueue;
 mod capacity;
 mod datagrams;

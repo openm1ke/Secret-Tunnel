@@ -1,0 +1,8 @@
+stage,seconds,filter,physical_tx,physical_rx,virtual_tx,virtual_rx
+control,2,main_ssh_tcp,17,27,0,0
+bloodweb,51,four_initial_game_tcp_ports,0,0,1,1
+start,12,game_udp,0,0,0,0
+prematch,31,game_udp,0,0,0,0
+transition,31,game_udp,0,0,0,0
+mixed,18,game_udp,0,0,0,0
+B,12,game_udp,0,0,0,0

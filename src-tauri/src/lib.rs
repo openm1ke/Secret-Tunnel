@@ -416,6 +416,15 @@ impl TunnelRuntime {
 
     fn traffic_totals(&self) -> Result<Option<(u64, u64)>, String> {
         let handle = &self.handle;
+        #[cfg(all(debug_assertions, feature = "dbd-qa", any(windows, target_os = "macos")))]
+        {
+            let (rx, tx) = handle.traffic_totals();
+            secret_tunnel_mux::dbd_qa::record("main", [0, rx, tx, 0, 0, 0]);
+            secret_tunnel_mux::dbd_qa::sample(0, handle.transport_stats());
+            if let Some(group) = &self.priority_udp {
+                group.qa_sample();
+            }
+        }
         #[cfg(all(target_os = "macos", feature = "macos-discord-udp-test"))]
         if self.priority_udp.is_some() || macos_redirect::discord_trace_enabled() {
             self.log_discord_sample("main", self.proxy.port, handle);
@@ -2973,6 +2982,10 @@ fn stop_redirect(state: State<'_, AppState>) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+    if let Some(path) = std::env::var_os("ST_DBD_QA_CSV") {
+        secret_tunnel_mux::dbd_qa::start(std::path::Path::new(&path)).expect("create fresh QA CSV");
+    }
     #[cfg(feature = "qa-webdriver")]
     if let Err(error) = qa_webdriver::config_root() {
         eprintln!("Refusing to start non-isolated QA app: {error}");

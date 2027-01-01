@@ -38,6 +38,10 @@ impl Monitor {
     pub(crate) fn sample(&self, sent: Instant, now: Instant) {
         let delay = now.saturating_duration_since(sent);
         if delay >= ACTIVE {
+            #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+            crate::dbd_qa::record("stale", [
+                self.margin.as_millis() as u64, delay.as_micros() as u64, 0, 0, 0, 0,
+            ]);
             return;
         }
         let mut path = self.path.lock().unwrap();
@@ -67,6 +71,12 @@ impl Monitor {
             let mut last = self.queue.pressure.lock().unwrap();
             *last = Some(last.map_or(sent, |old| old.max(sent)));
         }
+        #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+        crate::dbd_qa::record("credit", [
+            self.margin.as_millis() as u64, delay.as_micros() as u64,
+            floor.as_micros() as u64, path.high.into(),
+            path.congested.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(3)) as u64, 0,
+        ]);
     }
 }
 
@@ -122,6 +132,8 @@ impl AppQueue {
             if !high || d.rate == 0 || measured > d.rate {
                 d.rate = measured;
             }
+            #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+            crate::dbd_qa::record("budget", [measured, d.rate, high as u64, d.bytes, elapsed.as_micros() as u64, 0]);
             d.since = Some(now);
             d.bytes = 0;
         }

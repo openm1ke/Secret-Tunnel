@@ -1,0 +1,6 @@
+stage,mode,seconds,background_bytes,background_mbps,game_rtt_ms,ssh_heartbeat_ms,credit_ms,reason
+A,shared,,,,,,,declined_second_match
+B,separate,26,0,0,,,,no_numeric_hud_or_internal_trace
+C,separate_download,6.108,12479390,16.34,,,,time_limited_http_200_saturation_unverified
+D,separate_upload,3.434,16000000,37.27,,,,two_http_200_saturation_unverified
+E,separate_voice_download,,,,,,,voice_client_inactive

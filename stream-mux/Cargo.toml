@@ -5,6 +5,7 @@ edition = "2021"
 license = "MIT"
 
 [features]
+dbd-qa = []
 # Benchmark only until throughput over multi-hop SSH matches the baseline.
 experimental-udp-trim = []
 

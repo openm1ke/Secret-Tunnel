@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
+dbd-qa = ["secret-tunnel-mux/dbd-qa"]
 # Preserve each platform's existing SSH cryptographic implementation.
 default = ["ssh-ring"]
 ssh-ring = ["russh/ring"]

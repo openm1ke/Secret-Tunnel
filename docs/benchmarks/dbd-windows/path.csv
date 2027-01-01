@@ -1,0 +1,5 @@
+stage,begin_ms,end_ms,dbd_tx_n,dbd_rx_n,main_tcp_tx_B,main_tcp_rx_B,second_tcp_tx_B,second_tcp_rx_B
+B,15717.107,18078.452,144,141,0,0,37672,41052
+mixed,28754.043,30760.073,124,121,0,0,31284,34640
+prematch,1203.27,3198.802,40,51,0,0,10196,12784
+transition,19105.364,22103.654,60,139,0,0,17656,89172

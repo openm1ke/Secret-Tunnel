@@ -1,0 +1,10 @@
+reference,event,elapsed_ms
+first_udp,game_tx,0.0
+first_udp,bridge_rx,7.161
+first_udp,bridge_socks_tx,7.204
+first_udp,socks_rx,7.362
+first_udp,new_tcp_connect,21.807
+first_udp,new_tcp_tx,35.323
+first_udp,game_rx,1458.918
+last_udp,second_tcp_disconnect_estimate,59849
+last_udp,second_absent_poll,60502

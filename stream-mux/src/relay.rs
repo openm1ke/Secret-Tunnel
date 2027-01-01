@@ -74,7 +74,11 @@ where
                 } else {
                     let wait = queue.pace(std::time::Instant::now(), packet.len());
                     if !wait.is_zero() {
+                        #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+                        let before = std::time::Instant::now();
                         tokio::time::sleep(wait).await;
+                        #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+                        crate::dbd_qa::record("wait", [wait.as_micros() as u64, before.elapsed().as_micros() as u64, packet.len() as u64, 0, 0, 0]);
                     }
                 }
             }

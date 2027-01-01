@@ -347,6 +347,21 @@ impl AppSessions {
             .map(|s| s.state.lock().unwrap().totals())
             .collect()
     }
+    #[cfg(all(debug_assertions, feature = "dbd-qa"))]
+    pub fn qa_sample(&self) {
+        for (i, slot) in self.router.0.iter().enumerate() {
+            let state = slot.state.lock().unwrap();
+            let (rx, tx) = state.totals();
+            let id = i as u64 + 1;
+            secret_tunnel_mux::dbd_qa::record("slot", [
+                id, slot.game as u64, state.handle.is_some() as u64,
+                state.error.is_some() as u64, rx, tx,
+            ]);
+            if let Some(h) = &state.handle {
+                secret_tunnel_mux::dbd_qa::sample(id, h.transport_stats());
+            }
+        }
+    }
     pub fn traffic_totals(&self) -> (u64, u64) {
         self.router
             .0

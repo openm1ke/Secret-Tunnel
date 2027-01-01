@@ -7,6 +7,7 @@ edition = "2021"
 
 [features]
 default = []
+dbd-qa = ["secret-tunnel-core/dbd-qa", "secret-tunnel-mux/dbd-qa"]
 # Explicit debug-only desktop automation; never enabled by release scripts.
 qa-webdriver = ["dep:tauri-plugin-wdio-webdriver"]
 desktop-files = ["embedded-ssh", "dep:secret-tunnel-files", "dep:ring"]

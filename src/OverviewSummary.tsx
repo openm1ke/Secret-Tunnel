@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronRight, Globe, LayoutGrid, Shield } from "lucide-react";
+import { ChevronRight, Gamepad2, Globe, Headset, LayoutGrid, Monitor, Shield } from "lucide-react";
 import type { RedirectStatus, TunnelStatus } from "./appModel";
 import { maskAddresses } from "./components";
 import { t, translateMessage } from "./i18n";
@@ -11,13 +11,19 @@ export type AppCounts = {
 
 function ApplicationCounts({ counts, open }: { counts: AppCounts; open: () => void }) {
   const { total, games, voice, mode } = counts;
-  return <button className="appCounts" onClick={open} title={t("Приложения")}>
-    {mode === "selected" ? <span>{t("Выбрано")} <b>{total}</b></span>
+  const other = total - games - voice;
+  const labels = [
+    mode === "selected" ? t("Выбрано: {0}", total) : t("Все приложения"),
+    mode === "tun" ? "TUN" : [t("Игры"), games, t("Голос и видео"), voice].join(" "),
+    mode === "selected" && [t("Обычные"), other].join(" "),
+  ].filter(Boolean).join(" · ");
+  return <button className="appCounts" onClick={open} aria-label={labels} title={labels}>
+    {mode === "selected" ? <span>{t("Всего")} <b>{total}</b></span>
       : <span>{t("Все приложения")}{mode === "tun" && " · TUN"}</span>}
     {mode !== "tun" && <>
-      <span>{t("Игры")} <b>{games}</b></span>
-      <span>{t("Голос и видео")} <b>{voice}</b></span>
-      {mode === "selected" && <span>{t("Обычные")} <b>{total - games - voice}</b></span>}
+      <span title={t("Игры")}><Gamepad2 size={16}/><b>{games}</b></span>
+      <span title={t("Голос и видео")}><Headset size={15}/><b>{voice}</b></span>
+      {mode === "selected" && <span title={t("Обычные")}><Monitor size={15}/><b>{other}</b></span>}
     </>}
   </button>;
 }

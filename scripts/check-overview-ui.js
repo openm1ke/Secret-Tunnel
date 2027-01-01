@@ -133,6 +133,11 @@ async page => {
   assert((await counts.locator("b").allTextContents()).join() === "3,1,1,1", "Unexpected app categories");
   for (const width of [1280,1120,860]) {
     await page.setViewportSize({width,height:720});
+    assert(await counts.evaluate(el => {
+      const row = el.closest(".protectionRow");
+      const y = node => node.getBoundingClientRect().top + node.getBoundingClientRect().height/2;
+      return [row.querySelector(".rowLink"), ...el.children].every(node => Math.abs(y(node)-y(el)) < 2);
+    }), "App counts wrapped or moved below the guard");
     assert(await counts.evaluate(el=>el.closest(".overviewSummary").scrollWidth <= el.closest(".overviewSummary").clientWidth+1), "Summary overflow");
   }
   const back = page.locator(".workspaceHeaderActions").getByRole("button",{name:"Назад"});

@@ -14,7 +14,7 @@ pub mod session_api {
 
 mod embedded_ssh {
     pub mod app_usage {
-        pub fn note_route(_: &str) {}
+        pub fn note_shared_route(_: &str, _: Option<u16>) {}
     }
 }
 

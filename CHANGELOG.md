@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.36 — 2027-01-01
+
+- Mark up to eight intercepted applications for voice and video or games on macOS, Windows process interception and Android 10+. Each gets an independent SSH connection for UDP. Games use a smaller SSH receive window. TCP and unmarked apps keep using the primary tunnel.
+- A valid UDP datagram starts the connection. The first packet can wait up to three seconds for SSH. After a minute without UDP the connection closes until the next datagram. An interrupted connection retries independently while recently active. New associations can use the main SSH during recovery.
+- Android can check the server agent version with restricted device access.
+- Update the applications and server agent together. No server configuration changes are required.
+
 ## 0.4.35 — 2026-12-31
 
 - The server agent resumes recently fast downloads with up to 128 KiB per flow on high-latency routes. It also checks for persistent congestion before reducing the session window after a small first round.

@@ -1,4 +1,7 @@
 {
+  "Выбрано": "Selected",
+  "Игры": "Games",
+  "Обычные": "Standard",
   "Ожидание UDP": "Waiting for UDP",
   "Для каждого отмеченного приложения создаётся отдельный SSH для UDP. Выберите «Голос и видео» или «Игра». До 8 приложений.": "Each marked app gets its own SSH connection for UDP. Choose Voice and video or Game for up to 8 apps.",
   "Для каждого отмеченного приложения создаётся отдельный SSH для UDP. Выберите «Голос и видео» или «Игра». До 8 приложений. После изменения перезапустите туннель.": "Each marked app gets its own SSH connection for UDP. Choose Voice and video or Game for up to 8 apps. Restart the tunnel after changes.",

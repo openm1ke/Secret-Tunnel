@@ -219,7 +219,7 @@ label > span:first-child { font-weight: 560; }
 .workspaceHeader { flex: none; margin-bottom: 22px; }
 .workspaceHeading { display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap; }
 .workspaceHeading h2 { font-size: 25px; letter-spacing: -.75px; font-weight: 675; line-height: 1.3; }
-.workspaceHeaderActions { margin-left: auto; }
+.workspaceHeaderActions { display: flex; gap: 6px; margin-left: auto; }
 .workspaceHeaderActions button { color: var(--ink-soft); border-color: transparent; font-size: 13px; padding: 0 9px; }
 .workspaceHeaderActions button[aria-expanded=true] { color: var(--accent-strong); background: var(--accent-wash); }
 .workspaceSubnav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

@@ -26,6 +26,14 @@ async page => {
         country_code:"", last_error:"", checks:{running:false, report:null}, rx_total:0, tx_total:0},
       redirect:{running:false, starting:false, platform:"macos", component_available:true, last_error:"", supports_domains:false},
     };
+    if (location.search === "?counts") {
+      Object.assign(f.config.settings, {
+        redirect_processes:["game.exe","chat.exe","player.exe"],
+        app_udp_routes:[{patterns:["GAME.EXE"],game:true},{patterns:["chat.exe"],game:false},
+          {patterns:["removed.exe"],game:true}],
+      });
+      f.redirect.platform = "windows";
+    }
     window.__TAURI_INTERNALS__ = {
       metadata:{currentWindow:{label:"main"},currentWebview:{label:"main"}}, transformCallback:()=>0, unregisterCallback:()=>{},
       invoke: async (method, args) => {
@@ -118,6 +126,25 @@ async page => {
       !!document.querySelector(".lane.receive")===rx && !!document.querySelector(".lane.send")===tx, [rx,tx]);
   };
   const modal = page.locator(".overviewDetails");
+  await page.goto(new URL("/?counts", page.url()).href);
+  await phase("stopped");
+  const counts = page.locator(".overviewSummary .appCounts");
+  await counts.waitFor();
+  assert((await counts.locator("b").allTextContents()).join() === "3,1,1,1", "Unexpected app categories");
+  for (const width of [1280,1120,860]) {
+    await page.setViewportSize({width,height:720});
+    assert(await counts.evaluate(el=>el.closest(".overviewSummary").scrollWidth <= el.closest(".overviewSummary").clientWidth+1), "Summary overflow");
+  }
+  const back = page.locator(".workspaceHeaderActions").getByRole("button",{name:"Назад"});
+  await page.locator(".overviewSummary .rowLink").filter({hasText:"DNS текущего сеанса"}).click();
+  await page.locator(".privacyPanel").waitFor();
+  await back.click();
+  await counts.click();
+  await page.locator(".appsPanel").waitFor();
+  await back.click();
+  await counts.waitFor();
+  assert(!await back.count(), "Back leaked into the overview");
+  await page.setViewportSize({width:1024,height:720});
   await page.goto(new URL("/", page.url()).href);
   await phase("stopped");
   const picker = page.locator(".overviewServerPicker select");

@@ -29,6 +29,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   ScrollText,
   Columns2,
@@ -117,11 +118,31 @@ function App() {
     invoke("set_ui_language", { language }).catch(() => undefined);
   }, [language]);
   const [terminalVisited, setTerminalVisited] = useState(false);
-  const [activeTab, setActiveTab] = useState<Tab>("connect");
+  const [activeTab, showTab] = useState<Tab>("connect");
+  type Visit = { tab: Tab; scroll: number };
+  const [trail, setTrail] = useState<Visit[]>([]);
+  const restoreScroll = useRef(0);
+  const setActiveTab = useCallback((tab: Tab) => {
+    setTrail([]);
+    showTab(tab);
+  }, []);
+  function openDetail(tab: Tab) {
+    const visit = { tab: activeTab, scroll: workspace.current?.scrollTop ?? 0 };
+    setTrail(previous => [...previous, visit]);
+    showTab(tab);
+  }
+  function goBack() {
+    const visit = trail[trail.length - 1];
+    if (!visit) return;
+    restoreScroll.current = visit.scroll;
+    setTrail(trail.slice(0, -1));
+    showTab(visit.tab);
+  }
   const [journalOpen, setJournalOpen] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    workspace.current?.scrollTo(0, 0);
+    workspace.current?.scrollTo(0, restoreScroll.current);
+    restoreScroll.current = 0;
   }, [activeTab]);
   useEffect(() => {
     const updateVisibility = () => document.documentElement.toggleAttribute("data-hidden", document.hidden);
@@ -265,6 +286,15 @@ function App() {
     const own = new Set(appOwnKeys(app));
     return appRoutes.find(route => route.patterns.some(p => own.has(normalizeAppPattern(p))))?.game;
   };
+  function countApplications() {
+    let games = 0, voice = 0;
+    for (const app of selectedApps) {
+      const mode = appMode(app);
+      if (mode === true) games++;
+      if (mode === false) voice++;
+    }
+    return { total: selectedApps.length, games, voice };
+  }
   const domainRulesOn = (settingsDraft.domain_rules || []).some((rule) => rule.enabled);
   const canStartInterception = busy === null && canRedirect && (windowsRouteMode !== "selected" || selectedApps.length > 0 || domainRulesOn || systemDnsRequested) && !(isMac && domainRulesOn);
   const emptyAppsHint = appsScanning ? t("Ищем установленные программы…") : selectedAppsOnly ? t("Пока ничего не выбрано. Переключитесь на «Все» и отметьте программы.") : t("Ничего не найдено. Измените запрос или добавьте {0} вручную.", isMac ? ".app" : ".exe");
@@ -592,10 +622,12 @@ function App() {
     };
   }, [activeTab, scanApplications]);
 
-  // Stats and the sidebar need program names and icons as soon as interception runs.
+  // Group saved helper rules under their app even on a disconnected launch.
+  const overviewNeedsApps = activeTab === "connect" && redirectSupported &&
+    !windowsTun && settingsDraft.redirect_processes.length > 0;
   useEffect(() => {
-    if ((activeTab === "stats" || redirect.running) && !appsLoadedRef.current) void scanApplications();
-  }, [activeTab, redirect.running, scanApplications]);
+    if ((overviewNeedsApps || activeTab === "stats" || redirect.running) && !appsLoadedRef.current) void scanApplications();
+  }, [overviewNeedsApps, activeTab, redirect.running, scanApplications]);
 
   // Programs the selected applications start under their own signing
   // identifier go direct until they have a rule of their own.
@@ -750,6 +782,9 @@ function App() {
               <h2>{workspaceTitle(activeTab)}</h2>
               <WorkspaceSubnav activeTab={activeTab} onNavigate={setActiveTab}/>
               <div className="workspaceHeaderActions">
+                {trail.length > 0 && <button className="ghost" onClick={goBack}>
+                  <ArrowLeft size={16}/>{t("Назад")}
+                </button>}
                 <button className="ghost" onClick={() => setJournalOpen(value => !value)} aria-expanded={journalOpen}>
                   <ScrollText size={16}/>{t("Журнал")}
                 </button>
@@ -761,15 +796,16 @@ function App() {
               noApps: windowsRouteMode === "selected" && !settingsDraft.redirect_processes.length && !domainRulesOn && !systemDnsRequested }}
             status={status} redirect={redirect} sampledAt={sampledAt} latest={latest}
             onCheck={() => invoke("check_connection").then(() => refreshAll()).catch(error => notify(String(error), true))}
-            onApplications={() => setActiveTab("applications")} onSettings={() => setActiveTab("settings")}/>}
+            onApplications={() => openDetail("applications")} onSettings={() => openDetail("settings")}/>}
           {activeTab === "connect" && setupProgress}
           {activeTab === "connect" && (
             <OverviewPanel desktop={desktop} device={deviceLabel} onSetup={() => setSetupOpen(true)}
               onImport={() => setTransfer({serverId: null})}
               onNavigate={tab => {
                 if (tab === "servers" && !profiles.server.dirty && currentServer.id) openServerDraft(currentServer);
-                setActiveTab(tab);
+                openDetail(tab);
               }}
+              appCounts={redirectSupported ? { ...countApplications(), mode: windowsRouteMode } : undefined}
               interceptionAction={redirectSupported && (windowsRouteMode !== "selected" || selectedApps.length > 0 || redirectActive || systemDnsRequested || domainRulesOn) && (!redirectActive ? (
                     <button className="ghost" disabled={!canStartInterception} onClick={startInterception}
                       title={!connected ? t("Сначала подключите туннель") : !redirectComponentReady ? t("Компонент перехвата не найден — подробности на вкладке «Приложения»") : undefined}>

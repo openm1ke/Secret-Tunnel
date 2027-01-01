@@ -2993,6 +2993,15 @@ pub fn run() {
         context
     };
     let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = {
+        use tauri_plugin_window_state::{Builder, StateFlags};
+        // Closing to the tray must not make the next launch invisible.
+        builder.plugin(Builder::default()
+            .with_filter(|label| label == "main")
+            .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+            .build())
+    };
     #[cfg(feature = "qa-webdriver")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     builder.register_uri_scheme_protocol("terminal",|context,request| {

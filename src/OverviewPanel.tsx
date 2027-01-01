@@ -8,7 +8,7 @@ import { formatBitRate, maskAddresses, RouteRibbon, type RouteNode } from "./com
 import type { useDesktopState } from "./hooks/useDesktopState";
 import { connectionHelp, connectionRoute, connectionView, currentPoint, sessionInProgress, tunnelCommand } from "./connectionView";
 import { t, translateMessage } from "./i18n";
-import OverviewSummary from "./OverviewSummary";
+import OverviewSummary, { type AppCounts } from "./OverviewSummary";
 import RecoveryStatus from "./RecoveryStatus";
 import TunnelScene from "./TunnelScene";
 
@@ -18,6 +18,7 @@ type Props = {
   onNavigate: (tab: Tab) => void;
   onSetup: () => void;
   onImport: () => void;
+  appCounts?: AppCounts;
   interceptionAction: ReactNode;
   children: ReactNode;
 };
@@ -49,7 +50,7 @@ function duration(seconds: number) {
     .map(n => String(n).padStart(2, "0")).join(":");
 }
 
-export default function OverviewPanel({ desktop, device, onNavigate, onSetup, onImport, interceptionAction, children }: Props) {
+export default function OverviewPanel({ desktop, device, onNavigate, onSetup, onImport, appCounts, interceptionAction, children }: Props) {
   const { config, status, busy, fresh, sampledAt, redirect, runAction, mutateConfig, traffic,
     message, unavailable, refreshAll } = desktop;
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -161,7 +162,7 @@ export default function OverviewPanel({ desktop, device, onNavigate, onSetup, on
       {failover && <span>{t("Переключений: {0}", failover.switches)}</span>}
     </div>}
     {fresh && <RecoveryStatus recovery={status.recovery}/>}
-    <OverviewSummary status={status} redirect={redirect} fresh={fresh} hideAddresses={config.settings.hide_sensitive}
+    <OverviewSummary appCounts={appCounts} status={status} redirect={redirect} fresh={fresh} hideAddresses={config.settings.hide_sensitive}
       guardRequested={Boolean(redirect.platform === "macos" ? config.settings.macos_app_guard : config.settings.windows_app_guard)}
       onApplications={() => onNavigate("applications")} onPrivacy={() => onNavigate("privacy")}>
       {interceptionAction}

@@ -5,9 +5,27 @@ import { maskAddresses } from "./components";
 import { t, translateMessage } from "./i18n";
 import { windowsSystemDnsStatus } from "./DnsSettings";
 
+export type AppCounts = {
+  total: number; games: number; voice: number; mode: "selected" | "all_apps" | "tun";
+};
+
+function ApplicationCounts({ counts, open }: { counts: AppCounts; open: () => void }) {
+  const { total, games, voice, mode } = counts;
+  return <button className="appCounts" onClick={open} title={t("Приложения")}>
+    {mode === "selected" ? <span>{t("Выбрано")} <b>{total}</b></span>
+      : <span>{t("Все приложения")}{mode === "tun" && " · TUN"}</span>}
+    {mode !== "tun" && <>
+      <span>{t("Игры")} <b>{games}</b></span>
+      <span>{t("Голос и видео")} <b>{voice}</b></span>
+      {mode === "selected" && <span>{t("Обычные")} <b>{total - games - voice}</b></span>}
+    </>}
+  </button>;
+}
+
 /** A running SSH session alone says nothing about interception or fail-closed rules. */
-export default function OverviewSummary({ status, redirect, fresh, hideAddresses, guardRequested, onApplications, onPrivacy, children }: {
+export default function OverviewSummary({ status, redirect, fresh, hideAddresses, guardRequested, appCounts, onApplications, onPrivacy, children }: {
   status: TunnelStatus; redirect: RedirectStatus; fresh: boolean; hideAddresses: boolean; guardRequested: boolean;
+  appCounts?: AppCounts;
   onApplications: () => void; onPrivacy: () => void; children: ReactNode;
 }) {
   const errorText = (text: string) => hideAddresses ? maskAddresses(translateMessage(text)) : translateMessage(text);
@@ -40,6 +58,7 @@ export default function OverviewSummary({ status, redirect, fresh, hideAddresses
         <Shield size={18}/>{t("Блокировка при обрыве")}<ChevronRight size={15}/>
       </button>
       <span className={guardPending || guard?.error ? "caution" : guard?.active ? "confirmed" : ""}>{guardLabel}</span>
+      {appCounts && <ApplicationCounts counts={appCounts} open={onApplications}/>}
       {guard?.error && <p className="overviewWarning" role="alert">{errorText(guard.error)}</p>}
     </div>
     <div className="protectionRow">

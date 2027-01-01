@@ -1457,7 +1457,10 @@ async fn run_embedded_tunnel(
                 { (accept_socks(listener.as_ref()).await, None::<usize>) }
             } => {
                 let (conn, app_index) = accepted;
-                let udp_only = app_index.is_some();
+                #[cfg(any(target_os = "macos", target_os = "android", windows))]
+                let app_route=app_index.and_then(|i|priority_udp.clone().map(|r|(r,i)));
+                #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+                let app_route=app_index.map(|_|());
                 let (stream, originator_addr, socket_trace) = conn.map_err(|error| StartupError::new(StartupCode::NetworkUnavailable,error.to_string()))?;
                 let permit = match Arc::clone(&connection_limit).try_acquire_owned() {
                     Ok(permit) => permit,
@@ -1465,16 +1468,6 @@ async fn run_embedded_tunnel(
                 };
                 let transport = transport.clone();
                 let counters = counters.clone();
-                #[cfg(any(target_os = "macos", target_os = "android", windows))]
-                let (transport, counters, channel) = if udp_only {
-                    match priority_udp.as_ref().and_then(|r| r.active(app_index?)) {
-                        Some((transport, counters)) => (transport, counters, crate::connection_observations::Channel::PriorityUdp),
-                        None => (transport, counters, crate::connection_observations::Channel::Main),
-                    }
-                } else {
-                    (transport, counters, crate::connection_observations::Channel::Main)
-                };
-                #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
                 let channel = crate::connection_observations::Channel::Main;
                 let observation_scope = observations.as_ref().map(|scope| scope.with_channel(channel));
                 let logs = logs.clone(); let buffers = buffers.clone();
@@ -1482,7 +1475,7 @@ async fn run_embedded_tunnel(
                 let dns = dns.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = handle_socks_client(stream, originator_addr, transport, counters, &logs, buffers, udp_only, ipv6, observation_scope, dns, socket_trace).await {
+                    if let Err(error) = handle_socks_client(stream, originator_addr, transport, counters, &logs, buffers, app_route, ipv6, observation_scope, dns, socket_trace).await {
                         if CapacityRejections::is_capacity(&error) {
                             capacity.note(&logs, &error);
                         } else if !secret_tunnel_mux::is_flow_cancellation(&error) {
@@ -2778,6 +2771,11 @@ async fn connect_route_observed(server: &EmbeddedServer, options: EmbeddedOption
     Ok(route)
 }
 
+#[cfg(any(target_os = "macos", target_os = "android", windows))]
+type AppRoute=(PriorityUdpRouter,usize);
+#[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+type AppRoute=();
+
 async fn handle_socks_client(
     mut stream: TcpStream,
     originator_addr: std::net::SocketAddr,
@@ -2785,7 +2783,7 @@ async fn handle_socks_client(
     counters: Arc<TrafficCounters>,
     logs: &Arc<std::sync::Mutex<Vec<String>>>,
     buffers: DatagramBuffers,
-    udp_only: bool,
+    app_route: Option<AppRoute>,
     ipv6: Option<Ipv6Support>,
     observations: Option<crate::connection_observations::Scope>,
     dns: DnsPolicy,
@@ -2808,6 +2806,7 @@ async fn handle_socks_client(
             stream,
             originator_addr,
             request.port,
+            app_route,
             transport,
             counters,
             buffers,
@@ -2818,7 +2817,7 @@ async fn handle_socks_client(
         )
         .await;
     }
-    if udp_only {
+    if app_route.is_some() {
         write_socks5_reply(&mut stream, 0x07).await?;
         return Ok(());
     }
@@ -3090,6 +3089,7 @@ async fn relay_udp_association(
     mut control: TcpStream,
     peer: std::net::SocketAddr,
     requested_port: u16,
+    app_route: Option<AppRoute>,
     transport: Endpoint,
     counters: Arc<TrafficCounters>,
     buffers: DatagramBuffers,
@@ -3098,19 +3098,25 @@ async fn relay_udp_association(
     observations: Option<crate::connection_observations::Scope>,
     dns: DnsPolicy,
 ) -> Result<(), String> {
-    let opening = if control.local_addr().is_ok_and(|addr| crate::connection_checks::is_probe(peer, addr)) {
-        transport.probe_udp().await
-    } else {
-        transport.open(FlowKind::Udp, Vec::new()).await
-    };
-    let mut flow = match opening {
-        Ok(flow) => flow,
-        Err(error) => {
-            let _ = write_socks5_reply(&mut control, 0x01).await;
-            return Err(error);
+    let probe = control
+        .local_addr()
+        .is_ok_and(|addr| crate::connection_checks::is_probe(peer, addr));
+    let mut primary = if app_route.is_none() || probe {
+        let opening = if probe {
+            transport.probe_udp().await
+        } else {
+            transport.open(FlowKind::Udp, Vec::new()).await
+        };
+        match opening {
+            Ok(flow) => Some(flow),
+            Err(error) => {
+                let _ = write_socks5_reply(&mut control, 0x01).await;
+                return Err(error);
+            }
         }
+    } else {
+        None
     };
-    let sender = flow.sender();
     let local = control.local_addr().map_err(|e| e.to_string())?;
     let socket = tokio::net::UdpSocket::bind((local.ip(), 0))
         .await
@@ -3125,22 +3131,73 @@ async fn relay_udp_association(
     } else {
         Some(std::net::SocketAddr::new(peer.ip(), requested_port))
     };
-    // The application this association belongs to, from its first datagram.
-    let mut usage: Option<Arc<app_usage::FlowUsage>> = None;
-    // True while every datagram of this association went to port 53.
-    let mut dns_only = true;
-    let mut dns_datagrams = DnsDatagrams::new(dns.clone());
-    let mut sent = false;
-    let mut answered = false;
-    let mut last_activity = tokio::time::Instant::now();
-    let mut observed = UdpObservations::new(observations.clone(), dns.clone());
-    let result: Result<(),String> = async { loop {
+    // Retain the local SOCKS association across an app SSH restart or idle
+    // shutdown. Only validated traffic may wake an independent route.
+    loop {
+        let mut first = None;
+        #[cfg(any(target_os = "macos", target_os = "android", windows))]
+        let dedicated = if let Some((router, index)) = app_route.as_ref().filter(|_| !probe) {
+            loop {
+                let (packet, source) = tokio::select! {
+                    _=control.read(&mut control_buffer)=>return Ok(()),
+                    result=buffers.recv(&socket)=>result.map_err(|e|e.to_string())?,
+                };
+                if source.ip() != peer.ip()
+                    || endpoint.is_some_and(|expected| expected != source)
+                    || udp_protocol::parse_packet(&packet).is_err()
+                {
+                    continue;
+                }
+                endpoint = Some(source);
+                first = Some((packet, source));
+                break;
+            }
+            router.acquire(*index).await
+        } else {
+            None
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+        let dedicated: Option<(Endpoint, Arc<TrafficCounters>)> = None;
+        let selected = dedicated.is_some();
+        let (route, counters) = dedicated.unwrap_or_else(|| (transport.clone(), counters.clone()));
+        let observations = observations.as_ref().map(|s| {
+            if selected {
+                s.with_channel(crate::connection_observations::Channel::PriorityUdp)
+            } else {
+                s.clone()
+            }
+        });
+        let mut flow = match primary.take() {
+            Some(flow) => flow,
+            None => route.open(FlowKind::Udp, Vec::new()).await?,
+        };
+        let sender = flow.sender();
+        #[cfg(any(target_os = "macos", target_os = "android", windows))]
+        let mut activity = std::time::Instant::now();
+        // The application this association belongs to, from its first datagram.
+        let mut usage: Option<Arc<app_usage::FlowUsage>> = None;
+        // True while every datagram of this association went to port 53.
+        let mut dns_only = true;
+        let mut dns_datagrams = DnsDatagrams::new(dns.clone());
+        let mut sent = false;
+        let mut answered = false;
+        let mut last_activity = tokio::time::Instant::now();
+        let mut observed = UdpObservations::new(observations.clone(), dns.clone());
+        let mut remote_closed = false;
+        let result: Result<(),String> = async { loop {
+        #[cfg(any(target_os = "macos", target_os = "android", windows))]
+        if let Some((router,index))=&app_route {
+            if activity.elapsed()>=Duration::from_secs(1) && last_activity.elapsed()<Duration::from_secs(1) {
+                router.activity(*index);
+                activity=std::time::Instant::now();
+            }
+        }
         let dns_deadline = last_activity + if answered { dns_idle.answered } else { dns_idle.unanswered };
         tokio::select! {
             _ = control.read(&mut control_buffer) => return Ok(()),
             // Returning closes the control connection, which ends the association (RFC 1928).
             _ = tokio::time::sleep_until(dns_deadline), if dns_only && sent => return Ok(()),
-            received = buffers.recv(&socket) => {
+            received = async {match first.take(){Some(packet)=>Ok(packet),None=>buffers.recv(&socket).await}} => {
                 let (packet, source) = received.map_err(|error| {
                     sender.note_udp_failure(secret_tunnel_mux::UdpFailure::Receive, &format!("UDP local receive: {error}"));
                     error.to_string()
@@ -3196,7 +3253,10 @@ async fn relay_udp_association(
                 } else {dns_datagrams.discard_unsent(dns_ticket);}
             }
             received = flow.recv() => {
-                let Some(packet) = received? else { return Ok(()); };
+                let packet=match received {
+                    Ok(Some(packet))=>packet,
+                    closed=>{remote_closed=true;return closed.map(|_|());}
+                };
                 // Reuse the validated payload for accounting. DNS restoration
                 // changes only the SOCKS source header, never the payload.
                 let Ok(parsed) = udp_protocol::parse_packet(&packet) else { continue };
@@ -3229,8 +3289,11 @@ async fn relay_udp_association(
             }
         }
     }}.await;
-    observed.finish(&result);
-    result
+        observed.finish(&result);
+        if !selected || (!remote_closed && route.error().is_none()) {
+            return result;
+        }
+    }
 }
 
 async fn write_socks5_reply(stream: &mut TcpStream, status: u8) -> Result<(), String> {
@@ -3271,6 +3334,9 @@ mod udp_association_tests {
         association_using_dns(dns_idle,echo,ipv6,DnsPolicy::default()).await
     }
     async fn association_using_dns(dns_idle: DnsIdle, echo: bool, ipv6: Option<Ipv6Support>, dns:DnsPolicy) -> Association {
+        association_with_route(dns_idle,echo,ipv6,dns,None).await
+    }
+    async fn association_with_route(dns_idle: DnsIdle, echo: bool, ipv6: Option<Ipv6Support>, dns:DnsPolicy, app:Option<AppRoute>) -> Association {
         let targets=Arc::new(std::sync::Mutex::new(Vec::new()));
         let captured=targets.clone();
         let (a, b) = tokio::io::duplex(1 << 16);
@@ -3307,6 +3373,7 @@ mod udp_association_tests {
             proxy_control,
             peer,
             0,
+            app,
             transport.clone(),
             Arc::new(TrafficCounters::default()),
             DatagramBuffers::default(),
@@ -3335,6 +3402,23 @@ mod udp_association_tests {
         .expect("echo through the multiplexer")
         .unwrap();
         assert_eq!(&buffer[..count], &packet[..]);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
+    #[tokio::test]
+    async fn only_valid_udp_wakes_its_own_route_and_delivers_the_first_packet() {
+        let router=PriorityUdpRouter::new(&[false,true],&[]).unwrap();
+        let dedicated=association(FAST,true).await;
+        router.mock_route(1,dedicated.transport.clone());
+        let client=association_with_route(FAST,false,None,DnsPolicy::default(),Some((router.clone(),1))).await;
+        client.app_udp.send_to(b"invalid",client.relay).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(!router.demanded(1));
+        exchange(&client,443).await;
+        assert!(router.demanded(1));
+        assert!(!router.demanded(0));
+        assert!(client.targets.lock().unwrap().is_empty());
+        assert_eq!(dedicated.targets.lock().unwrap().len(),1);
     }
 
     #[tokio::test]
@@ -3391,7 +3475,7 @@ mod udp_association_tests {
             let stream = TcpStream::from_std(std_stream).unwrap();
             let transport = client.clone();
             let task = tokio::spawn(async move {
-                handle_socks_client(stream, peer, transport, Arc::new(TrafficCounters::default()), &Default::default(), DatagramBuffers::default(), false,
+                handle_socks_client(stream, peer, transport, Arc::new(TrafficCounters::default()), &Default::default(), DatagramBuffers::default(), None,
                     Some(Ipv6Support { tcp: allowed, udp: allowed, checked_at_ms: 1 }), None, DnsPolicy {resolver:"9.9.9.9".parse().unwrap(),..Default::default()}, None).await
             });
             socket.write_all(&[5, 1, 0]).await.unwrap();

@@ -1031,7 +1031,8 @@ class MainActivity:LocalizedActivity() {
         val interception=if(TunnelVpnService.interceptionActive) tr("Включён") else tr("Выключен")
         val priority = lastStatus.optJSONObject("priority_udp_ssh")?.takeIf { TunnelVpnService.interceptionActive }
         val count = priority?.optJSONArray("ports")?.length() ?: 0
-        val priorityRoute = if (count > 1) "\n" + tr("Отдельные SSH · {0} из {1}", priority?.optInt("connected") ?: 0, count)
+        val priorityRoute = if (priority != null && !priority.optBoolean("separate") && priority.isNull("error")) "\n" + tr("Ожидание UDP")
+        else if (count > 1) "\n" + tr("Отдельные SSH · {0} из {1}", priority?.optInt("connected") ?: 0, count)
         else when (priority?.optBoolean("separate")) {
             true -> tr("\nUDP отмеченных приложений · Отдельный SSH")
             false -> tr("\nUDP отмеченных приложений · Основной SSH")

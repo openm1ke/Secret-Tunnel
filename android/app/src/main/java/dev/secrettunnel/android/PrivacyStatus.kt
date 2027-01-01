@@ -62,8 +62,8 @@ internal object PrivacyStatus {
         algorithms("crypto",tr("Основной SSH"),security)
         val priority=if(connected)status.optJSONObject("priority_udp_ssh") else null
         if(priority?.optBoolean("separate")==true)algorithms("priority",tr("Отдельный SSH для UDP"),priority.optJSONObject("security"))
-        else rows+=Row("priority",tr("Отдельный SSH для UDP"),if(connected)tr("Основной SSH") else tr("Нет данных в этом сеансе"),
-            if(priority?.optString("error").orEmpty().isNotBlank())tr("Второй SSH недоступен. UDP использует основной туннель.") else "")
+        else rows+=Row("priority",tr("Отдельный SSH для UDP"),if(priority!=null && priority.isNull("error"))tr("Ожидание UDP") else if(connected)tr("Основной SSH") else tr("Нет данных в этом сеансе"),
+            if(priority!=null && !priority.isNull("error"))tr("Второй SSH недоступен. UDP использует основной туннель.") else "")
         val heartbeat=if(connected)status.optJSONObject("health")?.optString("heartbeat") else null
         rows+=Row("heartbeat",tr("Ответ агента"),when(heartbeat){"confirmed"->tr("Есть свежее подтверждение");"stale"->tr("Нет свежего подтверждения");else->tr("Нет данных в этом сеансе")},(if(connected&&status.optJSONObject("health")?.isNull("ack_age_ms")==false&&status.getJSONObject("health").has("ack_age_ms"))tr("Последний ответ {0} с назад",status.getJSONObject("health").optLong("ack_age_ms")/1000)+". " else "")+tr("Heartbeat проверяет ответ агента, а не доступность сайтов."),heartbeat=="stale")
         rows+=Row("speed",tr("Скорость сейчас"),if(connected)"↓ "+TrafficMeter.bytes(rate.down)+tr("/с")+" · ↑ "+TrafficMeter.bytes(rate.up)+tr("/с") else "—",tr("Текущий трафик, без запуска теста скорости. Нулевой трафик при простое — нормальное состояние."))

@@ -260,14 +260,14 @@ class VpnFixtureTest {
             }
             assertEquals("VPN failed to start", "Работает", TunnelVpnService.phase)
             if (protect) assertEquals(store.packages.size, TunnelVpnService.protectedCount)
-            if (priority) assertTrue("Second SSH failed to start",
-                JSONObject(NativeBridge.status()).optJSONObject("priority_udp_ssh")?.optBoolean("separate") == true)
+            if (priority) assertEquals("Idle apps must not open SSH sessions", 0,
+                JSONObject(NativeBridge.status()).getJSONObject("priority_udp_ssh").getInt("connected"))
             if (multi) {
                 val status = JSONObject(NativeBridge.status())
                 val ports = status.getJSONObject("priority_udp_ssh").getJSONArray("ports")
                 assertEquals(2, ports.length())
                 assertNotEquals(ports.getInt(0), ports.getInt(1))
-                assertEquals(3, status.getJSONObject("transport").getInt("ssh_channels"))
+                assertEquals(1, status.getJSONObject("transport").getInt("ssh_channels"))
             }
             if(InstrumentationRegistry.getArguments().getString("injectEngineCrash")=="true"){
                 val engine=TunnelVpnService()

@@ -59,6 +59,7 @@ export default function ConnectionHealth({
         <span>SSH <strong>{ssh}</strong></span>
         <span>{t("Перехват ")}<strong>{interception}</strong></span>
         {priorityUdp && <span>{t("UDP отмеченных приложений ")}<strong>{!interceptionRunning ? t("Включите перехват")
+          : !priorityUdp.separate && !priorityUdp.error ? t("Ожидание UDP")
           : (priorityUdp.requested ?? 0) > 1 ? t("Отдельные SSH · {0} из {1}", priorityUdp.connected ?? 0, priorityUdp.requested ?? 0)
           : priorityUdp.separate ? t("Отдельный SSH") : t("Основной SSH")}</strong></span>}
       </div>

@@ -31,6 +31,9 @@ pub const MAX_APP_SESSIONS: usize = 8;
 
 #[derive(Default)]
 struct Slot {
+    activity: Mutex<Option<Instant>>,
+    worker: std::sync::OnceLock<thread::Thread>,
+    changed: tokio::sync::Notify,
     port: AtomicU16,
     game: bool,
     state: Mutex<State>,
@@ -48,6 +51,32 @@ impl Default for PriorityUdpRouter {
 }
 
 impl PriorityUdpRouter {
+    pub(super) fn activity(&self, index: usize) {
+        self.0[index].touch();
+    }
+    pub(super) async fn acquire(&self, index: usize) -> Option<(Endpoint, Arc<TrafficCounters>)> {
+        let slot = &self.0[index];
+        slot.touch();
+        let changed = slot.changed.notified();
+        if let Some(route) = self.active(index) {
+            return Some(route);
+        }
+        if slot.state.lock().unwrap().error.is_none() {
+            // Bound first-packet latency even for a black-holed route.
+            let _ = tokio::time::timeout(Duration::from_secs(3), changed).await;
+        }
+        self.active(index)
+    }
+
+    #[cfg(test)]
+    pub(super) fn mock_route(&self, index: usize, ep: Endpoint) {
+        *self.0[index].endpoint.lock().unwrap() = Some((ep, Arc::new(TrafficCounters::default())));
+    }
+    #[cfg(test)]
+    pub(super) fn demanded(&self, index: usize) -> bool {
+        !self.0[index].remaining().is_zero()
+    }
+
     pub fn with_port(port: u16) -> Self {
         Self::new(&[false], &[port]).unwrap()
     }
@@ -158,16 +187,43 @@ impl PriorityUdpRouter {
     }
 }
 
+const APP_IDLE: Duration = Duration::from_secs(60);
+
 impl Slot {
+    fn remaining(&self) -> Duration {
+        self.activity
+            .lock()
+            .unwrap()
+            .map(|t| APP_IDLE.saturating_sub(t.elapsed()))
+            .unwrap_or_default()
+    }
+    fn touch(&self) {
+        let mut last = self.activity.lock().unwrap();
+        let wake = last.is_none_or(|t| t.elapsed() >= APP_IDLE);
+        *last = Some(Instant::now());
+        if wake {
+            if let Some(worker) = self.worker.get() {
+                worker.unpark();
+            }
+        }
+    }
+
     fn supervise(
         &self,
         server: EmbeddedServer,
         logs: Arc<Mutex<Vec<String>>>,
         mut options: EmbeddedOptions,
     ) {
+        let _ = self.worker.set(thread::current());
         let stopped = || self.stopped.load(Ordering::Acquire);
         let mut delay = Duration::from_secs(1);
         while !stopped() {
+            if self.remaining().is_zero() {
+                self.state.lock().unwrap().error = None;
+                delay = Duration::from_secs(1);
+                thread::park();
+                continue;
+            }
             // Exit runs just before the terminal outcome is sent. Give each
             // attempt its own flag so a late callback cannot retire a successor.
             let exited = Arc::new(AtomicBool::new(false));
@@ -191,9 +247,15 @@ impl Slot {
                         state.handle = Some(handle);
                         state.error = None;
                     }
+                    self.changed.notify_waiters();
                     while !stopped() && !exited.load(Ordering::Acquire) {
-                        thread::park();
+                        let remaining = self.remaining();
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        thread::park_timeout(remaining);
                     }
+                    let idle = !exited.load(Ordering::Acquire);
                     *self.endpoint.lock().unwrap() = None;
                     let handle = {
                         let mut state = self.state.lock().unwrap();
@@ -204,6 +266,9 @@ impl Slot {
                         .try_wait()
                         .unwrap_or_else(|| "Соединение прервано".into());
                     handle.stop();
+                    if idle {
+                        continue;
+                    }
                     if since.elapsed() >= Duration::from_secs(30) {
                         delay = Duration::from_secs(1);
                     }
@@ -215,6 +280,7 @@ impl Slot {
                 break;
             }
             self.state.lock().unwrap().error = Some(error);
+            self.changed.notify_waiters();
             let retry = Instant::now() + delay;
             while !stopped() && Instant::now() < retry {
                 thread::park_timeout(retry.saturating_duration_since(Instant::now()));
@@ -354,6 +420,24 @@ mod tests {
             assert_eq!(index, Some(i));
             assert_eq!(conn.unwrap().1, client.await.unwrap().local_addr().unwrap());
         }
+    }
+
+    #[tokio::test]
+    async fn recent_failure_falls_back_without_waiting_and_activity_expires() {
+        let router = PriorityUdpRouter::default();
+        let slot = &router.0[0];
+        slot.state.lock().unwrap().error = Some("offline".into());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), router.acquire(0))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(router.demanded(0));
+        *slot.activity.lock().unwrap() = Some(Instant::now() - APP_IDLE);
+        assert!(!router.demanded(0));
+        router.activity(0);
+        assert!(router.demanded(0));
     }
 
     #[test]

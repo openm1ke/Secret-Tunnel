@@ -123,7 +123,7 @@ export default function PrivacyPanel({ status, redirect, sampledAt, latest, onCh
     </section>
     <div className="privacyGrid">
       <section className="privacyCard"><Encryption label={t("Основной SSH")} security={security}/></section>
-      <section className="privacyCard"><h3>{t("Отдельный SSH для UDP")}</h3><p className="privacyValue">{!connected ? t("Нет данных в этом сеансе") : status.priority_udp_ssh?.separate ? t("Работает") : t("Основной SSH")}</p>
+      <section className="privacyCard"><h3>{t("Отдельный SSH для UDP")}</h3><p className="privacyValue">{!connected ? t("Нет данных в этом сеансе") : status.priority_udp_ssh?.separate ? t("Работает") : status.priority_udp_ssh && !status.priority_udp_ssh.error ? t("Ожидание UDP") : t("Основной SSH")}</p>
         {connected && status.priority_udp_ssh?.separate && <Encryption label={t("Параметры второго SSH")} security={status.priority_udp_security}/>}
         {connected && status.priority_udp_ssh?.error && <p className="privacyCaution">{t("Второй SSH недоступен. UDP использует основной туннель.")}</p>}
       </section>

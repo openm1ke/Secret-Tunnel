@@ -99,9 +99,7 @@ fn main() {
     }
     #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let priority = options.priority_udp.clone().map(|router| {
-        let group = router.start(&config.server.endpoint(), logs.clone(), &options, &||false);
-
-        group
+        router.start(&config.server.endpoint(), logs.clone(), &options, &||false)
     });
     #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
     let priority: Option<EmbeddedTunnelHandle> = None;
@@ -140,10 +138,7 @@ fn main() {
             break;
         }
         assert!(tunnel.try_wait().is_none(), "tunnel stopped");
-        let priority_bytes = priority.as_ref().map(|handle| {
-
-            handle.traffic_totals()
-        });
+        let priority_bytes = priority.as_ref().map(|handle| handle.traffic_totals());
         #[cfg(any(target_os = "macos", target_os = "android", windows))]
         let app_bytes = priority.as_ref().map(|g|g.app_bytes()).unwrap_or_default();
         #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
